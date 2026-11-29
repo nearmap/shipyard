@@ -24,6 +24,8 @@ RULES = {
     "SHIP-S05": "A logged round is finished once, with next_round_causes from the fixed vocabulary.",
     "SHIP-S06": "Every state write after the seed goes through a state tool, never a hand edit.",
     "SHIP-S07": "A bail is recorded in the bail field, never only in phase_checkpoint.",
+    "SHIP-S08": "Late findings join the last logged round only before it is finished.",
+    "SHIP-S09": "An event-owned field is written only by its event verb, never by ship_state_update.",
     "SHIP-P01": "phase_active holds START, BUILD, GATE or null.",
     "SHIP-P02": "A phase is dispatched only once the previous dispatch has returned.",
     "SHIP-P03": "A return clears the phase that was dispatched.",
@@ -38,6 +40,17 @@ RULES = {
     "SHIP-G06": "An unstacked ship merges its target in only on a conflict, a required up-to-date check, or the "
     "user's ask.",
 }
+PROSE_ONLY = frozenset(
+    {"SHIP-S06", "SHIP-S07", "SHIP-P04", "SHIP-G01", "SHIP-G02", "SHIP-G03", "SHIP-G04", "SHIP-G05", "SHIP-G06"}
+)
+"""Rules no verb can observe from the state it is handed; the skills cite them and the workers keep them."""
+EVENT_OWNED = {
+    "gate_round_log": "ship_gate_round",
+    "gate_rounds_total": "ship_gate_round",
+    "phase_active": "ship_phase",
+    "transition_log": "ship_gate_round or ship_phase",
+}
+"""Fields only an event verb should write, and the verb that does; `ship_state_update` logs a write to one."""
 
 
 def record_round(
@@ -58,7 +71,7 @@ def record_round(
         illegal.append(f"SHIP-S03 gate_rounds_total {total} disagreed with {len(log)} logged rounds before this one")
     round_no = max(total, len(log)) + 1
     fields: dict[str, Any] = {
-        "gate_round_log": [*log, {"round": round_no, "terminal_pass": False, **entry}],
+        "gate_round_log": [*log, {"terminal_pass": False, **entry, "round": round_no}],
         "gate_rounds_total": round_no,
         "phase_checkpoint": phase_checkpoint,
     }
@@ -77,6 +90,29 @@ def finish_round(state: dict[str, Any], human_thread_fix: bool, next_round_cause
         illegal.append(f"SHIP-S05 round {log[-1].get('round')} finished twice")
     log[-1] = {**log[-1], "human_thread_fix": human_thread_fix, "next_round_causes": next_round_causes}
     return _with_log(state, {"gate_round_log": log}, "gate_round_finish", illegal)
+
+
+def generic_write(state: dict[str, Any], fields: dict[str, Any]) -> dict[str, Any]:
+    """`fields` as `ship_state_update` writes them, with a write to an event-owned field logged and still applied.
+
+    Logged rather than refused so a run on prose that predates the event verbs keeps working. A write that
+    changes nothing, such as a retry, logs nothing, so retrying stays a no-op on disk.
+    """
+    changed = [f for f in fields if f in EVENT_OWNED and state.get(f) != fields[f]]
+    illegal = [f"SHIP-S09 {f} written by ship_state_update, not {EVENT_OWNED[f]}" for f in changed]
+    return _with_log({**state, **fields}, fields, "ship_state_update", illegal)
+
+
+def add_findings(state: dict[str, Any], findings: list[dict[str, Any]]) -> dict[str, Any]:
+    """Fields appending a late triage's findings to the last logged round, which must not be finished yet."""
+    log = _log(state)
+    if not log or not isinstance(log[-1], dict):
+        return _with_log(state, {}, "gate_round_findings", ["SHIP-S08 findings added with no round logged"])
+    illegal = []
+    if "human_thread_fix" in log[-1]:
+        illegal.append(f"SHIP-S08 findings added to round {log[-1].get('round')} after it finished")
+    log[-1] = {**log[-1], "findings": [*(log[-1].get("findings") or []), *findings]}
+    return _with_log(state, {"gate_round_log": log}, "gate_round_findings", illegal)
 
 
 def phase(state: dict[str, Any], action: str, name: str) -> dict[str, Any]:

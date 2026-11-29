@@ -5,7 +5,7 @@
 That is the right level here — framing is the SDK's to get right, and `test_handshake.py` covers the
 wire.
 
-The gate tests call the tool functions directly. `@mcp.tool` registers and returns the function
+The gate tests call the tool functions directly. `@tool` registers and returns the function
 unchanged, so a direct call keeps a gate assertion about *not doing work* readable.
 """
 
@@ -2349,7 +2349,7 @@ def test_ship_state_update_writes_only_the_named_fields_and_appends_rather_than_
     before = yaml.safe_load(ship_state.read_text(encoding="utf-8"))
     result = server.ship_state_update(str(ship_state), {"phase": "GATE", "gate_verdict": "PASS"})
     after = yaml.safe_load(ship_state.read_text(encoding="utf-8"))
-    assert result == {"path": str(ship_state), "fields": ["phase", "gate_verdict"]}, result
+    assert result == {"path": str(ship_state), "fields": ["phase", "gate_verdict"], "illegal": []}, result
     assert after["phase"] == "GATE", after
     untouched = {k: v for k, v in before.items() if k != "phase"}
     assert {k: after[k] for k in untouched} == untouched, "an unnamed field was rewritten or dropped"

@@ -1201,12 +1201,15 @@ def ship_state_update(
     Takes the file by `path` or by `task`, not both. The round trip drops YAML comments, so the file has to
     stay comment-free. A path with no file at it is an error and never a new file: the ship START phase seeds
     the state, and creating one at a mistyped path strands the run's real state where nothing will read it.
+    A write to a field an event verb owns is applied, logged in `transition_log`, and named in `illegal`
+    with the verb to call instead.
     """
     if not fields:
         raise ToolError("'fields' is required and must name at least one field to write")
     state, loaded = _ship_state("ship_state_update", path, task)
-    atomic_write(state, yaml.safe_dump({**loaded, **fields}, sort_keys=False))
-    return {"path": str(state), "fields": list(fields)}
+    after = {**loaded, **ship_events.generic_write(loaded, fields)}
+    atomic_write(state, yaml.safe_dump(after, sort_keys=False))
+    return {"path": str(state), "fields": list(fields), "illegal": _new_illegal({**loaded, **fields}, after)}
 
 
 @tool("ship_gate_round", writes=True)
@@ -1235,9 +1238,13 @@ def ship_gate_round(
         list[str] | None,
         Field(description="With `human_thread_fix`: why another pass follows; `[]` when the round converged."),
     ] = None,
+    findings: Annotated[
+        list[dict[str, Any]] | None,
+        Field(description="Add a late triage's findings, shaped as in `entry`, to the last round before it finishes."),
+    ] = None,
 ) -> dict[str, Any]:
-    """Record one GATE pass (`entry`), finish the last one (`human_thread_fix`), or with neither just read, and return
-    what the loop reads next.
+    """Record one GATE pass (`entry`), add late `findings` to it, finish it (`human_thread_fix`), or with none of
+    those just read, and return what the loop reads next.
 
     Recording appends the round to `gate_round_log` and bumps `gate_rounds_total` in one atomic write.
     Every call returns the budget against `ship.escalation.max_gate_rounds` (substantive rounds
@@ -1245,13 +1252,16 @@ def ship_gate_round(
     and whether the next pass is terminal. A transition the contract forbids is logged in `transition_log`
     and still applied.
     """
-    if entry is not None and human_thread_fix is not None:
+    if sum(x is not None for x in (entry, findings, human_thread_fix)) > 1:
         raise ToolError(
-            "'ship_gate_round' takes 'entry' to record a pass or 'human_thread_fix' to finish one, not both"
+            "'ship_gate_round' takes one of 'entry' to record a pass, 'findings' to add to it, or "
+            "'human_thread_fix' to finish it"
         )
     state, loaded = _ship_state("ship_gate_round", path, task)
     if entry is not None:
         fields = ship_events.record_round(loaded, entry, phase_checkpoint, standards_reviewed_sha or None)
+    elif findings is not None:
+        fields = ship_events.add_findings(loaded, findings)
     elif human_thread_fix is not None:
         fields = ship_events.finish_round(loaded, human_thread_fix, next_round_causes or [])
     else:

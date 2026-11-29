@@ -1,0 +1,83 @@
+task: TASK-123
+branch: TASK-123/example-fix
+worktree: /tmp/worktrees/TASK-123-example-fix
+plan_base_sha: 1111111111111111111111111111111111111111
+plan_path: /tmp/scratch/TASK-123/plan-v1.md
+plan_comment_id: '1000001'
+plan_version: 1
+ship_base_sha: 1111111111111111111111111111111111111111
+config_fingerprint: 0123456789abcdef
+pr: https://github.com/example/repo/pull/42
+head_sha: 3333333333333333333333333333333333333333
+ci_green_sha: null
+review_base_sha: null
+reviewed_sha: null
+target_sha: null
+review_model_requested: null
+review_model_observed: null
+review_effort: max
+review_effort_expected: null
+start_model_requested: sonnet
+start_model_observed: null
+build_model_requested: opus
+build_model_observed: claude-opus
+pregate_checkpoint_channel: null
+pregate_checkpoint_cleared_sha: null
+pregate_checkpoint_changes_requested: 0
+pregate_checkpoint_gate_dispatched: false
+pregate_checkpoint_request_text: null
+accepted_deviations:
+- Built inline, no sy:slice delegation.
+- source: owner_ruling
+  finding: plan step 5 image
+  choice: skipped; the release image replaces it
+memory_refutations: []
+phase_checkpoint: Round 2 dispositioned; CI pending on 3333333333. Pushed SHA 3333333333.
+phase_active: GATE
+gate_rounds_total: 2
+gate_rounds_budget_base: 0
+gate_round_log:
+- round: 1
+  terminal_pass: false
+  reviewed_sha: 2222222222222222222222222222222222222222
+  verdict: 'not safe to ship: 1 HIGH, 1 LOW'
+  findings:
+  - root_cause_key: default-is-lenient
+    disposition: accepted
+    severity: HIGH
+    impact: breaking
+  - root_cause_key: docstring-overclaims
+    disposition: accepted
+    severity: LOW
+    impact: non-breaking
+  human_thread_fix: false
+  next_round_causes:
+  - gate-finding
+- round: 2
+  terminal_pass: false
+  reviewed_sha: 3333333333333333333333333333333333333333
+  verdict: 'not safe to ship: 1 MED'
+  standards_scope: full
+  findings:
+  - root_cause_key: rule-restated-outside-part
+    disposition: accepted
+    severity: MED
+    impact: non-breaking
+standards_reviewed_sha: 3333333333333333333333333333333333333333
+standards_sources:
+- standards/python_core.md
+bail: null
+bail_resolved_by: null
+reentry_pending: null
+plan_supersede_events: []
+severity_overlay_path: /tmp/scratch/TASK-123/severity-overlay.yaml
+ship_session_id: null
+ship_session_started_at: '2026-11-01'
+sibling_scan: 'open PRs touching the same files: none'
+stacked_on_issue: null
+stacked_on_pr: null
+stacked_on_branch: null
+stacked_on_synced_sha: null
+stacked_on_landed_sha: null
+agents_used:
+- sy:repo-standards

@@ -82,9 +82,71 @@ def test_derive_survives_hand_written_logs():
     assert ship_events.derive({"gate_round_log": "__APPEND__"}, 5)["budget"]["used"] == 0
 
 
-def test_every_cited_and_emitted_rule_id_is_registered():
+def test_every_cited_rule_id_is_registered():
     root = Path(__file__).resolve().parents[2]
     cited = {m for f in (root / "skills").rglob("*.md") for m in re.findall(r"SHIP-[A-Z]\d\d", f.read_text())}
-    emitted = set(re.findall(r"SHIP-[A-Z]\d\d", (root / "sy_tools" / "ship_events.py").read_text()))
     assert cited and cited <= set(ship_events.RULES), cited - set(ship_events.RULES)
-    assert emitted == set(ship_events.RULES), emitted ^ set(ship_events.RULES)
+
+
+FINISHED = {"gate_round_log": [{"round": 1, "human_thread_fix": False}], "gate_rounds_total": 1}
+OBSERVED = {
+    "SHIP-S01": lambda: ship_events.record_round({"phase_active": "GATE"}, {}, None, None),
+    "SHIP-S02": lambda: ship_events.record_round({}, _round(), None, None),
+    "SHIP-S03": lambda: ship_events.record_round(
+        {"phase_active": "GATE", "gate_rounds_total": 2}, _round(), None, None
+    ),
+    "SHIP-S04": lambda: ship_events.record_round({"phase_active": "GATE", "gate_round_log": "x"}, _round(), None, None),
+    "SHIP-S05": lambda: ship_events.finish_round(FINISHED, False, []),
+    "SHIP-S08": lambda: ship_events.add_findings(FINISHED, [_finding("late")]),
+    "SHIP-S09": lambda: ship_events.generic_write({}, {"gate_rounds_total": 0}),
+    "SHIP-P01": lambda: ship_events.phase({}, "dispatch", "SHIP"),
+    "SHIP-P02": lambda: ship_events.phase({"phase_active": "BUILD"}, "dispatch", "GATE"),
+    "SHIP-P03": lambda: ship_events.phase({}, "return", "GATE"),
+}
+
+
+@pytest.mark.parametrize("rule", sorted(OBSERVED))
+def test_each_observable_rule_is_emitted_by_its_own_violation(rule):
+    emitted = {i.split()[0] for e in OBSERVED[rule]()["transition_log"] for i in e["illegal"]}
+    assert emitted == {rule}, emitted
+
+
+def test_every_rule_is_either_observed_or_marked_prose_only():
+    assert set(OBSERVED) | ship_events.PROSE_ONLY == set(ship_events.RULES)
+    assert not set(OBSERVED) & ship_events.PROSE_ONLY
+
+
+def test_the_tool_owns_the_round_number_and_logs_a_generic_write_to_an_event_field(state):
+    p = str(state)
+    server.ship_gate_round(p, entry={**_round(), "round": 99, "legacy_note": "kept"}, phase_checkpoint="c")
+    server.ship_gate_round(p, findings=[_finding("late")])
+    entry = yaml.safe_load(state.read_text())["gate_round_log"][0]
+    assert entry["round"] == 1 and entry["legacy_note"] == "kept", "the tool numbers; extra keys survive"
+    assert entry["findings"] == [_finding("late")]
+    out = server.ship_state_update(p, fields={"phase_active": None, "bail": None})
+    saved = yaml.safe_load(state.read_text())
+    assert saved["phase_active"] is None and "bail" in saved, "an older run's write still lands"
+    assert out["illegal"] == ["SHIP-S09 phase_active written by ship_state_update, not ship_phase"], out
+    assert saved["transition_log"][-1]["illegal"] == out["illegal"]
+
+
+LEGACY = yaml.safe_load((Path(__file__).parent / "fixtures" / "ship_state" / "mid-gate-d98b090.yaml").read_text())
+OBSERVED_LOG = [{"at": "2026-11-29T06:06:17+00:00", "event": "return START", "illegal": ["SHIP-P03 return START"]}]
+
+
+@pytest.mark.parametrize("seed", [LEGACY, {**LEGACY, "transition_log": OBSERVED_LOG}], ids=["d98b090", "831495b"])
+def test_a_state_file_from_an_older_build_loads_and_keeps_every_field(seed, tmp_path, monkeypatch):
+    monkeypatch.setattr(server.config, "get", lambda key: 3)
+    path = tmp_path / "ship-state.yaml"
+    path.write_text(yaml.safe_dump(seed, sort_keys=False))
+    p = str(path)
+    before = path.read_text()
+    assert server.ship_gate_round(p)["rounds_total"] == 2 and path.read_text() == before, "a read writes nothing"
+    server.ship_state_update(p, fields={"head_sha": "4" * 40})
+    assert yaml.safe_load(path.read_text()) == {**seed, "head_sha": "4" * 40}, "a merge touches only its field"
+    server.ship_gate_round(p, human_thread_fix=False, next_round_causes=["gate-finding"])
+    out = server.ship_gate_round(p, entry=_round(_finding("late")), phase_checkpoint="c3")
+    saved = yaml.safe_load(path.read_text())
+    assert saved["gate_round_log"][0] == seed["gate_round_log"][0] and saved["gate_round_log"][2]["round"] == 3
+    assert list(saved)[: len(seed)] == list(seed), "no field is renamed, dropped or reordered"
+    assert out["illegal"] == [] and saved.get("transition_log", []) == seed.get("transition_log", [])

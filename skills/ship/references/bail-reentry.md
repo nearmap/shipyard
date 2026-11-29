@@ -26,7 +26,7 @@ bail:
 
 The worker's `BAIL-TO-SPEC` return supplies `kind`, `reason`, `invalidates`, `anchors` and the paths; the parent supplies the rest from state.
 
-The parent posts the record first, then writes it. It posts one `post-comment` on the Task: `human` is `# Bail to spec — <id>` with the reason and what the revision must decide, in two or three sentences; `agent_detail` is the record as a fenced YAML block. Then one `ship_state_update` writes `bail` as the whole mapping, `bail_resolved_by: null`, `reentry_pending: null`, and `phase_active: null`. A later bail in the same run replaces both fields the same way. A bail from a fresh START, before `ship-state.yaml` exists, posts the comment only.
+The parent posts the record first, then writes it. It posts one `post-comment` on the Task: `human` is `# Bail to spec — <id>` with the reason and what the revision must decide, in two or three sentences; `agent_detail` is the record as a fenced YAML block. Then one `ship_state_update` writes `bail` as the whole mapping, `bail_resolved_by: null` and `reentry_pending: null`; `phase_active` is already clear, since `ship_phase` `return` ran first. A later bail in the same run replaces both fields the same way. A bail from a fresh START, before `ship-state.yaml` exists, posts the comment only.
 
 ## The stop message
 

@@ -18,6 +18,8 @@ After that line has appeared, write the skill's checkpoint at the boundary its r
 
 The checkpoint is the handover: never write a separate handover file. If a worker is in flight, ask via `AskUserQuestion`: "Wait for <phase> to return, then clear (Recommended)" or "Clear now (in-flight work is left uncommitted and adopted on resume)". `/clear` ends background workers, so a resume adopts their uncommitted or unpushed work into the continuation brief and never discards it. With nothing in flight, say `/clear`, then the resume command.
 
+To apply this rule on demand, at any size, before you step away, run `/sy:stepaway`.
+
 ## At 400k: recycle spike and mvp
 
 In `/sy:spike` and `/sy:mvp`, once the line reports 400k or more, start no new experiment or loop step. Write the checkpoint, then give one `## Action needed` block (run `/clear`, then the resume command) and close the turn with the `AskUserQuestion` that follows it.

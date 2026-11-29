@@ -1,21 +1,38 @@
-"""`agent_tool_guard`: which subagent calls it denies."""
+"""`agent_tool_guard`: which subagent calls it denies, and which dispatches it holds to the resolved model."""
 
 from __future__ import annotations
 
+import io
+import json
+from pathlib import Path
+
+import mcp
 import pytest
 
-from sy_tools.guards.agent_tool_guard import decision
+from sy_tools import config, server
+from sy_tools.guards import agent_tool_guard
+from sy_tools.guards.agent_tool_guard import decision, writes
 
 SET_STATUS = "mcp__plugin_sy_sy__set-status"
+# Each agent's `disallowedTools` line at the last commit that carried them, `git show d98b090:agents/<name>.md`.
+OLD_DENIALS = json.loads((Path(__file__).parents[1] / "fixtures" / "agent_denials_d98b090.json").read_text())
 
 
-def _event(tool: str, agent_type: str | None = None, agent_id: str | None = None) -> dict:
-    event: dict = {"tool_name": tool, "tool_input": {}}
+def _event(tool: str, agent_type: str | None = None, agent_id: str | None = None, **tool_input: str) -> dict:
+    event: dict = {"tool_name": tool, "tool_input": tool_input}
     if agent_type is not None:
         event["agent_type"] = agent_type
     if agent_id is not None:
         event["agent_id"] = agent_id
     return event
+
+
+@pytest.fixture
+def bindings(monkeypatch) -> None:
+    table = {"gate": ("fable", "max"), "trace": ("opus", "high")}
+    monkeypatch.setattr(config, "agent_binding", lambda name: dict(zip(("model", "effort"), table[name], strict=True)))
+    tiers = {"frontier": "fable", "frontier_fallback": "opus"}
+    monkeypatch.setattr(config, "resolve", lambda: ({"models": {"tiers": tiers}}, {}))
 
 
 @pytest.mark.parametrize(
@@ -30,6 +47,13 @@ def _event(tool: str, agent_type: str | None = None, agent_id: str | None = None
         _event("Agent", "patent:trace", "a1"),
         _event("mcp__plugin_sy_sy__get-issue", "sy:trace", "a1"),
         _event("Bash", "sy:trace", "a1"),
+        _event("Agent", subagent_type="sy:gate", model="fable", effort="max"),
+        _event("Agent", "sy:ship-gate", "a1", subagent_type="trace", model="fable", effort="max"),
+        _event("Agent", subagent_type="sy:gate", model="opus", effort="max"),
+        _event("Agent", subagent_type="general-purpose"),
+        _event("Agent", subagent_type="sy:gate"),
+        _event("Agent", subagent_type="sy:gate", model="fable"),
+        _event("Agent", subagent_type="gate", effort="max"),
     ],
     ids=[
         "main write",
@@ -41,9 +65,16 @@ def _event(tool: str, agent_type: str | None = None, agent_id: str | None = None
         "other plugin dispatch",
         "leaf read",
         "leaf built-in",
+        "dispatch at the binding",
+        "dispatch above the binding",
+        "frontier dispatch at the fallback",
+        "non-Shipyard dispatch",
+        "older prose passing neither",
+        "older prose passing no effort",
+        "passing no model",
     ],
 )
-def test_allowed(event: dict) -> None:
+def test_allowed(event: dict, bindings) -> None:
     assert decision(event) is None, f"{event} must be allowed"
 
 
@@ -69,3 +100,64 @@ def test_allowed(event: dict) -> None:
 def test_denied(event: dict) -> None:
     reason = decision(event)
     assert reason is not None and "parent session owns" in reason, f"{event} must be denied: {reason!r}"
+
+
+@pytest.mark.parametrize(
+    "tool_input",
+    [
+        {"subagent_type": "sy:gate", "model": "opus", "effort": "high"},
+        {"subagent_type": "gate", "effort": "xhigh"},
+        {"subagent_type": "sy:trace", "model": "sonnet", "effort": "high"},
+        {"subagent_type": "sy:trace", "model": "opus", "effort": "medium"},
+        {"subagent_type": "sy:gate", "model": "claude-fable", "effort": "max"},
+    ],
+    ids=["frontier fallback with effort below", "only effort, below", "model below", "effort below", "unknown model"],
+)
+def test_a_dispatch_below_its_binding_is_denied_naming_it(tool_input: dict, bindings) -> None:
+    reason = decision(_event("Agent", **tool_input))
+    want = {"gate": "model='fable' and effort='max'", "trace": "model='opus' and effort='high'"}
+    assert reason and want[tool_input["subagent_type"].removeprefix("sy:")] in reason, reason
+
+
+@pytest.mark.anyio
+async def test_every_registered_tool_is_marked_and_the_guard_reads_the_same_writes() -> None:
+    async with mcp.Client(server.mcp) as client:
+        listed = {t.name for t in (await client.list_tools()).tools}
+    assert listed == set(server.TOOL_WRITES), listed ^ set(server.TOOL_WRITES)
+    assert writes() == {n for n, w in server.TOOL_WRITES.items() if w}
+
+
+@pytest.mark.parametrize("agent", sorted(OLD_DENIALS))
+@pytest.mark.parametrize("namespace", ["sy:", ""])
+def test_every_write_and_dispatch_an_agent_was_denied_is_still_denied(agent: str, namespace: str) -> None:
+    old = OLD_DENIALS[agent]
+    calls = [f"{p}{t}" for t in old["sy"] if t in writes() for p in agent_tool_guard.SY_PREFIXES] + old["dispatch"]
+    allowed = [c for c in calls if decision(_event(c, namespace + agent, "a1")) is None]
+    assert not allowed, f"{namespace}{agent} was denied {allowed} by its old disallowedTools line"
+
+
+@pytest.mark.parametrize(
+    "event",
+    [
+        {"tool_name": "Agent"},
+        {"tool_name": "Agent", "tool_input": None, "agent_id": "a1"},
+        {"tool_name": "Task", "tool_input": {"subagent_type": "Explore", "model": "haiku"}, "agentType": "sy:gate"},
+        {"tool_name": "Agent", "tool_input": {"subagent_type": "fork"}, "agent_type": "general-purpose"},
+        {"tool_name": "mcp__plugin_sy_sy__get-issue", "agent_type": "sy:trace", "agent_id": "a1"},
+        {"tool_name": "mcp__sy__memory_add"},
+        {"tool_name": "mcp__other__write", "agent_type": "sy:trace"},
+        {},
+    ],
+)
+def test_every_payload_shape_is_decided_without_error(event: dict, monkeypatch, capsys) -> None:
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(event)))
+    agent_tool_guard.main()
+    out = capsys.readouterr().out
+    assert "guard failed" not in out, out
+
+
+def test_an_error_in_the_hook_denies_the_call(monkeypatch, capsys) -> None:
+    monkeypatch.setattr("sys.stdin", io.StringIO("[]"))
+    agent_tool_guard.main()
+    out = json.loads(capsys.readouterr().out)["hookSpecificOutput"]
+    assert out["permissionDecision"] == "deny" and "TypeError" in out["permissionDecisionReason"], out

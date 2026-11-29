@@ -2,10 +2,14 @@
 """PreToolUse guard: keep tracker, memory and ship-state writes, and agent dispatch, with the agents that own them.
 
 Shipyard's agents get the session's full tool pool. This hook keeps the few rules that matter: a Shipyard
-subagent never writes the tracker, the memory store or ship state unless `WRITE_GRANTS` names that write for
-it, and only `DISPATCHERS` may start further agents. The main session (no `agent_type`) and other plugins'
-agents are never governed. A subagent call with an `agent_id` but no `agent_type` on a governed write is
-denied, since it cannot be attributed.
+subagent never calls a `sy` tool `sy_tools/server.py` marks `writes=True` unless `WRITE_GRANTS` names that
+write for it, only `DISPATCHERS` may start further agents, and every dispatch of a Shipyard agent, from any
+caller, passes no `model` or `effort` below what the `agent_model` tool resolves for it. The main
+session and other plugins' agents are never governed as callers. A subagent call with an `agent_id` but no
+`agent_type` on a governed write is denied, since it cannot be attributed. Any error in this hook denies
+the call, so a broken guard is loud rather than open.
+
+Known gap: a dispatcher's `general-purpose` delegate has no Shipyard agent_type, so it is not traced to its dispatcher.
 
 Commands:
   (no args)   read Claude Code hook JSON from stdin; deny a governed call the calling agent does not own
@@ -13,33 +17,17 @@ Commands:
 
 from __future__ import annotations
 
+import ast
+from functools import cache
 import json
 from pathlib import Path
 import sys
 
+from sy_tools import config
+from sy_tools.guards.actor import event_agent, shipyard_agent
+
 SY_PREFIXES = ("mcp__plugin_sy_sy__", "mcp__sy__")
-WRITES = frozenset(
-    {
-        "create-issue",
-        "update-issue",
-        "set-status",
-        "assign",
-        "link-parent",
-        "add-dependency",
-        "add-label",
-        "type-convert",
-        "post-comment",
-        "post-log",
-        "pr_comment",
-        "attach-artifact",
-        "attachment-update",
-        "memory_add",
-        "memory_refute",
-        "ship_state_update",
-        "ship_gate_round",
-        "ship_phase",
-    }
-)
+SERVER = Path(__file__).resolve().parents[1] / "server.py"
 WRITE_GRANTS = {
     "ship-start": frozenset({"set-status", "assign", "ship_state_update"}),
     "ship-build": frozenset({"ship_state_update"}),
@@ -47,51 +35,54 @@ WRITE_GRANTS = {
 }
 DISPATCH_TOOLS = frozenset({"Agent", "Task"})
 DISPATCHERS = frozenset({"debate", "gate", "ship-build", "ship-gate", "ship-start"})
-AGENTS_DIR = Path(__file__).resolve().parents[2] / "agents"
 
 
 def decision(event: dict) -> str | None:
     """The deny reason for one tool call, or None to allow it."""
     tool = str(event.get("tool_name") or "")
+    if tool in DISPATCH_TOOLS:
+        return _dispatch_reason(event)
     write = next((tool[len(p) :] for p in SY_PREFIXES if tool.startswith(p)), None)
-    write = write if write in WRITES else None
-    if write is None and tool not in DISPATCH_TOOLS:
+    if write is None or write not in writes():
         return None
-    raw = event.get("agent_type") or event.get("agentType")
-    if not raw:
-        if write and event.get("agent_id"):
+    agent = event_agent(event)
+    if agent is None:
+        if not (event.get("agent_type") or event.get("agentType")) and event.get("agent_id"):
             return (
                 f"agent_tool_guard: `{write}` from a subagent with no agent_type; the parent session owns that write."
             )
         return None
-    agent = shipyard_agent(str(raw))
-    if agent is None:
-        return None
-    if write is None:
-        if agent in DISPATCHERS:
-            return None
-        return f"agent_tool_guard: sy:{agent} dispatches no agents; the parent session owns that dispatch."
     if write in WRITE_GRANTS.get(agent, frozenset()):
         return None
     return f"agent_tool_guard: sy:{agent} may not call `{write}`; the parent session owns that write."
 
 
-def shipyard_agent(raw: str) -> str | None:
-    """The bare Shipyard agent name for `sy:<name>`, or bare `<name>` from a project install; None otherwise."""
-    namespace, _, name = raw.strip().rpartition(":")
-    if namespace not in ("", "sy"):
-        return None
-    roster = {p.stem for p in AGENTS_DIR.glob("*.md")}
-    if not roster:
-        raise RuntimeError(f"agent_tool_guard: no agents found under {AGENTS_DIR}")
-    return name if name in roster else None
+@cache
+def writes() -> frozenset[str]:
+    """Every tool `sy_tools/server.py` registers with `writes=True`, read from its `@tool(...)` marks."""
+    marks: dict[str, bool] = {}
+    for node in ast.walk(ast.parse(SERVER.read_text(encoding="utf-8"))):
+        for dec in getattr(node, "decorator_list", []):
+            target = dec.func if isinstance(dec, ast.Call) else dec
+            if isinstance(target, ast.Attribute) and target.attr == "tool":
+                raise RuntimeError(f"{SERVER} registers a tool through `.tool` directly; use `@tool(name, writes=)`")
+            if isinstance(dec, ast.Call) and isinstance(target, ast.Name) and target.id == "tool":
+                name = ast.literal_eval(dec.args[0])
+                marks[name] = next(ast.literal_eval(k.value) for k in dec.keywords if k.arg == "writes")
+    if not marks:
+        raise RuntimeError(f"no `@tool(name, writes=)` marks found in {SERVER}")
+    return frozenset(name for name, is_write in marks.items() if is_write)
 
 
 def main() -> None:
-    event = json.load(sys.stdin)
-    if not isinstance(event, dict):
-        raise TypeError(f"the hook event is a JSON {type(event).__name__}, not an object")
-    reason = decision(event)
+    try:
+        event = json.load(sys.stdin)
+        if not isinstance(event, dict):
+            raise TypeError(f"the hook event is a JSON {type(event).__name__}, not an object")
+        reason = decision(event)
+    # Deliberately broad: under the hook contract an uncaught error lets the call through.
+    except Exception as exc:
+        reason = f"agent_tool_guard failed, so the call is denied: {type(exc).__name__}: {exc}"
     if reason is not None:
         print(
             json.dumps(
@@ -104,6 +95,44 @@ def main() -> None:
                 }
             )
         )
+
+
+def _dispatch_reason(event: dict) -> str | None:
+    caller = event_agent(event)
+    if caller is not None and caller not in DISPATCHERS:
+        return f"agent_tool_guard: sy:{caller} dispatches no agents; the parent session owns that dispatch."
+    args = event.get("tool_input") or {}
+    target = shipyard_agent(args.get("subagent_type"))
+    return None if target is None else _binding_reason(target, args.get("model"), args.get("effort"))
+
+
+def _binding_reason(agent: str, model: object, effort: object) -> str | None:
+    """Why a dispatch of `agent` passing `model`/`effort` below what `agent_model` resolves is denied, or None.
+
+    A value left out is allowed, so a run still on prose that predates the `effort` parameter keeps working.
+    """
+    if model is None and effort is None:
+        return None
+    binding = config.agent_binding(agent)
+    tiers = config.resolve()[0].get("models", {}).get("tiers", {})
+    want_model, want_effort = binding["model"], binding["effort"]
+    model_ok = (
+        model is None
+        or _at_least(model, want_model, config.MODEL_ORDER)
+        or (want_model == tiers.get("frontier") and model == tiers.get("frontier_fallback"))
+    )
+    effort_ok = effort is None or want_effort is None or _at_least(effort, want_effort, config.EFFORT_ORDER)
+    if model_ok and effort_ok:
+        return None
+    return (
+        f"agent_tool_guard: dispatch sy:{agent} with model={want_model!r} and effort={want_effort!r} (got "
+        f'model={model!r}, effort={effort!r}), as `agent_model {{"name": "{agent}"}}` reports; a higher value '
+        "is allowed."
+    )
+
+
+def _at_least(value: object, floor: object, order: tuple[str, ...]) -> bool:
+    return value in order and floor in order and order.index(value) >= order.index(floor)
 
 
 if __name__ == "__main__":

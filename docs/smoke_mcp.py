@@ -135,7 +135,7 @@ directory, or post on a real pull request — so `sy_tools/tests/` covers them a
 (`test_config.py`, `test_usage.py`, `test_memory.py`, `tests/pr/`) instead."""
 
 SERVER_SOURCE = PLUGIN_ROOT / "sy_tools" / "server.py"
-TOOL_REGISTRATION = re.compile(r"""@mcp\.tool\(name=["']([^"']+)["']\)""")
+TOOL_REGISTRATION = re.compile(r"""@tool\(["']([^"']+)["'], writes=""")
 
 
 def _server_params() -> dict[str, Any]:
@@ -154,7 +154,7 @@ def _registered_tools() -> frozenset[str]:
     """Every tool name the shipped server registers, read out of its source.
 
     Read, not imported: `scripts/validate.py` runs this self-test on a bare interpreter, where importing
-    the server would die on the SDK it is built on. Every registration is a literal `@mcp.tool(name=...)`,
+    the server would die on the SDK it is built on. Every registration is a literal `@tool(name, writes=...)`,
     so the source is an exact index of them.
     """
     return frozenset(TOOL_REGISTRATION.findall(SERVER_SOURCE.read_text(encoding="utf-8")))
@@ -476,7 +476,7 @@ def _self_test() -> None:
     assert params["env"] == dict(os.environ), "the server must inherit the credentials the caller holds"
 
     registered = _registered_tools()
-    assert registered, f"no @mcp.tool registration was found in {SERVER_SOURCE}; the scan is broken"
+    assert registered, f"no @tool registration was found in {SERVER_SOURCE}; the scan is broken"
     accounted = REQUIRED_TOOLS | NON_VERB_SMOKED_TOOLS | UNEXERCISED_TOOLS
     assert registered == accounted, (
         "the scenario and the server disagree about the tool surface. Only the scenario names: "

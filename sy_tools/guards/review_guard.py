@@ -25,7 +25,7 @@ more real false denies and fail-open holes than the shapes it closed. A bypass o
 kind is an accepted limit of a backstop, not a defect to file against this module.
 
 Runs as a single plugin-level PreToolUse hook for every agent, so it selects its mode
-from the event's agent_type (namespace-stripped, e.g. `sy:gate` -> `gate`) and fails
+from the event's agent_type (`sy:gate` or a project install's bare `gate`, per `actor.py`) and fails
 open — allowing the tool — for any agent that is not a review agent, so build agents
 can still mutate. An explicit argv naming a review mode, or `self-test`, still forces
 that mode.
@@ -43,6 +43,8 @@ from pathlib import Path
 import re
 import shlex
 import sys
+
+from sy_tools.guards.actor import event_agent
 
 REVIEW_MODES = {
     'gate', 'gate-triage', 'trace', 'spec-gate', 'debate', 'seam', 'hunt', 'repo-standards', 'repo-review',
@@ -201,8 +203,7 @@ def main() -> None:
 
 
 def _mode_from_event(event: dict) -> str | None:
-    raw = event.get('agent_type') or event.get('agentType') or ''
-    name = str(raw).split(':')[-1].strip()
+    name = event_agent(event)
     return name if name in REVIEW_MODES else None
 
 

@@ -2,7 +2,7 @@
 name: stepaway
 description: >-
   Get this session ready to be cleared before you step away for an hour or more: make its resume
-  state durable, settle what is in flight, and end with the one command that resumes it. With `all`,
+  state durable, leave in-flight work running, and end with the one command that resumes it. With `all`,
   ask every other local session to do the same. Main session only; never from a `/sy:ship` worker or
   other subagent.
 argument-hint: "[all]"
@@ -17,15 +17,11 @@ $ARGUMENTS
 
 Name the one workflow this session is driving and its resume command: an open `/sy:ship` (`ship-state.yaml` in the directory `scratch_dir {"identifier": "<task>"}` reports) resumes with `/sy:ship <task>`; `/sy:mvp` with `/sy:mvp <ticket>`; `/sy:doit` or `/sy:spec` whose plan is posted with `/sy:ship <task>`; a `/sy:spec` still drafting with `/sy:spec <task>`; the other rows of the context-recycle table likewise. With none, the resume is a fresh session.
 
-## 2. Settle what is in flight
+## 2. Leave in-flight work running
 
-List this session's background agents and shells. For each agent or shell doing work, ask via `AskUserQuestion`, per context-recycle.md § When you ask to clear or hand over, with three options:
+Never stop or wait on this session's background agents and shells, and never ask about them: they keep working while the user is away. Name each one. When the user returns to work still running, there is nothing to clear.
 
-- "Wait for <x> to return, then clear (Recommended)": nothing runs while the user is away.
-- "Leave it running, don't clear": the work continues. Each wake-up after an hour rewrites the whole context, so this costs more. While the user is away, every turn woken by a returning agent or shell updates the durable state from step 4 (ship state; for `/sy:mvp`, a ledger entry when its state changed) and ends with the step 5 line again, so the line the user reads on return is current.
-- "Clear now": `/clear` stops background agents. Their uncommitted work stays in the worktree, and the resume adopts it (`${CLAUDE_PLUGIN_ROOT}/skills/ship/references/resume-checks.md` § Adopt in-flight work).
-
-A shell that only waits on an external event can be left: name it.
+From now until the user's next message, before any turn ends at a natural stop or asks the user for input (`AskUserQuestion`, an approval, an Action needed block), first write the durable state from step 4, then end with the step 5 line. The user can then `/clear` on return.
 
 ## 3. Start what needs no answer
 
@@ -37,8 +33,8 @@ Write the checkpoint the context-recycle table names for the workflow, where its
 
 ## 5. Close
 
-Ask any pending user decision via `AskUserQuestion` first. Then end with exactly one last line: "Safe to `/clear`. Resume with `<command>`." or "Not safe to clear: <reason>."
+Ask any pending user decision via `AskUserQuestion` first, after step 4. Then end with exactly one last line: "Safe to `/clear`. Resume with `<command>`." when nothing is in flight, or "Still working: <what>. When it stops or needs you, it saves its state and says it is safe to `/clear`." otherwise.
 
 ## 6. `all`
 
-Run steps 1 to 5 here. Then list the local sessions with `ListAgents` and send each a short `SendMessage`: run your own `/sy:stepaway` steps and end with your resume line. Quote the user's `/sy:stepaway all` and claim no approval beyond it (`${CLAUDE_PLUGIN_ROOT}/skills/shared/references/user-interaction.md` § Messages to other sessions). Report which sessions were messaged, before the last line. Each still needs its own `/clear`, typed by the user.
+Run steps 1 to 5 here. Then list the local sessions with `ListAgents` and send each a short `SendMessage`: run your own `/sy:stepaway` steps and end with your resume line. Quote the user's `/sy:stepaway all` and claim no approval beyond it (`${CLAUDE_PLUGIN_ROOT}/skills/shared/references/user-interaction.md` § Messages to other sessions). Report which sessions were messaged, before the last line. Each session still needs its own `/clear`, typed by the user once it says it is safe.

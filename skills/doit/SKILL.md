@@ -46,7 +46,7 @@ Run `/sy:tighten` over the sign-off half before it is shown, with the `/sy:ship`
 
 ## 4. One sign-off
 
-Send the sign-off summary as direct text first: what this builds, why this way, the risks, and what it leaves out. Then close the turn with one `AskUserQuestion` (`${CLAUDE_PLUGIN_ROOT}/skills/shared/references/user-interaction.md`): approve and ship / request changes / take it to `/sy:spec` / other. A debate `values-call` replaces approve and ship with one approve option per candidate. Name what approval authorizes: create the Task under its Epic when the goal is new, post the plan as one new `# Execution Plan v<N>` comment, set the Task `ready`, then ask whether to ship here or in a fresh session; `/sy:ship` branches, pushes, opens a draft PR and moves the Task through its statuses. Do not infer approval from a reply that does not answer the question.
+Send the sign-off summary as direct text first: what this builds, why this way, the risks, and what it leaves out. Then close the turn with one `AskUserQuestion` (`${CLAUDE_PLUGIN_ROOT}/skills/shared/references/user-interaction.md`): approve and ship / request changes / take it to `/sy:spec` / other. A debate `values-call` replaces approve and ship with one approve option per candidate. Name what approval authorizes: create the Task under its Epic when the goal is new, post the plan as one new `# Execution Plan v<N>` comment, set the Task `ready`, then ship here (§5); `/sy:ship` branches, pushes, opens a draft PR and moves the Task through its statuses. Do not infer approval from a reply that does not answer the question.
 
 Request changes revises the draft and returns to this step. Take it to `/sy:spec` stops as §2 does.
 
@@ -54,5 +54,11 @@ Request changes revises the draft and returns to this step. Take it to `/sy:spec
 
 1. When the goal is new, create the Task under its Epic and read it back.
 2. Post the plan, verify that it is the highest version, and set the Task `ready`, as `/sy:spec` §7 Step 2 items 2-4 do. The heading block gets one more line, `Approach: doit`, after `Supersedes:` when that line is present. It lets `/sy:retro` report doit runs apart from `/sy:spec` runs.
-3. Ask through `AskUserQuestion`, stating the current context size: clear, then run `/sy:ship <task>` in a fresh session (Recommended when context is large) / ship in this session. Nothing is in flight here, so this is the natural point to clear. On clear, end the turn.
-4. Otherwise read `${CLAUDE_PLUGIN_ROOT}/skills/ship/SKILL.md` and follow it in full for the Task key, starting with its preflight. From here `/sy:ship` owns the run, including every question it asks and its merge rule.
+3. Only once the `sy: main-thread context is about <N>k tokens` line has appeared, ask through `AskUserQuestion`, stating that size: clear, then run `/sy:ship <task>` in a fresh session (Recommended) / ship in this session. Nothing is in flight here, so this is the natural point to clear. On clear, end the turn. Without that line, carry straight on.
+4. Read `${CLAUDE_PLUGIN_ROOT}/skills/ship/SKILL.md` and follow it in full for the Task key, starting with its preflight. From here `/sy:ship` owns the run, including every question it asks and its merge rule.
+
+## Recycle
+
+- Boundary: §5 step 3, after the plan is posted. Before that nothing is durable.
+- Checkpoint: the posted plan.
+- Resume: `/sy:ship <task>`.

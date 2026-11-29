@@ -64,3 +64,9 @@ RELEASE   harvest done, hold released      → suggest /sy:shutdown <ticket>
 ```
 
 Load only the reference for the current state. Do not preload mutually exclusive procedures.
+
+## Recycle
+
+- Boundary: between loop steps, before a Question. From 400k, start no new loop step: write the checkpoint, give one `## Action needed` block (run `/clear`, then the resume command) and close the turn with the `AskUserQuestion` that follows it.
+- Checkpoint: a `# MVP ledger` entry, posted only if anything changed since the last one (`references/loop.md` § The ledger entry).
+- Resume: `/sy:mvp <ticket>`.

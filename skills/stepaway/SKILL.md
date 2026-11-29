@@ -15,7 +15,7 @@ $ARGUMENTS
 
 ## 1. Find what this session drives
 
-Name the one workflow this session is driving and its resume command: an open `/sy:ship` (`ship-state.yaml` in the directory `scratch_dir {"identifier": "<task>"}` reports) resumes with `/sy:ship <task>`; `/sy:mvp` with `/sy:mvp <ticket>`; `/sy:doit` or `/sy:spec` whose plan is posted with `/sy:ship <task>`; a `/sy:spec` still drafting with `/sy:spec <task>`; the other rows of the context-recycle table likewise. With none, the resume is a fresh session.
+Name the one workflow this session is driving and its resume command, from that workflow's own `## Recycle` section. With none, the resume is a fresh session.
 
 ## 2. Leave in-flight work running
 
@@ -29,7 +29,7 @@ With a ship open, dispatch in the background whatever does not depend on the use
 
 ## 4. Make resume state durable
 
-Write the checkpoint the context-recycle table names for the workflow, where its resume reads it. For `/sy:mvp`, post a ledger entry if anything changed since the last one (`${CLAUDE_PLUGIN_ROOT}/skills/mvp/references/loop.md` § The ledger entry). A pending owner decision goes in the tracker or ship state, never only in chat. Never write a separate handover file.
+Write the checkpoint the workflow's own Recycle section names, where its resume reads it. A pending owner decision goes in the tracker or ship state, never only in chat. Never write a separate handover file.
 
 ## 5. Close
 

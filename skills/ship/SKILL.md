@@ -74,6 +74,12 @@ MERGE     direct user merge authorization    → parent · references/merge-acco
 
 Do not preload mutually exclusive procedures; a worker loads only its own.
 
+## Recycle
+
+- Boundary: a wait the run already has: the pre-gate checkpoint, merge authorization, a `blocked` return, the `max_gate_rounds` question, or the end of the run. Never at another `needs-decision` question, whose options live only in the worker's return, and never mid-handover.
+- Checkpoint: `ship-state.yaml`, already current.
+- Resume: `/sy:ship <task>`.
+
 ## Completion bar
 
 A reviewable PR with current acceptance evidence; green CI and independent review on the same head; the automated reviewer requested and confirmed when `ship.request_ci_reviewer` resolves true; every review thread present at convergence reconciled and answered; a doc-accuracy self-check; Task `in-review`; the human retrospective; and standalone JSON usage/metrics comments. A review or thread still pending at handoff is a residual the handoff names. Then stop at handoff. After an authorized merge, post the hand-back in the same turn.

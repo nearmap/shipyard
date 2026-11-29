@@ -206,4 +206,4 @@ Status: planned.
 - Can a git-markdown spec store serve a team without Claude Artifacts?
 - Does a git-folder record store belong in the code repo or a separate repo?
 - What exact shape does each handover take, and which acceptance check kinds do data pipelines need? Phase 9 answers this.
-- Is research its own path? Research starts from an open question, runs across many sessions and ends in a synthesis, not a verdict against a bar set beforehand. The lead option is a question mode in `/sy:spike` with a ledger like `/sy:mvp`'s. Retro collation answers whether two or more people work this way.
+- Is research its own path? Two shapes show up. A research question is answered in one session: read-only, every claim checked against the source, a cited answer with its confidence and what could not be checked. `/sy:explain` is the closest skill, but it ends in a layered doc, not a direct answer. A research thread runs for weeks and ends in documents and decisions, and it needs an evidence record and a ledger like `/sy:mvp`'s. Retro collation answers whether two or more people work either way.

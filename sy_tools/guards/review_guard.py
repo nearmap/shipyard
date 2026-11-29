@@ -48,10 +48,13 @@ from sy_tools.guards.actor import event_agent
 
 REVIEW_MODES = {
     'gate', 'gate-triage', 'trace', 'spec-gate', 'debate', 'seam', 'hunt', 'repo-standards', 'repo-review',
+    'sweep', 'img-inspector', 'debater', 'explain-author',
 }
 # The subset that may write into the resolved scratch root. Everything in REVIEW_MODES but not here is
 # read-only; anything here but not in REVIEW_MODES would be unguarded entirely, which `_self_test` pins.
-SANDBOX_WRITE_MODES = {'gate', 'gate-triage', 'trace', 'spec-gate', 'debate', 'seam', 'hunt', 'repo-review'}
+SANDBOX_WRITE_MODES = {
+    'gate', 'gate-triage', 'trace', 'spec-gate', 'debate', 'seam', 'hunt', 'repo-review', 'explain-author',
+}
 WRAPPERS = {'sudo', 'env', 'nice', 'ionice', 'nohup', 'time', 'timeout', 'stdbuf', 'xargs', 'command'}
 MUTATING_COMMANDS = {
     'rm', 'mv', 'cp', 'install', 'truncate', 'touch', 'dd', 'rsync', 'ln',

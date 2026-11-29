@@ -35,6 +35,22 @@ WRITE_GRANTS = {
 }
 DISPATCH_TOOLS = frozenset({"Agent", "Task"})
 DISPATCHERS = frozenset({"debate", "gate", "ship-build", "ship-gate", "ship-start"})
+# Harness controls every Shipyard agent was denied when the per-agent deny lists were removed (d98b090).
+HARNESS_TOOLS = frozenset(
+    {
+        "SendMessage",
+        "TaskStop",
+        "CronCreate",
+        "CronDelete",
+        "CronList",
+        "RemoteTrigger",
+        "PushNotification",
+        "EnterWorktree",
+        "ExitWorktree",
+        "ListAgents",
+        "Monitor",
+    }
+)
 
 
 def decision(event: dict) -> str | None:
@@ -42,6 +58,13 @@ def decision(event: dict) -> str | None:
     tool = str(event.get("tool_name") or "")
     if tool in DISPATCH_TOOLS:
         return _dispatch_reason(event)
+    if tool in HARNESS_TOOLS:
+        agent = event_agent(event)
+        return (
+            None
+            if agent is None
+            else f"agent_tool_guard: sy:{agent} may not call `{tool}`; the parent session owns it."
+        )
     write = next((tool[len(p) :] for p in SY_PREFIXES if tool.startswith(p)), None)
     if write is None or write not in writes():
         return None
@@ -107,17 +130,21 @@ def _dispatch_reason(event: dict) -> str | None:
 
 
 def _binding_reason(agent: str, model: object, effort: object) -> str | None:
-    """Why a dispatch of `agent` passing `model`/`effort` below what `agent_model` resolves is denied, or None.
+    """Why a dispatch of `agent` passing `model`/`effort` below its `config/floors.json` floor is denied, or None.
 
-    A value left out is allowed, so a run still on prose that predates the `effort` parameter keeps working.
+    Only the floor binds: a ship profile may pass a value below the repo's configured binding but at or above
+    the floor, as in-flight runs on older prose do. A value left out is allowed for the same reason.
     """
     if model is None and effort is None:
         return None
-    binding = config.agent_binding(agent)
+    floor = config._load_json(config.plugin_root() / "config" / "floors.json").get(agent, {})
+    if not floor:
+        return None
     tiers = config.resolve()[0].get("models", {}).get("tiers", {})
-    want_model, want_effort = binding["model"], binding["effort"]
+    want_model, want_effort = config._resolve_tier(floor.get("min_model"), tiers), floor.get("min_effort")
     model_ok = (
         model is None
+        or want_model is None
         or _at_least(model, want_model, config.MODEL_ORDER)
         or (want_model == tiers.get("frontier") and model == tiers.get("frontier_fallback"))
     )
@@ -126,8 +153,7 @@ def _binding_reason(agent: str, model: object, effort: object) -> str | None:
         return None
     return (
         f"agent_tool_guard: dispatch sy:{agent} with model={want_model!r} and effort={want_effort!r} (got "
-        f'model={model!r}, effort={effort!r}), as `agent_model {{"name": "{agent}"}}` reports; a higher value '
-        "is allowed."
+        f"model={model!r}, effort={effort!r}): that is its floor in config/floors.json; a higher value is allowed."
     )
 
 

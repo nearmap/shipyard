@@ -29,9 +29,7 @@ def _event(tool: str, agent_type: str | None = None, agent_id: str | None = None
 
 @pytest.fixture
 def bindings(monkeypatch) -> None:
-    table = {"gate": ("fable", "max"), "trace": ("opus", "high")}
-    monkeypatch.setattr(config, "agent_binding", lambda name: dict(zip(("model", "effort"), table[name], strict=True)))
-    tiers = {"frontier": "fable", "frontier_fallback": "opus"}
+    tiers = {"frontier": "fable", "frontier_fallback": "opus", "standard": "opus", "cheap": "sonnet"}
     monkeypatch.setattr(config, "resolve", lambda: ({"models": {"tiers": tiers}}, {}))
 
 
@@ -107,15 +105,15 @@ def test_denied(event: dict) -> None:
     [
         {"subagent_type": "sy:gate", "model": "opus", "effort": "high"},
         {"subagent_type": "gate", "effort": "xhigh"},
-        {"subagent_type": "sy:trace", "model": "sonnet", "effort": "high"},
-        {"subagent_type": "sy:trace", "model": "opus", "effort": "medium"},
+        {"subagent_type": "sy:trace", "model": "haiku", "effort": "high"},
+        {"subagent_type": "sy:trace", "model": "opus", "effort": "low"},
         {"subagent_type": "sy:gate", "model": "claude-fable", "effort": "max"},
     ],
     ids=["frontier fallback with effort below", "only effort, below", "model below", "effort below", "unknown model"],
 )
-def test_a_dispatch_below_its_binding_is_denied_naming_it(tool_input: dict, bindings) -> None:
+def test_a_dispatch_below_its_floor_is_denied_naming_it(tool_input: dict, bindings) -> None:
     reason = decision(_event("Agent", **tool_input))
-    want = {"gate": "model='fable' and effort='max'", "trace": "model='opus' and effort='high'"}
+    want = {"gate": "model='fable' and effort='max'", "trace": "model='sonnet' and effort='medium'"}
     assert reason and want[tool_input["subagent_type"].removeprefix("sy:")] in reason, reason
 
 
@@ -161,3 +159,14 @@ def test_an_error_in_the_hook_denies_the_call(monkeypatch, capsys) -> None:
     agent_tool_guard.main()
     out = json.loads(capsys.readouterr().out)["hookSpecificOutput"]
     assert out["permissionDecision"] == "deny" and "TypeError" in out["permissionDecisionReason"], out
+
+
+def test_a_profile_below_the_binding_but_at_the_floor_is_allowed(bindings) -> None:
+    assert decision(_event("Agent", subagent_type="sy:trace", model="sonnet", effort="medium")) is None
+
+
+@pytest.mark.parametrize("tool", ["SendMessage", "TaskStop", "CronCreate", "Monitor", "EnterWorktree"])
+def test_harness_tools_are_denied_to_shipyard_agents_only(tool: str) -> None:
+    assert "parent session owns" in (decision(_event(tool, "sy:ship-gate", "a1")) or "")
+    assert decision(_event(tool)) is None
+    assert decision(_event(tool, "patent:trace", "a1")) is None

@@ -20,7 +20,7 @@
         ]
       },
       {
-        "matcher": "Agent|Task|mcp__plugin_sy_sy__.*|mcp__sy__.*",
+        "matcher": "Agent|Task|mcp__plugin_sy_sy__.*|mcp__sy__.*|SendMessage|TaskStop|Cron.*|RemoteTrigger|PushNotification|EnterWorktree|ExitWorktree|ListAgents|Monitor",
         "hooks": [
           {
             "type": "command",

@@ -4,7 +4,7 @@ Shipyard is configured through a layered JSON file that it owns and resolves its
 
 Environment variables are reserved for **secrets**. A setting left in the environment is an error, not an override — see [Retiring the `env` block](#retiring-the-env-block).
 
-Two tools answer "what is configured" (tool names resolve per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/config-values.md`) — `show_config` reports every value with the layer it came from, `validate_config` reports every problem, each naming its key and layer:
+Two tools answer "what is configured" — `show_config` reports every value with the layer it came from, `validate_config` reports every problem, each naming its key and layer:
 
 ```
 show_config {}

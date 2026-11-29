@@ -22,12 +22,12 @@ The vision and the goals (P1 to P6, T1 to T3) live in [`docs/vision.md`](vision.
 1. **Standardise the outputs, not the path.** Each handover has a fixed shape. How a person gets there is their choice. Shipyard's workflows are one paved path, never a requirement.
 2. **Generic defaults, repo control.** Everything Shipyard standardises has a generic default. A repo extends or replaces it through one of three patterns: a named repo skill, an overlay file at a fixed path, or extra values merged into a built-in default.
 3. **Floors stay.** No repo setting can weaken review, remove verification obligations, or remove what Shipyard needs to work.
-4. **Code only for state the harness owns.** A rule moves to code only when its inputs are structured (SHAs, enums, counts, tool arguments) and it can be written as a table of states and events. Never parse prose or model output. Change the interface to take structured input instead. Fix a tool's interface before writing prose about how to call it.
+4. **Code only for state the harness owns.** A rule moves to code only when its inputs are structured (SHAs, enums, counts, tool arguments) and it can be written as a table of states and events. Harness state never comes from parsing prose or model output. Retro estimates from old transcripts and tool output may parse text, but each parser is marked heuristic, versioned, and reports how often it could not decide. Change the interface to take structured input instead. Fix a tool's interface before writing prose about how to call it.
 5. **Evidence first.** Session history and PR outcomes decide what changes first. Rank failures by how often they occur across all classes. A rule that has not failed in real sessions stays as it is.
 6. **New text has a budget.** The budget applies to the words each phase loads, so moving text between files cannot hide growth.
 7. **Advisory before required.** New checks start as advice. They become required when the data supports it.
 8. **Plan near, not far.** An epic names its goal and only the next few PR-sized tasks. A plan can change between PRs, not inside one. Exploration (spike, MVP, prototype) never merges. Every production PR carries an intent record.
-9. **Report by approach, never by person.** Results where Shipyard does worse are published. Report an approach only when at least three people use it. Each person sees their own results first.
+9. **Report by approach beyond the group that shared.** Results where Shipyard does worse are published. In discovery collation, the people who shared their files see each other's results by name, with their consent. Anything published beyond that group reports by approach, and only when at least three people use it. Each person sees their own results first.
 10. **Cost is a regression metric.** Each phase reports tokens per merged PR and reviewer time next to its gain. Fixed tests give one leaf agent the same input on a schedule, so a change in cost or pass rate comes from Shipyard or the model, not from the mix of work.
 11. **Every claim traces to evidence.** Each handover links to the one before it, by ID or path. A claim with no source is an open question, not a decision.
 12. **Every path leaves a record.** The record goes to the record store. A path that saves none states why.
@@ -78,11 +78,12 @@ These are the paths Shipyard is building toward. Work that fits one of them is n
 - **`/sy:spike`** answers a question with throwaway work and ends in an evidence record. Research that ends in an evidence record, with or without a spike, fits this path.
 - **Research question** (planned; no skill name yet) answers one question in one session. It is read-only, and every claim is checked against the source. It ends in a research answer saved to the record store: a comment on the ticket the question belongs to, or a new ticket. It is not a spike (no success bar, no experiment) and not an explain (no layered doc).
 - **`/sy:mvp`** builds a working reference that never merges, then harvests it into tasks with a coverage manifest. Prototype-first work fits this path.
+- **Evolving stack** keeps a chain of production PRs open with `gh stack`, each reviewed and merged in order. Ship can open a stacked PR on a parent branch.
 - **`/sy:doit`** takes a small task from ticket to a mergeable PR in one session: a short spec, a build, the full gate and a handoff. Merge stays user-authorised. Larger or riskier work goes to `/sy:spec`, with the draft attached.
 
 ## Phases
 
-`/sy:plan` details each phase when it starts. Phase 0 goes first. Phases 1 and 2 run in parallel after it. Phase 3 needs at least three approved discovery files. Phases 5 to 8 follow Phase 3 in order, beside Phase 4. Phase 9 needs the Phase 6 formats and the Phase 8 context pack in real use.
+`/sy:plan` details each phase when it starts. Phase 0 goes first. Phases 1 and 2 run in parallel after it. Phase 3 needs at least three approved discovery files. Phase 5's advisory checks may start after Phase 0. Phase 6a comes before Phase 4. Phases 5 to 8 follow Phase 3 in order, beside Phase 4. Phase 9 needs the Phase 6 formats and the context pack piloted in Phase 8.
 
 ### Phase 0: Fix the basics
 
@@ -91,10 +92,10 @@ Status: in progress on an MVP branch.
 - Goal: remove the blockers that slow every later phase, and start the data later phases need. Serves P2, P6, T3.
 - Fix the most frequent tool-boundary failures: accept prefixed and bare agent names, one type per tool argument, parent folders for downloads. Delete the prose that worked around them.
 - Add a layer-seam check in count mode: the count of workflow names in core can go down, not up.
-- Mark every agent-written PR comment, and add a session-ID commit trailer.
+- Mark every agent-written PR comment, and add a session-ID trailer to the PR description and the squash message. It is on by default; a repo can turn it off, and links then come from branch, SHA and PR-creation evidence.
 - Add the per-phase word budget to the validator.
 - Add one weekly fixed test for the costliest leaf agent, with synthetic fixtures. A repo adds its own cases at a fixed path.
-- Done when: tool errors per 1,000 calls go down, seam count and budgets are recorded and do not rise, agent comments are marked, and the fixed test has a baseline.
+- Done when: tool errors per 1,000 calls go down, seam count and budgets do not rise, agent comments are marked, and the fixed test has a baseline. Every baseline is taken on `main`'s merge base and committed with the first harvested PR; each harvest PR is judged against it. A phase with no baseline entry fails the check.
 
 ### Phase 1: Make Shipyard leaner
 
@@ -103,10 +104,12 @@ Status: in progress on an MVP branch.
 - Goal: make the most frequent failures impossible, and delete the prose that describes them. Serves P4, P5, T3.
 - Rank failure classes from session history.
 - Write the transition table as data. Run it as an observer first: log violations, refuse nothing.
-- Replace the generic state update with event verbs (for example `phase_dispatched`, `gate_round_recorded`, `bail_recorded`) that refuse illegal transitions. Delete the prose each verb replaces.
+- Replace the generic state update with event verbs (for example `phase_dispatched`, `gate_round_recorded`, `bail_recorded`). They log illegal transitions now and refuse them only once the observer data supports it. The generic update may not write the fields the verbs own. Delete the prose each verb replaces.
+- Keep a change to the gate's stopping rule out of the observer change. Compare old and new decisions on the same runs first.
 - Move run state to a tool-written event log when the observer data supports it.
 - Give each invariant a stable rule ID that agents cite.
-- Lower word budgets as prose goes. Replace long per-agent deny-lists with short grants where the platform allows it.
+- Lower word budgets as prose goes. Per-agent deny-lists are replaced by one guard hook that fails closed, derives its write set from the tools' own read/write tags, and is tested against the old grants. The guard also enforces each dispatch's model and effort, so the prose describing it goes.
+- `/sy:stepaway` makes a session safe to clear before an idle gap, so the first turn back does not rewrite the whole cache.
 - Done when: loaded words, agent-listing tokens, tool errors and illegal transitions go down, while bail rate and gate rounds do not rise.
 
 ### Phase 2: Learn how each of us works
@@ -116,8 +119,9 @@ Status: in progress on an MVP branch.
 - Goal: get evidence of how each person works, linked to PR outcomes, so the standard outputs come from the team. Serves P2, T2.
 - `/sy:retro` discovery mode runs on each person's machine. Code builds the session table, links sessions to PRs, and pulls PR outcomes from git and GitHub. The model reads only flagged sessions, within a budget.
 - An interview after the analysis fills a fixed schema. Unknown fields stay unknown. Nothing leaves the machine before the person approves it.
-- Approaches are recorded in the person's own words first. The team names them in Phase 3.
-- `discover.extra_fields` adds a repo's own fields.
+- Approaches are recorded in the person's own words first, beside a label, and a session may have more than one stage. The team names them in Phase 3.
+- Links from a session to a PR need the repo, and the session must overlap the PR's lifetime. A PR URL that is only mentioned is not a link. Unpriced or unlinked work is reported as unknown, not as zero.
+- The retro also reads what each person's own skills do, and tags review comments by the standards rule they enforce.
 - Done when: at least three people have an approved discovery file.
 
 ### Phase 3: Agree as a team
@@ -126,7 +130,7 @@ Status: planned.
 
 - Goal: pool the discovery files into one view of how the team works, and decide with the team what Phases 5 to 8 build. Serves P2, P3, T2.
 - `/sy:retro` team mode pools in code, groups approaches, names the outputs each approach produces, ranks pain points by how many people they affect, and agrees a short practice list backed by outcome data.
-- Done when: the team has named its approaches and practice list, and each item of Phases 5 to 8 is confirmed, changed or dropped here.
+- Done when: the team has named its approaches and practice list, and each item of Phases 5 to 8 is confirmed, changed or dropped here. "Insufficient evidence to compare" is a valid result for an approach; the team can still agree handover requirements without claiming one approach performs better.
 
 ### Phase 4: Regular retros
 
@@ -140,22 +144,30 @@ Status: planned.
 
 ### Phase 5: Same outputs, any path
 
-Status: planned. The intent record and escalation protocol may start early as advisory checks.
+Status: planned. The intent record, the escalation protocol and `/sy:pr review` may start after Phase 0 as advisory checks.
 
 - Goal: every spec meets the repo's standards, and every PR and escalation arrives in the same shape, whatever path produced it. Serves P3, P6, T1.
 - `/sy:standards review` checks any spec against the spec contract. `/sy:pr review` runs the gate and the repo reviewer on any PR from a clean context, and posts one advisory comment.
-- Write the spec contract, the intent record, one collaboration rule on size and risk, the escalation protocol and a standard PR shape. Make verification obligations optional for the gate.
+- Write the spec contract, the intent record, one collaboration rule on size and risk, the escalation protocol and a standard PR shape. On a PR that arrived with no Shipyard spec, the gate runs with no upstream obligations supplied and says so. An obligation that exists but lacks proof is always reported. Shipyard runs keep the full floor.
 - Repo control: a spec-contract overlay adds sections; `skills.pr` or a template sets the PR shape.
 - Done when: both checks run advisory for a month, with noise rate and cost per PR reported.
+
+### Phase 6a: The record store
+
+Status: planned. Comes before Phase 4, whose run records need it.
+
+- Goal: one place to save and fetch handover records, before more ad hoc stores appear (retro zips, local run records). Serves P3, T3.
+- Add the record-store seam with the tracker adapter. Introduce the first record format together with its first writer and its first reader. Add a second adapter only when it has a consumer.
+- Done when: one format is written by one workflow and read by another through the seam.
 
 ### Phase 6: Break out the core
 
 Status: planned.
 
 - Goal: core knows about no workflow, and every handover has a named format. Serves P3, T3.
-- Write each handover format as data, with a check tool and a lineage tool.
-- Add the record-store seam: tracker and git-folder adapters, store-qualified IDs (for example `jira:PROJ-123/decision-3`), and a status and version on each record.
-- Give each workflow a manifest. Move build, gate and handoff into reusable phases. Arrange the repo as `core/`, `phases/` and `workflows/`, and drive the seam count to zero.
+- Write each handover format in real use as data, with a check tool and a lineage tool. Formats nobody produces yet stay as names. Each format ships with its word cost, so it replaces prose instead of adding to it.
+- Extend the record store: store-qualified IDs (for example `jira:PROJ-123/decision-3`) and a status and version on each record.
+- Extract one build, gate and handoff interface with `ship` and `doit` as its acceptance cases. Give each workflow a manifest that declares its resume command, checkpoint and approach ID. Move build, gate and handoff into reusable phases. Arrange the repo as `core/`, `phases/` and `workflows/`, and drive the seam count to zero.
 - Repo control: a per-format overlay at `.shipyard/formats/<format>.yaml`; a `record_store` key.
 - Done when: the seam count is zero, plan/spec/ship runs from its manifest with no behaviour change, and every handover passes its format check.
 
@@ -166,7 +178,7 @@ Status: `/sy:doit` built early as an experiment, before the core split.
 - Goal: a small task gets from ticket to a mergeable PR in one session, on the split core. Serves P5.
 - Give doit its manifest and the Phase 6 formats. Change a shared phase only where doit shows a real gap.
 - Repo control: doit size limits are config keys.
-- Done when: doit has shipped real tasks on the split core, the gate floor is unchanged, and core needed no doit-specific edits.
+- Done when: doit has shipped real tasks on the split core, the gate floor is unchanged, and core needed no new doit-specific edits after Phase 6.
 
 ### Phase 8: Work together
 
@@ -176,6 +188,7 @@ Status: planned.
 - Build `/sy:colab` (see § Planned paths). Start from the smallest protocol that already worked between two people.
 - Add a spec-store seam; Claude Docs is the first adapter. Pin a doc version at each sign-off; ship builds from a frozen export.
 - Show on each comment whether a person or an agent wrote it. Only a person approves.
+- Pilot the context pack: one writer, used on real work.
 - Repo control: a `spec_store` key.
 - Done when: shaping mode produced a brief `/sy:plan` accepted, and one spec reviewed in join mode shipped from its pinned version.
 
@@ -210,4 +223,4 @@ Status: planned.
 - Does a git-folder record store belong in the code repo or a separate repo?
 - What exact shape does each handover take, and which acceptance check kinds do data pipelines need? Phase 9 answers this.
 - What does a multi-week research thread need? The research question is now a planned path (see § Planned paths). A research thread runs for weeks and ends in documents and decisions, and it may need an evidence record and a ledger like `/sy:mvp`'s. The only evidence so far is one person's session data. Retro collation answers whether two or more people work this way.
-- One teammate's PR skill forbids any AI credit in commits and PR text; Phase 0 adds a session-ID commit trailer. How do the two fit?
+- One teammate's PR skill forbids any AI credit in commits and PR text. The session-ID trailer stays on by default and a repo can turn it off. Do links without it cluster by person? Retro collation answers this.

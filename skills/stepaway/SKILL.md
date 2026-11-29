@@ -9,19 +9,19 @@ argument-hint: "[all]"
 disable-model-invocation: true
 ---
 
-After an hour idle the prompt cache expires, and the first turn back rewrites the whole context. A fresh session that resumes from durable state costs far less. A skill cannot run `/clear`, so this one makes clearing safe and names the resume command. It applies `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/context-recycle.md` on demand, whatever the context size.
+After an hour idle the prompt cache expires, and the first turn back rewrites the whole context; resuming a fresh session from durable state costs far less. A skill cannot run `/clear`, so this one makes clearing safe and names the resume command. It applies `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/context-recycle.md` on demand, whatever the context size.
 
 $ARGUMENTS
 
 ## 1. Find what this session drives
 
-Name the one workflow this session is driving and its resume command, from that workflow's own `## Recycle` section. With none, the resume is a fresh session.
+Name the workflow this session drives and its resume command, from its `## Recycle` section. With none, the resume is a fresh session.
 
 ## 2. Leave in-flight work running
 
 Never stop or wait on this session's background agents and shells, and never ask about them: they keep working while the user is away. Name each one. When the user returns to work still running, there is nothing to clear.
 
-From now until the user's next message, before any turn ends at a natural stop or asks the user for input (`AskUserQuestion`, an approval, an Action needed block), first write the durable state from step 4, then end with the step 5 line. The user can then `/clear` on return.
+Until the user's next message, before any turn ends or asks for input (`AskUserQuestion`, an approval, an Action needed block), first write the step 4 state, then end with the step 5 line. The user can then `/clear` on return.
 
 ## 3. Start what needs no answer
 
@@ -29,7 +29,7 @@ With a ship open, dispatch in the background whatever does not depend on the use
 
 ## 4. Make resume state durable
 
-Write the checkpoint the workflow's own Recycle section names, where its resume reads it. A pending owner decision goes in the tracker or ship state, never only in chat. Never write a separate handover file.
+Write the run-state its Recycle section names. Post a tracker record only when a decision changed since the last one. A pending owner decision goes there too, never only in chat.
 
 ## 5. Close
 

@@ -5,19 +5,15 @@
 Every entry is a `post-comment` whose `human` half opens `# MVP ledger` and says what changed, in the user's words. Its `agent_detail` half is a full snapshot, never a delta, posted as one ```text fenced block:
 
 ```text
-change: rule | scope | deploy | hold | harvest
+change: rule | decision | deploy | hold | harvest
 rules:
 - <every live rule, verbatim, the brief's rules included>
-scope:
-- <each item in the brief's scope>: done | open
-bugs:
-- <bug found during the MVP>: <ticket key> | waived   # or: bugs: none
+decisions:
+- <each owner decision so far: a scope drop, a bug waiver>: <its reason>   # or: decisions: none
 deploys:
-- target: <name>; sha: <pushed SHA>; version_check: <result>; smoke: pass | fail <numbers>; open: <open scope items, or none>
+- target: <name>; sha: <pushed SHA>; version_check: <result>; smoke: pass | fail <numbers>
 hold: <target>; since: <date>; side_effect: <from the brief>   # or: hold: none
 harvest: <reference SHA>   # or: harvest: none
-shortcuts_since_last_deploy:
-- <sha> Shortcut: <what was faked> -> <what production needs>
 ```
 
 A posted entry is never edited; a correction is the next entry.
@@ -32,11 +28,11 @@ The first deploy to a shared target opens a hold: write a `hold` entry naming th
 
 Scope may grow freely while the goal stands. A change of goal is a `rule` entry, never a body edit.
 
-A scope item is marked `done` only when it is built and shown working. A bug found during the MVP becomes a ticket via `create-issue`, or the user waives it via `AskUserQuestion`; a ledger note alone is not enough. A fix driven by a friction finding adds a smoke case when a headless run can show it.
+A scope item is marked `done` in the run-state only when it is built and shown working. A bug found during the MVP becomes a ticket via `create-issue`, or the user waives it via `AskUserQuestion` and the waiver is a `decision` entry. A fix driven by a friction finding adds a smoke case when a headless run can show it.
 
 ## Ready to close
 
-Before saying the MVP is ready, or starting HARVEST, list every `scope:` item with its state. While one is `open`, the MVP is not ready, unless the user drops that item via `AskUserQuestion`; record the drop as a `scope` entry. Every bug must have a ticket or a waiver first.
+Before saying the MVP is ready, or starting HARVEST, list every scope item with its state from the run-state. While one is open, the MVP is not ready, unless the user drops that item via `AskUserQuestion`; record the drop as a `decision` entry. Every bug must have a ticket or a waiver first.
 
 ## Commits
 

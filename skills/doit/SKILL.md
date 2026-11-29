@@ -60,5 +60,5 @@ Request changes revises the draft and returns to this step. Take it to `/sy:spec
 ## Recycle
 
 - Boundary: §5 step 3, after the plan is posted. Before that nothing is durable.
-- Checkpoint: the posted plan.
+- Checkpoint: the run-state (`run_state`), with the posted plan's comment id as `tracker_record`.
 - Resume: `/sy:ship <task>`.

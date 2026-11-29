@@ -18,7 +18,14 @@ $ARGUMENTS
 
 ## Rebuild first
 
-On every invocation, and after any compaction or resume, before other work: `get-issue` the ticket and take the newest `# MVP ledger` comment's `agent_detail`. It is the full live state — every entry is a snapshot, so the newest alone is enough. If no ledger entry is on the page, or the ledger records a harvest SHA and no manifest is on the page, and `comments_truncated` is set, stop loudly rather than rebuild from less. Also note whether a `# MVP coverage manifest` is on the page. Read the shortcuts taken so far in the MVP worktree:
+On every invocation, and after any compaction or resume, before other work:
+
+1. Read the run-state: `run_state {"ticket": "<ticket>"}`. It holds the goal, what is done with evidence, open threads and the next step.
+2. `get-issue` with `latest_comment_heading: "# MVP ledger"` and take that entry's `agent_detail`: the team record of rules, decisions, deploys, hold and harvest. Every entry is a snapshot, so the newest alone is enough. Only when that finds no entry, `get-issue` in full. If no entry is found, and `comments_truncated` is set, stop loudly rather than rebuild from less.
+3. When the ledger records a harvest SHA, `get-issue` with `latest_comment_heading: "# MVP coverage manifest"`; with none found and `comments_truncated` set, stop loudly.
+4. With no run-state, rebuild it from the ledger (an older entry's `scope` and `bugs` included), the brief's scope, the shortcuts and the branch, and write it.
+
+Read the shortcuts taken so far in the MVP worktree:
 
 ```
 git log --format='%h %(trailers:key=Shortcut,valueonly)' origin/main..HEAD
@@ -26,14 +33,18 @@ git log --format='%h %(trailers:key=Shortcut,valueonly)' origin/main..HEAD
 
 A reference read earlier in this session is only a summary after compaction; re-read the current state's reference before acting on it.
 
+## The run-state
+
+At the end of every loop step, write `run_state {"ticket": "<ticket>", "fields": {...}}`: `workflow: mvp`, `resume_command: /sy:mvp <ticket>`, `goal`, `done` (each scope item built and shown working, with its evidence: SHA, smoke result), `open_threads` (each open scope item, each bug with its ticket), `next`, `dont_reread` (what is already digested), and `tracker_record` (the newest ledger comment's id). It is local resume plumbing; the ledger keeps every decision.
+
 ## Invariants
 
 - No `/sy:spec`, no GATE, no merge standards on the MVP branch.
 - The branch never merges into `main`. It may merge `main` in; it is never rebased or force-pushed.
 - Localhost first. Deploy only on the user's word.
 - A deploy is verified by the brief's version check reporting the pushed SHA, never by readiness alone.
-- A ledger entry is posted on each deploy, each new user rule, and each hold change (`references/loop.md`).
-- Never call the MVP ready while a `scope:` item is open or a bug has neither ticket nor waiver (`references/loop.md` § Ready to close).
+- The run-state is written at every loop step. A ledger entry is posted only on a deploy, a new user rule, a hold change or a decision (`references/loop.md`).
+- Never call the MVP ready while a scope item is open or a bug has neither ticket nor waiver (`references/loop.md` § Ready to close).
 - Every shortcut gets a `Shortcut: <what was faked> -> <what production needs>` trailer on the commit that takes it.
 - Ask only through `AskUserQuestion` (`${CLAUDE_PLUGIN_ROOT}/skills/shared/references/user-interaction.md`).
 - Tracker mechanics belong to the `tracker` skill (`/sy:tracker`); this skill names canonical verbs only.
@@ -66,5 +77,5 @@ Load only the reference for the current state. Do not preload mutually exclusive
 ## Recycle
 
 - Boundary: between loop steps, before a Question. From 400k, start no new loop step: write the checkpoint, give one `## Action needed` block (run `/clear`, then the resume command) and close the turn with the `AskUserQuestion` that follows it.
-- Checkpoint: a `# MVP ledger` entry, posted only if anything changed since the last one (`references/loop.md` § The ledger entry).
+- Checkpoint: the run-state (§ The run-state), plus a ledger entry for any decision not yet posted.
 - Resume: `/sy:mvp <ticket>`.

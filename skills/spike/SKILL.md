@@ -16,7 +16,7 @@ $ARGUMENTS
 
 Before anything else, run the tracker preflight (`${CLAUDE_PLUGIN_ROOT}/skills/shared/references/preflight.md`); a failure stops here with its single `## Action needed` block, before any baseline work starts.
 
-Create/load the spike Task via the `tracker` skill: discover candidate hackday Epics in the configured project (owned by the `tracker` skill), let the user choose the parent via `AskUserQuestion` (`${CLAUDE_PLUGIN_ROOT}/skills/shared/references/user-interaction.md`), create the Task, set it `in-progress`, and self-assign. For an existing Task that has a `# Spike checkpoint` comment, resume from the next step of its newest one. Keep tracker command mechanics in the `tracker` skill (`/sy:tracker`), not here.
+Create/load the spike Task via the `tracker` skill: discover candidate hackday Epics in the configured project (owned by the `tracker` skill), let the user choose the parent via `AskUserQuestion` (`${CLAUDE_PLUGIN_ROOT}/skills/shared/references/user-interaction.md`), create the Task, set it `in-progress`, and self-assign. To resume an existing Task, read its run-state (`run_state {"ticket": "<key>"}`), then `get-issue` with `latest_comment_heading: "# Spike checkpoint"`, in full only when that finds none, and resume from the next step. Keep tracker command mechanics in the `tracker` skill (`/sy:tracker`), not here.
 
 ## Routing
 
@@ -105,5 +105,5 @@ Set the spike Task's status to `done` via the `tracker` skill only after the ver
 ## Recycle
 
 - Boundary: between experiments, before a Question. From 400k, start no new experiment: write the checkpoint, give one `## Action needed` block (run `/clear`, then the resume command) and close the turn with the `AskUserQuestion` that follows it.
-- Checkpoint: a `# Spike checkpoint` comment: the question, the baseline's status, each experiment run with its result and artifact path, and the next step.
+- Checkpoint: the run-state, written after every experiment: the question as `goal`, the baseline's status and each experiment's result and artifact path in `done`, and `next`. Post a `# Spike checkpoint` comment only when a load-bearing choice changed: the decision and its reason.
 - Resume: `/sy:spike <key>`.

@@ -226,7 +226,7 @@ class _Scan:
             self.pr_mentioned.update(url for s in _strings(tool_input) for url in PR_URL.findall(s))
             if name == "Skill" and tool_input.get("skill"):
                 (self.skill_tool if is_main else self.skill_nested)[tool_input["skill"]] += 1
-                if is_main and self.skill == NO_SKILL:
+                if is_main:
                     self.skill = tool_input["skill"]
             elif name in AGENT_TOOLS and is_main:
                 self.dispatched[tool_input.get("subagent_type") or "general-purpose"] += 1
@@ -274,11 +274,12 @@ class _Scan:
         if block.get("is_error"):
             self.tool_errors[name] += 1
             self.error_classes[_error_class(text)] += 1
+            issued_under = self.tool_skill.get(block["tool_use_id"], self.skill)
             if is_main:
-                self._tally("tool_errors")
+                self._tally("tool_errors", issued_under)
             if is_main and text.startswith(USER_DENIAL):
                 self.denials += 1
-                self._tally("permission_denials")
+                self._tally("permission_denials", issued_under)
         elif name == "AskUserQuestion" and is_main:
             self.ask_answers += 1
         if name != "Bash":
@@ -292,20 +293,29 @@ class _Scan:
             leading = LEADING_SHA.search(text)
             self.commits.update(shas or ([leading.group(1)] if leading else []))
 
-    def _tally(self, what: str) -> None:
-        self.by_skill.setdefault(self.skill, Counter())[what] += 1
+    def _tally(self, what: str, skill: str | None = None) -> None:
+        self.by_skill.setdefault(skill or self.skill, Counter())[what] += 1
 
     def cache_profile(self) -> dict[str, Any]:
-        """Peak main-session context, and the cache writes on the first main request after each idle gap."""
+        """Peak main-session context, and the cache writes on the first main request after each idle gap.
+
+        `write_tokens` is per model and cache TTL (`5m`, `1h`); a write the API did not split by TTL counts as `5m`.
+        """
         requests = sorted(self.main_requests.values(), key=lambda r: r.at)
         peak = max((_context(r.usage) for r in requests), default=0)
-        idle: dict[str, Any] = {k: {"gaps": 0, "write_tokens": Counter()} for k in IDLE_GAPS}
+        idle: dict[str, Any] = {k: {"gaps": 0, "write_tokens": {}} for k in IDLE_GAPS}
         for before, after in pairwise(requests):
             for key, gap in IDLE_GAPS.items():
                 if after.at - before.at > gap:
                     idle[key]["gaps"] += 1
-                    idle[key]["write_tokens"][after.model] += _int(after.usage.get("cache_creation_input_tokens"))
-        return {"peak_context": peak, **{k: {**v, "write_tokens": dict(v["write_tokens"])} for k, v in idle.items()}}
+                    c = after.counts()
+                    w1 = c["cache_write_1h_input_tokens"]
+                    ttl = idle[key]["write_tokens"].setdefault(after.model, Counter())
+                    ttl.update({"5m": max(c["cache_creation_input_tokens"] - w1, 0), "1h": w1})
+        return {
+            "peak_context": peak,
+            **{k: {**v, "write_tokens": {m: dict(t) for m, t in v["write_tokens"].items()}} for k, v in idle.items()},
+        }
 
 
 def _token_split(main: Path, by_transcript: dict[str, dict[str, dict[str, int]]], scan: _Scan) -> dict[str, Any]:

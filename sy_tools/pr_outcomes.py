@@ -32,7 +32,8 @@ FAILED_ROLLUP = frozenset({"FAILURE", "ERROR"})
 FAILED_CHECK = frozenset({"FAILURE", "ERROR", "TIMED_OUT", "STARTUP_FAILURE"})
 
 SESSION_TRAILER = re.compile(r"^Claude-Code-Session-Id:\s*(\S+)", re.M)
-APPROACH_MARKER = re.compile(r"^Approach:\s*(spec|doit|mvp)\b", re.M)
+APPROACH_MARKER = re.compile(r"^Approach:\s*([\w.:-]+)", re.M)
+"""Any approach ID, so a path added later, or a team's own, is kept as written rather than dropped."""
 AGENT_MARKER = re.compile(r"<!--\s*shipyard:agent session=([^\s>]+?)\s*-->")
 
 _ACTOR = "author { __typename login }"

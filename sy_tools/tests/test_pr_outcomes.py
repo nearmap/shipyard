@@ -126,3 +126,8 @@ def test_gateway_timeout_halves_the_page_and_other_errors_raise():
     with pytest.raises(RuntimeError, match="bad field"):
         pr_outcomes.fetch("acme/widget", date(2026, 9, 1), "dev-one", broken)
     assert len(tries) == 1, "a non-gateway error raises without a retry"
+
+
+def test_approach_marker_keeps_an_unknown_approach_id():
+    body = "Summary\n\nApproach: research-question\n"
+    assert pr_outcomes.APPROACH_MARKER.findall(body) == ["research-question"], "a path not built yet is not dropped"

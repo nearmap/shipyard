@@ -157,15 +157,18 @@
             }
           },
           "link_evidence": {
-            "type": "array",
-            "items": {
-              "enum": [
-                "pr_url",
-                "session_trailer",
-                "comment_marker",
-                "branch",
-                "commit"
-              ]
+            "description": "Per linked session, its evidence kinds.",
+            "type": "object",
+            "additionalProperties": {
+              "type": "array",
+              "items": {
+                "enum": [
+                  "pr_url",
+                  "session_trailer",
+                  "branch",
+                  "commit"
+                ]
+              }
             }
           },
           "size": {
@@ -222,23 +225,21 @@
             }
           },
           "tokens": {
-            "description": "This PR's share of its sessions' tokens and cost: a session linked to n PRs gives each 1/n.",
+            "description": "This PR's share of its sessions' tokens and cost: a session linked to n PRs gives each 1/n; `usd_estimate` null if any model is unpriced.",
             "type": [
               "object",
               "null"
             ]
           },
           "approach_marker": {
-            "description": "Measured: the PR description's `Approach:` line, copied from the plan heading; null when absent.",
-            "enum": [
-              "spec",
-              "doit",
-              "mvp",
-              null
+            "description": "Measured: the PR description's `Approach:` ID as written; null when absent.",
+            "type": [
+              "string",
+              "null"
             ]
           },
           "approach": {
-            "description": "The most common facet approach of its sessions, or \"unknown\".",
+            "description": "The most common approach stage of its sessions' facets, or \"unknown\".",
             "type": "string"
           },
           "approach_source": {
@@ -664,10 +665,6 @@
           }
         }
       }
-    },
-    "extra_fields": {
-      "description": "A repository's own fields, from discover.extra_fields.",
-      "type": "object"
     },
     "unknown": {
       "description": "Paths of fields left unknown.",

@@ -1,8 +1,8 @@
 ---
 name: session-read
 description: >-
-  Read one batch of Claude Code session digests for /sy:retro and write one fixed-enum facet
-  record per session, every friction detail carrying an evidence pointer. Reads only the batch
+  Read one batch of Claude Code session digests for /sy:retro and write one facet record per
+  session, every friction detail carrying an evidence pointer. Reads only the batch
   and digest files it is given; writes only its facets file.
 model: sonnet
 effort: medium
@@ -15,7 +15,8 @@ A digest is plain text, one event per line, prefixed `L<line>` with the transcri
 Describe what happened, never how good the person is. Write one record per session, with exactly these fields and values:
 
 - `work_type`: `build_feature` (new behaviour, scripts, config or CI), `debug_fix`, `improve_quality` (refactor, tests, cleanup, code review), `analyze_data`, `plan_design` (architecture, approach, understanding code, design review), `prototype` (spike, throwaway exploration), `write_docs`, or `other`. Review belongs with what is reviewed.
-- `approach`: `planned` (a plan or spec agreed before code), `prototype_first`, `incremental` (small steps, each checked), `exploratory` (open questions, no build), `reactive` (answering an event: a failure, a comment, a request), or `unclear`. A session that moves through several takes the approach its build followed: analysis, then a plan, then a build is `planned`.
+- `approach`: the stages the session went through, in order, from `planned` (a plan or spec agreed before code), `prototype_first`, `incremental` (small steps, each checked), `exploratory` (open questions, no build), `reactive` (answering an event: a failure, a comment, a request), `unclear`.
+- `approach_own_words`: one sentence naming what the labels miss.
 - `planning_layer`: the largest unit the session planned or split: `objective`, `epic`, `task`, `spike`, `mvp`, or `none`.
 - `outputs`: the list of what the session produced, from `spec`, `plan`, `pr`, `review`, `escalation`, `doc`, `analysis`; `[]` when nothing.
 - `outcome`: `fully_achieved`, `mostly_achieved`, `partially_achieved`, `not_achieved`, or `unclear`, against what the person asked for.

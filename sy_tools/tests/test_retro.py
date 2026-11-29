@@ -1,5 +1,6 @@
 """`/sy:retro` costing and analysis: cache classes priced apart, PR shares, and facets scored per goal."""
 
+from datetime import date
 import json
 from pathlib import Path
 import zipfile
@@ -18,31 +19,82 @@ COUNTS = {
 }
 
 
+TTL_SPLIT = {"5m": 500_000, "1h": 500_000}
+
+
 def _row(sid: str, turns: int) -> dict:
     return {
         "session_id": sid,
-        "skills": {"slash": {"sy:spec": 1} if sid == "a" else {}, "tool": {}},
+        "skills": {"slash": {"sy:spec": 1} if sid == "a" else {}, "tool": {"sy:spec": 1}},
         "interventions": {"user_turns": turns, "ask_user_question": 1},
         "by_skill": {"sy:spec": {"user_turns": turns}},
         "tokens": {"main": {"claude-opus-5-5[1m]": COUNTS}, "subagents": {}, "by_skill": {}, "by_agent_type": {}},
-        "cache": {"peak_context": 100, "gt_5m": {"gaps": 1, "write_tokens": {"claude-opus-5-5": 1_000_000}}},
+        "cache": {"peak_context": 100, "gt_5m": {"gaps": 1, "write_tokens": {"claude-opus-5-5": TTL_SPLIT}}},
         "compactions": 0,
         "ended_at": "2026-11-04T10:00:00Z",
     }
 
 
 def test_cost_prices_reads_and_each_write_ttl_apart():
-    cost = retro._cost("claude-opus-5-5[1m]", COUNTS, retro._prices(), set())
+    seen: dict[str, str | None] = {}
+    cost = retro._cost("claude-opus-5-5[1m]", COUNTS, retro._prices(), seen)
     assert cost == pytest.approx(
         {"input": 4.0, "output": 20.0, "cache_read": 2.0, "cache_write_5m": 2 * 5.0, "cache_write_1h": 8.0}
     ), "the unsplit million is priced as a 5-minute write, the longest-prefix model id wins"
-    unpriced: set[str] = set()
-    assert retro._cost("<synthetic>", COUNTS, retro._prices(), unpriced) == {} and unpriced == {"<synthetic>"}
+    assert retro._cost("<synthetic>", COUNTS, retro._prices(), seen) == {}
+    assert retro._pricing_flags(seen) == {
+        "unpriced_models": ["<synthetic>"],
+        "prefix_priced_models": {"claude-opus-5-5[1m]": "claude-opus-5-5"},
+    }, "a model priced by a prefix of its id is flagged, not silently priced"
 
 
-def test_a_session_linked_to_two_prs_gives_each_half():
+def test_a_session_linked_to_two_prs_gives_each_half_and_unpriced_tokens_make_cost_unknown():
     share = retro._split_share([_row("a", 2)], {"a": 2}, retro._prices())
     assert share["usd_estimate"] == pytest.approx(44.0 / 2) and share["input_tokens"] == 500_000
+    row = _row("b", 1)
+    row["tokens"]["subagents"] = {"model-unknown": COUNTS}
+    share = retro._split_share([row], {"b": 1}, retro._prices())
+    assert share["usd_estimate"] is None and share["unpriced_models"] == ["model-unknown"], share
+    cost = retro.session_costs([row], retro._prices())
+    assert cost["unpriced_models"] == ["model-unknown"] and cost["unpriced_tokens"] == 15_000_000, cost
+
+
+def _session(sid: str, cwd: str, start: str, end: str, **links: list[str]) -> dict:
+    return {"session_id": sid, "cwd": cwd, "started_at": start, "ended_at": end, "links": links}
+
+
+def _pr(repo: str, n: int, head: str, created: str, merged: str | None, shas: tuple[str, ...] = ()) -> dict:
+    return {
+        "repo": repo,
+        "number": n,
+        "url": f"https://h/{repo}/pull/{n}",
+        "head_ref": head,
+        "commit_shas": list(shas),
+        "session_ids": [],
+        "created_at": created,
+        "merged_at": merged,
+        "closed_at": merged,
+    }
+
+
+def test_link_needs_repo_and_time_for_branches_and_never_links_a_mention(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(retro, "_remote_slug", {"/a": "a/x", "/b": "b/y"}.get)
+    prs = [
+        _pr("a/x", 1, "fix", "2026-11-02T00:00:00Z", "2026-11-03T00:00:00Z", ("abcdef1234567890",)),
+        _pr("b/y", 1, "fix", "2026-11-02T00:00:00Z", None, ("abcdef1234567890",)),
+        _pr("a/x", 2, "fix", "2026-11-20T00:00:00Z", None),
+    ]
+    url = prs[2]["url"]
+    rows = [
+        _session("s", "/a", "2026-11-01T00:00:00Z", "2026-11-02T12:00:00Z", branches=["fix"], commits=["abcdef1"]),
+        _session("m", "/b", "2026-11-05T00:00:00Z", "2026-11-05T01:00:00Z", branches=["fix"], pr_urls_mentioned=[url]),
+        _session("c", "/b", "2026-11-25T00:00:00Z", "2026-11-26T00:00:00Z", pr_urls_created=[url]),
+    ]
+    assert retro.link(rows, prs) == {
+        "a/x#1": {"s": ["branch", "commit"]},
+        "b/y#1": {"m": ["branch"]},
+        "a/x#2": {"c": ["pr_url"]},
+    }, "s's repo is a/x, so b/y#1 is not its PR; a/x#2 opened after s ended; m only mentioned a/x#2"
 
 
 def test_analyze_folds_facets_into_goal_sections(tmp_path: Path):
@@ -66,13 +118,17 @@ def test_analyze_folds_facets_into_goal_sections(tmp_path: Path):
     }
     (tmp_path / "discovery.json").write_text(json.dumps(disc))
     (tmp_path / "facets").mkdir()
-    (tmp_path / "facets" / "batch-001.json").write_text("[]")
-    with pytest.raises(AssertionError, match=r"facets-001\.json missing"):
+    (tmp_path / "facets" / "batch-001.json").write_text(json.dumps([{"session_id": "a"}, {"session_id": "b"}]))
+    (tmp_path / "facets" / "facets-001.json").write_text(json.dumps([{"session_id": "a"}]))
+    (tmp_path / "facets" / "facets-002.json").write_text(json.dumps([{"session_id": "a"}]))
+    with pytest.raises(AssertionError, match=r"1 missing \['b'\], 0 extra \[\], duplicated \['a'\]"):
         retro.analyze(tmp_path)
+    (tmp_path / "facets" / "facets-002.json").unlink()
     facets = [
         {
             "session_id": "a",
-            "approach": "planned",
+            "approach": ["exploratory", "planned"],
+            "approach_own_words": "looked around, then planned",
             "outcome": "fully_achieved",
             "human_turns": {"factual": 3, "value_judgement": 1},
             "friction": {"review_rework": 1},
@@ -87,7 +143,9 @@ def test_analyze_folds_facets_into_goal_sections(tmp_path: Path):
     assert goals["P1"]["merged_prs_with_a_plan"] == "1/1", "session a ran sy:spec"
     assert goals["P5"]["median_human_turns_per_pr"] == 6
     assert goals["T1"]["prs_reworked_after_review"] == ["o/r#1"]
-    assert goals["T3"]["idle_rewrite_usd"]["gt_5m"] == pytest.approx(2 * 4.0 * 1.5)
+    assert goals["T3"]["idle_rewrite_usd"]["gt_5m"] == pytest.approx(2 * (0.5 * 4.0 * 1.25 + 0.5 * 4.0 * 2.0))
+    assert goals["P1"]["planning_skill_runs"] == {"sy:spec": 3}, "slash and tool runs add up across sessions"
+    assert goals["P3"]["approaches"] == {"planned": 2, "exploratory": 1}, goals["P3"]
     assert out["prs"][0]["approach"] == "planned" and out["unknown"] == []
     assert len((tmp_path / "facets.jsonl").read_text().splitlines()) == 2
     assert goals["P1"]["unplanned_prs"] == [] and goals["P1"]["median_changed_lines"]["planned"] == 40
@@ -142,6 +200,30 @@ def test_shipyard_scan_reads_a_real_headless_transcript():
     s = retro._shipyard_scan(path, "a9c1847e55ec")
     assert s["first_context"] == 56_496, s
     assert (s["handbacks"], s["open_agents_at_end"], s["hook_blocks"], s["tool_errors"]) == (1, 0, 0, {}), s
+
+
+def test_session_table_is_rebuilt_for_new_inputs_and_digests_drop_stale_batches(tmp_path: Path):
+    root = Path(__file__).parent / "fixtures" / "sessions"
+    assert [r["session_id"] for r in retro._session_table([root], date(2026, 1, 1), tmp_path)] == ["s1"]
+    rows = retro._session_table([root], date(2025, 1, 1), tmp_path)
+    assert [r["session_id"] for r in rows] == ["s0", "s1"], "an earlier start date must not reuse the narrower table"
+    for stale in ("batch-002.json", "facets-002.json"):
+        (tmp_path / "facets").mkdir(exist_ok=True)
+        (tmp_path / "facets" / stale).write_text("[]")
+    assert retro.write_digests(rows[1:], tmp_path) == 1
+    assert sorted(f.name for f in (tmp_path / "facets").iterdir()) == ["batch-001.json"]
+
+
+def test_fold_tags_refuses_tags_that_do_not_match_the_batches(tmp_path: Path):
+    (tmp_path / "discovery.json").write_text(json.dumps({"prs": [{"ref": "o/r#1", "outcome": {}}]}))
+    (tmp_path / "comments").mkdir()
+    (tmp_path / "comments" / "batch-o__r-001.json").write_text(json.dumps([{"id": "o/r#1/c1"}]))
+    tags = [{"id": "o/r#1/c1", "rule": "R1"}, {"id": "o/r#1/c9", "rule": "R1"}]
+    (tmp_path / "comments" / "tags-o__r-001.json").write_text(json.dumps(tags))
+    with pytest.raises(AssertionError, match=r"1 extra \['o/r#1/c9'\]"):
+        retro.fold_tags(tmp_path)
+    (tmp_path / "comments" / "tags-o__r-001.json").write_text(json.dumps(tags[:1]))
+    assert retro.fold_tags(tmp_path) == {"tagged": 1, "prs_with_tags": 1}
 
 
 def test_digest_drops_plain_tools_past_line_ten_thousand():

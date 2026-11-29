@@ -14,6 +14,7 @@ import argparse
 from collections import Counter
 from collections.abc import Iterable
 from datetime import UTC, date, datetime, timedelta
+from functools import cache
 import json
 import os
 from pathlib import Path
@@ -65,6 +66,9 @@ _COMMAND_NAME = re.compile(r"<command-name>/?([^<]*)</command-name>")
 BUILTIN_AGENTS = {"general-purpose", "Explore", "Plan", "statusline-setup", "claude-code-guide", "claude", "fork"}
 OWN_SKILLS = 8
 OWN_SKILL_SOURCES = "own-skills-sources.json"
+SESSION_TABLE_VERSION = 2
+LINK_URL_KEYS = ("pr_urls_created", "pr_urls_linked")
+_BILLED = ("input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -237,15 +241,20 @@ def discover(rows: list[dict[str, Any]], repos: list[str], since: date, out: Pat
 
 
 def link(rows: list[dict[str, Any]], prs: list[dict[str, Any]]) -> dict[str, dict[str, list[str]]]:
-    """`owner/name#n` -> session id -> the kinds of evidence linking them."""
+    """`owner/name#n` -> session id -> the kinds of evidence linking that session to that PR.
+
+    A PR's session trailer, or a PR the session created or Claude Code linked it to, links on its own. A branch or
+    commit matches only in a repository the session worked in (a branch: its working directory's), and a branch
+    only when the session overlaps the PR's life, from creation to merge or close. A merely mentioned URL never links.
+    """
     by_url = {p["url"]: p for p in prs}
-    by_branch: dict[str, list[dict[str, Any]]] = {}
-    by_sha: dict[str, dict[str, Any]] = {}
+    by_branch: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    by_sha: dict[tuple[str, str], list[tuple[str, dict[str, Any]]]] = {}
     for p in prs:
         if p["head_ref"] not in _DEFAULT_BRANCHES:
-            by_branch.setdefault(p["head_ref"], []).append(p)
+            by_branch.setdefault((p["repo"], p["head_ref"]), []).append(p)
         for sha in p.get("commit_shas") or []:
-            by_sha[sha[:7]] = p
+            by_sha.setdefault((p["repo"], sha[:7]), []).append((sha, p))
     out: dict[str, dict[str, list[str]]] = {}
 
     def add(p: dict[str, Any], sid: str, kind: str) -> None:
@@ -258,26 +267,32 @@ def link(rows: list[dict[str, Any]], prs: list[dict[str, Any]]) -> dict[str, dic
             add(p, sid, "session_trailer")
     for r in rows:
         sid, lk = r["session_id"], r["links"]
-        for u in _urls(r):
+        for u in _urls(r, LINK_URL_KEYS):
             if p := by_url.get(u):
                 add(p, sid, "pr_url")
-        for b in lk.get("branches") or []:
-            for p in by_branch.get(b, []):
-                add(p, sid, "branch")
-        for c in lk.get("commits") or []:
-            if p := by_sha.get(c[:7]):
-                add(p, sid, "commit")
+        if cwd_repo := _remote_slug(r.get("cwd")):
+            for b in lk.get("branches") or []:
+                for p in by_branch.get((cwd_repo, b), []):
+                    if _overlaps(r, p):
+                        add(p, sid, "branch")
+        for repo in _session_repos(r, LINK_URL_KEYS):
+            for c in lk.get("commits") or []:
+                for sha, p in by_sha.get((repo, c[:7]), []):
+                    if sha.startswith(c):
+                        add(p, sid, "commit")
     return out
 
 
 def write_digests(rows: list[dict[str, Any]], out: Path) -> int:
     """One text digest per session under `digests/`, and `facets/batch-NNN.json` lists for `sy:session-read`.
 
+    Digests, batches and facets left by an earlier run are removed first, so a narrower rerun cannot mix them in.
+
     A digest keeps every human turn, answer, error and skill or agent call. Over DIGEST_CHARS it drops the other
     tool calls, then elides the middle behind a marker that says how many lines went.
     """
-    (out / "digests").mkdir(parents=True, exist_ok=True)
-    (out / "facets").mkdir(parents=True, exist_ok=True)
+    _clear(out / "digests", "*.txt")
+    _clear(out / "facets", "batch-*.json", "facets-*.json")
     batches: list[list[dict[str, Any]]] = [[]]
     size = 0
     for r in rows:
@@ -307,8 +322,8 @@ def write_digests(rows: list[dict[str, Any]], out: Path) -> int:
 
 
 def write_comment_batches(prs: list[dict[str, Any]], comments_dir: Path) -> int:
-    """Review comments from anyone but the PR author, in batches for `sy:comment-tag`."""
-    comments_dir.mkdir(parents=True, exist_ok=True)
+    """Review comments from anyone but the PR author, in batches for `sy:comment-tag`; earlier batches and tags go."""
+    _clear(comments_dir, "batch-*.json", "tags-*.json")
     by_repo: dict[str, list[dict[str, Any]]] = {}
     for p in prs:
         for c in p.get("comments") or []:
@@ -333,17 +348,19 @@ def write_comment_batches(prs: list[dict[str, Any]], comments_dir: Path) -> int:
 
 
 def fold_tags(out: Path) -> dict[str, int]:
-    """Count each PR's tagged rules from `comments/tags-*.json` into discovery.json's `rules_hit`."""
+    """Count each PR's tagged rules from `comments/tags-*.json` into discovery.json's `rules_hit`.
+
+    The tags must cover exactly the comments in `comments/batch-*.json`, each once.
+    """
     disc_path = out / "discovery.json"
     disc = json.loads(disc_path.read_text(encoding="utf-8"))
+    comments = [c["id"] for f in sorted((out / "comments").glob("batch-*.json")) for c in _read_json(f)]
+    tags = [t for f in sorted((out / "comments").glob("tags-*.json")) for t in _read_json(f)]
+    _reconcile(comments, [t["id"] for t in tags], "comment tags; run sy:comment-tag over every batch")
     hits: dict[str, Counter] = {}
-    tagged = 0
-    for f in sorted((out / "comments").glob("tags-*.json")):
-        for t in json.loads(f.read_text(encoding="utf-8")):
-            ref = t["id"].rsplit("/", 1)[0]
-            hits.setdefault(ref, Counter())[t["rule"]] += 1
-            tagged += 1
-    assert tagged, f"no comments/tags-*.json under {out}; run sy:comment-tag over every batch first"
+    for t in tags:
+        hits.setdefault(t["id"].rsplit("/", 1)[0], Counter())[t["rule"]] += 1
+    tagged = len(tags)
     for p in disc["prs"]:
         p["outcome"]["rules_hit"] = dict(hits.get(p["ref"], {}))
     disc_path.write_text(json.dumps(disc, indent=1) + "\n", encoding="utf-8")
@@ -354,7 +371,9 @@ def session_costs(rows: list[dict[str, Any]], prices: dict[str, Any]) -> dict[st
     """Estimated list-price cost over every session, split by token class, side, skill, agent type and idle rewrites.
 
     Cache reads, 5-minute writes and 1-hour writes are priced apart: the write premium and the rewrite after an idle
-    gap are what make a long session expensive. `unpriced_models` names any model the price table lacks.
+    gap are what make a long session expensive. `unpriced_models` names any model the price table lacks, costed at
+    nothing, with their tokens in `unpriced_tokens`; `prefix_priced_models` maps a model the table lacks by its exact
+    id to the entry whose price it took.
     """
     total: Counter = Counter()
     sides: Counter = Counter()
@@ -362,21 +381,26 @@ def session_costs(rows: list[dict[str, Any]], prices: dict[str, Any]) -> dict[st
     by_agent: Counter = Counter()
     tokens: Counter = Counter()
     idle: Counter = Counter()
-    unpriced: set[str] = set()
+    seen: dict[str, str | None] = {}
+    unpriced_tokens = 0
+    multipliers = prices["cache_write_multipliers"]
     for r in rows:
         t = r.get("tokens") or {}
         for side in ("main", "subagents"):
             for model, counts in (t.get(side) or {}).items():
-                c = _cost(model, counts, prices, unpriced)
+                c = _cost(model, counts, prices, seen)
                 total.update(c)
                 sides[side] += sum(c.values())
                 tokens.update({k: v for k, v in counts.items() if k.endswith("_tokens")})
+                unpriced_tokens += sum(counts.get(k, 0) for k in _BILLED) if seen[model] is None else 0
         for key, out in (("by_skill", by_skill), ("by_agent_type", by_agent)):
             for name, models in (t.get(key) or {}).items():
-                out[name] += sum(sum(_cost(m, c, prices, unpriced).values()) for m, c in models.items())
+                out[name] += sum(sum(_cost(m, c, prices, seen).values()) for m, c in models.items())
         for gap in ("gt_5m", "gt_1h"):
-            for model, n in ((r.get("cache") or {}).get(gap, {}).get("write_tokens") or {}).items():
-                idle[gap] += n * _price(model, prices, unpriced).get("input", 0) * 1.5 / 1e6
+            for model, ttl in ((r.get("cache") or {}).get(gap, {}).get("write_tokens") or {}).items():
+                assert isinstance(ttl, dict), f"{r['session_id']}: sessions.jsonl predates the cache TTL split"
+                price = _price(model, prices, seen).get("input", 0)
+                idle[gap] += sum(n * price * multipliers[k] for k, n in ttl.items()) / 1e6
     whole = sum(total.values()) or 1.0
     return {
         "usd_estimate": round(sum(total.values()), 2),
@@ -387,7 +411,8 @@ def session_costs(rows: list[dict[str, Any]], prices: dict[str, Any]) -> dict[st
         "idle_rewrite_usd": {k: round(v, 2) for k, v in idle.items()},
         "by_skill_usd": {k: round(v, 2) for k, v in by_skill.most_common(15)},
         "by_agent_type_usd": {k: round(v, 2) for k, v in by_agent.most_common(15)},
-        "unpriced_models": sorted(unpriced),
+        **_pricing_flags(seen),
+        "unpriced_tokens": unpriced_tokens,
         "basis": "list price; a subscription bills differently, so compare shares, not the dollar figure",
     }
 
@@ -395,16 +420,15 @@ def session_costs(rows: list[dict[str, Any]], prices: dict[str, Any]) -> dict[st
 def analyze(out: Path) -> dict[str, Any]:
     """Fold `facets/facets-*.json` into `analysis.json` and discovery.json: one section of metrics per goal.
 
-    Every metric carries the sessions or PRs it rests on, so the interview can ask why a pattern exists.
+    The facets must cover exactly the sessions in `facets/batch-*.json`, each once. Every metric carries the sessions
+    or PRs it rests on, so the interview can ask why a pattern exists.
     """
     disc_path = out / "discovery.json"
     disc = json.loads(disc_path.read_text(encoding="utf-8"))
-    batches = sorted((out / "facets").glob("batch-*.json"))
-    facets: dict[str, dict[str, Any]] = {}
-    for b in batches:
-        done = b.with_name(b.name.replace("batch-", "facets-"))
-        assert done.is_file(), f"{done} missing: run sy:session-read over every facet batch first"
-        facets.update({f["session_id"]: f for f in json.loads(done.read_text(encoding="utf-8"))})
+    expected = [s["session_id"] for b in sorted((out / "facets").glob("batch-*.json")) for s in _read_json(b)]
+    records = [f for d in sorted((out / "facets").glob("facets-*.json")) for f in _read_json(d)]
+    _reconcile(expected, [f["session_id"] for f in records], "facets; run sy:session-read over every facet batch")
+    facets = {f["session_id"]: f for f in records}
     in_scope = {s for p in disc["prs"] for s in p["sessions"]} | set(facets)
     table = out / "sessions.jsonl"
     assert table.is_file(), f"{table} missing: run discover first"
@@ -414,7 +438,7 @@ def analyze(out: Path) -> dict[str, Any]:
     analysis = _goal_metrics(rows, facets, disc)
     (out / "analysis.json").write_text(json.dumps(analysis, indent=1) + "\n", encoding="utf-8")
     for p in disc["prs"]:
-        approaches = Counter(facets[s].get("approach") for s in p["sessions"] if s in facets)
+        approaches = Counter(a for s in p["sessions"] if s in facets for a in _stages(facets[s]))
         if approaches:
             p["approach"] = approaches.most_common(1)[0][0]
             p["approach_source"] = "session_facets"
@@ -462,6 +486,7 @@ def report(out: Path) -> dict[str, Any]:
         "## Scope",
         f"- sessions: {len(facets)}; PRs: {len(disc['prs'])}; repos: {', '.join(disc['repos'])}",
         f"- shipyard: {json.dumps(disc['sessions']['shipyard'])}",
+        f"- pricing: {json.dumps(_pricing_summary(analysis['goals']['T3']))}",
         "",
         "## Metrics per goal",
     ]
@@ -508,7 +533,7 @@ def report(out: Path) -> dict[str, Any]:
         f = facets[s]
         fr = ",".join(f"{k}:{n}" for k, n in Counter(f.get("friction") or {}).most_common(2))
         md.append(
-            f"| {s[:8]} | {cost[s]:.0f} | {f.get('work_type')} | {f.get('approach')} | {f.get('outcome')} | {fr} "
+            f"| {s[:8]} | {cost[s]:.0f} | {f.get('work_type')} | {','.join(_stages(f))} | {f.get('outcome')} | {fr} "
             f"| {_cell(f.get('summary'))} |"
         )
     md += ["", "## Sessions short of their goal"]
@@ -573,7 +598,7 @@ def draft_discovery(
             {
                 "ref": ref,
                 "sessions": sorted(sids),
-                "link_evidence": sorted({k for ks in sids.values() for k in ks}),
+                "link_evidence": {s: sorted(ks) for s, ks in sorted(sids.items())},
                 "size": {k: p.get(k) for k in ("additions", "deletions", "changed_files")},
                 "outcome": {
                     "state": p["state"],
@@ -615,7 +640,6 @@ def draft_discovery(
         "control": [],
         "pain_points": [],
         "shipyard_feedback": None,
-        "extra_fields": {},
         "unknown": [
             "analysis",
             "patterns[].why",
@@ -708,7 +732,7 @@ def _definitions(name: str, kind: str, dirs: list[Path]) -> list[Path]:
 
 
 def _skill_names(r: dict[str, Any]) -> dict[str, int]:
-    return {**(r["skills"].get("slash") or {}), **(r["skills"].get("tool") or {})}
+    return dict(Counter(r["skills"].get("slash") or {}) + Counter(r["skills"].get("tool") or {}))
 
 
 def _goal_metrics(
@@ -754,7 +778,9 @@ def _goal_metrics(
             interventions.setdefault(skill, Counter()).update(c)
     turns = tally("human_turns")
     cost = session_costs(rows, _prices())
-    plan_runs = Counter({k: n for r in rows for k, n in _skill_names(r).items() if k in PLANNING_SKILLS})
+    plan_runs = sum(
+        (Counter({k: n for k, n in _skill_names(r).items() if k in PLANNING_SKILLS}) for r in rows), Counter()
+    )
     planned = {
         p["ref"]
         for p in merged
@@ -831,6 +857,7 @@ def _goal_metrics(
             "T3": {
                 **cost,
                 "median_cost_per_merged_pr_usd": per_pr(lambda p: (p.get("tokens") or {}).get("usd_estimate")),
+                "merged_prs_unpriced": sum(1 for p in merged if (p.get("tokens") or {}).get("unpriced_models")),
                 "median_peak_context": round(
                     median([r["cache"]["peak_context"] for r in rows if r.get("cache")] or [0])
                 ),
@@ -1335,16 +1362,26 @@ def _prices() -> dict[str, Any]:
     return json.loads(PRICING.read_text(encoding="utf-8"))
 
 
-def _price(model: str, prices: dict[str, Any], unpriced: set[str]) -> dict[str, float]:
+def _price(model: str, prices: dict[str, Any], seen: dict[str, str | None]) -> dict[str, float]:
+    """The price of the longest table entry `model` starts with; records that entry, or None, in `seen`."""
     match = max((k for k in prices["models"] if model.startswith(k)), key=len, default=None)
-    if match is None:
-        unpriced.add(model)
-        return {}
-    return prices["models"][match]
+    seen[model] = match
+    return prices["models"][match] if match else {}
 
 
-def _cost(model: str, counts: dict[str, int], prices: dict[str, Any], unpriced: set[str]) -> dict[str, float]:
-    p = _price(model, prices, unpriced)
+def _pricing_flags(seen: dict[str, str | None]) -> dict[str, Any]:
+    return {
+        "unpriced_models": sorted(m for m, k in seen.items() if k is None),
+        "prefix_priced_models": {m: k for m, k in sorted(seen.items()) if k and k != m},
+    }
+
+
+def _pricing_summary(cost: dict[str, Any]) -> dict[str, Any]:
+    return {k: cost.get(k) for k in ("unpriced_models", "unpriced_tokens", "prefix_priced_models")}
+
+
+def _cost(model: str, counts: dict[str, int], prices: dict[str, Any], seen: dict[str, str | None]) -> dict[str, float]:
+    p = _price(model, prices, seen)
     if not p:
         return {}
     m = prices["cache_write_multipliers"]
@@ -1360,34 +1397,42 @@ def _cost(model: str, counts: dict[str, int], prices: dict[str, Any], unpriced: 
 
 
 def _split_share(rows: list[dict[str, Any]], shares: Counter, prices: dict[str, Any]) -> dict[str, Any] | None:
-    """A PR's share of its sessions' tokens and cost: a session linked to n PRs gives each 1/n."""
+    """A PR's share of its sessions' tokens and cost: a session linked to n PRs gives each 1/n.
+
+    `usd_estimate` is None when any of its tokens ran on a model the price table lacks.
+    """
     if not rows:
         return None
     tokens: Counter = Counter()
     usd = 0.0
+    seen: dict[str, str | None] = {}
     for r in rows:
         n = shares[r["session_id"]] or 1
         for side in ("main", "subagents"):
             for model, counts in ((r.get("tokens") or {}).get(side) or {}).items():
                 tokens.update({k: v / n for k, v in counts.items() if k.endswith("_tokens")})
-                usd += sum(_cost(model, counts, prices, set()).values()) / n
-    return {**{k: round(v) for k, v in tokens.items()}, "usd_estimate": round(usd, 2)}
+                usd += sum(_cost(model, counts, prices, seen).values()) / n
+    flags = _pricing_flags(seen)
+    usd_estimate = None if flags["unpriced_models"] else round(usd, 2)
+    return {**{k: round(v) for k, v in tokens.items()}, "usd_estimate": usd_estimate, **flags}
 
 
 def _session_table(roots: list[Path], since: date, out: Path) -> list[dict[str, Any]]:
-    cache = out / "sessions.jsonl"
-    if cache.is_file():
-        rows = [json.loads(line) for line in cache.read_text(encoding="utf-8").splitlines() if line]
-        if all("tokens" in r and "projects_root" in r for r in rows):
-            return rows
-        print(f"{cache} predates the token split or several transcript folders; rebuilding it", file=sys.stderr)
+    """The session table, reused only when `sessions.meta.json` shows it was built from these roots and this date."""
+    table, meta = out / "sessions.jsonl", out / "sessions.meta.json"
+    key = {"version": SESSION_TABLE_VERSION, "since": since.isoformat(), "projects": sorted(str(p) for p in roots)}
+    if table.is_file() and meta.is_file() and json.loads(meta.read_text(encoding="utf-8")) == key:
+        return _read_jsonl(table)
+    if table.is_file():
+        print(f"{table} was built from other inputs than {key}; rebuilding it", file=sys.stderr)
     start = datetime.combine(since, datetime.min.time(), tzinfo=UTC)
     by_id: dict[str, dict[str, Any]] = {}
     for root in roots:
         for r in sessions.collect(root, start):
             by_id.setdefault(r["session_id"], {**r, "projects_root": str(root)})
     rows = sorted(by_id.values(), key=lambda r: r["started_at"])
-    _write_jsonl(cache, rows)
+    _write_jsonl(table, rows)
+    meta.write_text(json.dumps(key) + "\n", encoding="utf-8")
     return rows
 
 
@@ -1461,18 +1506,48 @@ def _size(lines: list[str]) -> int:
     return sum(len(x) + 1 for x in lines)
 
 
-def _session_repos(r: dict[str, Any]) -> set[str]:
-    repos = {m.group(1) for u in _urls(r) for m in [_PR_URL.match(u)] if m}
+def _session_repos(r: dict[str, Any], keys: tuple[str, ...] = (*LINK_URL_KEYS, "pr_urls_mentioned")) -> set[str]:
+    repos = {m.group(1) for u in _urls(r, keys) for m in [_PR_URL.match(u)] if m}
     if slug := _remote_slug(r.get("cwd")):
         repos.add(slug)
     return repos
 
 
-def _urls(r: dict[str, Any]) -> list[str]:
+def _urls(r: dict[str, Any], keys: tuple[str, ...]) -> list[str]:
     lk = r.get("links") or {}
-    return [u for k in ("pr_urls_created", "pr_urls_linked", "pr_urls_mentioned") for u in lk.get(k) or []]
+    return [u for k in keys for u in lk.get(k) or []]
 
 
+def _overlaps(r: dict[str, Any], p: dict[str, Any]) -> bool:
+    end = p.get("merged_at") or p.get("closed_at")
+    started, ended = sessions._parse_ts(r["started_at"]), sessions._parse_ts(r["ended_at"])
+    return ended >= sessions._parse_ts(p["created_at"]) and (end is None or started <= sessions._parse_ts(end))
+
+
+def _stages(facet: dict[str, Any]) -> list[str]:
+    """A facet's approach stages in order; a facet written before stages were a list holds one string."""
+    v = facet.get("approach")
+    return [v] if isinstance(v, str) else list(v or [])
+
+
+def _reconcile(expected: list[str], got: list[str], what: str) -> None:
+    dup = sorted(k for k, n in Counter(got).items() if n > 1)
+    missing, extra = sorted(set(expected) - set(got)), sorted(set(got) - set(expected))
+    assert not (dup or missing or extra), (
+        f"{what}: {len(missing)} missing {missing[:5]}, {len(extra)} extra {extra[:5]}, duplicated {dup[:5]}"
+    )
+
+
+def _clear(d: Path, *patterns: str) -> None:
+    d.mkdir(parents=True, exist_ok=True)
+    stale = [f for pattern in patterns for f in d.glob(pattern)]
+    for f in stale:
+        f.unlink()
+    if stale:
+        print(f"removed {len(stale)} files an earlier run left in {d}", file=sys.stderr)
+
+
+@cache
 def _remote_slug(cwd: str | None) -> str | None:
     if not cwd or not Path(cwd).is_dir():
         return None
@@ -1493,6 +1568,10 @@ def _text(content: Any) -> str:
 
 def _flat(s: str) -> str:
     return re.sub(r"\s+", " ", s).strip()
+
+
+def _read_json(path: Path) -> Any:
+    return json.loads(path.read_text(encoding="utf-8"))
 
 
 def _read_jsonl(path: Path) -> list[dict[str, Any]]:

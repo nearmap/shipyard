@@ -39,8 +39,9 @@ def test_row_folds_subagents_and_extracts_links_and_interventions():
     assert row["skills"] == {"slash": {"sy:ship": 1}, "tool": {"sy:standards": 1}, "tool_nested": {}}
     assert row["by_skill"] == {
         "none": {"user_turns": 1},
-        "sy:ship": {"asks": 1, "tool_errors": 1, "permission_denials": 1, "interrupts": 1, "user_turns": 1},
-    }, "interventions go to the skill the person started, and sy:standards inside it does not take over"
+        "sy:ship": {"asks": 1, "tool_errors": 1, "permission_denials": 1},
+        "sy:standards": {"interrupts": 1, "user_turns": 1},
+    }, "a later Skill call takes over; a tool error stays with the skill current when its call was issued"
     assert row["tool_error_classes"] == {"user_denied": 1, "not_found": 1}
     assert row["agents"] == {
         "dispatched": {"sy:hunt": 1},
@@ -59,6 +60,6 @@ def test_row_folds_subagents_and_extracts_links_and_interventions():
     assert set(tokens["by_agent_type"]) == {"sy:hunt", "sy:debater"}
     assert row["cache"] == {
         "peak_context": 901,
-        "gt_5m": {"gaps": 1, "write_tokens": {"model-big": 900}},
+        "gt_5m": {"gaps": 1, "write_tokens": {"model-big": {"5m": 0, "1h": 900}}},
         "gt_1h": {"gaps": 0, "write_tokens": {}},
     }, "the reply after the 55-minute gap rewrote the cache"

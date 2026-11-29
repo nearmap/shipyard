@@ -34,7 +34,7 @@ Whiteboard owns: problem, aim, options, decisions, diagrams and flows, non-goals
 
 ## The record
 
-`<folder>` is the `whiteboard.dir` value that `get_config` reports, then `<slug>/` (tool names resolve per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/config-values.md`).
+`<folder>` is the `whiteboard.dir` value that `get_config` reports (`${CLAUDE_PLUGIN_ROOT}/skills/shared/references/config-values.md`), then `<slug>/`.
 
 When `whiteboard.dir` is not absolute or has a path segment starting with `.`, or the slug (from Open, or from `$ARGUMENTS` on Resume) is not one segment of lowercase words and hyphens, name the value and stop.
 

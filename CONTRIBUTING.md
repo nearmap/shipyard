@@ -22,6 +22,15 @@ Shipyard's own rules are the parts in `docs/standards/`, one file per rule: how 
 
 **A release candidate.** Pin the marketplace to a branch, tag, or commit SHA as [docs/installation.md](docs/installation.md#persistent-across-sessions) describes.
 
+**Smoke a branch headlessly.** From the checkout root, run:
+
+```bash
+claude plugin eval --case 'smoke-*' --runs 1 --ablation none --no-publish --allow-real-servers \
+  --allow-tools mcp__plugin_sy_sy__set-status mcp__plugin_sy_sy__get-issue . && python scripts/context_probe.py
+```
+
+This is the MVP branch's smoke command. The `evals/smoke-*` cases start the real `sy` server and check that the agent tool guard refuses a leaf agent's tracker write and dispatch, and that `get-issue` takes `key` for `issue`. The eval sandbox replaces `HOME` and passes no tracker credentials, so no case reaches a tracker. `scripts/context_probe.py` measures the first-turn context of `reply ok` and `/sy:ship PROBE-0` with this checkout loaded and the installed `sy` disabled. It exits 1 when either one grows more than 5% past `scripts/context_baseline.json`. `--compare-installed` adds the installed plugin's numbers, and `--update` records a new baseline. The baseline is taken in this repository, because the count includes the repo's own CLAUDE.md and memory.
+
 Test every new install or marketplace command in a throwaway config before you document it: `CLAUDE_CONFIG_DIR=$(mktemp -d) claude plugin ...` never touches your real `~/.claude`.
 
 ## Declined ideas

@@ -1,0 +1,7 @@
+{
+  "repo": "shipyard",
+  "probes": {
+    "reply_ok": 36665,
+    "ship_probe": 40895
+  }
+}

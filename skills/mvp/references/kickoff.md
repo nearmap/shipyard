@@ -9,6 +9,7 @@ A complete brief has every one of these sections:
 - goal and deadline;
 - scope: each thing the MVP must build, one item per line;
 - deploy target, deploy command, and version check — the command that reports which SHA is live. "Localhost only" is a valid answer and needs no command;
+- smoke command — what proves the deployed thing behaves, cheap enough to run on every deploy; "none" is valid only with a reason;
 - deploy side effects — who or what else sees the target change;
 - shortcuts accepted;
 - rules the build must keep — each asked and recorded as a positive must, never as a refused negation ("No X", "Don't Y"); these become ledger rules;

@@ -137,6 +137,13 @@ def test_shipyard_scan_measures_one_transcript(tmp_path: Path):
     assert s["pointers"]["hook_blocks"] == ["abcdef12:L6 10:31:01 Bash"], s["pointers"]
 
 
+def test_shipyard_scan_reads_a_real_headless_transcript():
+    path = Path(__file__).parent / "fixtures" / "retro" / "background_handback.jsonl"
+    s = retro._shipyard_scan(path, "a9c1847e55ec")
+    assert s["first_context"] == 56_496, s
+    assert (s["handbacks"], s["open_agents_at_end"], s["hook_blocks"], s["tool_errors"]) == (1, 0, 0, {}), s
+
+
 def test_digest_drops_plain_tools_past_line_ten_thousand():
     lines = [f"L{10_000 + n} 10:00:00 TOOL Bash: {'x' * 500}" for n in range(100)]
     lines += ["L20000 10:00:00 USER: keep me", "L20001 10:00:00 TOOL Agent: keep me too"]

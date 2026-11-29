@@ -834,7 +834,10 @@ def _shipyard_scan(path: Path, sid: str) -> dict[str, Any]:
             continue
         kind, ts = rec.get("type"), rec.get("timestamp")
         if kind in ("queue-operation", "attachment"):
-            in_flight -= _notified(line)
+            if done := _notified(line) & in_flight:
+                in_flight -= done
+                s["handbacks"] += 1
+                s["handback_chars"] += len(line)
             continue
         if kind not in ("user", "assistant") or not ts or rec.get("isMeta") or rec.get("isCompactSummary"):
             continue
@@ -854,7 +857,7 @@ def _shipyard_scan(path: Path, sid: str) -> dict[str, Any]:
         for b in blocks:
             if b.get("type") == "text":
                 text = b.get("text", "")
-                if done := _notified(text):
+                if done := _notified(text) & in_flight:
                     in_flight -= done
                     s["handbacks"] += 1
                     s["handback_chars"] += len(text)

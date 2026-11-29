@@ -12,11 +12,13 @@ Agents now write much of our code, and the share grows every month. This frees e
 
 Each goal has an ID. `/sy:retro` scores a person's sessions against them, one section per goal, and the interview asks what stands in the way of each goal.
 
+Patterns are judged against today's skills and the planned paths in [`docs/roadmap.md`](roadmap.md).
+
 ### Product lens: what the team gets
 
 - **P1.** Help each engineer get good at fractal planning: split large work into epics, then tasks, then PR-sized pieces.
 - **P2.** Make Shipyard useful to every person on the team, not only to its author.
-- **P3.** Let each person keep their own way of working. Give every path the same outputs: spec, PR and escalation.
+- **P3.** Let each person keep their own way of working. Give every path the same handover formats (`docs/roadmap.md` § Handover formats).
 - **P4.** Ask people only for the decisions that need them: value judgements and real escalations. Agents answer factual questions.
 - **P5.** Get from an agreed spec to a mergeable PR with as few human steps as possible.
 - **P6.** Make review cheap: terse comments for agents, a short summary for people.
@@ -33,7 +35,7 @@ Each goal has an ID. `/sy:retro` scores a person's sessions against them, one se
 | --- | --- |
 | P1 | planning layer of each session; planning skill runs; merged PRs that had a plan |
 | P2 | Shipyard use level; how often sessions reach their goal, with and without Shipyard |
-| P3 | approaches and work types; which outputs each path produced |
+| P3 | approaches and work types; which handover formats each path produced, counting research or spike work that ends in an evidence record |
 | P4 | each human turn classed as value judgement, factual, approval, steering or rescue; questions and interrupts by skill |
 | P5 | sessions, human turns, hours and failed CI commits per merged PR |
 | P6 | review comments and rounds per merged PR; which standards rule each comment enforces |

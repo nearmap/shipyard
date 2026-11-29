@@ -285,7 +285,43 @@
             }
           },
           "why": {
-            "description": "Interview: the person's own words, or \"unknown\".",
+            "description": "Interview: the answer as given, a picked option or the person's own words (see `source`), or \"unknown\".",
+            "type": "string"
+          },
+          "source": {
+            "description": "Interview: `option` when the person only picked an offered option, `own_words` when they wrote it, `both` when they picked and added words. Absent in older runs.",
+            "enum": [
+              "option",
+              "own_words",
+              "both"
+            ]
+          }
+        }
+      }
+    },
+    "not_applicable": {
+      "description": "Interview: goals from docs/vision.md the person says do not fit their work, keyed by goal id. The goal's metrics stay in `analysis`. Absent in older runs.",
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "required": [
+          "why",
+          "source"
+        ],
+        "properties": {
+          "why": {
+            "type": "string"
+          },
+          "source": {
+            "description": "Interview: `option` when the person only picked an offered option, `own_words` when they wrote it, `both` when they picked and added words. Absent in older runs.",
+            "enum": [
+              "option",
+              "own_words",
+              "both"
+            ]
+          },
+          "planned_path": {
+            "description": "A planned Shipyard path this work fits, e.g. a spike evidence record, named only when a doc in the Shipyard repository names it.",
             "type": "string"
           }
         }
@@ -308,6 +344,14 @@
               },
               "why": {
                 "type": "string"
+              },
+              "source": {
+                "description": "Interview: `option` when the person only picked an offered option, `own_words` when they wrote it, `both` when they picked and added words. Absent in older runs.",
+                "enum": [
+                  "option",
+                  "own_words",
+                  "both"
+                ]
               }
             }
           }
@@ -326,6 +370,14 @@
               },
               "why": {
                 "type": "string"
+              },
+              "source": {
+                "description": "Interview: `option` when the person only picked an offered option, `own_words` when they wrote it, `both` when they picked and added words. Absent in older runs.",
+                "enum": [
+                  "option",
+                  "own_words",
+                  "both"
+                ]
               }
             }
           }
@@ -352,6 +404,14 @@
         },
         "why": {
           "type": "string"
+        },
+        "source": {
+          "description": "Interview: `option` when the person only picked an offered option, `own_words` when they wrote it, `both` when they picked and added words. Absent in older runs.",
+          "enum": [
+            "option",
+            "own_words",
+            "both"
+          ]
         }
       }
     },
@@ -398,6 +458,14 @@
               "interview",
               "session_facets",
               "measured"
+            ]
+          },
+          "answer_source": {
+            "description": "For `source: interview`: how the person gave it, as in `patterns[].source`. Absent in older runs.",
+            "enum": [
+              "option",
+              "own_words",
+              "both"
             ]
           }
         }
@@ -657,6 +725,11 @@
           },
           "catch": {
             "type": "string"
+          },
+          "targets": {
+            "description": "What it answers: `friction:<class>` from the facets, `pattern:<id>`, or `usage`. Absent in older runs.",
+            "type": "string",
+            "pattern": "^(friction:.+|pattern:.+|usage)$"
           }
         }
       }

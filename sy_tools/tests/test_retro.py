@@ -180,6 +180,15 @@ def test_package_zips_the_approved_files_under_the_persons_name(tmp_path: Path):
 
 
 def test_collate_joins_packaged_retros_one_column_per_person(tmp_path: Path):
+    """Ada's run records answer sources and a goal that does not apply; Bo's predates both fields."""
+    sourced = {
+        "vision_closeness": {"rating": "close", "why": "Ada says so", "source": "own_words"},
+        "patterns": [
+            {"id": "P4-1", "goal": "P4", "pattern": "acts early", "evidence": ["x:L1"], "why": "w"},
+            {"id": "P5-1", "goal": "P5", "pattern": "few PRs", "evidence": [], "why": "picked", "source": "option"},
+        ],
+        "not_applicable": {"P5": {"why": "research ends in documents", "source": "both", "planned_path": "spike"}},
+    }
     for name, rating in (("Ada", "close"), ("Bo", "far")):
         run = tmp_path / name
         run.mkdir()
@@ -191,6 +200,7 @@ def test_collate_joins_packaged_retros_one_column_per_person(tmp_path: Path):
             "vision_closeness": {"rating": rating, "why": f"{name} says so"},
             "analysis": {"goals": {"P4": {"human_turns_by_class": {"steering": 3, "factual": 1}}}},
             "patterns": [{"id": "P4-1", "goal": "P4", "pattern": "acts early", "evidence": ["x:L1"], "why": "w"}],
+            **(sourced if name == "Ada" else {}),
             "shipyard_feedback": {
                 "signals": {"totals": {"sessions": 2, "median_first_context": 100_000, "hook_blocks": 4}},
                 "findings": [
@@ -215,3 +225,7 @@ def test_collate_joins_packaged_retros_one_column_per_person(tmp_path: Path):
     assert "| tool_or_env | 2.0 | 2.0 |" in md, md
     assert "| sy:doit / wrong_route | 1 | 1 | yes |" in md and "| sy:ship / overclaim |  | 1 |  |" in md, md
     assert "| hook_blocks_per_session | 2.0 | 2.0 |" in md, md
+    assert '- ada (close): "Ada says so"' in md and md.index("- ada (close)") < md.index("- bo (far)"), md
+    assert "| answers by source | own_words 1, both 1, option 1, unmarked 1 | unmarked 2 |" in md, md
+    assert "Why: picked (pick)" in md and "- does not apply for 1 of 2:" in md, md
+    assert '  - ada: "research ends in documents" (with a pick) (planned path: spike)' in md, md

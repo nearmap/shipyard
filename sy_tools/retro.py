@@ -11,6 +11,7 @@ back in. `analyze --out DIR` folds the `sy:session-read` facets in and writes `a
 
 import argparse
 from collections import Counter
+from collections.abc import Iterable
 from datetime import UTC, date, datetime, timedelta
 import json
 import os
@@ -427,14 +428,24 @@ def report(out: Path) -> dict[str, Any]:
     md += ["", "## Patterns and why"]
     for p in disc.get("patterns") or []:
         md += [f"- {p['id']} [{p['goal']}] {p['pattern']}", f"  - evidence: {', '.join(p['evidence'])}"]
-        md.append(f"  - why: {p['why']}")
-    md += ["", "## Vision closeness, control, Shipyard use, pain points"]
+        md.append(f"  - why: {_quote(p['why'], p.get('source'))}")
+    md += ["", "## Vision closeness, goals that do not apply, control, Shipyard use, pain points"]
     if closeness := disc.get("vision_closeness"):
-        md.append(f"- vision_closeness: {closeness['rating']}; why: {closeness['why']}")
+        md.append(
+            f"- vision_closeness: {closeness['rating']}; why: {_quote(closeness['why'], closeness.get('source'))}"
+        )
+    md += [
+        f"- not_applicable/{g}: {_quote(x.get('why'), x.get('source'))}"
+        for g, x in (disc.get("not_applicable") or {}).items()
+    ]
     md += [f"- control/{c['stage']}: {c['wants']}" for c in disc.get("control") or [] if isinstance(c, dict)]
     usage = disc.get("shipyard_usage") or {}
     for k in ("tried", "skipped"):
-        md += [f"- {k}/{u['skill']}: {u['why']}" for u in (usage.get(k) or []) if isinstance(u, dict)]
+        md += [
+            f"- {k}/{u['skill']}: {_quote(u['why'], u.get('source'))}"
+            for u in (usage.get(k) or [])
+            if isinstance(u, dict)
+        ]
     md += [
         f"- pain: {p['what']} [{', '.join(p['evidence'])}]"
         for p in disc.get("pain_points") or []
@@ -1047,6 +1058,8 @@ def _person(disc: dict[str, Any], facets: list[dict[str, Any]]) -> dict[str, Any
         "control": disc.get("control") or [],
         "shipyard_usage": disc.get("shipyard_usage") or {},
         "suggestions": disc.get("suggestions") or [],
+        "not_applicable": disc.get("not_applicable") or {},
+        "answer_sources": _by_source(src for _, src in _answers(disc)),
         "shipyard_findings": [
             {k: f.get(k) for k in ("skill", "class", "what", "fix")} for f in feedback.get("findings") or []
         ],
@@ -1100,6 +1113,7 @@ def _collation_md(people: list[dict[str, Any]]) -> str:
         ("compactions per session", lambda p: p["compactions_per_session"]),
         ("own skills", lambda p: p["own_skills"]),
         ("shipyard skills", lambda p: p["shipyard_skills"]),
+        ("answers by source", lambda p: p.get("answer_sources")),
         ("still unknown", lambda p: ", ".join(p["unknown"])),
     ):
         lines.append(row(label, fn))
@@ -1109,25 +1123,44 @@ def _collation_md(people: list[dict[str, Any]]) -> str:
     matrix("Outputs", "outputs")
     matrix("Work types", "work_types")
     matrix("Approaches", "approaches")
-    lines += ["", "## Vision closeness, in their words", ""]
+    lines += ["", "## Vision closeness, own words first", ""]
+    closeness = [(p, p["vision_closeness"] or {}) for p in people]
     lines += [
-        f"- {p['name']} ({(p['vision_closeness'] or {}).get('rating')}): {(p['vision_closeness'] or {}).get('why')}"
-        for p in people
+        f"- {p['name']} ({v.get('rating')}): {_quote(v.get('why'), v.get('source'))}"
+        for p, v in sorted(closeness, key=lambda pv: not _own_words(pv[1].get("source")))
     ]
-    goals = sorted({x["goal"] for p in people for x in p["patterns"]})
+    goals = sorted(
+        {x["goal"] for p in people for x in p["patterns"]} | {g for p in people for g in p["not_applicable"]}
+    )
     for g in goals:
-        lines += ["", f"## {g} patterns", ""]
-        for p in people:
-            for x in (x for x in p["patterns"] if x["goal"] == g):
-                evidence = ", ".join(x.get("evidence") or [])
-                lines.append(f"- {p['name']} {x['id']}: {x['pattern']} Why: {x.get('why')} [{evidence}]")
+        found = sorted(
+            ((p, x) for p in people for x in p["patterns"] if x["goal"] == g),
+            key=lambda px: not _own_words(px[1].get("source")),
+        )
+        sources = _by_source(x.get("source") for _, x in found if x.get("why") not in (None, "", "unknown"))
+        lines += ["", f"## {g} patterns (whys by source: {_flat_value(sources) or 'none'})", ""]
+        for p, x in found:
+            evidence = ", ".join(x.get("evidence") or [])
+            why = _quote(x.get("why"), x.get("source"))
+            lines.append(f"- {p['name']} {x['id']}: {x['pattern']} Why: {why} [{evidence}]")
+        na = [(p["name"], p["not_applicable"][g]) for p in people if g in p["not_applicable"]]
+        if na:
+            lines.append(f"- does not apply for {len(na)} of {len(people)}:")
+            lines += [
+                f"  - {name}: {_quote(x.get('why'), x.get('source'))}"
+                + (f" (planned path: {x['planned_path']})" if x.get("planned_path") else "")
+                for name, x in na
+            ]
     lines += ["", "## Pain points, control, Shipyard use, suggestions", ""]
     for p in people:
         lines += [f"- {p['name']} pain: {x['what']}" for x in p["pain_points"]]
         lines += [f"- {p['name']} control/{x['stage']}: {x['wants']}" for x in p["control"]]
         for k in ("tried", "skipped"):
             lines += [f"- {p['name']} {k}/{x['skill']}: {x['why']}" for x in p["shipyard_usage"].get(k) or []]
-        lines += [f"- {p['name']} try: {x.get('try')}. Why: {x.get('why')}" for x in p["suggestions"]]
+        lines += [
+            f"- {p['name']} try ({x.get('targets') or 'untargeted'}): {x.get('try')}. Why: {x.get('why')}"
+            for x in p["suggestions"]
+        ]
     if any(p["shipyard_findings"] for p in people):
         lines += _feedback_collation(people, head)
     return "\n".join(lines) + "\n"
@@ -1157,6 +1190,35 @@ def _feedback_collation(people: list[dict[str, Any]], head: str) -> list[str]:
         for f in p["shipyard_findings"]
     ]
     return lines
+
+
+def _answers(disc: dict[str, Any]) -> list[tuple[str, str | None]]:
+    """Every answered interview `why` as `(why, source)`; `source` is None in runs that predate it."""
+    usage = disc.get("shipyard_usage") or {}
+    found = [(x.get("why"), x.get("source")) for x in disc.get("patterns") or []]
+    found += [(x.get("why"), x.get("source")) for k in ("tried", "skipped") for x in usage.get(k) or []]
+    found += [(x.get("why"), x.get("source")) for x in (disc.get("not_applicable") or {}).values()]
+    found += [
+        (x.get("what"), x.get("answer_source")) for x in disc.get("pain_points") or [] if x.get("source") == "interview"
+    ]
+    if v := disc.get("vision_closeness"):
+        found.append((v.get("why"), v.get("source")))
+    return [(why, src) for why, src in found if why not in (None, "", "unknown")]
+
+
+def _by_source(sources: Iterable[str | None]) -> dict[str, int]:
+    counts = Counter(s or "unmarked" for s in sources)
+    return {k: counts[k] for k in ("own_words", "both", "option", "unmarked") if counts[k]}
+
+
+def _own_words(source: str | None) -> bool:
+    return source in ("own_words", "both")
+
+
+def _quote(why: str | None, source: str | None) -> str:
+    if _own_words(source):
+        return f'"{why}"' + (" (with a pick)" if source == "both" else "")
+    return f"{why} (pick)" if source == "option" else str(why)
 
 
 def _flat_value(v: Any) -> str:

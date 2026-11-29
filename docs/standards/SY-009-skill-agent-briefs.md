@@ -11,4 +11,4 @@ Applies to `skills/**` and `agents/**`.
 - A dispatch resolves model and effort as `skills/shared/references/model-dispatch.md` says, never from a literal in the text.
 - An agent does one job, and its tools are the fewest that job needs.
 
-Enforced by: `shipyard-standards` review mode. `scripts/validate.py` already enforces agent frontmatter, model floors, tool deny-lists, return contracts and `${CLAUDE_PLUGIN_ROOT}` paths (`check_agent_*`, `check_no_home_paths`); cite those checks, never restate them.
+Enforced by: `shipyard-standards` review mode. `scripts/validate.py` already enforces agent frontmatter, model floors, return contracts and `${CLAUDE_PLUGIN_ROOT}` paths (`check_agent_*`, `check_no_home_paths`); cite those checks, never restate them.

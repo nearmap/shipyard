@@ -45,96 +45,6 @@ LEGACY_CONFIG_ENV = {
     "SY_DONE_COLNAME", "SY_FRONTIER_MODEL", "SY_FRONTIER_FALLBACK", "SY_IMAGE_MODEL",
     "SY_DEBATE_MODEL", "SY_GH_PROJECT", "SY_GH_REPO",
 }
-# The two prefixes a `sy` tool is exposed under: a marketplace install's, then a project `.mcp.json`'s. A deny
-# line names both, because `disallowedTools` silently ignores a name that matches nothing.
-SY_PREFIXES = ("mcp__plugin_sy_sy__", "mcp__sy__")
-MEMORY_WRITE_TOOLS = {"memory_add", "memory_refute"}
-# Every tool that can write a file, as `hooks/hooks.json`'s PreToolUse matcher enumerates them (its
-# `Bash` leg aside, which is a shell not a write). One copy: a delegate refused `Write`/`Edit` but
-# granted `MultiEdit` is a delegate refused nothing.
-FILE_WRITE_TOOLS = ("Write", "Edit", "MultiEdit", "NotebookEdit")
-# Exactly the tracker-mutation verbs each `/sy:ship` worker's own procedure names: `start-resume.md`
-# step 7 sets status and self-assigns, `immutable-gate.md`'s promote step sets status, and
-# `implementation.md` names no tracker verb at all. Exact sets, not floors — a worker gaining or
-# losing one has to touch this line and the test that pins it.
-SHIP_WORKER_TRACKER_VERBS = {
-    "ship-start": {"set-status", "assign"},
-    "ship-build": set(),
-    "ship-gate": {"set-status"},
-}
-SHIP_WORKER_AGENTS = frozenset(SHIP_WORKER_TRACKER_VERBS)
-# Every agent must be able to ask whether a credential is present without ever reading its value.
-CHECK_ENV_TOOL = "check_env"
-# The built-ins a subagent can be handed, as observed on Claude Code 2.1.316: an agent's deny line names every one
-# it is not granted. `ToolSearch` and `SubagentHandback` are never governed -- deferred tools load through the one,
-# and a subagent's return travels through the other.
-GOVERNED_BUILTINS = frozenset({
-    "Read", "Write", "Edit", "MultiEdit", "NotebookEdit", "Glob", "Grep", "Bash", "PowerShell", "Agent", "Skill", "LSP",
-    "WebFetch", "WebSearch", "TodoWrite", "Artifact", "ArtifactCheck", "ArtifactComments", "ArtifactData",
-    "SendMessage", "TaskStop", "Monitor", "EnterWorktree", "ExitWorktree", "ExitPlanMode", "CronCreate", "CronDelete",
-    "CronList", "RemoteTrigger", "PushNotification", "DesignSync", "ShareOnboardingGuide", "ListAgents",
-    "ReportFindings", "ListMcpResourcesTool", "ReadMcpResourceTool", "ReadMcpResourceDirTool",
-})
-# The only authority for what each agent may hold: built-ins by name, `sy` tools bare. Every agent's
-# `disallowedTools:` line is derived from its entry here and checked against it by exact set equality.
-AGENT_GRANTS: dict[str, frozenset[str]] = {
-    "debate": frozenset({
-        "Agent", "Bash", "Glob", "Grep", "Read", "WebFetch", "WebSearch", "Write", "agent_model", "check_env",
-        "get_config", "scratch_dir",
-    }),
-    "debater": frozenset({"Bash", "Glob", "Grep", "Read", "WebFetch", "WebSearch", "check_env"}),
-    "explain-author": frozenset({
-        "Bash", "Glob", "Grep", "LSP", "Read", "WebFetch", "WebSearch", "Write", "check_env", "scratch_dir",
-    }),
-    "gate": frozenset({
-        "Agent", "Bash", "Glob", "Grep", "LSP", "Read", "Skill", "WebFetch", "WebSearch", "Write", "agent_model",
-        "check_env", "get_config", "scratch_dir",
-    }),
-    "gate-triage": frozenset({"Bash", "Glob", "Grep", "Read", "Write", "check_env", "scratch_dir"}),
-    "hunt": frozenset({
-        "Bash", "Glob", "Grep", "LSP", "Read", "WebFetch", "WebSearch", "Write", "check_env", "scratch_dir",
-    }),
-    "img-inspector": frozenset({"Bash", "Glob", "Read", "check_env"}),
-    "session-read": frozenset({"Read", "Write", "check_env"}),
-    "comment-tag": frozenset({"Read", "Write", "check_env"}),
-    "repo-review": frozenset({
-        "Bash", "Glob", "Grep", "LSP", "Read", "Skill", "WebFetch", "WebSearch", "Write", "check_env", "get_config",
-        "scratch_dir",
-    }),
-    "repo-standards": frozenset({"Bash", "Glob", "Grep", "Read", "Skill", "check_env", "get_config"}),
-    "seam": frozenset({
-        "Bash", "Glob", "Grep", "LSP", "Read", "WebFetch", "WebSearch", "Write", "check_env", "scratch_dir",
-    }),
-    "ship-build": frozenset({
-        "Agent", "Bash", "Edit", "Glob", "Grep", "LSP", "Read", "Skill", "Write", "agent_model", "check_env",
-        "get_config", "scratch_dir", "ship_state_update",
-    }),
-    "ship-gate": frozenset({
-        "Agent", "Bash", "Edit", "Glob", "Grep", "Read", "Skill", "Write", "agent_model", "check_env",
-        "fingerprint_config", "get_config", "scratch_dir", "set-status", "ship_gate_round", "ship_state_update",
-    }),
-    "ship-start": frozenset({
-        "Agent", "Bash", "Edit", "Glob", "Grep", "Read", "Skill", "Write", "agent_model", "assign", "check_env",
-        "fingerprint_config", "get_config", "memory_list", "memory_search", "scratch_dir", "set-status",
-        "ship_state_update",
-    }),
-    "slice": frozenset({"Bash", "Edit", "Glob", "Grep", "LSP", "Read", "Write", "check_env"}),
-    "spec-gate": frozenset({
-        "Bash", "Glob", "Grep", "LSP", "Read", "WebFetch", "WebSearch", "Write", "check_env", "scratch_dir",
-    }),
-    "sweep": frozenset({
-        "Bash", "Glob", "Grep", "LSP", "Read", "WebFetch", "WebSearch", "check_env", "find-issues", "get-issue",
-    }),
-    "trace": frozenset({
-        "Bash", "Glob", "Grep", "LSP", "Read", "WebFetch", "WebSearch", "Write", "check_env", "scratch_dir",
-    }),
-}
-# Claude Code's built-in language-server tool, granted only where a repository declares its own servers,
-# and the single copy of the guidance every grant of it is coupled to.
-LSP_TOOL = "LSP"
-LSP_REFERENCE = "skills/shared/references/lsp.md"
-# The reference section carrying both unavailable cases and the fallback, which every grant leans on.
-LSP_AVAILABILITY_HEADING = "## Availability is discovered, never assumed"
 # The single copy of the guidance for a repository's own MCP servers, which every agent inherits and cites.
 DOCS_MCP_REFERENCE = "skills/shared/references/docs-mcp.md"
 DOCS_MCP_AVAILABILITY_HEADING = "## Availability is discovered, never assumed"
@@ -264,6 +174,7 @@ REQUIRED = {
     "sy_tools/guards/review_guard.py",
     "sy_tools/guards/spec_gate_cap_guard.py",
     "sy_tools/guards/pr_session_guard.py",
+    "sy_tools/guards/agent_tool_guard.py",
     "sy_tools/pr/comment.py",
     "skills/tracker/SKILL.md",
     "skills/tracker/CONTRACT.md",
@@ -588,15 +499,6 @@ def _last_section(tail: str, rel: str, heading: str, errors: list[str]) -> str:
     return tail[:later.start()]
 
 
-def _grants(stem: str) -> frozenset[str]:
-    """What `AGENT_GRANTS` lets the agent `stem` hold, empty for a stem it has no entry for.
-
-    Empty rather than raising: `check_agent_denylists` reports the roster mismatch, and a raise here would abort
-    main() before it prints the collected list.
-    """
-    return AGENT_GRANTS.get(stem, frozenset())
-
-
 def _guard_mode_set(source: str, name: str) -> set[str] | None:
     """The mode names in `review_guard.py`'s `name` set literal, or None when no such literal is there.
 
@@ -866,13 +768,6 @@ def check_gate_loop(errors: list[str]) -> None:
             "caller cannot match across rounds",
             errors,
         )
-    for verb in sorted(_grants(Path(triage_rel).stem) & CANONICAL_VERBS):
-        fail(
-            f"{triage_rel}: AGENT_GRANTS grants the tracker verb {verb!r}; triage decides nothing but "
-            "dispositions, so a tracker write from here is a record no caller authored",
-            errors,
-        )
-
     sandbox_modes = _guard_mode_set(guard, "SANDBOX_WRITE_MODES")
     review_modes = _guard_mode_set(guard, "REVIEW_MODES")
     if sandbox_modes is None or review_modes is None:
@@ -895,36 +790,9 @@ def check_gate_loop(errors: list[str]) -> None:
             if not brief.is_file():
                 fail(
                     f"{guard_rel}: {mode!r} is guarded as a review mode but `agents/{mode}.md` does not "
-                    "exist; a mode with no brief is a typo or a deleted agent, and skipping it passes every "
-                    "grant check on a name nothing dispatches",
+                    "exist; a mode with no brief is a typo or a deleted agent",
                     errors,
                 )
-                continue
-            granted = _grants(mode)
-            if mode in sandbox_modes:
-                if "Write" not in granted:
-                    fail(
-                        f"agents/{mode}.md: {guard_rel} lets this mode write the scratch sandbox, but "
-                        "AGENT_GRANTS grants it no `Write`; a sandbox nothing is granted to write is a guard leg "
-                        "nothing exercises, and the brief's own persist step cannot run",
-                        errors,
-                    )
-                if "scratch_dir" not in granted:
-                    fail(
-                        f"agents/{mode}.md: AGENT_GRANTS grants no 'scratch_dir', so this sandbox-write mode "
-                        "cannot resolve the root it is allowed to write; a write grant with no way to find the "
-                        "sandbox lands outside it and is refused",
-                        errors,
-                    )
-            else:
-                for tool in FILE_WRITE_TOOLS:
-                    if tool in granted:
-                        fail(
-                            f"agents/{mode}.md: AGENT_GRANTS grants {tool!r}, but {guard_rel} guards this mode "
-                            "without granting it the sandbox; every write it attempts is refused, so the "
-                            "grant only buys a delegate that tries to write and fails",
-                            errors,
-                        )
 
     try:
         floors = json.loads((ROOT / "config/floors.json").read_text(encoding="utf-8"))
@@ -1231,161 +1099,6 @@ def check_agent_frontmatter_tiers(errors: list[str]) -> None:
                 )
 
 
-def check_agent_denylists(errors: list[str]) -> None:
-    """Every agent's `disallowedTools:` line denies exactly what `AGENT_GRANTS` does not grant it.
-
-    An agent declaring no `tools:` inherits the session's whole pool, every repository MCP server included, so the
-    deny line is the only thing keeping a built-in or `sy` tool from an agent not granted it. Claude Code ignores
-    a deny name that matches nothing, so the line is checked by exact set equality: a typo is a missing deny.
-    """
-    server_tools = _sy_server_tools()
-    if not server_tools:
-        fail(
-            "sy_tools/server.py: no `@mcp.tool(name=...)` could be read, or one registers without an explicit "
-            "`name=`, so the deny lines below cannot be derived and a `sy` tool would pass ungoverned",
-            errors,
-        )
-    if set(AGENT_GRANTS) != EXPECTED_AGENTS:
-        fail(
-            f"AGENT_GRANTS covers {sorted(AGENT_GRANTS)}, not the agent roster {sorted(EXPECTED_AGENTS)}; an agent "
-            "with no entry is checked against an empty grant",
-            errors,
-        )
-    universe = GOVERNED_BUILTINS | server_tools
-    for stem, granted in sorted(AGENT_GRANTS.items()):
-        if outside := sorted(granted - universe):
-            fail(
-                f"AGENT_GRANTS[{stem!r}] grants {outside}, which are neither governed built-ins nor `sy` server "
-                "tools; a misspelled grant is one the deny line silently withholds",
-                errors,
-            )
-        if CHECK_ENV_TOOL not in granted:
-            fail(
-                f"AGENT_GRANTS[{stem!r}] grants no {CHECK_ENV_TOOL!r}, so this agent cannot ask whether a "
-                "credential is present without shelling out and leaking its value into the transcript",
-                errors,
-            )
-        if stem not in SHIP_WORKER_AGENTS:
-            continue
-        if memory_writes := sorted(granted & MEMORY_WRITE_TOOLS):
-            fail(
-                f"AGENT_GRANTS[{stem!r}] grants {memory_writes}, but only the /sy:ship parent writes the "
-                "user-global memory store; a worker relays a MEMORY_REFUTE candidate instead",
-                errors,
-            )
-        declared_verbs = SHIP_WORKER_TRACKER_VERBS[stem]
-        granted_verbs = granted & CANONICAL_VERBS
-        if granted_verbs != declared_verbs:
-            missing = sorted(declared_verbs - granted_verbs)
-            extra = sorted(granted_verbs - declared_verbs)
-            fail(
-                f"AGENT_GRANTS[{stem!r}]: this /sy:ship worker's procedure names exactly the tracker verbs "
-                f"[{', '.join(sorted(declared_verbs)) or 'none'}], but it is granted "
-                f"[{', '.join(sorted(granted_verbs)) or 'none'}]"
-                + (f"; missing {missing} (canonical spelling is hyphenated)" if missing else "")
-                + (f"; extra {extra}" if extra else ""),
-                errors,
-            )
-    for p in sorted((ROOT / "agents").glob("*.md")):
-        rel = p.relative_to(ROOT)
-        block = _frontmatter_block(p.read_text(encoding="utf-8"))
-        if re.search(r"^tools:", block, re.M):
-            fail(
-                f"{rel}: declares `tools:`, an allowlist that cuts the agent off from every repository MCP server; "
-                "grants live in AGENT_GRANTS and reach the frontmatter as its `disallowedTools:` line",
-                errors,
-            )
-        if re.search(r"^disallowedTools:.*\n(?:[ \t]*\n)*[ \t]+\S", block, re.M):
-            fail(
-                f"{rel}: `disallowedTools:` is followed by an indented continuation line, which YAML folds into "
-                "its last deny name so that name matches nothing; keep the whole deny-list on one line",
-                errors,
-            )
-        lines = re.findall(r"^disallowedTools:[ \t]*(.*)$", block, re.M)
-        canonical = _deny_line(_grants(p.stem), server_tools)
-        if len(lines) != 1 or not lines[0].strip():
-            fail(
-                f"{rel}: must carry exactly one single-line comma-separated `disallowedTools:`, found {len(lines)}; "
-                f"its canonical form is `disallowedTools: {canonical}`",
-                errors,
-            )
-            continue
-        declared = {entry.strip() for entry in lines[0].split(",")}
-        expected = set(canonical.split(", "))
-        if declared != expected:
-            fail(
-                f"{rel}: `disallowedTools:` must deny exactly what AGENT_GRANTS does not grant; missing "
-                f"{sorted(expected - declared)}, unexpected {sorted(declared - expected)}. "
-                f"Canonical line: `disallowedTools: {canonical}`",
-                errors,
-            )
-
-
-def _sy_server_tools() -> frozenset[str]:
-    """Every tool name `sy_tools/server.py` registers, read at check time so a monkeypatched `ROOT` is honoured."""
-    path = ROOT / "sy_tools/server.py"
-    if not path.is_file():
-        return frozenset()
-    decorators = re.findall(r"^[ \t]*@mcp\.tool\b(.*)$", path.read_text(encoding="utf-8"), re.M)
-    names = [m.group(1) for d in decorators if (m := re.match(r"""\(name=["']([\w-]+)["']""", d))]
-    # One unnamed registration exposes a tool no deny line can be derived for, so it voids the whole read.
-    return frozenset(names) if len(names) == len(decorators) else frozenset()
-
-
-def _deny_line(granted: frozenset[str], server_tools: frozenset[str]) -> str:
-    """The canonical deny value: ungranted built-ins sorted, then each ungranted `sy` tool under both prefixes."""
-    builtins = sorted(GOVERNED_BUILTINS - granted)
-    sy = [prefix + tool for tool in sorted(server_tools - granted) for prefix in SY_PREFIXES]
-    return ", ".join(builtins + sy)
-
-
-def check_lsp_grants(errors: list[str]) -> None:
-    """The `LSP` grant and the reference governing it travel together, in both directions.
-
-    Standalone rather than a leg of `check_agent_denylists`: every rule there is about what an agent may hold,
-    and this one couples a built-in grant to a file outside `agents/`.
-    """
-    # Read here rather than through `check_invariants`'s `read()`, which raises on any missing file: a
-    # synthetic tree exercising this rule would then have to carry every path that function reads.
-    reference = ROOT / LSP_REFERENCE
-    if not reference.is_file():
-        # Reported by the REQUIRED sweep too, and stated again here rather than skipped: a pin that goes
-        # quiet on the file it reads is how a grant keeps citing guidance nobody has.
-        fail(f"{LSP_REFERENCE} is missing, and every grant below cites it", errors)
-        return
-    body = reference.read_text(encoding="utf-8")
-    # Scoped to the section that carries the rule, as `_bounded_section`'s other callers are: the same four
-    # words appear in the prose around it -- the opening paragraph names `lspServers`, the navigation section
-    # names `Grep` -- so an unscoped containment pin stays satisfied by that prose long after the rule it is
-    # meant to protect has been hollowed out.
-    section = _bounded_section(body, LSP_AVAILABILITY_HEADING, LSP_REFERENCE, errors)
-    if section is not None and not all(term in section for term in ("absent", "PATH", "`Grep`", "`Read`")):
-        fail(
-            f"{LSP_REFERENCE} must keep both unavailable cases — no server declared, and a server whose "
-            "command is not on the session PATH — and name `Grep`/`Read` as the fallback; short of that, "
-            "the grants below cite a file that leaves an agent reading an unreachable language server as "
-            "a fault to fix",
-            errors,
-        )
-    for p in sorted((ROOT / "agents").glob("*.md")):
-        text = p.read_text(encoding="utf-8")
-        granted = LSP_TOOL in _grants(p.stem)
-        cited = LSP_REFERENCE in text
-        if granted and not cited:
-            fail(
-                f"{p.relative_to(ROOT)}: AGENT_GRANTS grants {LSP_TOOL!r} but the brief never cites "
-                f"{LSP_REFERENCE}; an unguided grant is one an agent reaches for as a `Grep` substitute "
-                "and reports as broken wherever no server is configured",
-                errors,
-            )
-        elif cited and not granted:
-            fail(
-                f"{p.relative_to(ROOT)}: the brief cites {LSP_REFERENCE} but AGENT_GRANTS grants no "
-                f"{LSP_TOOL!r}, so it describes navigation this agent can never perform",
-                errors,
-            )
-
-
 def check_docs_mcp_citations(errors: list[str]) -> None:
     """Every agent cites the docs-MCP reference, which keeps its fallback, and none names a repository's server."""
     reference = ROOT / DOCS_MCP_REFERENCE
@@ -1454,6 +1167,7 @@ def check_hooks(errors: list[str]) -> None:
         ("sy_tools.guards.review_guard", ("PreToolUse",)),
         ("sy_tools.guards.spec_gate_cap_guard", ("PreToolUse",)),
         ("sy_tools.guards.pr_session_guard", ("PreToolUse",)),
+        ("sy_tools.guards.agent_tool_guard", ("PreToolUse",)),
         ("sy_tools.usage", ("Stop", "SubagentStop")),
         ("sy_tools.eval_events", ("PreToolUse", "SubagentStop", "Stop")),
         ("sy_tools.context_watch", ("PostToolUse", "Stop")),
@@ -1856,13 +1570,9 @@ def check_invariants(errors: list[str]) -> None:
     # Section-scoped to §7, where the plan half's fields are defined.
     if "`reference: " not in spec.partition("## 7.")[2].partition("\n## ")[0]:
         fail("spec §7 must define the optional `reference` field an MVP-derived Task's plan carries", errors)
-    if "get-issue" not in _grants("sweep"):
-        fail("sweep must hold the get-issue read it is documented to use for ticket tails", errors)
     for name, text in (("ship-build agent", build_agent), ("implementation", impl), ("gate", gate)):
         if "never point `sy:sweep` at the tracker" not in text:
             fail(f"{name} dispatches sy:sweep and must state it never points sy:sweep at the tracker", errors)
-    if {"Agent", "Skill"} & _grants("spec-gate"):
-        fail("spec-gate reviews a plan and dispatches nothing; it must carry no Agent/Skill tool", errors)
     completeness = ("standards exceptions", "docs requiring updates", "visual-debug obligations", "`pre-gate checkpoint: ")
     if any(field not in spec for field in completeness):
         fail(
@@ -2189,8 +1899,6 @@ def check_invariants(errors: list[str]) -> None:
             fail(f"{name} must resolve the worktree root via the worktree.root config key", errors)
 
     gate_fm = gate.split("---", 2)[1]
-    if "Skill" not in _grants("gate"):
-        fail("gate agent must allow the Skill tool", errors)
     if re.search(r"^skills:\s*$", gate_fm, re.M):
         fail("gate must not preload standards; conformance review is invoked lazily", errors)
     if 'agent_model {"name": "gate"}' not in gate_ref:
@@ -2336,16 +2044,6 @@ def check_invariants(errors: list[str]) -> None:
         fail(
             "agents/gate.md § Review must name `repo-review` and label a promoted finding as originating "
             "there; the GATE worker's carve-out cannot fire on a finding it cannot tell apart from gate's own",
-            errors,
-        )
-    # repo-review runs at the harness's three-level nesting cap, where the Agent tool is not exposed at all
-    # (model-dispatch § Nesting is capped). Granting it there re-creates a vetting step that silently never
-    # runs; the refutation it cannot do lives one level up, and both halves are droppable on their own.
-    if "Agent" in _grants("repo-review"):
-        fail(
-            "agents/repo-review.md must not grant the Agent tool: it runs at the agent-nesting cap, where "
-            "the tool is withheld whatever the frontmatter lists, so every dispatch it is told to make is "
-            "an instruction that silently never runs",
             errors,
         )
     for token, why in (
@@ -2530,8 +2228,6 @@ def main() -> int:
     check_no_repo_scratch_refs(errors)
     check_agent_floors(errors)
     check_agent_frontmatter_tiers(errors)
-    check_agent_denylists(errors)
-    check_lsp_grants(errors)
     check_docs_mcp_citations(errors)
     check_contract_completeness(errors)
     check_hooks(errors)

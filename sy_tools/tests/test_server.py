@@ -231,6 +231,18 @@ async def test_initialize_list_and_call_roundtrip():
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize("alias", ["key", "id"])
+async def test_an_issue_id_sent_as_key_or_id_reaches_the_verb(monkeypatch, alias):
+    """Models reach for `key`/`id` after a compaction; a refusal there costs a whole retry for no safety."""
+    recorder = _Recorder()
+    monkeypatch.setattr(server.tracker, "adapter", lambda: recorder)
+    async with mcp.Client(server.mcp) as client:
+        result = await client.call_tool("get-issue", {alias: "PROJ-1"})
+    assert result.is_error is False, result.content
+    assert recorder.calls[0][1] == ("PROJ-1",), recorder.calls
+
+
+@pytest.mark.anyio
 @pytest.mark.parametrize(("tool", "args", "verb", "expected_args", "expected_kwargs"), WIRING)
 async def test_each_canonical_tool_reaches_its_verb_with_the_arguments_it_was_given(
     monkeypatch, tool, args, verb, expected_args, expected_kwargs

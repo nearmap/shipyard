@@ -33,6 +33,7 @@ A reference read earlier in this session is only a summary after compaction; re-
 - Localhost first. Deploy only on the user's word.
 - A deploy is verified by the brief's version check reporting the pushed SHA, never by readiness alone.
 - A ledger entry is posted on each deploy, each new user rule, and each hold change (`references/loop.md`).
+- Never call the MVP ready while a `scope:` item is open or a bug has neither ticket nor waiver (`references/loop.md` § Ready to close).
 - Every shortcut gets a `Shortcut: <what was faked> -> <what production needs>` trailer on the commit that takes it.
 - Ask only through `AskUserQuestion` (`${CLAUDE_PLUGIN_ROOT}/skills/shared/references/user-interaction.md`).
 - Tracker mechanics belong to the `tracker` skill (`/sy:tracker`); this skill names canonical verbs only.

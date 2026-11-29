@@ -35,6 +35,7 @@ Ask through `AskUserQuestion` only when research cannot settle a decision that c
 - Run the premise + prior-work check before deep archaeology: confirm the goal's premise still holds on the intended base, and search for existing, shipped, duplicate, or sibling work — tracker `find-issues` over summary/label plus a code/PR search. A premise already delivered, invalidated, or owned by an open sibling stops here with that evidence (correct or close the item via the `tracker` skill) rather than producing a plan for work that should not ship.
 - Map entry points directly or through `sy:sweep` according to size.
 - Establish goal, definition of done, boundaries, constraints, and priorities.
+- For UI work, ask through `AskUserQuestion` how the change will be checked in a real browser: the flows to exercise, who opens it, and whether the agent runs a browser smoke test itself. Write the answer as an acceptance criterion.
 - Suggest, as a single optional aside (not a gate), that the user run `/rename spec: <goal-slug>` or `/rename spec <task> <slug>` once nameable.
 
 ## 2. Create or load the Task

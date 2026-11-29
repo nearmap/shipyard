@@ -1,11 +1,14 @@
 """`review_guard`'s own assertion corpus, run under pytest as well as from its `self-test` argv."""
 from __future__ import annotations
 
+import json
 from pathlib import Path
+import subprocess
 
+import mcp
 import pytest
 
-from sy_tools import config
+from sy_tools import config, server
 from sy_tools.guards import review_guard
 
 
@@ -29,6 +32,31 @@ def test_repo_review_writes_into_the_root_the_resolver_itself_reports():
     # The task-keyed sibling the agent brief warns against: one directory over, and wholly outside the sandbox.
     sibling = {'file_path': str(root.parent / 'AM-0000' / 'findings.md')}
     assert review_guard.decision('repo-review', 'Write', sibling, cwd=cwd) is not None
+
+
+@pytest.mark.anyio
+async def test_the_sandbox_is_the_scratch_dir_tools_root_even_when_the_event_cwd_is_another_repo(tmp_path, monkeypatch):
+    """Guard and `scratch_dir` tool once keyed on different checkouts and denied every write the tool invited."""
+    target, other = tmp_path / 'target-repo', tmp_path / 'other-repo'
+    for repo in (target, other):
+        repo.mkdir()
+        subprocess.run(['git', 'init', '-q'], cwd=repo, check=True)
+    monkeypatch.setenv('HOME', str(tmp_path / 'home'))
+    monkeypatch.setenv('CLAUDE_PROJECT_DIR', str(target))
+    monkeypatch.chdir(other)
+    config.reload()
+    try:
+        async with mcp.Client(server.mcp) as client:
+            result = await client.call_tool('scratch_dir', {'repo': True})
+        tool_root = Path(json.loads(result.content[0].text)['path'])
+        assert tool_root.name == 'target-repo', tool_root
+        cwd = str(other)
+        assert review_guard.decision('gate', 'Write', {'file_path': str(tool_root / 'v.md')}, cwd=cwd) is None
+        cwd_keyed = tool_root.parent / 'other-repo' / 'v.md'
+        assert review_guard.decision('gate', 'Write', {'file_path': str(cwd_keyed)}, cwd=cwd) is not None
+    finally:
+        monkeypatch.undo()
+        config.reload()
 
 
 @pytest.mark.parametrize('mode', sorted(review_guard.SANDBOX_WRITE_MODES))

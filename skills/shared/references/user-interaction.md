@@ -2,6 +2,8 @@
 
 Every skill that talks to you directly — `/sy:plan`, `/sy:spec`, `/sy:ship`, `/sy:doit`, `/sy:spike`, `/sy:mvp`, `/sy:shutdown`, `/sy:pr`, `/sy:explain`, `/sy:whiteboard` — uses exactly one of three modes per turn and never blends them: a decision folded into narration reads as one more sentence and gets missed. Whichever mode a turn is in, it goes through `/sy:tighten` before it is sent. `/sy:ci`, `/sy:standards`, and `/sy:help` never talk to you directly and are out of scope here.
 
+Every request for a user action or decision goes through `AskUserQuestion`: approve, merge, deploy, run a command, choose, answer. Prose may explain it; the ask carries the action. A turn never ends with an action request only in prose, because it gets lost in the text above it. Any ask about a bug outside the current scope offers "File a ticket".
+
 ## Status
 
 Narrative prose: what happened, what changed, what's next. Nothing about this turn requires you to act. A status update never ends with a question folded into the prose ("let me know if...", "does this look right?") — if a decision is actually pending, the turn is a Question or an Action needed.
@@ -16,7 +18,11 @@ In `/sy:ship`, `/sy:spec`, `/sy:spike` and `/sy:mvp`, once the `sy: main-thread 
 
 ## Action needed
 
-Something outside a multiple-choice pick that only you can do — resolve external state, run a command. Close the turn with one isolated block, headed `## Action needed`, stating exactly what's needed and why the run is waiting on it. It is the last thing in the turn, at most one per turn.
+Something outside a multiple-choice pick that only you can do — resolve external state, run a command. State it in one isolated block, headed `## Action needed`: exactly what's needed and why the run is waiting on it. At most one per turn. Then close the turn with an `AskUserQuestion` on it: done / cannot do it / other.
+
+## Messages to other sessions
+
+A message to another session never claims the user's approval or request unless it quotes an `AskUserQuestion` answer verbatim. A session that receives a request needing approval asks its own user through `AskUserQuestion`, citing that quote. Before replying to a peer, check it is still running: a stale socket means it is gone.
 
 ## Optional suggestions
 

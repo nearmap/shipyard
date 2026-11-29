@@ -4,7 +4,6 @@ description: >-
   Read one batch of Claude Code session digests for /sy:retro and write one fixed-enum facet
   record per session, every friction detail carrying an evidence pointer. Reads only the batch
   and digest files it is given; writes only its facets file.
-disallowedTools: Agent, Artifact, ArtifactCheck, ArtifactComments, ArtifactData, Bash, CronCreate, CronDelete, CronList, DesignSync, Edit, EnterWorktree, ExitPlanMode, ExitWorktree, Glob, Grep, LSP, ListAgents, ListMcpResourcesTool, Monitor, MultiEdit, NotebookEdit, PowerShell, PushNotification, ReadMcpResourceDirTool, ReadMcpResourceTool, RemoteTrigger, ReportFindings, SendMessage, ShareOnboardingGuide, Skill, TaskStop, TodoWrite, WebFetch, WebSearch, mcp__plugin_sy_sy__add-dependency, mcp__sy__add-dependency, mcp__plugin_sy_sy__add-label, mcp__sy__add-label, mcp__plugin_sy_sy__agent_model, mcp__sy__agent_model, mcp__plugin_sy_sy__assign, mcp__sy__assign, mcp__plugin_sy_sy__attach-artifact, mcp__sy__attach-artifact, mcp__plugin_sy_sy__attachment-download, mcp__sy__attachment-download, mcp__plugin_sy_sy__attachment-update, mcp__sy__attachment-update, mcp__plugin_sy_sy__create-issue, mcp__sy__create-issue, mcp__plugin_sy_sy__find-issues, mcp__sy__find-issues, mcp__plugin_sy_sy__fingerprint_config, mcp__sy__fingerprint_config, mcp__plugin_sy_sy__get-issue, mcp__sy__get-issue, mcp__plugin_sy_sy__get_config, mcp__sy__get_config, mcp__plugin_sy_sy__link-parent, mcp__sy__link-parent, mcp__plugin_sy_sy__memory_add, mcp__sy__memory_add, mcp__plugin_sy_sy__memory_list, mcp__sy__memory_list, mcp__plugin_sy_sy__memory_refute, mcp__sy__memory_refute, mcp__plugin_sy_sy__memory_search, mcp__sy__memory_search, mcp__plugin_sy_sy__plan_file, mcp__sy__plan_file, mcp__plugin_sy_sy__post-comment, mcp__sy__post-comment, mcp__plugin_sy_sy__post-log, mcp__sy__post-log, mcp__plugin_sy_sy__pr_comment, mcp__sy__pr_comment, mcp__plugin_sy_sy__preflight, mcp__sy__preflight, mcp__plugin_sy_sy__reload_config, mcp__sy__reload_config, mcp__plugin_sy_sy__scratch_dir, mcp__sy__scratch_dir, mcp__plugin_sy_sy__set-status, mcp__sy__set-status, mcp__plugin_sy_sy__ship_gate_round, mcp__sy__ship_gate_round, mcp__plugin_sy_sy__ship_phase, mcp__sy__ship_phase, mcp__plugin_sy_sy__ship_state_update, mcp__sy__ship_state_update, mcp__plugin_sy_sy__show_config, mcp__sy__show_config, mcp__plugin_sy_sy__type-convert, mcp__sy__type-convert, mcp__plugin_sy_sy__update-issue, mcp__sy__update-issue, mcp__plugin_sy_sy__usage_summarize, mcp__sy__usage_summarize, mcp__plugin_sy_sy__validate_config, mcp__sy__validate_config, mcp__plugin_sy_sy__worker_handbacks, mcp__sy__worker_handbacks
 model: sonnet
 effort: medium
 ---
@@ -24,6 +23,7 @@ Describe what happened, never how good the person is. Write one record per sessi
 - `friction`: a count per class, only classes that occurred, one per event that cost a turn, a retry or a review round: `wrong_approach`, `misunderstood_request`, `repeated_fix` (the same fix tried more than once), `tool_or_env`, `permission`, `over_asking`, `slow_or_stuck`, `context_loss`, `scope_creep`, `review_rework` (rework after a review finding).
 - `friction_detail`: the single costliest friction in one sentence ending with its pointer, or `""`.
 - `summary`: one sentence: what the person wanted and whether they got it.
+- `shipyard_findings`: only for a session whose `measured.skills` names a `sy:` skill; omit the field otherwise. A list, `[]` when nothing, of where Shipyard itself fell short: `{"class", "skill", "what", "evidence", "fix"}`. `class` is one of `wrong_route` (a skill routed the work to the wrong path), `user_correction` (the person corrected or pushed back on what a skill did), `overclaim` (a skill claimed done, ready or verified, and was later shown wrong), `scope_dropped` (agreed scope left undone without saying so), `thin_handback` (a return too thin to act on), `restart_loss` (work lost or nearly lost to a `/clear`, a crash or a resume), `tool_error`, `hook_block`, `classifier_denial`, `idle_wait` (the work sat waiting on a decision), `context_bloat`, `rework` (the same work done twice), or `other`. `skill` is the `sy:` skill or agent it happened in. `what` is one sentence of fact. `evidence` is a list of `<session_id first 8>:L<line> HH:MM:SS` pointers, each with the person's exact words in quotes or a number. `fix` is one concrete change to Shipyard. These are facts about Shipyard, never about the person.
 
 Never infer intent, mood or skill level. Quote at most 15 words from the person, and write `[redacted]` in place of anything that looks like a credential, a customer name or private data. Never copy code or file contents.
 
@@ -31,10 +31,8 @@ A digest too large for one `Read` is read whole in line ranges, in order. If the
 
 ## Return contract
 
-Write a JSON list with `Write` to the path you were given, one object per input session in input order, each `{"session_id": ..., <the fields above>}`. Then hand back once per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/agent-returns.md`:
+Write a JSON list with `Write` to the path you were given, one object per input session in input order, each `{"session_id": ..., <the fields above>}`. Then hand back once per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/agent-returns.md`, with exactly this one line and nothing else. Everything else is in the file, and the caller runs many of these.
 
 ```text
-FACETS: <path written>
-SESSIONS: <n written>/<n in batch>
-FRICTION: <top classes with counts, one line>
+FACETS: <path written> <n written>/<n in batch>
 ```

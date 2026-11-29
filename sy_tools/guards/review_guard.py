@@ -31,9 +31,9 @@ can still mutate. An explicit argv naming a review mode, or `self-test`, still f
 that mode.
 
 The write sandbox the `SANDBOX_WRITE_MODES` subset gets is the repository's own scratch
-directory, resolved from the event's cwd (see `scratch_root`) and never from the
-environment. Resolving it is the only thing this script asks of the config resolver, and
-a resolution it cannot make fails closed. Every other review mode is purely read-only.
+directory, resolved exactly as the `scratch_dir` MCP tool resolves it (see `scratch_root`).
+Resolving it is the only thing this script asks of the config resolver, and a resolution it
+cannot make fails closed. Every other review mode is purely read-only.
 """
 from __future__ import annotations
 
@@ -121,17 +121,13 @@ def deny(reason: str) -> None:
     }))
 
 
-def scratch_root(cwd: str) -> Path | None:
-    """The sandbox-write modes' writable root for this event, or None when it cannot be resolved.
+def scratch_root() -> Path | None:
+    """The sandbox-write modes' writable root, or None when it cannot be resolved.
 
-    Resolved from the event's own `cwd`, which is the load-bearing part. Claude Code exports
-    `CLAUDE_PROJECT_DIR` to a hook subprocess but not to a subagent's own Bash tool, so a root
-    derived from the environment would name the main checkout here and the worktree there: inside a
-    `/sy:ship` worktree the guard would deny every sandboxed write as an escape while the agent believed
-    it was writing inside the sandbox it had been given. `repo_scratch_dir` keys on the logical
-    repository, so guard and guarded agree from either without depending on `CLAUDE_PROJECT_DIR` or
-    any working-directory convention (absent a `GIT_COMMON_DIR`/`GIT_DIR` override, which neither the
-    hook nor the agent sets), and containment stays `scratch_dir`'s own logic.
+    Exactly what the `scratch_dir` MCP tool returns for `repo=true`: `repo_scratch_dir()` from `repo_root()`,
+    never from the event's cwd. Resolving from the cwd let guard and tool key on different checkouts whenever
+    a session's cwd and `CLAUDE_PROJECT_DIR` named different repositories, so the guard denied every write
+    into the directory the tool had just handed the agent.
 
     None means the root could not be resolved at all, and every caller treats it as deny: a guard
     that cannot say where the sandbox is must not grant a write into it. `SystemExit` is caught
@@ -140,7 +136,7 @@ def scratch_root(cwd: str) -> Path | None:
     """
     try:
         from sy_tools import config as sy_config
-        return sy_config.repo_scratch_dir(Path(cwd))
+        return sy_config.repo_scratch_dir()
     except (SystemExit, Exception):
         return None
 
@@ -165,7 +161,7 @@ def _sandbox(root: Path | None) -> str:
 
 def decision(mode: str, tool: str, args: dict, cwd: str) -> str | None:
     """Return a deny reason, or None to allow."""
-    root = scratch_root(cwd)
+    root = scratch_root()
     if tool in {'Write', 'Edit', 'MultiEdit', 'NotebookEdit'}:
         path = args.get('file_path') or args.get('path') or args.get('notebook_path') or ''
         if mode in SANDBOX_WRITE_MODES and path and under_scratch(path, cwd, root):
@@ -214,6 +210,8 @@ def _classify_bash(command: str, mode: str, cwd: str, root: Path | None) -> str 
     if re.search(r'\bsed\s+-[^\n;]*i\b', command) or re.search(r'\bperl\s+-[^\n;]*pi\b', command):
         return f'{mode} review: in-place edit mutates files'
     for segment in re.split(r'[;&|\n]+', command):
+        if mode in SANDBOX_WRITE_MODES and _removes_only_inside(segment, cwd, root):
+            continue
         reason = _segment_reason(segment)
         if reason:
             return f'{mode} review: {reason}'
@@ -317,6 +315,18 @@ def _remote_reason(cmd: str, rest: list[str]) -> str | None:
     return None
 
 
+def _removes_only_inside(segment: str, cwd: str, root: Path | None) -> bool:
+    """An `rm` whose every operand is strictly inside the sandbox root: how a sandbox mode clears build outputs."""
+    tokens = _tokens(segment)
+    operands = [t for t in tokens[1:] if not t.startswith('-')]
+    return (
+        root is not None
+        and bool(operands)
+        and tokens[0] == 'rm'
+        and all(under_scratch(o, cwd, root) and (Path(cwd) / o).resolve() != root.resolve() for o in operands)
+    )
+
+
 def _tokens(segment: str) -> list[str]:
     """A segment's words, quote-aware, falling back to a whitespace split when the quoting is unbalanced."""
     try:
@@ -395,11 +405,11 @@ def _self_test() -> None:
         outside = Path(tmp) / 'outside'
         outside.mkdir()
         (root / 'link').symlink_to(outside, target_is_directory=True)
-        globals()['scratch_root'] = lambda cwd: root
+        globals()['scratch_root'] = lambda: root
         try:
             _run_cases(root)
             _run_remote_cases()
-            globals()['scratch_root'] = lambda cwd: None
+            globals()['scratch_root'] = lambda: None
             for mode in sorted(SANDBOX_WRITE_MODES):
                 for tool, tool_input in (
                     ('Write', {'file_path': str(root / 'repro.py')}),
@@ -478,6 +488,11 @@ def _run_cases(root: Path) -> None:
                 (mode, 'Write', {'file_path': 'src/a.py'}, True),
                 (mode, 'Bash', {'command': f'echo data > {root / "out.txt"}'}, False),
                 (mode, 'Bash', {'command': 'echo data > /tmp/out.txt'}, True),
+                (mode, 'Bash', {'command': f'rm -rf {root / "build" / "target"}'}, False),
+                (mode, 'Bash', {'command': f'rm -rf {root}'}, True),
+                (mode, 'Bash', {'command': f'rm -rf {root / "build"} src'}, True),
+                (mode, 'Bash', {'command': f'rm -rf {root / ".." / "other"}'}, True),
+                (mode, 'Bash', {'command': f'rm -rf {root / "link"}'}, True),
             )
         ],
         # Shapes the generated set does not model: a nested path, a symlink pointing out of the root, and

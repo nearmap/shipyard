@@ -403,6 +403,200 @@
         }
       }
     },
+    "shipyard_feedback": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "description": "Facts about Shipyard, never about the person; null at Shipyard level none. `signals` is measured over the sessions that ran a sy: skill; `findings` start as the facets' shipyard_findings and are consolidated in step 4b.",
+      "required": [
+        "summary",
+        "signals",
+        "findings"
+      ],
+      "properties": {
+        "summary": {
+          "type": "string",
+          "description": "Two to four sentences for people, or \"unknown\" until step 4b."
+        },
+        "signals": {
+          "type": "object",
+          "required": [
+            "sessions",
+            "totals"
+          ],
+          "properties": {
+            "sessions": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "session",
+                  "skills",
+                  "first_context",
+                  "peak_context",
+                  "compactions",
+                  "clears",
+                  "tool_errors",
+                  "validation_errors",
+                  "hook_blocks",
+                  "classifier_denials",
+                  "ask_wait_minutes",
+                  "handbacks",
+                  "handback_chars",
+                  "pointers"
+                ],
+                "properties": {
+                  "session": {
+                    "type": "string"
+                  },
+                  "skills": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "first_context": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  },
+                  "peak_context": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  },
+                  "compactions": {
+                    "type": "integer"
+                  },
+                  "clears": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "required": [
+                        "line",
+                        "at",
+                        "agents_in_flight",
+                        "skill"
+                      ],
+                      "properties": {
+                        "line": {
+                          "type": "integer"
+                        },
+                        "at": {
+                          "type": "string"
+                        },
+                        "agents_in_flight": {
+                          "type": [
+                            "integer",
+                            "null"
+                          ]
+                        },
+                        "skill": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  },
+                  "tool_errors": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": "integer"
+                    }
+                  },
+                  "validation_errors": {
+                    "type": "integer"
+                  },
+                  "hook_blocks": {
+                    "type": "integer"
+                  },
+                  "classifier_denials": {
+                    "type": "integer"
+                  },
+                  "ask_wait_minutes": {
+                    "type": "array",
+                    "items": {
+                      "type": "number"
+                    }
+                  },
+                  "handbacks": {
+                    "type": "integer"
+                  },
+                  "handback_chars": {
+                    "type": "integer"
+                  },
+                  "pointers": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            "totals": {
+              "type": "object"
+            }
+          }
+        },
+        "findings": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "class",
+              "skill",
+              "what",
+              "evidence",
+              "fix"
+            ],
+            "properties": {
+              "class": {
+                "enum": [
+                  "wrong_route",
+                  "user_correction",
+                  "overclaim",
+                  "scope_dropped",
+                  "thin_handback",
+                  "restart_loss",
+                  "tool_error",
+                  "hook_block",
+                  "classifier_denial",
+                  "idle_wait",
+                  "context_bloat",
+                  "rework",
+                  "other"
+                ]
+              },
+              "skill": {
+                "type": "string",
+                "description": "The sy: skill or agent it happened in."
+              },
+              "what": {
+                "type": "string",
+                "description": "One sentence of fact."
+              },
+              "evidence": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "`<session8>:L<n> HH:MM:SS` plus the quote or number."
+              },
+              "fix": {
+                "type": "string",
+                "description": "A concrete Shipyard change."
+              }
+            }
+          }
+        }
+      }
+    },
     "extra_fields": {
       "description": "A repository's own fields, from discover.extra_fields.",
       "type": "object"

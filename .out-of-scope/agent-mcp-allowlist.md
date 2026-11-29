@@ -1,11 +1,16 @@
-# Reaching a repository's MCP servers through an agent's `tools:` allowlist
+# Per-agent tool lists in agent frontmatter
 
-Shipyard agents carry no `tools:` allowlist, neither one with an `mcp__*` wildcard nor one naming a repository's servers.
+Shipyard agents carry neither a `tools:` allowlist nor a `disallowedTools:` deny-list. Every agent inherits the session's whole tool pool, the repository's own MCP servers included.
 
 ## Why
 
-On Claude Code 2.1.316 an `mcp__*` entry in a subagent's `tools:` grants nothing: the agent launches with no tool from any MCP server. Naming a server instead (`mcp__<server>__<tool>`) works only for the one repository that runs that server, and every Shipyard agent serves every repository. An agent with no `tools:` field inherits the session's whole tool pool, the repository's own MCP servers included, so each agent instead carries a `disallowedTools:` deny-list derived from `AGENT_GRANTS` in `scripts/validate.py` and checked against it by exact equality. `skills/shared/references/docs-mcp.md` governs how agents use what they inherit.
+On Claude Code 2.1.316 an `mcp__*` entry in a subagent's `tools:` grants nothing: the agent launches with no tool from any MCP server. Naming a server instead (`mcp__<server>__<tool>`) works only for the one repository that runs that server, and every Shipyard agent serves every repository.
+
+Per-agent deny-lists worked, but Claude Code prints each agent's list into the `Agent` tool description of every session. Across 19 agents that cost about 23k tokens of context on every first turn, and the lists were tedious to keep in step with the `sy` server.
+
+The rules that matter now live in one `PreToolUse` hook, `sy_tools/guards/agent_tool_guard.py`. It denies a Shipyard subagent any tracker, memory or ship-state write the hook does not grant it, and denies agent dispatch to every agent but the orchestrators. The main session and other plugins' agents are not governed. `skills/shared/references/docs-mcp.md` governs how agents use the MCP tools they inherit.
 
 ## Prior requests
 
 - AM-1801: the allowlist variants were probed and rejected in favour of the deny-list.
+- AM-2094: the deny-lists were dropped for the hook, to cut first-turn context.

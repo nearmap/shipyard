@@ -5,11 +5,15 @@
 Every entry is a `post-comment` whose `human` half opens `# MVP ledger` and says what changed, in the user's words. Its `agent_detail` half is a full snapshot, never a delta, posted as one ```text fenced block:
 
 ```text
-change: rule | deploy | hold | harvest
+change: rule | scope | deploy | hold | harvest
 rules:
 - <every live rule, verbatim, the brief's rules included>
+scope:
+- <each item in the brief's scope>: done | open
+bugs:
+- <bug found during the MVP>: <ticket key> | waived   # or: bugs: none
 deploys:
-- target: <name>; sha: <pushed SHA>; version_check: <result>
+- target: <name>; sha: <pushed SHA>; version_check: <result>; open: <open scope items, or none>
 hold: <target>; since: <date>; side_effect: <from the brief>   # or: hold: none
 harvest: <reference SHA>   # or: harvest: none
 shortcuts_since_last_deploy:
@@ -28,8 +32,14 @@ The first deploy to a shared target opens a hold: write a `hold` entry naming th
 
 Scope may grow freely while the goal stands. A change of goal is a `rule` entry, never a body edit.
 
+A scope item is marked `done` only when it is built and shown working. A bug found during the MVP becomes a ticket via `create-issue`, or the user waives it via `AskUserQuestion`; a ledger note alone is not enough.
+
+## Ready to close
+
+Before saying the MVP is ready, or starting HARVEST, list every `scope:` item with its state. While one is `open`, the MVP is not ready, unless the user drops that item via `AskUserQuestion`; record the drop as a `scope` entry. Every bug must have a ticket or a waiver first.
+
 ## Commits
 
 Commit often, so a shortcut is recorded on the commit that takes it rather than reconstructed later. Anything the build depends on outside git — generators, data builders, throwaway scripts — is committed as soon as it is used; a reference that cannot be rebuilt from its SHA is no reference.
 
-The user says the MVP is done → route to HARVEST.
+The user says the MVP is done → run § Ready to close, then route to HARVEST.

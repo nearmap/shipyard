@@ -4,7 +4,8 @@
 adding `--repo owner/name ...` fetches their PR outcomes, links them to sessions, renders one digest per session,
 writes facet and comment batches, and drafts `discovery.json`. `fold-tags --out DIR` folds `sy:comment-tag` results
 back in. `analyze --out DIR` folds the `sy:session-read` facets in and writes `analysis.json`, one section per goal.
-`report --out DIR` writes `analysis-agents.md`; `package --out DIR --name NAME` zips the approved files to share.
+`report --out DIR` writes `analysis-agents.md` and, when the person used Shipyard, `shipyard-feedback.md`.
+`package --out DIR --name NAME` zips the approved files to share.
 `collate --src DIR --out DIR` joins every approved retro under DIR (zips or folders) into `collation.json` and `.md`.
 """
 
@@ -33,7 +34,29 @@ _PR_URL = re.compile(r"https://[^/\s]+/([^/\s]+/[^/\s]+)/pull/(\d+)")
 _COMMAND = re.compile(r"<command-name>([^<]*)</command-name>(?:.*?<command-args>([^<]*)</command-args>)?", re.S)
 _EVENT = re.compile(r"L\d+ \S+ ([A-Z]+)(?: ([^:\s]+))?:")
 _DEFAULT_BRANCHES = {"main", "master", "HEAD", ""}
-SHARED_FILES = ("discovery.json", "analysis.md", "analysis-agents.md", "facets.jsonl")
+FEEDBACK_FILE = "shipyard-feedback.md"
+SHARED_FILES = ("discovery.json", "analysis.md", "analysis-agents.md", "facets.jsonl", FEEDBACK_FILE)
+FEEDBACK_CLASSES = (
+    "wrong_route",
+    "user_correction",
+    "overclaim",
+    "scope_dropped",
+    "thin_handback",
+    "restart_loss",
+    "tool_error",
+    "hook_block",
+    "classifier_denial",
+    "idle_wait",
+    "context_bloat",
+    "rework",
+    "other",
+)
+HOOK_BLOCK = "PreToolUse"
+CLASSIFIER_DENIAL = "auto mode classifier"
+VALIDATION_ERROR = ("InputValidationError", "validation error")
+ASYNC_LAUNCH = "Async agent launched"
+_NOTIFIED = re.compile(r"<task-notification>.*?<tool-use-id>([^<]+)</tool-use-id>", re.S)
+_COMMAND_NAME = re.compile(r"<command-name>/?([^<]*)</command-name>")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -98,7 +121,10 @@ def projects_roots() -> list[Path]:
 
 
 def package(out: Path, name: str) -> Path:
-    """Zip the four approved files to share, each prefixed with the person's name, into `retro-<name>-<date>.zip`."""
+    """Zip the approved files to share, each prefixed with the person's name, into `retro-<name>-<date>.zip`.
+
+    `shipyard-feedback.md` is left out only at Shipyard level `none`, where `report` writes none.
+    """
     disc = json.loads((out / "discovery.json").read_text(encoding="utf-8"))
     assert disc["approval"]["status"] == "approved", "approve the run before packaging it"
     slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
@@ -106,6 +132,9 @@ def package(out: Path, name: str) -> Path:
     path = out / f"retro-{slug}-{disc['window']['until']}.zip"
     with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
         for f in SHARED_FILES:
+            if f == FEEDBACK_FILE and not (out / f).is_file():
+                assert disc["sessions"]["shipyard"]["level"] == "none", f"{f} missing: run report first"
+                continue
             z.write(out / f, f"{slug}-{f}")
     return path
 
@@ -345,11 +374,19 @@ def analyze(out: Path) -> dict[str, Any]:
     disc["analysis"] = analysis
     disc["unknown"] = [u for u in disc["unknown"] if u != "analysis"]
     disc_path.write_text(json.dumps(disc, indent=1) + "\n", encoding="utf-8")
-    return {"sessions_with_facets": len(facets), "sessions_in_scope": len(rows), "goals": sorted(analysis["goals"])}
+    feedback = shipyard_signals(out)
+    return {
+        "sessions_with_facets": len(facets),
+        "sessions_in_scope": len(rows),
+        "goals": sorted(analysis["goals"]),
+        "shipyard_findings": len(feedback["findings"]) if feedback else None,
+    }
 
 
 def report(out: Path) -> dict[str, Any]:
     """Write `analysis-agents.md`: the full evidence behind `analysis.md`, for agents that act on the retro.
+
+    When the person used Shipyard, also write `shipyard-feedback.md` from discovery.json's `shipyard_feedback`.
 
     Every goal metric, every pattern with its evidence and answer, the weekly trend, the costliest sessions, every
     session short of its goal, every merged PR, and every friction detail grouped by class. Dollar values are
@@ -358,6 +395,11 @@ def report(out: Path) -> dict[str, Any]:
     disc = json.loads((out / "discovery.json").read_text(encoding="utf-8"))
     analysis = disc["analysis"]
     assert analysis, "discovery.json has no analysis: run analyze first"
+    if disc["sessions"]["shipyard"]["level"] != "none":
+        if not disc.get("shipyard_feedback"):
+            shipyard_signals(out)
+            disc = json.loads((out / "discovery.json").read_text(encoding="utf-8"))
+        (out / FEEDBACK_FILE).write_text(_feedback_md(disc), encoding="utf-8")
     facets = {f["session_id"]: f for f in _read_jsonl(out / "facets.jsonl")}
     rows = {r["session_id"]: r for r in _read_jsonl(out / "sessions.jsonl") if r["session_id"] in facets}
     prices = _prices()
@@ -515,6 +557,7 @@ def draft_discovery(
         "vision_closeness": {"rating": "unknown", "why": "unknown"},
         "control": [],
         "pain_points": [],
+        "shipyard_feedback": None,
         "extra_fields": {},
         "unknown": [
             "analysis",
@@ -533,6 +576,68 @@ def shipyard_level(sy_sessions: int, sessions: int) -> str:
     if not sy_sessions:
         return "none"
     return "light" if sy_sessions < 5 or sy_sessions * 10 < sessions else "regular"
+
+
+def shipyard_signals(out: Path) -> dict[str, Any] | None:
+    """Measure Shipyard friction over every kept session that ran a `sy:` skill, into discovery.json.
+
+    Per session: first-turn and peak context, compactions, each `/clear` that led into a `sy:` skill with the background
+    agents still in flight at it, main-thread tool errors by tool, hook blocks, auto-mode classifier denials, MCP
+    validation errors, AskUserQuestion waits and subagent hand-backs. Findings start as the facets' `shipyard_findings`
+    and are kept once present, so the consolidated list survives a rerun. Level `none` stores `null`.
+    """
+    disc_path = out / "discovery.json"
+    disc = json.loads(disc_path.read_text(encoding="utf-8"))
+    if disc["sessions"]["shipyard"]["level"] == "none":
+        disc["shipyard_feedback"] = None
+        disc_path.write_text(json.dumps(disc, indent=1) + "\n", encoding="utf-8")
+        return None
+    rows = _read_jsonl(out / "sessions.jsonl")
+    sy = [
+        r
+        for r in rows
+        if (out / "digests" / f"{r['session_id']}.txt").is_file() and any(k.startswith("sy:") for k in _skill_names(r))
+    ]
+    scans: dict[str, dict[str, Any]] = {}
+
+    def scan(r: dict[str, Any]) -> dict[str, Any]:
+        if r["session_id"] not in scans:
+            path = Path(r["projects_root"]) / r["project_dir"] / f"{r['session_id']}.jsonl"
+            scans[r["session_id"]] = _shipyard_scan(path, r["session_id"])
+        return scans[r["session_id"]]
+
+    per = []
+    for r in sy:
+        s = scan(r)
+        for c in s["clears"]:
+            if c["agents_in_flight"] is None and (before := _predecessor(r, rows)):
+                c["agents_in_flight"] = scan(before)["open_agents_at_end"]
+        per.append(
+            {
+                "session": r["session_id"][:8],
+                "skills": sorted(k for k in _skill_names(r) if k.startswith("sy:")),
+                "peak_context": (r.get("cache") or {}).get("peak_context"),
+                "compactions": r.get("compactions", 0),
+                **{k: v for k, v in s.items() if k != "open_agents_at_end"},
+            }
+        )
+    prev = disc.get("shipyard_feedback") or {}
+    findings = prev.get("findings")
+    if findings is None:
+        findings = []
+        for f in _read_jsonl(out / "facets.jsonl") if (out / "facets.jsonl").is_file() else []:
+            for x in f.get("shipyard_findings") or []:
+                assert x.get("class") in FEEDBACK_CLASSES, (
+                    f"{f['session_id']}: shipyard finding class {x.get('class')!r}"
+                )
+                findings.append(x)
+    disc["shipyard_feedback"] = {
+        "summary": prev.get("summary", "unknown"),
+        "signals": {"sessions": per, "totals": _signal_totals(per)},
+        "findings": findings,
+    }
+    disc_path.write_text(json.dumps(disc, indent=1) + "\n", encoding="utf-8")
+    return disc["shipyard_feedback"]
 
 
 def _skill_names(r: dict[str, Any]) -> dict[str, int]:
@@ -700,6 +805,181 @@ def _weekly(rows: list[dict[str, Any]], facets: dict[str, dict[str, Any]]) -> li
     return out
 
 
+def _shipyard_scan(path: Path, sid: str) -> dict[str, Any]:
+    """Main-thread Shipyard signals of one transcript; a `/clear` that opens it has `agents_in_flight: None`."""
+    s: dict[str, Any] = {
+        "first_context": None,
+        "clears": [],
+        "tool_errors": Counter(),
+        "validation_errors": 0,
+        "hook_blocks": 0,
+        "classifier_denials": 0,
+        "ask_wait_minutes": [],
+        "handbacks": 0,
+        "handback_chars": 0,
+        "pointers": {},
+    }
+    names: dict[str, str] = {}
+    asked: dict[str, str] = {}
+    in_flight: set[str] = set()
+    pending: dict[str, Any] | None = None
+    started = False
+    for n, line in enumerate(path.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
+        try:
+            rec = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        kind, ts = rec.get("type"), rec.get("timestamp")
+        if kind not in ("user", "assistant") or not ts or rec.get("isMeta") or rec.get("isCompactSummary"):
+            continue
+        msg = rec.get("message") or {}
+        content = msg.get("content")
+        blocks = [{"type": "text", "text": content}] if isinstance(content, str) else content or []
+        blocks = [b for b in blocks if isinstance(b, dict)]
+        if kind == "assistant":
+            started = True
+            if s["first_context"] is None and isinstance(msg.get("usage"), dict):
+                s["first_context"] = sessions._context(msg["usage"])
+            for b in (b for b in blocks if b.get("type") == "tool_use"):
+                names[b.get("id", "")] = str(b.get("name"))
+                if b.get("name") == "AskUserQuestion":
+                    asked[b.get("id", "")] = ts
+            continue
+        for b in blocks:
+            if b.get("type") == "text":
+                text = b.get("text", "")
+                for tid in _NOTIFIED.findall(text):
+                    in_flight.discard(tid)
+                    s["handbacks"] += 1
+                    s["handback_chars"] += len(text)
+                for cmd in _COMMAND_NAME.findall(text):
+                    if cmd == "clear":
+                        pending = {"line": n, "at": ts[11:19], "agents_in_flight": len(in_flight) if started else None}
+                    elif pending and cmd.startswith("sy:"):
+                        s["clears"].append({**pending, "skill": cmd})
+                        pending = None
+                    elif cmd not in sessions.HOUSEKEEPING:
+                        pending = None
+                continue
+            if b.get("type") != "tool_result":
+                continue
+            tid, text = b.get("tool_use_id", ""), _text(b.get("content"))
+            name = names.get(tid, "unknown")
+            if tid in asked:
+                waited = sessions._parse_ts(ts) - sessions._parse_ts(asked.pop(tid))
+                s["ask_wait_minutes"].append(round(waited.total_seconds() / 60, 1))
+            if name in sessions.AGENT_TOOLS and text.lstrip().startswith(ASYNC_LAUNCH):
+                in_flight.add(tid)
+            elif name in sessions.AGENT_TOOLS:
+                s["handbacks"] += 1
+                s["handback_chars"] += len(text)
+            if not b.get("is_error"):
+                continue
+            s["tool_errors"][name] += 1
+            hit = next(
+                (
+                    k
+                    for k, needles in (
+                        ("hook_blocks", (HOOK_BLOCK,)),
+                        ("classifier_denials", (CLASSIFIER_DENIAL,)),
+                        ("validation_errors", VALIDATION_ERROR),
+                    )
+                    if any(x in text for x in needles)
+                ),
+                None,
+            )
+            if hit:
+                s[hit] += 1
+                ptrs = s["pointers"].setdefault(hit, [])
+                if len(ptrs) < 3:
+                    ptrs.append(f"{sid[:8]}:L{n} {ts[11:19]} {name}")
+    s["tool_errors"] = dict(s["tool_errors"].most_common())
+    s["open_agents_at_end"] = len(in_flight)
+    return s
+
+
+def _predecessor(r: dict[str, Any], rows: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """The session in the same project folder that ended last before `r` started: the one a leading `/clear` closed."""
+    before = [
+        x
+        for x in rows
+        if x["project_dir"] == r["project_dir"]
+        and x.get("projects_root") == r.get("projects_root")
+        and x["session_id"] != r["session_id"]
+        and x.get("ended_at")
+        and x["ended_at"] <= r["started_at"]
+    ]
+    return max(before, key=lambda x: x["ended_at"], default=None)
+
+
+def _signal_totals(per: list[dict[str, Any]]) -> dict[str, Any]:
+    waits = [w for s in per for w in s["ask_wait_minutes"]]
+    clears = [c for s in per for c in s["clears"]]
+    handbacks = sum(s["handbacks"] for s in per)
+    return {
+        "sessions": len(per),
+        "median_first_context": _median([s["first_context"] for s in per if s["first_context"] is not None]),
+        "median_peak_context": _median([s["peak_context"] for s in per if s["peak_context"] is not None]),
+        "compactions": sum(s["compactions"] for s in per),
+        "clears_into_sy": len(clears),
+        "clears_with_agents_in_flight": sum(1 for c in clears if c["agents_in_flight"]),
+        "tool_errors": sum(sum(s["tool_errors"].values()) for s in per),
+        "validation_errors": sum(s["validation_errors"] for s in per),
+        "hook_blocks": sum(s["hook_blocks"] for s in per),
+        "classifier_denials": sum(s["classifier_denials"] for s in per),
+        "asks": len(waits),
+        "median_ask_wait_minutes": _median(waits),
+        "max_ask_wait_minutes": max(waits, default=None),
+        "handbacks": handbacks,
+        "mean_handback_chars": round(sum(s["handback_chars"] for s in per) / handbacks) if handbacks else None,
+    }
+
+
+def _feedback_md(disc: dict[str, Any]) -> str:
+    fb, window = disc["shipyard_feedback"], disc["window"]
+    totals = fb["signals"]["totals"]
+    md = [
+        f"# Shipyard feedback: {window['since']} to {window['until']}",
+        "",
+        "Facts about Shipyard from the sessions that ran a `sy:` skill, never about the person."
+        " A pointer `<session>:L<n> HH:MM:SS` is a session id prefix, a transcript line and a UTC time.",
+        "",
+        "## Summary",
+        "",
+        fb["summary"],
+        "",
+        "## Signals",
+        "",
+        *(f"- {k}: {v}" for k, v in totals.items()),
+        "",
+        "| session | skills | first ctx | peak ctx | compactions | clears (agents in flight) | tool errors "
+        "| hook blocks | denials | validation | ask waits, min | hand-backs (chars) |",
+        "|---" * 12 + "|",
+    ]
+    for s in fb["signals"]["sessions"]:
+        clears = ", ".join(
+            f"L{c['line']} {c['skill']} ({'?' if c['agents_in_flight'] is None else c['agents_in_flight']})"
+            for c in s["clears"]
+        )
+        errors = ", ".join(f"{k} {v}" for k, v in s["tool_errors"].items())
+        md.append(
+            f"| {s['session']} | {' '.join(s['skills'])} | {s['first_context']} | {s['peak_context']} "
+            f"| {s['compactions']} | {clears} | {_cell(errors)} | {s['hook_blocks']} | {s['classifier_denials']} "
+            f"| {s['validation_errors']} | {' '.join(map(str, s['ask_wait_minutes']))} "
+            f"| {s['handbacks']} ({s['handback_chars']}) |"
+        )
+    pointers = [p for s in fb["signals"]["sessions"] for ps in s["pointers"].values() for p in ps]
+    if pointers:
+        md += ["", "Pointers: " + "; ".join(pointers)]
+    md += ["", "## Findings"]
+    for c in FEEDBACK_CLASSES:
+        hits = [f for f in fb["findings"] if f["class"] == c]
+        if hits:
+            md += ["", f"### {c} ({len(hits)})"]
+            md += [f"- [{f['skill']}] {f['what']} Evidence: {'; '.join(f['evidence'])}. Fix: {f['fix']}" for f in hits]
+    return "\n".join(md) + "\n"
+
+
 def _retros(src: Path) -> list[tuple[str, dict[str, Any], list[dict[str, Any]]]]:
     found = []
     for z in sorted(src.rglob("*.zip")):
@@ -728,6 +1008,9 @@ def _person(disc: dict[str, Any], facets: list[dict[str, Any]]) -> dict[str, Any
         friction.update(f.get("friction") or {})
     n = len(facets) or 1
     skills = disc["sessions"].get("skills") or {}
+    feedback = disc.get("shipyard_feedback") or {}
+    signals = (feedback.get("signals") or {}).get("totals") or {}
+    sy_n = signals.get("sessions") or 1
     return {
         "window": disc["window"],
         "sessions": disc["sessions"]["count"],
@@ -751,8 +1034,30 @@ def _person(disc: dict[str, Any], facets: list[dict[str, Any]]) -> dict[str, Any
         "control": disc.get("control") or [],
         "shipyard_usage": disc.get("shipyard_usage") or {},
         "suggestions": disc.get("suggestions") or [],
+        "shipyard_findings": [
+            {k: f.get(k) for k in ("skill", "class", "what", "fix")} for f in feedback.get("findings") or []
+        ],
+        "shipyard_signals": {
+            **{k: v for k, v in signals.items() if k.startswith(("median_", "max_", "mean_")) or k == "sessions"},
+            **{
+                f"{k}_per_session": round(signals[k] / sy_n, 2)
+                for k in _PER_SESSION_SIGNALS
+                if signals.get(k) is not None
+            },
+        },
         "unknown": disc.get("unknown") or [],
     }
+
+
+_PER_SESSION_SIGNALS = (
+    "compactions",
+    "clears_with_agents_in_flight",
+    "tool_errors",
+    "validation_errors",
+    "hook_blocks",
+    "classifier_denials",
+    "handbacks",
+)
 
 
 def _collation_md(people: list[dict[str, Any]]) -> str:
@@ -810,7 +1115,35 @@ def _collation_md(people: list[dict[str, Any]]) -> str:
         for k in ("tried", "skipped"):
             lines += [f"- {p['name']} {k}/{x['skill']}: {x['why']}" for x in p["shipyard_usage"].get(k) or []]
         lines += [f"- {p['name']} try: {x.get('try')}. Why: {x.get('why')}" for x in p["suggestions"]]
+    if any(p["shipyard_findings"] for p in people):
+        lines += _feedback_collation(people, head)
     return "\n".join(lines) + "\n"
+
+
+def _feedback_collation(people: list[dict[str, Any]], head: str) -> list[str]:
+    """Findings per (skill, class) across people, those shared by two or more marked, then each person's signals."""
+    counts = {p["name"]: Counter((f["skill"], f["class"]) for f in p["shipyard_findings"]) for p in people}
+    keys = sorted({k for c in counts.values() for k in c}, key=lambda k: (-sum(c[k] > 0 for c in counts.values()), k))
+    names = [p["name"] for p in people]
+    lines = ["", "## Shipyard feedback", "", "| skill / class | " + " | ".join(names) + " | shared |"]
+    lines.append("|---" * (len(names) + 2) + "|")
+    for k in keys:
+        shared = sum(c[k] > 0 for c in counts.values())
+        cells = " | ".join(str(counts[p["name"]][k] or "") for p in people)
+        lines.append(f"| {k[0]} / {k[1]} | {cells} | {'yes' if shared >= 2 else ''} |")
+    signal_keys = sorted({k for p in people for k in p["shipyard_signals"]})
+    lines += ["", "### Shipyard signals per person", "", head]
+    lines += [
+        f"| {k} | " + " | ".join(_cell(_flat_value(p["shipyard_signals"].get(k))) for p in people) + " |"
+        for k in signal_keys
+    ]
+    lines += ["", "### Shipyard fixes proposed", ""]
+    lines += [
+        f"- {p['name']} [{f['skill']} / {f['class']}]: {f['what']} Fix: {f['fix']}"
+        for p in people
+        for f in p["shipyard_findings"]
+    ]
+    return lines
 
 
 def _flat_value(v: Any) -> str:

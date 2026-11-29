@@ -99,6 +99,44 @@ def test_analyze_folds_facets_into_goal_sections(tmp_path: Path):
     assert "- why: because" in agents and "| o/r#1 | 40 | 3 |" in agents, agents
 
 
+def _rec(kind: str, ts: str, content: object, usage: dict | None = None) -> str:
+    return json.dumps({"type": kind, "timestamp": f"2026-11-04T{ts}Z", "message": {"content": content, "usage": usage}})
+
+
+def test_shipyard_scan_measures_one_transcript(tmp_path: Path):
+    def result(tid: str, text: str, error: bool = False) -> list:
+        return [{"type": "tool_result", "tool_use_id": tid, "content": text, "is_error": error}]
+
+    def use(tid: str, name: str) -> list:
+        return [{"type": "tool_use", "id": tid, "name": name, "input": {}}]
+
+    usage = {"input_tokens": 10, "cache_read_input_tokens": 90_000, "cache_creation_input_tokens": 5_000}
+    lines = [
+        _rec("assistant", "10:00:00", use("bg", "Agent"), usage),
+        _rec("user", "10:00:01", result("bg", "Async agent launched successfully.")),
+        _rec("assistant", "10:00:02", use("ask", "AskUserQuestion")),
+        _rec("user", "10:30:02", result("ask", "picked A")),
+        _rec("assistant", "10:31:00", use("b", "Bash") + use("m", "mcp__sy__get-issue") + use("e", "Edit")),
+        _rec("user", "10:31:01", result("b", "PreToolUse:Bash hook error: no", error=True)),
+        _rec("user", "10:31:02", result("m", "<tool_use_error>InputValidationError: bad", error=True)),
+        _rec("user", "10:31:03", result("e", "denied by the Claude Code auto mode classifier.", error=True)),
+        _rec("assistant", "10:32:00", use("sync", "Agent")),
+        _rec("user", "10:40:00", result("sync", "x" * 100)),
+        _rec("user", "10:41:00", "<command-name>/clear</command-name>"),
+        _rec("user", "10:41:01", "<command-name>/sy:ship</command-name>"),
+        _rec("user", "10:50:00", "<task-notification><tool-use-id>bg</tool-use-id>done</task-notification>"),
+    ]
+    path = tmp_path / "s.jsonl"
+    path.write_text("\n".join(lines) + "\n")
+    s = retro._shipyard_scan(path, "abcdef123456")
+    assert s["first_context"] == 95_010 and s["ask_wait_minutes"] == [30.0], s
+    assert s["clears"] == [{"line": 11, "at": "10:41:00", "agents_in_flight": 1, "skill": "sy:ship"}], s["clears"]
+    assert (s["hook_blocks"], s["validation_errors"], s["classifier_denials"]) == (1, 1, 1), s
+    assert s["tool_errors"] == {"Bash": 1, "mcp__sy__get-issue": 1, "Edit": 1}, s["tool_errors"]
+    assert s["handbacks"] == 2 and s["open_agents_at_end"] == 0, s
+    assert s["pointers"]["hook_blocks"] == ["abcdef12:L6 10:31:01 Bash"], s["pointers"]
+
+
 def test_digest_drops_plain_tools_past_line_ten_thousand():
     lines = [f"L{10_000 + n} 10:00:00 TOOL Bash: {'x' * 500}" for n in range(100)]
     lines += ["L20000 10:00:00 USER: keep me", "L20001 10:00:00 TOOL Agent: keep me too"]
@@ -142,14 +180,24 @@ def test_collate_joins_packaged_retros_one_column_per_person(tmp_path: Path):
             "generated_at": "2026-11-28T00:00:00+00:00",
             "approval": {"status": "approved"},
             "window": {"since": "2026-11-01", "until": "2026-11-28"},
-            "sessions": {"count": 2, "skills": {"rq": 3}, "shipyard": {"level": "none"}},
+            "sessions": {"count": 2, "skills": {"rq": 3}, "shipyard": {"level": "light"}},
             "vision_closeness": {"rating": rating, "why": f"{name} says so"},
             "analysis": {"goals": {"P4": {"human_turns_by_class": {"steering": 3, "factual": 1}}}},
             "patterns": [{"id": "P4-1", "goal": "P4", "pattern": "acts early", "evidence": ["x:L1"], "why": "w"}],
+            "shipyard_feedback": {
+                "signals": {"totals": {"sessions": 2, "median_first_context": 100_000, "hook_blocks": 4}},
+                "findings": [
+                    {"skill": "sy:doit", "class": "wrong_route", "what": "w", "evidence": ["a:L1"], "fix": "f"},
+                    *(
+                        [{"skill": "sy:ship", "class": "overclaim", "what": "o", "evidence": [], "fix": "g"}]
+                        * (name == "Bo")
+                    ),
+                ],
+            },
         }
         (run / "discovery.json").write_text(json.dumps(disc))
         (run / "facets.jsonl").write_text(json.dumps({"friction": {"tool_or_env": 2}}) + "\n")
-        for f in ("analysis.md", "analysis-agents.md"):
+        for f in ("analysis.md", "analysis-agents.md", retro.FEEDBACK_FILE):
             (run / f).write_text("x")
         retro.package(run, name)
         (run / "discovery.json").unlink()
@@ -158,3 +206,5 @@ def test_collate_joins_packaged_retros_one_column_per_person(tmp_path: Path):
     md = (tmp_path / "out" / "collation.md").read_text()
     assert "| steering | 0.75 | 0.75 |" in md and "- bo (far): Bo says so" in md and "Why: w" in md, md
     assert "| tool_or_env | 2.0 | 2.0 |" in md, md
+    assert "| sy:doit / wrong_route | 1 | 1 | yes |" in md and "| sy:ship / overclaim |  | 1 |  |" in md, md
+    assert "| hook_blocks_per_session | 2.0 | 2.0 |" in md, md

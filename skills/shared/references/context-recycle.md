@@ -4,7 +4,7 @@ Shipyard's `context_watch` hook adds a `sy: main-thread context is about <N>k to
 
 ## At 250k: checkpoint before you wait
 
-After that line has appeared, write the skill's checkpoint at the boundary its row names, then add one Optional suggestion (`user-interaction.md`) before the turn's Question or `## Action needed` block, which stays last: `/clear`, then `<resume command>`, resumes from `<checkpoint>`.
+After that line has appeared, write the skill's checkpoint at the boundary its row names, then add one Optional suggestion (`user-interaction.md`) before the turn's `AskUserQuestion` (or its `## Action needed` block and the `AskUserQuestion` that follows it), which stays last: `/clear`, then `<resume command>`, resumes from `<checkpoint>`.
 
 | Skill | Boundary | Checkpoint | Resume command |
 |---|---|---|---|
@@ -14,6 +14,10 @@ After that line has appeared, write the skill's checkpoint at the boundary its r
 | `/sy:mvp` | between loop steps, before a Question | a `# MVP ledger` entry | `/sy:mvp <key>` |
 | `/sy:retro` | after step 3's `analyze`, before writing the analysis | the run's output directory, already current | `/sy:retro discover` |
 
+## When you ask to clear or hand over
+
+The checkpoint is the handover: never write a separate handover file. If a worker is in flight, ask via `AskUserQuestion`: "Wait for <phase> to return, then clear (Recommended)" or "Clear now (in-flight work is left uncommitted and adopted on resume)". `/clear` ends background workers, so a resume adopts their uncommitted or unpushed work into the continuation brief and never discards it. With nothing in flight, say `/clear`, then the resume command.
+
 ## At 400k: recycle spike and mvp
 
-In `/sy:spike` and `/sy:mvp`, once the line reports 400k or more, start no new experiment or loop step. Write the checkpoint, then end the turn with one `## Action needed` block: run `/clear`, then the resume command.
+In `/sy:spike` and `/sy:mvp`, once the line reports 400k or more, start no new experiment or loop step. Write the checkpoint, then give one `## Action needed` block (run `/clear`, then the resume command) and close the turn with the `AskUserQuestion` that follows it.

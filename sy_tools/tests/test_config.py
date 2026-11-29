@@ -547,8 +547,10 @@ def test_repo_scratch_dir_refuses_a_root_that_overlaps_any_worktree_regardless_o
         config.repo_scratch_dir(fixture_repo)
 
     # And from the linked worktree itself, for the same reason.
-    with pytest.raises(config.ConfigError, match="contains a worktree of this repository"):
+    with pytest.raises(config.ConfigError, match="contains a worktree of this repository") as refusal:
         config.repo_scratch_dir(linked)
+    # A GATE worker once put its review worktree here; the refusal must say how to undo exactly that.
+    assert f"git worktree remove {linked}" in str(refusal.value), refusal.value
 
 
 def test_repo_scratch_dir_refuses_an_overlap_on_a_plain_separate_git_dir_checkout(fixture_repo, monkeypatch):

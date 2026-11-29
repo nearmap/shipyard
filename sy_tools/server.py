@@ -54,7 +54,8 @@ IssueId = Annotated[
     str,
     Field(
         description="Opaque issue id as the tracker gave it out, e.g. PROJ-123. Passed through "
-        "verbatim; never build one or take one apart."
+        "verbatim; never build one or take one apart.",
+        validation_alias=AliasChoices("issue", "key", "id"),
     ),
 ]
 """The one argument nearly every verb takes, described once so all of them describe it the same way."""

@@ -13,7 +13,7 @@ Discovery mode: evidence of how one person works, linked to what their PRs did, 
 
 $ARGUMENTS
 
-Two modes exist: `discover` (steps 1 to 7) and `collate` (§ Collate); any other mode stops with that sentence. The window defaults to the last 30 days. A run resumes from its output directory: continue at the first step whose output is missing, and never redo a finished one. `--reuse <dir>`, or `--reuse latest` for the newest dated folder under the output root, reruns an approved run from its own folder: keep its session table, digests, facets and analysis, ask only the step 5 questions whose fields are still `unknown` (an empty `shipyard_usage` at level `none` counts as unknown), then do steps 6 and 7 again, the name and zip included.
+Two modes exist: `discover` (steps 1 to 7) and `collate` (§ Collate); any other mode stops with that sentence. The window defaults to the last 30 days. A run resumes from its output directory: continue at the first step whose output is missing, and never redo a finished one. `--reuse <dir>`, or `--reuse latest` for the newest dated folder under the output root, reruns an approved run from its own folder: keep its session table, digests, facets and analysis, ask only the step 5 questions whose fields are still `unknown` (an empty `shipyard_usage` at level `none` counts as unknown), then do steps 6 and 7 again, the name and zip included. At Shipyard level `light` or `regular`, also do the Shipyard feedback step in § 4 when `shipyard_feedback.summary` is `unknown` or missing.
 
 ## 1. Collect, in code
 
@@ -27,7 +27,7 @@ Name the transcript folders it read and ask, in the same turn as the repositorie
 
 ## 2. Tag review comments
 
-Skip a repository with no comment batch. For each other repository, resolve its standards rules with `sy:repo-standards` in resolve mode, naming that repository's checkout as the scope: resolving from this session's configuration reads this repository's standards, not the target's. Write the rules yourself from the return to `comments/rules-<owner>__<name>.json` as a list of `{id, text}`; a subagent may not be allowed to write there. A rule with no ID of its own takes `<file>#<heading>`. When an earlier run folder beside this one has a rules file for the same repository, or a tags file whose batch is byte-identical to this run's, copy it instead of dispatching again. Dispatch `sy:comment-tag` once per batch file (`comments/batch-<owner>__<name>-<n>.json`), with that repository's rules file, writing `comments/tags-<same suffix>.json`. Then fold the tags in:
+Skip a repository with no comment batch. For each other repository, resolve its standards rules with `sy:repo-standards` in resolve mode, naming that repository's checkout as the scope: resolving from this session's configuration reads this repository's standards, not the target's. Write the rules yourself from the return to `comments/rules-<owner>__<name>.json` as a list of `{id, text}`; a subagent may not be allowed to write there. A rule with no ID of its own takes `<file>#<heading>`. When an earlier run folder beside this one has a rules file for the same repository, or a tags file whose batch is byte-identical to this run's, copy it instead of dispatching again. Dispatch `sy:comment-tag` once per batch file (`comments/batch-<owner>__<name>-<n>.json`), with that repository's rules file, writing `comments/tags-<same suffix>.json`, and ask it to hand back only its first return line. Then fold the tags in:
 
 ```
 PYTHONPATH=${CLAUDE_PLUGIN_ROOT} pixi run --manifest-path ${CLAUDE_PLUGIN_ROOT}/pyproject.toml python -P -m sy_tools.retro fold-tags --out <dir>
@@ -35,13 +35,13 @@ PYTHONPATH=${CLAUDE_PLUGIN_ROOT} pixi run --manifest-path ${CLAUDE_PLUGIN_ROOT}/
 
 ## 3. Classify every session, then analyse
 
-Dispatch `sy:session-read` once per `facets/batch-<n>.json`, writing `facets/facets-<n>.json`, in the background. Read only the returns, and say nothing between dispatches beyond one progress line per handful of returns. Then fold the facets in:
+Dispatch `sy:session-read` once per `facets/batch-<n>.json`, writing `facets/facets-<n>.json`, in the background. Its return is one line; the facets are in the file. Never read a facets file in this thread, and say nothing between dispatches beyond one progress line per handful of returns. Then fold the facets in:
 
 ```
 PYTHONPATH=${CLAUDE_PLUGIN_ROOT} pixi run --manifest-path ${CLAUDE_PLUGIN_ROOT}/pyproject.toml python -P -m sy_tools.retro analyze --out <dir>
 ```
 
-It writes `analysis.json` (one section of metrics per goal, each with the sessions or PRs it rests on, plus a `weekly` trend of outcomes, cost and friction per session), `facets.jsonl`, and the same analysis into `discovery.json`.
+It writes `analysis.json` (one section of metrics per goal, each with the sessions or PRs it rests on, plus a `weekly` trend of outcomes, cost and friction per session), `facets.jsonl`, and the same analysis into `discovery.json`. At Shipyard level `light` or `regular` it also fills `shipyard_feedback` in `discovery.json`: measured signals for every session that ran a `sy:` skill, and the facets' `shipyard_findings`.
 
 This is the run's checkpoint. If Shipyard's context line has appeared (`${CLAUDE_PLUGIN_ROOT}/skills/shared/references/context-recycle.md`), suggest `/clear` and `/sy:retro discover` before step 4: the run resumes from its output directory.
 
@@ -52,6 +52,12 @@ In steps 2 and 3, keep at most the resolved `limits.max_depth_agents` dispatches
 Read `analysis.json` and `${CLAUDE_PLUGIN_ROOT}/docs/vision.md`, then write `analysis.md`, at most 750 words. Open with the vision in two sentences, in plain words: each engineer leads a team of agents, scoping the work, delegating it and judging the result, and every path ends in the same outputs. Give each goal, P1 to P6, T1 and T3, a short section: the goal in one plain sentence, how far the numbers are from it, then at most 3 patterns, each a plain statement with its pointers (a PR, `<session>:L<line>`, or a count). A pattern is something that stands between the person's work and the goal, or carries it toward the goal, and that the numbers alone cannot explain. Under P1, name unplanned PRs from `unplanned_prs`, never from another list. Where a goal's numbers move across `weekly`, say which way. Under T3, lead with the cost shares: cache reads, cache writes by TTL, rewrites after idle gaps, subagents, and the costliest skills and agents. Say once that the dollar figures are list-price estimates, so the shares matter more than the totals.
 
 Record each pattern in `discovery.json` `patterns` as `{id, goal, pattern, evidence, why: "unknown"}`. Write facts and patterns only, never a judgement of the person.
+
+### Shipyard feedback
+
+Only at Shipyard level `light` or `regular`. This is about Shipyard, never the person. Read `shipyard_feedback` in `discovery.json`. Its `signals` give, per session that ran a `sy:` skill: the context at the first turn and at its peak, compactions, each `/clear` that led into a `sy:` skill with the background agents still in flight at it, main-thread tool errors by tool, MCP validation errors, hook blocks, auto-mode classifier denials, how long each `AskUserQuestion` waited, and the number and size of subagent hand-backs. Its `findings` come from the session readers: user corrections quoted exactly, wrong routing, overclaims, dropped scope, thin hand-backs, restart losses and rework.
+
+Consolidate the findings in `discovery.json`. Merge duplicates and keep every pointer. Add a finding for each signal that stands out, citing the number: a first turn already near the context limit (`context_bloat`), a `/clear` with agents in flight (`restart_loss`), repeated tool or validation errors (`tool_error`), hook blocks (`hook_block`), classifier denials (`classifier_denial`), a decision that waited hours (`idle_wait`). To check a finding, read at most the few digest lines its pointers name. Give each a concrete `fix`: read the named skill's `SKILL.md` first, and name the change in it. Drop anything about the person. Each finding is `{class, skill, what, evidence, fix}`, `class` from the enum in `references/discovery-schema.json`. Then write `shipyard_feedback.summary`: two to four plain sentences on where Shipyard cost this person most.
 
 ## 5. Interview: what stands in the way of each goal
 
@@ -78,13 +84,13 @@ Then suggest two things to try, each built on what the person already does: a sk
 PYTHONPATH=${CLAUDE_PLUGIN_ROOT} pixi run --manifest-path ${CLAUDE_PLUGIN_ROOT}/pyproject.toml python -P -m sy_tools.retro report --out <dir>
 ```
 
-`analysis-agents.md` holds the full evidence: every metric, every pattern with its answer, the weekly trend, the costliest sessions, every session short of its goal, every merged PR, and every friction detail. Rerun it after any later edit to `discovery.json`.
+At Shipyard level `light` or `regular` it also writes `shipyard-feedback.md`: the summary, the signals table and the findings by class. `analysis-agents.md` holds the full evidence: every metric, every pattern with its answer, the weekly trend, the costliest sessions, every session short of its goal, every merged PR, and every friction detail. Rerun it after any later edit to `discovery.json`.
 
 ## 7. Approve
 
-Show `analysis.md` in full. Say that `analysis-agents.md` holds the full evidence for agents, and that `facets.jsonl` holds one line per session: its classes and a one-sentence summary. Then ask with one `AskUserQuestion`: approve as written; edit or redact entries (name them in Other); or delete the run. Apply any edit to every file it touches, then ask again. On approval set `approval.status` to `approved` with the time. The person's review is the privacy control: the credential scrubber only catches values set in the current environment.
+Show `analysis.md` in full, and `shipyard-feedback.md` when it exists. Say that `analysis-agents.md` holds the full evidence for agents, and that `facets.jsonl` holds one line per session: its classes and a one-sentence summary. Then ask with one `AskUserQuestion`: approve as written; edit or redact entries (name them in Other); or delete the run. Apply any edit to every file it touches, then ask again. On approval set `approval.status` to `approved` with the time. The person's review is the privacy control: the credential scrubber only catches values set in the current environment.
 
-Then ask the person's name with one `AskUserQuestion`: offer `git config user.name` when it is set, and `anonymous`; Other takes any name. Zip the four files to share (`discovery.json`, `analysis.md`, `analysis-agents.md`, `facets.jsonl`), each prefixed with the name:
+Then ask the person's name with one `AskUserQuestion`: offer `git config user.name` when it is set, and `anonymous`; Other takes any name. Zip the files to share (`discovery.json`, `analysis.md`, `analysis-agents.md`, `facets.jsonl`, and `shipyard-feedback.md` unless the level is `none`), each prefixed with the name:
 
 ```
 PYTHONPATH=${CLAUDE_PLUGIN_ROOT} pixi run --manifest-path ${CLAUDE_PLUGIN_ROOT}/pyproject.toml python -P -m sy_tools.retro package --out <dir> --name "<name>"
@@ -100,15 +106,16 @@ Close with the zip's path. Sharing it is the person's own step.
 PYTHONPATH=${CLAUDE_PLUGIN_ROOT} pixi run --manifest-path ${CLAUDE_PLUGIN_ROOT}/pyproject.toml python -P -m sy_tools.retro collate --src <folder> --out <folder>/collation
 ```
 
-It writes `collation.json` and `collation.md`: one column per person for the headline, human turns, friction, cost shares by token class, outputs and work types, then every pattern by goal with each person's why, and every pain point, control wish, Shipyard use and suggestion. Never open a person's zip or digest yourself.
+It writes `collation.json` and `collation.md`: one column per person for the headline, human turns, friction, cost shares by token class, outputs and work types, then every pattern by goal with each person's why, and every pain point, control wish, Shipyard use and suggestion. A Shipyard feedback section counts findings per skill and class across people, marks those two or more people share, gives each person's Shipyard signals, and lists every proposed fix. Never open a person's zip or digest yourself.
 
 Read `collation.md` and `${CLAUDE_PLUGIN_ROOT}/docs/vision.md`, then write `<folder>/collation/themes.md`, at most 900 words:
 
 1. Who: one line per person, with their window, kind of work and Shipyard level.
 2. Per goal: each theme that two or more people share, with the count and names, their whys in their own words, and the pointers. T2 is the bar: only a shared theme may become a proposed Shipyard change.
-3. Proposed changes: each with the theme it answers, the people behind it, and the goal it moves.
-4. Watch: themes from one person only; no change yet.
-5. Retro fixes: what the runs show about the retro itself, such as fields left `unknown`, a large `other` class, or a person whose work the measures miss.
+3. Shipyard: each skill and class that two or more people share, from the Shipyard feedback section, with the fixes proposed and the signals behind it. Each becomes a proposed change.
+4. Proposed changes: each with the theme it answers, the people behind it, and the goal it moves.
+5. Watch: themes and Shipyard findings from one person only; no change yet.
+6. Retro fixes: what the runs show about the retro itself, such as fields left `unknown`, a large `other` class, or a person whose work the measures miss.
 
 Facts and the people's words only; never rank people. Rerun after each new retro arrives: the newest run per person wins.
 

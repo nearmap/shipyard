@@ -55,7 +55,10 @@ HOOK_BLOCK = "PreToolUse"
 CLASSIFIER_DENIAL = "auto mode classifier"
 VALIDATION_ERROR = ("InputValidationError", "validation error")
 ASYNC_LAUNCH = "Async agent launched"
-_NOTIFIED = re.compile(r"<task-notification>.*?<tool-use-id>([^<]+)</tool-use-id>", re.S)
+_NOTIFIED = re.compile(
+    r"<task-id>([^<]+)</task-id>|<tool-use-id>([^<]+)</tool-use-id>|agent-message from=\\?\"([^\"\\]+)"
+)
+_AGENT_ID = re.compile(r"agentId: (\w+)")
 _COMMAND_NAME = re.compile(r"<command-name>/?([^<]*)</command-name>")
 
 
@@ -830,6 +833,9 @@ def _shipyard_scan(path: Path, sid: str) -> dict[str, Any]:
         except json.JSONDecodeError:
             continue
         kind, ts = rec.get("type"), rec.get("timestamp")
+        if kind in ("queue-operation", "attachment"):
+            in_flight -= _notified(line)
+            continue
         if kind not in ("user", "assistant") or not ts or rec.get("isMeta") or rec.get("isCompactSummary"):
             continue
         msg = rec.get("message") or {}
@@ -848,8 +854,8 @@ def _shipyard_scan(path: Path, sid: str) -> dict[str, Any]:
         for b in blocks:
             if b.get("type") == "text":
                 text = b.get("text", "")
-                for tid in _NOTIFIED.findall(text):
-                    in_flight.discard(tid)
+                if done := _notified(text):
+                    in_flight -= done
                     s["handbacks"] += 1
                     s["handback_chars"] += len(text)
                 for cmd in _COMMAND_NAME.findall(text):
@@ -869,7 +875,7 @@ def _shipyard_scan(path: Path, sid: str) -> dict[str, Any]:
                 waited = sessions._parse_ts(ts) - sessions._parse_ts(asked.pop(tid))
                 s["ask_wait_minutes"].append(round(waited.total_seconds() / 60, 1))
             if name in sessions.AGENT_TOOLS and text.lstrip().startswith(ASYNC_LAUNCH):
-                in_flight.add(tid)
+                in_flight.add(m.group(1) if (m := _AGENT_ID.search(text)) else tid)
             elif name in sessions.AGENT_TOOLS:
                 s["handbacks"] += 1
                 s["handback_chars"] += len(text)
@@ -910,6 +916,10 @@ def _predecessor(r: dict[str, Any], rows: list[dict[str, Any]]) -> dict[str, Any
         and x["ended_at"] <= r["started_at"]
     ]
     return max(before, key=lambda x: x["ended_at"], default=None)
+
+
+def _notified(text: str) -> set[str]:
+    return {i for groups in _NOTIFIED.findall(text) for i in groups if i}
 
 
 def _signal_totals(per: list[dict[str, Any]]) -> dict[str, Any]:

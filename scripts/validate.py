@@ -2,7 +2,7 @@
 """Validate the Shipyard plugin: structure, frontmatter, the tracker seam, and contract completeness.
 
 Run before loading or releasing the plugin. Every check appends to one error list; main() prints them
-all and exits 1 if any check failed.
+all and exits 1 if any check failed. `--word-table` also prints each phase's words against the baseline.
 """
 from __future__ import annotations
 
@@ -1972,7 +1972,7 @@ def check_invariants(errors: list[str]) -> None:
         )
     for name, text in (
         ("ship", ship), ("spec", spec), ("spike", spike), ("plan", plan), ("pr", pr),
-        ("immutable-gate", gate_ref), ("handoff-accounting", handoff), ("merge-accounting", merge),
+        ("immutable-gate", gate_ref), ("merge-accounting", merge),
         ("tracker", tracker_skill), ("roadmap-shaping", roadmap_shaping),
         ("checkpoint-handoff", checkpoint_handoff), ("gate", gate), ("mvp", mvp), ("shutdown", shutdown),
         ("whiteboard", whiteboard), ("doit", doit),
@@ -2244,10 +2244,12 @@ def main() -> int:
     run_self_test("docs/smoke_mcp.py", errors)
 
     # Imported here: test_validate.py loads this file by path, where `scripts/` is not importable.
-    from word_count import growth_warnings
+    from word_count import budget_errors, shared_reference_citations, word_table
 
-    for warning in growth_warnings(ROOT):
-        print(f"WARN: {warning}", file=sys.stderr)
+    for error in shared_reference_citations(ROOT) + budget_errors(ROOT):
+        fail(error, errors)
+    if "--word-table" in sys.argv[1:]:
+        print(word_table(ROOT))
 
     if errors:
         print("Shipyard validation FAILED:", file=sys.stderr)

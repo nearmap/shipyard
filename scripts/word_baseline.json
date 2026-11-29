@@ -1,236 +1,316 @@
 {
-  "core_workflow_names": 92,
+  "base": "d98b090d135228b45db6f4ce01d8aefae543c466",
+  "core_workflow_names": 100,
   "phases": {
+    "agent:comment-tag": {
+      "agents": [],
+      "new": true,
+      "own": 288,
+      "refs": 741,
+      "total": 1029
+    },
     "agent:debate": {
-      "agents": 13423,
-      "own": 539,
-      "reach": 50536,
+      "agents": [
+        "debater"
+      ],
+      "own": 595,
       "refs": 1910,
-      "total": 15872
+      "total": 2505
     },
     "agent:debater": {
-      "agents": 1737,
-      "own": 448,
-      "reach": 50984,
+      "agents": [],
+      "own": 497,
       "refs": 712,
-      "total": 2897
+      "total": 1209
     },
     "agent:explain-author": {
-      "agents": 0,
-      "own": 670,
-      "reach": 50536,
+      "agents": [],
+      "own": 672,
       "refs": 1738,
-      "total": 2408
+      "total": 2410
     },
     "agent:gate": {
-      "agents": 8696,
-      "own": 1808,
-      "reach": 50536,
-      "refs": 9121,
-      "total": 19625
+      "agents": [
+        "gate-triage",
+        "hunt",
+        "img-inspector",
+        "slice",
+        "sweep"
+      ],
+      "own": 1810,
+      "refs": 9176,
+      "total": 10986
     },
     "agent:gate-triage": {
-      "agents": 8657,
-      "own": 1147,
-      "reach": 50536,
-      "refs": 3980,
-      "total": 13784
+      "agents": [],
+      "own": 1149,
+      "refs": 3982,
+      "total": 5131
     },
     "agent:hunt": {
-      "agents": 8181,
-      "own": 524,
-      "reach": 51060,
-      "refs": 3546,
-      "total": 12251
+      "agents": [],
+      "own": 526,
+      "refs": 3548,
+      "total": 4074
     },
     "agent:img-inspector": {
-      "agents": 0,
-      "own": 451,
-      "reach": 50987,
+      "agents": [],
+      "own": 453,
       "refs": 712,
-      "total": 1163
+      "total": 1165
     },
     "agent:repo-review": {
-      "agents": 7120,
-      "own": 1236,
-      "reach": 50536,
-      "refs": 11269,
-      "total": 19625
+      "agents": [],
+      "own": 1238,
+      "refs": 11326,
+      "total": 12564
     },
     "agent:repo-standards": {
-      "agents": 0,
-      "own": 378,
-      "reach": 50914,
+      "agents": [],
+      "own": 380,
       "refs": 1368,
-      "total": 1746
+      "total": 1748
     },
     "agent:seam": {
-      "agents": 0,
-      "own": 345,
-      "reach": 50881,
+      "agents": [],
+      "own": 347,
       "refs": 1082,
-      "total": 1427
+      "total": 1429
+    },
+    "agent:session-read": {
+      "agents": [],
+      "new": true,
+      "own": 812,
+      "refs": 741,
+      "total": 1553
     },
     "agent:ship-build": {
-      "agents": 12956,
-      "own": 597,
-      "reach": 51133,
+      "agents": [
+        "img-inspector",
+        "slice",
+        "sweep",
+        "trace"
+      ],
+      "own": 599,
       "refs": 5265,
-      "total": 18818
+      "total": 5864
     },
     "agent:ship-gate": {
-      "agents": 8668,
-      "own": 740,
-      "reach": 51276,
-      "refs": 7010,
-      "total": 16418
+      "agents": [
+        "gate",
+        "gate-triage",
+        "hunt",
+        "slice"
+      ],
+      "own": 742,
+      "refs": 7065,
+      "total": 7807
     },
     "agent:ship-start": {
-      "agents": 12548,
-      "own": 380,
-      "reach": 50916,
+      "agents": [
+        "gate",
+        "sweep"
+      ],
+      "own": 382,
       "refs": 4623,
-      "total": 17551
+      "total": 5005
     },
     "agent:slice": {
-      "agents": 0,
-      "own": 386,
-      "reach": 50922,
+      "agents": [],
+      "own": 388,
       "refs": 1082,
-      "total": 1468
+      "total": 1470
     },
     "agent:spec-gate": {
-      "agents": 2188,
-      "own": 752,
-      "reach": 51288,
+      "agents": [],
+      "own": 754,
       "refs": 2231,
-      "total": 5171
+      "total": 2985
     },
     "agent:sweep": {
-      "agents": 0,
-      "own": 347,
-      "reach": 50883,
+      "agents": [],
+      "own": 349,
       "refs": 1738,
-      "total": 2085
+      "total": 2087
     },
     "agent:trace": {
-      "agents": 0,
-      "own": 340,
-      "reach": 50876,
+      "agents": [],
+      "own": 342,
       "refs": 1082,
-      "total": 1422
+      "total": 1424
     },
     "skill:ci": {
-      "agents": 14034,
+      "agents": [
+        "sweep"
+      ],
       "own": 376,
-      "reach": 2230,
       "refs": 1198,
-      "total": 15608
+      "total": 1574
     },
     "skill:config": {
-      "agents": 13031,
+      "agents": [
+        "hunt"
+      ],
       "own": 1196,
-      "reach": 51732,
-      "refs": 2479,
-      "total": 16706
+      "refs": 2525,
+      "total": 3721
+    },
+    "skill:doit": {
+      "agents": [
+        "debate",
+        "gate",
+        "spec-gate",
+        "sweep",
+        "trace"
+      ],
+      "own": 783,
+      "refs": 12797,
+      "total": 13580
     },
     "skill:explain": {
-      "agents": 14357,
+      "agents": [
+        "explain-author"
+      ],
       "own": 316,
-      "reach": 51171,
-      "refs": 2142,
-      "total": 16815
+      "refs": 2188,
+      "total": 2504
     },
     "skill:help": {
-      "agents": 16195,
+      "agents": [],
       "own": 450,
-      "reach": 15455,
-      "refs": 13151,
-      "total": 29796
+      "refs": 13510,
+      "total": 13960
     },
     "skill:init-repo": {
-      "agents": 0,
+      "agents": [],
       "own": 1302,
-      "reach": 51838,
-      "refs": 4499,
-      "total": 5801
+      "refs": 4546,
+      "total": 5848
     },
     "skill:mvp": {
-      "agents": 16565,
+      "agents": [
+        "img-inspector",
+        "slice",
+        "sweep",
+        "trace"
+      ],
       "own": 590,
-      "reach": 51415,
-      "refs": 3952,
-      "total": 21107
+      "refs": 3998,
+      "total": 4588
     },
     "skill:plan": {
-      "agents": 12699,
+      "agents": [
+        "seam",
+        "sweep"
+      ],
       "own": 661,
-      "reach": 51197,
-      "refs": 5470,
-      "total": 18830
+      "refs": 5519,
+      "total": 6180
     },
     "skill:pr": {
-      "agents": 12354,
+      "agents": [
+        "gate",
+        "sweep"
+      ],
       "own": 1876,
-      "reach": 50536,
-      "refs": 3966,
-      "total": 18196
+      "refs": 4012,
+      "total": 5888
+    },
+    "skill:retro": {
+      "agents": [
+        "comment-tag",
+        "repo-standards",
+        "session-read"
+      ],
+      "new": true,
+      "own": 3097,
+      "refs": 12860,
+      "total": 15957
     },
     "skill:ship": {
-      "agents": 10462,
+      "agents": [
+        "gate",
+        "gate-triage",
+        "hunt",
+        "img-inspector",
+        "ship-build",
+        "ship-gate",
+        "ship-start",
+        "slice",
+        "sweep",
+        "trace"
+      ],
       "own": 4673,
-      "reach": 50536,
-      "refs": 17097,
-      "total": 32232
+      "refs": 17201,
+      "total": 21874
     },
     "skill:shutdown": {
-      "agents": 10273,
+      "agents": [],
       "own": 1007,
-      "reach": 51832,
-      "refs": 3824,
-      "total": 15104
+      "refs": 3871,
+      "total": 4878
     },
     "skill:spec": {
-      "agents": 17550,
+      "agents": [
+        "debate",
+        "gate",
+        "gate-triage",
+        "img-inspector",
+        "spec-gate",
+        "sweep",
+        "trace"
+      ],
       "own": 3963,
-      "reach": 50536,
-      "refs": 15553,
-      "total": 37066
+      "refs": 15663,
+      "total": 19626
     },
     "skill:spike": {
-      "agents": 15053,
+      "agents": [
+        "debate",
+        "sweep",
+        "trace"
+      ],
       "own": 714,
-      "reach": 51250,
-      "refs": 3848,
-      "total": 19615
+      "refs": 3956,
+      "total": 4670
     },
     "skill:standards": {
-      "agents": 13687,
+      "agents": [
+        "gate"
+      ],
       "own": 146,
-      "reach": 2000,
       "refs": 1198,
-      "total": 15031
+      "total": 1344
+    },
+    "skill:stepaway": {
+      "agents": [],
+      "new": true,
+      "own": 453,
+      "refs": 2592,
+      "total": 3045
     },
     "skill:tighten": {
-      "agents": 11582,
+      "agents": [],
       "own": 4422,
-      "reach": 50536,
-      "refs": 15620,
-      "total": 31624
+      "refs": 15721,
+      "total": 20143
     },
     "skill:tracker": {
-      "agents": 0,
-      "own": 1006,
-      "reach": 50536,
-      "refs": 3874,
-      "total": 4880
+      "agents": [],
+      "own": 1007,
+      "refs": 3875,
+      "total": 4882
     },
     "skill:whiteboard": {
-      "agents": 17449,
+      "agents": [
+        "debate",
+        "img-inspector",
+        "sweep",
+        "trace"
+      ],
       "own": 1381,
-      "reach": 50536,
-      "refs": 11608,
-      "total": 30438
+      "refs": 11715,
+      "total": 13096
     }
   }
 }

@@ -4,6 +4,10 @@ Every skill that talks to you directly — `/sy:plan`, `/sy:spec`, `/sy:ship`, `
 
 Every request for a user action or decision goes through `AskUserQuestion`: approve, merge, deploy, run a command, choose, answer. Prose may explain it; the ask carries the action. A turn never ends with an action request only in prose, because it gets lost in the text above it. Any ask about a bug outside the current scope offers "File a ticket".
 
+## Hedged views are proposals
+
+In `/sy:mvp`, `/sy:spike`, `/sy:plan`, `/sy:spec`, `/sy:doit` and `/sy:whiteboard` (and the collaboration skill that replaces it), a hedged view such as "I think we...", "I don't think we...", "maybe we should..." or "it feels like..." is a colleague's idea at a whiteboard. It is not a decision or a fact. Weigh it against the evidence. Where you agree, say why in one line and carry on. Where the evidence points elsewhere, or the idea has a cost the user may not have seen, push back with one direct question through `AskUserQuestion` that names the conflict. Never record a hedged view as a ruling (in a plan, ledger rule or brief) until the user confirms it. A plain instruction ("do X", "drop Y", "always Z") is still a decision.
+
 ## Status
 
 Narrative prose: what happened, what changed, what's next. Nothing about this turn requires you to act. A status update never ends with a question folded into the prose ("let me know if...", "does this look right?") — if a decision is actually pending, the turn is a Question or an Action needed.

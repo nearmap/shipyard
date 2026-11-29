@@ -1,19 +1,16 @@
 """`/sy:retro` discovery: join the session table to PR outcomes, cost every session, and score the evidence.
 
-`python -m sy_tools.retro discover --since D --out DIR` builds the session table and lists candidate repositories;
-adding `--repo owner/name ...` fetches their PR outcomes, links them to sessions, renders one digest per session,
-writes facet and comment batches, and drafts `discovery.json`. `fold-tags --out DIR` folds `sy:comment-tag` results
-back in. `analyze --out DIR` folds the `sy:session-read` facets in and writes `analysis.json`, one section per goal.
-`own-skills --out DIR` lists the person's own most-run skills and agents and the files that define them.
-`report --out DIR` writes `analysis-agents.md` and, when the person used Shipyard, `shipyard-feedback.md`.
-`package --out DIR --name NAME` zips the approved files to share.
-`collate --src DIR --out DIR` joins every approved retro under DIR (zips or folders) into `collation.json` and `.md`.
+`gather`, `merge_facets` and `collate` back the `retro_gather`, `retro_facets` and `retro_collate` MCP tools.
+`python -m sy_tools.retro fold-tags --out DIR` folds `sy:comment-tag` results back in. `analyze --out DIR` scores
+`facets.jsonl` and writes `analysis.json`, one section per goal. `own-skills --out DIR` lists the person's own
+most-run skills and agents and the files that define them. `report --out DIR` writes `analysis-agents.md` and, when
+the person used Shipyard, `shipyard-feedback.md`. `package --out DIR --name NAME` zips the approved files to share.
 """
 
 import argparse
 from collections import Counter
 from collections.abc import Iterable
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from functools import cache
 import json
 import os
@@ -24,13 +21,18 @@ import subprocess
 import sys
 from typing import Any
 import zipfile
+from zoneinfo import ZoneInfo
 
 from . import pr_outcomes, sessions
+from .atomic import atomic_write
 
 COMMENT_BATCH = 50
 DIGEST_CHARS = 40_000
 FACET_BATCH_CHARS = 400_000
-PRICING = Path(__file__).resolve().parents[1] / "skills" / "retro" / "references" / "pricing.json"
+REFERENCES = Path(__file__).resolve().parents[1] / "skills" / "retro" / "references"
+PRICING = REFERENCES / "pricing.json"
+THEMES_RECIPE = REFERENCES / "themes.md"
+FACETS_CACHE = "facets-cache.jsonl"
 PLANNING_SKILLS = ("sy:plan", "sy:spec", "sy:doit", "sy:mvp", "sy:spike", "sy:whiteboard")
 KEY_TOOLS = ("Skill", "Agent", "Task", "AskUserQuestion", "ExitPlanMode")
 _PR_URL = re.compile(r"https://[^/\s]+/([^/\s]+/[^/\s]+)/pull/(\d+)")
@@ -66,7 +68,7 @@ _COMMAND_NAME = re.compile(r"<command-name>/?([^<]*)</command-name>")
 BUILTIN_AGENTS = {"general-purpose", "Explore", "Plan", "statusline-setup", "claude-code-guide", "claude", "fork"}
 OWN_SKILLS = 8
 OWN_SKILL_SOURCES = "own-skills-sources.json"
-SESSION_TABLE_VERSION = 2
+SESSION_TABLE_VERSION = 3
 LINK_URL_KEYS = ("pr_urls_created", "pr_urls_linked")
 _BILLED = ("input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")
 
@@ -74,21 +76,10 @@ _BILLED = ("input_tokens", "output_tokens", "cache_read_input_tokens", "cache_cr
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="cmd", required=True)
-    d = sub.add_parser("discover")
-    d.add_argument("--since", type=date.fromisoformat, required=True)
-    d.add_argument("--out", type=Path, required=True)
-    d.add_argument("--repo", nargs="*")
-    d.add_argument("--projects", type=Path, nargs="+")
     for name in ("fold-tags", "analyze", "own-skills", "report", "package"):
         sub.add_parser(name).add_argument("--out", type=Path, required=True)
     sub.choices["package"].add_argument("--name", required=True)
-    c = sub.add_parser("collate")
-    c.add_argument("--src", type=Path, required=True)
-    c.add_argument("--out", type=Path, required=True)
     args = parser.parse_args(argv)
-    if args.cmd == "collate":
-        print(json.dumps(collate(args.src, args.out)))
-        return 0
     if args.cmd == "package":
         print(package(args.out, args.name))
         return 0
@@ -101,19 +92,75 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "fold-tags":
         print(json.dumps(fold_tags(args.out)))
         return 0
-    if args.cmd == "analyze":
-        print(json.dumps(analyze(args.out)))
-        return 0
-    args.out.mkdir(parents=True, exist_ok=True)
-    roots = args.projects or projects_roots()
-    rows = _session_table(roots, args.since, args.out)
-    if args.repo is None:
-        no_repo = sum(1 for r in rows if not _session_repos(r))
-        listing = {"sessions": len(rows), "no_repo_sessions": no_repo, "projects": [str(p) for p in roots]}
-        print(json.dumps({**listing, "repos": candidate_repos(rows)}, indent=1))
-        return 0
-    print(json.dumps(discover(rows, args.repo, args.since, args.out)))
+    print(json.dumps(analyze(args.out)))
     return 0
+
+
+def gather(
+    since: date, until: date, tz: str, repos: list[str] | None, out: Path, projects: list[Path] | None = None
+) -> dict[str, Any]:
+    """Build the session table for local days `since`..`until` in `tz`, then everything up to the facet batches.
+
+    With `repos` None it stops after the table and lists the candidate repositories instead. Otherwise it keeps the
+    sessions in those repositories and every session tied to none, fetches their PR outcomes, links them, renders one
+    digest per session, writes comment batches and facet batches, and drafts `discovery.json`. A session whose facet
+    is in `<out>/../facets-cache.jsonl` for its transcript's current size and mtime is left out of every batch.
+    """
+    assert since <= until, f"since {since} is after until {until}"
+    window = _window(since, until, tz)
+    out.mkdir(parents=True, exist_ok=True)
+    roots = projects or projects_roots()
+    rows = _session_table(roots, window, out)
+    if repos is None:
+        no_repo = sum(1 for r in rows if not _session_repos(r))
+        listing = {"out": str(out), "sessions": len(rows), "no_repo_sessions": no_repo}
+        return {**listing, "projects": [str(p) for p in roots], "candidate_repos": candidate_repos(rows)}
+    rows = [r for r in rows if not (rr := _session_repos(r)) or rr & set(repos)]
+    prs = [p for repo in repos for p in pr_outcomes.fetch(repo, window[0], until=window[1])]
+    _write_jsonl(out / "prs.jsonl", prs)
+    links = link(rows, prs)
+    (out / "links.json").write_text(json.dumps(links, indent=1) + "\n", encoding="utf-8")
+    keys = {r["session_id"]: _transcript_key(r) for r in rows}
+    cache = _read_cache(out.parent / FACETS_CACHE)
+    cached = [cache[s]["facet"] for s, k in keys.items() if s in cache and _same_key(cache[s], k)]
+    batches = write_digests(rows, out, frozenset(f["session_id"] for f in cached))
+    (out / "facets" / "run.json").write_text(
+        json.dumps({"sessions": [{"session_id": s, **k} for s, k in keys.items()]}, indent=1) + "\n", encoding="utf-8"
+    )
+    (out / "facets" / "cached.json").write_text(json.dumps(cached, indent=1) + "\n", encoding="utf-8")
+    write_comment_batches(prs, out / "comments")
+    draft = draft_discovery(rows, prs, links, repos, since, until, tz)
+    (out / "discovery.json").write_text(json.dumps(draft, indent=1) + "\n", encoding="utf-8")
+    return {
+        "out": str(out),
+        "batches": [
+            {"batch": str(b), "facets_out": str(b.with_name(b.name.replace("batch-", "facets-")))} for b in batches
+        ],
+        "sessions": len(rows),
+        "facets_cached": len(cached),
+    }
+
+
+def merge_facets(out: Path) -> dict[str, Any]:
+    """Join the new `facets/facets-*.json` and the cached facets into `facets.jsonl`, one line per session, in order.
+
+    The two must cover exactly the run's sessions, each once. Each line gains `start`, `cwd` and `repo` from the
+    session table, and every new facet is added to the facet cache beside the run folder.
+    """
+    keys = {s["session_id"]: s for s in _read_json(out / "facets" / "run.json")["sessions"]}
+    cached = _read_json(out / "facets" / "cached.json")
+    new = [f for d in sorted((out / "facets").glob("facets-*.json")) for f in _read_json(d)]
+    _reconcile(list(keys), [f["session_id"] for f in [*new, *cached]], "facets; run sy:session-read over every batch")
+    rows = {r["session_id"]: r for r in _read_jsonl(out / "sessions.jsonl")}
+    facets = {f["session_id"]: f for f in [*new, *cached]}
+    _write_jsonl(out / "facets.jsonl", [_consumer_facet(facets[s], rows[s]) for s in keys])
+    cache_path = out.parent / FACETS_CACHE
+    cache = _read_cache(cache_path)
+    for f in new:
+        k = keys[f["session_id"]]
+        cache[f["session_id"]] = {"session_id": f["session_id"], "size": k["size"], "mtime": k["mtime"], "facet": f}
+    atomic_write(cache_path, "".join(json.dumps(e) + "\n" for e in cache.values()))
+    return {"facets_path": str(out / "facets.jsonl"), "sessions": len(keys), "from_cache": len(cached)}
 
 
 def projects_roots() -> list[Path]:
@@ -157,20 +204,36 @@ def package(out: Path, name: str) -> Path:
 def collate(src: Path, out: Path) -> dict[str, Any]:
     """Join every approved retro under `src` into `collation.json` and `collation.md`, one column per person.
 
-    A retro is a `retro-<name>-<date>.zip` from `package`, or a folder holding `[<name>-]discovery.json`. The newest
-    run per person wins. Only shares and medians cross people; dollar totals stay in each person's own files.
+    A retro is a `retro-<name>-<date>.zip` from `package`, or a folder holding `[<name>-]discovery.json`; anything
+    under a directory whose name starts with `_` is skipped. The newest window per person wins, by `until` and then
+    by generation time, and the older ones are named as skipped. Only shares and medians cross people; dollar totals
+    stay in each person's own files.
     """
     found: dict[str, dict[str, Any]] = {}
+    skipped: list[dict[str, Any]] = []
     for name, disc, facets in _retros(src):
         assert disc["approval"]["status"] == "approved", f"{name}'s retro is not approved"
-        if name not in found or disc["generated_at"] > found[name]["generated_at"]:
-            found[name] = {**_person(disc, facets), "name": name, "generated_at": disc["generated_at"]}
+        person = {**_person(disc, facets), "name": name, "generated_at": disc["generated_at"]}
+        older = found.get(name)
+        if older and _newness(older) >= _newness(person):
+            older, person = person, older
+        if older:
+            skipped.append({"name": name, **{k: older["window"][k] for k in ("since", "until")}})
+        found[name] = person
     assert found, f"no retro under {src}"
     people = [found[k] for k in sorted(found)]
+    skipped.sort(key=lambda x: (x["name"], x["until"]))
     out.mkdir(parents=True, exist_ok=True)
-    (out / "collation.json").write_text(json.dumps({"people": people}, indent=1) + "\n", encoding="utf-8")
-    (out / "collation.md").write_text(_collation_md(people), encoding="utf-8")
-    return {"people": len(people), "names": [p["name"] for p in people]}
+    body = {"people": people, "skipped_windows": skipped}
+    (out / "collation.json").write_text(json.dumps(body, indent=1) + "\n", encoding="utf-8")
+    (out / "collation.md").write_text(_collation_md(people, skipped), encoding="utf-8")
+    assert THEMES_RECIPE.is_file(), f"{THEMES_RECIPE} missing"
+    return {
+        "collation_md": str(out / "collation.md"),
+        "people": [{"name": p["name"], "until": p["window"]["until"]} for p in people],
+        "skipped_windows": skipped,
+        "themes_recipe": str(THEMES_RECIPE),
+    }
 
 
 def own_skills(out: Path) -> list[dict[str, Any]]:
@@ -217,29 +280,6 @@ def candidate_repos(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return [{"repo": k, "sessions": n} for k, n in count.most_common()]
 
 
-def discover(rows: list[dict[str, Any]], repos: list[str], since: date, out: Path) -> dict[str, Any]:
-    """Fetch PR outcomes, link, flag, render spans and comment batches, and draft discovery.json.
-
-    Keeps the sessions in the chosen repositories and every session tied to no repository.
-    """
-    rows = [r for r in rows if not (rr := _session_repos(r)) or rr & set(repos)]
-    prs = [p for repo in repos for p in pr_outcomes.fetch(repo, since)]
-    _write_jsonl(out / "prs.jsonl", prs)
-    links = link(rows, prs)
-    (out / "links.json").write_text(json.dumps(links, indent=1) + "\n", encoding="utf-8")
-    facet_batches = write_digests(rows, out)
-    batches = write_comment_batches(prs, out / "comments")
-    draft = draft_discovery(rows, prs, links, repos, since)
-    (out / "discovery.json").write_text(json.dumps(draft, indent=1) + "\n", encoding="utf-8")
-    return {
-        "sessions": len(rows),
-        "prs": len(prs),
-        "linked_prs": len(links),
-        "facet_batches": facet_batches,
-        "comment_batches": batches,
-    }
-
-
 def link(rows: list[dict[str, Any]], prs: list[dict[str, Any]]) -> dict[str, dict[str, list[str]]]:
     """`owner/name#n` -> session id -> the kinds of evidence linking that session to that PR.
 
@@ -283,16 +323,17 @@ def link(rows: list[dict[str, Any]], prs: list[dict[str, Any]]) -> dict[str, dic
     return out
 
 
-def write_digests(rows: list[dict[str, Any]], out: Path) -> int:
+def write_digests(rows: list[dict[str, Any]], out: Path, skip: frozenset[str] = frozenset()) -> list[Path]:
     """One text digest per session under `digests/`, and `facets/batch-NNN.json` lists for `sy:session-read`.
 
-    Digests, batches and facets left by an earlier run are removed first, so a narrower rerun cannot mix them in.
+    Sessions in `skip` get a digest but no batch entry. Digests, batches and facets left by an earlier run are
+    removed first, so a narrower rerun cannot mix them in.
 
     A digest keeps every human turn, answer, error and skill or agent call. Over DIGEST_CHARS it drops the other
     tool calls, then elides the middle behind a marker that says how many lines went.
     """
     _clear(out / "digests", "*.txt")
-    _clear(out / "facets", "batch-*.json", "facets-*.json")
+    _clear(out / "facets", "batch-*.json", "facets-*.json", "run.json", "cached.json")
     batches: list[list[dict[str, Any]]] = [[]]
     size = 0
     for r in rows:
@@ -300,6 +341,8 @@ def write_digests(rows: list[dict[str, Any]], out: Path) -> int:
         text = _digest([line for _, line in events])
         path = out / "digests" / f"{r['session_id']}.txt"
         path.write_text(text, encoding="utf-8")
+        if r["session_id"] in skip:
+            continue
         if size and size + len(text) > FACET_BATCH_CHARS:
             batches.append([])
             size = 0
@@ -315,10 +358,11 @@ def write_digests(rows: list[dict[str, Any]], out: Path) -> int:
                 },
             }
         )
-    batches = [b for b in batches if b]
-    for n, batch in enumerate(batches, 1):
-        (out / "facets" / f"batch-{n:03d}.json").write_text(json.dumps(batch, indent=1) + "\n", encoding="utf-8")
-    return len(batches)
+    paths = []
+    for n, batch in enumerate((b for b in batches if b), 1):
+        paths.append(out / "facets" / f"batch-{n:03d}.json")
+        paths[-1].write_text(json.dumps(batch, indent=1) + "\n", encoding="utf-8")
+    return paths
 
 
 def write_comment_batches(prs: list[dict[str, Any]], comments_dir: Path) -> int:
@@ -418,23 +462,19 @@ def session_costs(rows: list[dict[str, Any]], prices: dict[str, Any]) -> dict[st
 
 
 def analyze(out: Path) -> dict[str, Any]:
-    """Fold `facets/facets-*.json` into `analysis.json` and discovery.json: one section of metrics per goal.
+    """Fold `facets.jsonl` (from `merge_facets`) into `analysis.json` and discovery.json: one section per goal.
 
-    The facets must cover exactly the sessions in `facets/batch-*.json`, each once. Every metric carries the sessions
-    or PRs it rests on, so the interview can ask why a pattern exists.
+    Every metric carries the sessions or PRs it rests on, so the interview can ask why a pattern exists.
     """
     disc_path = out / "discovery.json"
     disc = json.loads(disc_path.read_text(encoding="utf-8"))
-    expected = [s["session_id"] for b in sorted((out / "facets").glob("batch-*.json")) for s in _read_json(b)]
-    records = [f for d in sorted((out / "facets").glob("facets-*.json")) for f in _read_json(d)]
-    _reconcile(expected, [f["session_id"] for f in records], "facets; run sy:session-read over every facet batch")
-    facets = {f["session_id"]: f for f in records}
+    assert (out / "facets.jsonl").is_file(), f"{out / 'facets.jsonl'} missing: run retro_facets first"
+    facets = {f["session_id"]: f for f in _read_jsonl(out / "facets.jsonl")}
     in_scope = {s for p in disc["prs"] for s in p["sessions"]} | set(facets)
     table = out / "sessions.jsonl"
-    assert table.is_file(), f"{table} missing: run discover first"
+    assert table.is_file(), f"{table} missing: run retro_gather first"
     rows = [json.loads(x) for x in table.read_text(encoding="utf-8").splitlines() if x]
     rows = [r for r in rows if r["session_id"] in in_scope]
-    _write_jsonl(out / "facets.jsonl", list(facets.values()))
     analysis = _goal_metrics(rows, facets, disc)
     (out / "analysis.json").write_text(json.dumps(analysis, indent=1) + "\n", encoding="utf-8")
     for p in disc["prs"]:
@@ -576,7 +616,13 @@ def report(out: Path) -> dict[str, Any]:
 
 
 def draft_discovery(
-    rows: list[dict[str, Any]], prs: list[dict[str, Any]], links: dict[str, Any], repos: list[str], since: date
+    rows: list[dict[str, Any]],
+    prs: list[dict[str, Any]],
+    links: dict[str, Any],
+    repos: list[str],
+    since: date,
+    until: date,
+    tz: str,
 ) -> dict[str, Any]:
     """discovery.json with every measured field filled and every interview field `unknown`."""
     totals: dict[str, Counter] = {k: Counter() for k in ("skills", "agents", "interventions", "tool_errors")}
@@ -618,7 +664,7 @@ def draft_discovery(
     return {
         "schema": "shipyard.discovery.v2",
         "generated_at": datetime.now(UTC).isoformat(timespec="seconds"),
-        "window": {"since": since.isoformat(), "until": date.today().isoformat()},
+        "window": {"since": since.isoformat(), "until": until.isoformat(), "tz": tz},
         "repos": repos,
         "sessions": {
             "count": len(rows),
@@ -1086,7 +1132,11 @@ def _feedback_md(disc: dict[str, Any]) -> str:
 
 def _retros(src: Path) -> list[tuple[str, dict[str, Any], list[dict[str, Any]]]]:
     found = []
-    for z in sorted(src.rglob("*.zip")):
+
+    def kept(path: Path) -> bool:
+        return not any(part.startswith("_") for part in path.relative_to(src).parent.parts)
+
+    for z in sorted(filter(kept, src.rglob("*.zip"))):
         with zipfile.ZipFile(z) as zf:
             members = {Path(n).name: n for n in zf.namelist()}
             for base, member in members.items():
@@ -1095,7 +1145,7 @@ def _retros(src: Path) -> list[tuple[str, dict[str, Any], list[dict[str, Any]]]]
                     facets = members.get(prefix + "facets.jsonl")
                     rows = zf.read(facets).decode().splitlines() if facets else []
                     found.append((prefix.strip("-") or z.stem, json.loads(zf.read(member)), _json_lines(rows)))
-    for d in sorted(src.rglob("*discovery.json")):
+    for d in sorted(filter(kept, src.rglob("*discovery.json"))):
         prefix = d.name[: -len("discovery.json")]
         facets = d.with_name(prefix + "facets.jsonl")
         rows = facets.read_text(encoding="utf-8").splitlines() if facets.is_file() else []
@@ -1167,13 +1217,14 @@ _PER_SESSION_SIGNALS = (
 )
 
 
-def _collation_md(people: list[dict[str, Any]]) -> str:
+def _collation_md(people: list[dict[str, Any]], skipped: list[dict[str, Any]]) -> str:
     names = [p["name"] for p in people]
     head = "| | " + " | ".join(names) + " |\n|---|" + "---|" * len(names)
     lines = [f"# Retro collation: {len(people)} people", ""]
     lines += [
         f"- {p['name']}: {p['window']['since']} to {p['window']['until']}, {p['sessions']} sessions" for p in people
     ]
+    lines += [f"- skipped older window: {x['name']} {x['since']} to {x['until']}" for x in skipped]
 
     def row(label: str, fn: Any) -> str:
         return f"| {label} | " + " | ".join(_cell(_flat_value(fn(p))) for p in people) + " |"
@@ -1417,23 +1468,59 @@ def _split_share(rows: list[dict[str, Any]], shares: Counter, prices: dict[str, 
     return {**{k: round(v) for k, v in tokens.items()}, "usd_estimate": usd_estimate, **flags}
 
 
-def _session_table(roots: list[Path], since: date, out: Path) -> list[dict[str, Any]]:
-    """The session table, reused only when `sessions.meta.json` shows it was built from these roots and this date."""
+def _session_table(roots: list[Path], window: tuple[datetime, datetime], out: Path) -> list[dict[str, Any]]:
+    """The session table for sessions overlapping `[start, end)`, reused only when `sessions.meta.json` shows it was
+    built from these roots and this window."""
     table, meta = out / "sessions.jsonl", out / "sessions.meta.json"
-    key = {"version": SESSION_TABLE_VERSION, "since": since.isoformat(), "projects": sorted(str(p) for p in roots)}
+    start, end = window
+    key = {
+        "version": SESSION_TABLE_VERSION,
+        "start": start.isoformat(),
+        "end": end.isoformat(),
+        "tz": str(start.tzinfo),
+        "projects": sorted(str(p) for p in roots),
+    }
     if table.is_file() and meta.is_file() and json.loads(meta.read_text(encoding="utf-8")) == key:
         return _read_jsonl(table)
     if table.is_file():
         print(f"{table} was built from other inputs than {key}; rebuilding it", file=sys.stderr)
-    start = datetime.combine(since, datetime.min.time(), tzinfo=UTC)
     by_id: dict[str, dict[str, Any]] = {}
     for root in roots:
-        for r in sessions.collect(root, start):
+        for r in sessions.collect(root, start, end):
             by_id.setdefault(r["session_id"], {**r, "projects_root": str(root)})
     rows = sorted(by_id.values(), key=lambda r: r["started_at"])
     _write_jsonl(table, rows)
     meta.write_text(json.dumps(key) + "\n", encoding="utf-8")
     return rows
+
+
+def _window(since: date, until: date, tz: str) -> tuple[datetime, datetime]:
+    """Local days `since`..`until` in `tz` as `[start, end)`."""
+    zone = ZoneInfo(tz)
+    return datetime.combine(since, time.min, zone), datetime.combine(until + timedelta(days=1), time.min, zone)
+
+
+def _transcript_key(r: dict[str, Any]) -> dict[str, int]:
+    st = (Path(r["projects_root"]) / r["project_dir"] / f"{r['session_id']}.jsonl").stat()
+    return {"size": st.st_size, "mtime": st.st_mtime_ns}
+
+
+def _same_key(entry: dict[str, Any], key: dict[str, int]) -> bool:
+    return entry["size"] == key["size"] and entry["mtime"] == key["mtime"]
+
+
+def _read_cache(path: Path) -> dict[str, dict[str, Any]]:
+    return {e["session_id"]: e for e in _read_jsonl(path)} if path.is_file() else {}
+
+
+def _consumer_facet(facet: dict[str, Any], row: dict[str, Any]) -> dict[str, Any]:
+    start = sessions._parse_ts(row["started_at"]).isoformat() if row.get("started_at") else None
+    where = {"start": start, "cwd": row.get("cwd"), "repo": _remote_slug(row.get("cwd"))}
+    return {"session_id": facet["session_id"], **where, **facet, "approach": _stages(facet)}
+
+
+def _newness(person: dict[str, Any]) -> tuple[str, str]:
+    return person["window"]["until"], person["generated_at"]
 
 
 def _events(main: Path) -> list[tuple[int, str]]:

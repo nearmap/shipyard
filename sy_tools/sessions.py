@@ -54,10 +54,11 @@ ERROR_CLASSES = (
 _ToolUses = dict[str, tuple[str, dict[str, Any]]]
 
 
-def collect(projects_root: Path, since: datetime | None = None) -> list[dict[str, Any]]:
+def collect(projects_root: Path, since: datetime | None = None, until: datetime | None = None) -> list[dict[str, Any]]:
     """One row per main transcript `<projects_root>/<project-dir>/<session-id>.jsonl`, oldest first.
 
-    A session whose last record is before `since` is left out; its file mtime is checked before it is read.
+    A session whose last record is before `since`, or whose first is at or after `until`, is left out; its file
+    mtime is checked before it is read.
     """
     rows = []
     for main in sorted(projects_root.glob("*/*.jsonl")):
@@ -65,6 +66,8 @@ def collect(projects_root: Path, since: datetime | None = None) -> list[dict[str
             continue
         row = session_row(main)
         if row["ended_at"] is None or (since is not None and _parse_ts(row["ended_at"]) < since):
+            continue
+        if until is not None and _parse_ts(row["started_at"]) >= until:
             continue
         rows.append(row)
     rows.sort(key=lambda r: r["started_at"])

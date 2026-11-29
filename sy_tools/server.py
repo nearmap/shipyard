@@ -26,11 +26,13 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Callable
+from datetime import date, datetime
 import json
 import os
 from pathlib import Path
 import re
 from typing import Annotated, Any, Literal
+from zoneinfo import ZoneInfo
 
 from anyio import to_thread
 from mcp.server import MCPServer
@@ -38,7 +40,7 @@ from mcp.server.mcpserver.exceptions import ToolError as MCPToolError
 from pydantic import AliasChoices, BeforeValidator, Field, ValidationError
 import yaml
 
-from . import SERVER_NAME, SERVER_VERSION, config, memory, secrets, ship_events, tracker, usage
+from . import SERVER_NAME, SERVER_VERSION, config, memory, retro, secrets, ship_events, tracker, usage
 from . import preflight as preflight_cache  # aliased: the `preflight` tool below shadows the module name
 from . import run_state as run_states  # aliased: the `run_state` tool below shadows the module name
 from .atomic import atomic_write
@@ -1174,6 +1176,62 @@ def scratch_dir(
     except config.ConfigError as exc:
         raise ToolError(str(exc)) from None
     return {"path": str(directory)}
+
+
+RETRO_REFUSALS = (AssertionError, ValueError, KeyError, OSError)
+"""What the retro steps raise for a bad argument or an incomplete run folder; `KeyError` covers an unknown `tz`."""
+
+
+@tool("retro_gather", writes=False)
+async def retro_gather(
+    since: Annotated[str, Field(description="First day, YYYY-MM-DD, local to `tz`.")],
+    until: Annotated[str, Field(description="Last day, inclusive. Default today in `tz`.")] = "",
+    tz: Annotated[str, Field(description="IANA time zone the days are in.")] = "UTC",
+    repos: Annotated[
+        list[str] | None, Field(description="owner/name to keep; omit to list candidates instead.")
+    ] = None,
+    out: Annotated[str, Field(description="Run folder. Default `<scratch_dir retro>/<since>_<until>`.")] = "",
+    projects: Annotated[
+        list[str] | None, Field(description="Transcript `projects` folders, replacing the found ones.")
+    ] = None,
+) -> dict[str, Any]:
+    """`/sy:retro` steps 1-3: session table, PR outcomes, digests, comment and facet batches, draft discovery.json.
+
+    Sessions with a cached facet get no batch. Returns `{out, batches: [{batch, facets_out}], sessions,
+    facets_cached}`."""
+    try:
+        zone = ZoneInfo(tz)
+        first = date.fromisoformat(since)
+        last = date.fromisoformat(until) if until.strip() else datetime.now(zone).date()
+        folder = Path(out) if out.strip() else config.scratch_dir("retro") / f"{first}_{last}"
+        roots = [Path(p) for p in projects] if projects else None
+        return await to_thread.run_sync(lambda: retro.gather(first, last, tz, repos, folder, roots))
+    except (*RETRO_REFUSALS, config.ConfigError) as exc:
+        raise ToolError(f"{type(exc).__name__}: {exc}") from None
+
+
+@tool("retro_facets", writes=False)
+def retro_facets(out: Annotated[str, Field(description="The run folder `retro_gather` returned.")]) -> dict[str, Any]:
+    """Merge new and cached session facets into `<out>/facets.jsonl` and update the facet cache.
+
+    Fails on a missing, extra or duplicated session. Returns `{facets_path, sessions, from_cache}`."""
+    try:
+        return retro.merge_facets(Path(out))
+    except RETRO_REFUSALS as exc:
+        raise ToolError(f"{type(exc).__name__}: {exc}") from None
+
+
+@tool("retro_collate", writes=False)
+def retro_collate(
+    src: Annotated[str, Field(description="Folder of retro zips or run folders; `_`-named folders are skipped.")],
+    out: Annotated[str, Field(description="Folder for collation.json and collation.md.")],
+) -> dict[str, Any]:
+    """Join approved retros, newest window per person. Returns `{collation_md, people, skipped_windows,
+    themes_recipe}`."""
+    try:
+        return retro.collate(Path(src), Path(out))
+    except RETRO_REFUSALS as exc:
+        raise ToolError(f"{type(exc).__name__}: {exc}") from None
 
 
 StatePath = Annotated[

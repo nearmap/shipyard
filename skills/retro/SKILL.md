@@ -13,17 +13,13 @@ Discovery mode: evidence of how one person works, linked to what their PRs did, 
 
 $ARGUMENTS
 
-Two modes exist: `discover` (steps 1 to 7) and `collate` (§ Collate); any other mode stops with that sentence. The window defaults to the last 30 days. A run resumes from its output directory: continue at the first step whose output is missing, and never redo a finished one. `--reuse <dir>`, or `--reuse latest` for the newest dated folder under the output root, reruns an approved run from its own folder: keep its session table, digests, facets and analysis, ask only the step 5 questions whose fields are still `unknown` (an empty `shipyard_usage` at level `none` counts as unknown), then do steps 6 and 7 again, the name and zip included. At Shipyard level `light` or `regular`, also do the Shipyard feedback step in § 4 when `shipyard_feedback.summary` is `unknown` or missing. When `own_skills` is missing, run `own-skills` (§ 1) and do the own skills step in § 4.
+Two modes exist: `discover` (steps 1 to 7) and `collate` (§ Collate); any other mode stops with that sentence. The window defaults to the last 30 days. A run resumes from its output directory: continue at the first step whose output is missing, and never redo a finished one. `--reuse <dir>`, or `--reuse latest` for the newest `<since>_<until>` folder under `scratch_dir {"identifier": "retro"}`, reruns an approved run from its own folder: keep its session table, digests, facets and analysis, ask only the step 5 questions whose fields are still `unknown` (an empty `shipyard_usage` at level `none` counts as unknown), then do steps 6 and 7 again, the name and zip included. At Shipyard level `light` or `regular`, also do the Shipyard feedback step in § 4 when `shipyard_feedback.summary` is `unknown` or missing. When `own_skills` is missing, run `own-skills` (§ 1) and do the own skills step in § 4.
 
 ## 1. Collect, in code
 
-Resolve the output directory as `scratch_dir {"identifier": "retro-discovery"}` plus a UTC date folder. When Shipyard's tools refuse because this session did not start in a git checkout, use `$HOME/.claude/shipyard/scratch/retro-discovery`, the folder that tool resolves to, and in steps 2 and 3 dispatch with the agent's own default model and effort. Build the session table, in the background, and wait for its completion notice. It reads every Claude Code transcript folder it finds (`CLAUDE_CONFIG_DIR`, and every `.claude*` folder in the home folder or one level below), and prints those folders, the candidate repositories, and how many sessions touched no repository:
+Call `retro_gather {"since": "<date>"}`. It builds the session table in the run folder `out` it returns (default `<scratch_dir {"identifier": "retro"}>/<since>_<until>`), and returns the transcript `projects` folders it read, the `candidate_repos`, and how many sessions touched no repository. When Shipyard's tools refuse because this session did not start in a git checkout, pass `out` as `$HOME/.claude/shipyard/scratch/retro/<since>_<until>`, and in steps 2 and 3 dispatch with the agent's own default model and effort.
 
-```
-PYTHONPATH=${CLAUDE_PLUGIN_ROOT} pixi run --manifest-path ${CLAUDE_PLUGIN_ROOT}/pyproject.toml python -P -m sy_tools.retro discover --since <date> --out <dir>
-```
-
-Name the transcript folders it read and ask, in the same turn as the repositories, whether any folder is missing; add a missing one with `--projects <dir>...`, which replaces the folders it found. Ask which repositories to include with one multi-select `AskUserQuestion` (`${CLAUDE_PLUGIN_ROOT}/skills/shared/references/user-interaction.md`), the busiest first. Sessions tied to no repository are always kept; a person who picks no repository passes `--repo` with no names. Then confirm each chosen repository's standards resolve from this session: they may need that repository's own MCP servers. For any that cannot, ask whether to drop it or to finish its step 2 in a session started in that repository. Then run the same command with `--repo <owner/name>...` added. It reuses the session table and writes `prs.jsonl`, `links.json`, one digest per session under `digests/`, facet batches under `facets/`, comment batches under `comments/`, and `discovery.json` with every measured field filled, costs included. Never read `sessions.jsonl`, `prs.jsonl` or a digest yourself.
+Name the transcript folders it read and ask, in the same turn as the repositories, whether any folder is missing; add a missing one with `projects`, which replaces the folders it found. Ask which repositories to include with one multi-select `AskUserQuestion` (`${CLAUDE_PLUGIN_ROOT}/skills/shared/references/user-interaction.md`), the busiest first. Sessions tied to no repository are always kept; a person who picks no repository passes `repos: []`. Then confirm each chosen repository's standards resolve from this session: they may need that repository's own MCP servers. For any that cannot, ask whether to drop it or to finish its step 2 in a session started in that repository. Then call `retro_gather` again with the same arguments, `out` and `repos` added. It reuses the session table and writes PR outcomes, links, digests, comment batches under `comments/`, facet `batches` for every session without a cached facet, and `discovery.json` with every measured field filled. Never read `sessions.jsonl`, `prs.jsonl` or a digest yourself.
 
 Then list the person's own skills and agents, those that are not Shipyard's or built in, most run first:
 
@@ -43,13 +39,13 @@ PYTHONPATH=${CLAUDE_PLUGIN_ROOT} pixi run --manifest-path ${CLAUDE_PLUGIN_ROOT}/
 
 ## 3. Classify every session, then analyse
 
-Dispatch `sy:session-read` once per `facets/batch-<n>.json`, writing `facets/facets-<n>.json`, in the background. Its return is one line; the facets are in the file. Never read a facets file in this thread, and say nothing between dispatches beyond one progress line per handful of returns. Then fold the facets in:
+Dispatch `sy:session-read` once per `retro_gather` batch, given its `batch` and `facets_out` (on a resume, each `facets/batch-<n>.json` writes `facets/facets-<n>.json`), in the background. Its return is one line; the facets are in the file. Never read a facets file in this thread, and say nothing between dispatches beyond one progress line per handful of returns. Then call `retro_facets {"out": "<dir>"}`, which writes `facets.jsonl`, and fold them in:
 
 ```
 PYTHONPATH=${CLAUDE_PLUGIN_ROOT} pixi run --manifest-path ${CLAUDE_PLUGIN_ROOT}/pyproject.toml python -P -m sy_tools.retro analyze --out <dir>
 ```
 
-It writes `analysis.json` (one section of metrics per goal, each with the sessions or PRs it rests on, plus a `weekly` trend of outcomes, cost and friction per session), `facets.jsonl`, and the same analysis into `discovery.json`. At Shipyard level `light` or `regular` it also fills `shipyard_feedback` in `discovery.json`: measured signals for every session that ran a `sy:` skill, and the facets' `shipyard_findings`.
+It writes `analysis.json` (metrics per goal, each with the sessions or PRs it rests on, and a `weekly` trend) and the same analysis into `discovery.json`; at Shipyard level `light` or `regular` it also fills `shipyard_feedback` there.
 
 This is the run's checkpoint. If Shipyard's context line has appeared (`${CLAUDE_PLUGIN_ROOT}/skills/shared/references/context-recycle.md`), suggest `/clear` and `/sy:retro discover` before step 4: the run resumes from its output directory.
 
@@ -112,24 +108,4 @@ Close with the zip's path. Sharing it is the person's own step.
 
 ## Collate
 
-`collate <folder>` joins the team's approved retros: each `retro-<name>-<date>.zip`, or a folder holding `[<name>-]discovery.json`, anywhere under the folder. Write into `<folder>/collation`:
-
-```
-PYTHONPATH=${CLAUDE_PLUGIN_ROOT} pixi run --manifest-path ${CLAUDE_PLUGIN_ROOT}/pyproject.toml python -P -m sy_tools.retro collate --src <folder> --out <folder>/collation
-```
-
-It writes `collation.json` and `collation.md`: one column per person for the headline, human turns, friction, cost shares by token class, outputs and work types, then answers by source per person, every pattern by goal with each person's why (own words first, picks marked) and who says the goal does not apply, and every pain point, control wish, Shipyard use and suggestion. An Own skills section groups each person's own skills by their closest Shipyard path, counts the people, marks a group `shared` when two or more independent people are in it, and flags a skill with the same name as another person's as possibly one origin, counted once. A Shipyard feedback section counts findings per skill and class across people, marks those two or more people share, gives each person's Shipyard signals, and lists every proposed fix. Never open a person's zip or digest yourself.
-
-Read `collation.md` and `${CLAUDE_PLUGIN_ROOT}/docs/vision.md`, then write `<folder>/collation/themes.md`, at most 900 words:
-
-1. Who: one line per person, with their window, kind of work and Shipyard level.
-2. Per goal: each theme that two or more people share, with the count and names, their whys and the pointers. Quote own-words answers and weigh them above picks; give the count of each, and say when a theme rests on picks alone. T2 is the bar: only a shared theme may become a proposed Shipyard change.
-3. Fit: one line per goal with how many people say it does not apply to their work, who, and their whys.
-4. Shipyard: each skill and class that two or more people share, from the Shipyard feedback section, with the fixes proposed and the signals behind it. Each becomes a proposed change.
-5. Own skills: each group with two or more independent people, what their skills do that the Shipyard path does not, and whether the path should carry it. Read the purposes of a possible one origin: when they match, count them as one.
-6. Proposed changes: each with the theme it answers, the people behind it, and the goal it moves.
-7. Watch: themes and Shipyard findings from one person only; no change yet.
-8. Retro fixes: what the runs show about the retro itself, such as fields left `unknown`, a large `other` class, or a person whose work the measures miss.
-
-Facts and the people's words only; never rank people. Rerun after each new retro arrives: the newest run per person wins.
-
+`collate <folder>` joins the team's approved retros: each `retro-<name>-<date>.zip`, or a folder holding `[<name>-]discovery.json`, anywhere under the folder except in folders named `_*`. Call `retro_collate {"src": "<folder>", "out": "<folder>/collation"}`. It writes `collation.json` and `collation.md`, one column per person: measures, patterns and whys by goal, pain points, own skills grouped by closest Shipyard path, and Shipyard findings across people. The newest window per person wins; name each of the `skipped_windows`. Then write `themes.md` per `references/themes.md`.

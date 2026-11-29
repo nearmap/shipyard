@@ -117,13 +117,6 @@ def test_analyze_folds_facets_into_goal_sections(tmp_path: Path):
         "patterns": [{"id": "P1-1", "goal": "P1", "pattern": "p", "evidence": ["a:L1"], "why": "because"}],
     }
     (tmp_path / "discovery.json").write_text(json.dumps(disc))
-    (tmp_path / "facets").mkdir()
-    (tmp_path / "facets" / "batch-001.json").write_text(json.dumps([{"session_id": "a"}, {"session_id": "b"}]))
-    (tmp_path / "facets" / "facets-001.json").write_text(json.dumps([{"session_id": "a"}]))
-    (tmp_path / "facets" / "facets-002.json").write_text(json.dumps([{"session_id": "a"}]))
-    with pytest.raises(AssertionError, match=r"1 missing \['b'\], 0 extra \[\], duplicated \['a'\]"):
-        retro.analyze(tmp_path)
-    (tmp_path / "facets" / "facets-002.json").unlink()
     facets = [
         {
             "session_id": "a",
@@ -135,7 +128,7 @@ def test_analyze_folds_facets_into_goal_sections(tmp_path: Path):
         },
         {"session_id": "b", "approach": "planned", "outcome": "not_achieved", "human_turns": {"approval": 2}},
     ]
-    (tmp_path / "facets" / "facets-001.json").write_text(json.dumps(facets))
+    (tmp_path / "facets.jsonl").write_text("".join(json.dumps(f) + "\n" for f in facets))
     retro.analyze(tmp_path)
     out = json.loads((tmp_path / "discovery.json").read_text())
     goals = out["analysis"]["goals"]
@@ -147,7 +140,6 @@ def test_analyze_folds_facets_into_goal_sections(tmp_path: Path):
     assert goals["P1"]["planning_skill_runs"] == {"sy:spec": 3}, "slash and tool runs add up across sessions"
     assert goals["P3"]["approaches"] == {"planned": 2, "exploratory": 1}, goals["P3"]
     assert out["prs"][0]["approach"] == "planned" and out["unknown"] == []
-    assert len((tmp_path / "facets.jsonl").read_text().splitlines()) == 2
     assert goals["P1"]["unplanned_prs"] == [] and goals["P1"]["median_changed_lines"]["planned"] == 40
     assert out["analysis"]["weekly"][0]["week"] == "2026-11-02", "bucketed by the Monday of the last activity"
     assert out["analysis"]["weekly"][0]["friction_per_session"] == {"review_rework": 0.5}
@@ -204,14 +196,59 @@ def test_shipyard_scan_reads_a_real_headless_transcript():
 
 def test_session_table_is_rebuilt_for_new_inputs_and_digests_drop_stale_batches(tmp_path: Path):
     root = Path(__file__).parent / "fixtures" / "sessions"
-    assert [r["session_id"] for r in retro._session_table([root], date(2026, 1, 1), tmp_path)] == ["s1"]
-    rows = retro._session_table([root], date(2025, 1, 1), tmp_path)
+    window = retro._window(date(2026, 1, 1), date(2026, 12, 31), "UTC")
+    assert [r["session_id"] for r in retro._session_table([root], window, tmp_path)] == ["s1"]
+    rows = retro._session_table([root], retro._window(date(2025, 1, 1), date(2026, 12, 31), "UTC"), tmp_path)
     assert [r["session_id"] for r in rows] == ["s0", "s1"], "an earlier start date must not reuse the narrower table"
     for stale in ("batch-002.json", "facets-002.json"):
         (tmp_path / "facets").mkdir(exist_ok=True)
         (tmp_path / "facets" / stale).write_text("[]")
-    assert retro.write_digests(rows[1:], tmp_path) == 1
+    assert retro.write_digests(rows[1:], tmp_path) == [tmp_path / "facets" / "batch-001.json"]
     assert sorted(f.name for f in (tmp_path / "facets").iterdir()) == ["batch-001.json"]
+
+
+def test_window_days_are_local_to_tz_so_an_aest_monday_morning_lands_in_its_own_week(tmp_path: Path):
+    project = tmp_path / "projects" / "-x"
+    project.mkdir(parents=True)
+    for sid, ts in (("this_monday", "2026-11-22T22:00:00Z"), ("next_monday", "2026-11-29T22:00:00Z")):
+        rec = {"type": "user", "timestamp": ts, "message": {"role": "user", "content": "hi"}}
+        (project / f"{sid}.jsonl").write_text(json.dumps(rec) + "\n")
+    roots = [tmp_path / "projects"]
+    (tmp_path / "out").mkdir()
+    week = (date(2026, 11, 23), date(2026, 11, 29))
+    rows = retro._session_table(roots, retro._window(*week, "Australia/Brisbane"), tmp_path / "out")
+    assert [r["session_id"] for r in rows] == ["this_monday"], "08:00 AEST Mondays open and close the week"
+    rows = retro._session_table(roots, retro._window(*week, "UTC"), tmp_path / "out")
+    assert [r["session_id"] for r in rows] == ["next_monday"], "a new tz must rebuild, not reuse, the table"
+
+
+def test_cached_facets_skip_batches_and_merge_reconciles_against_the_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.setattr(retro.pr_outcomes, "fetch", lambda *a, **k: [])
+    root = Path(__file__).parent / "fixtures" / "sessions"
+    span = (date(2025, 1, 1), date(2026, 12, 31), "UTC", ["example/widgets"])
+    first = retro.gather(*span, tmp_path / "run1", [root])
+    assert (first["sessions"], first["facets_cached"], len(first["batches"])) == (2, 0, 1), first
+    facets_out = Path(first["batches"][0]["facets_out"])
+    facets_out.write_text(json.dumps([{"session_id": "s0", "approach": "planned"}]))
+    with pytest.raises(AssertionError, match=r"1 missing \['s1'\]"):
+        retro.merge_facets(tmp_path / "run1")
+    facets_out.write_text(json.dumps([{"session_id": s, "approach": "planned"} for s in ("s0", "s1", "s1")]))
+    with pytest.raises(AssertionError, match=r"duplicated \['s1'\]"):
+        retro.merge_facets(tmp_path / "run1")
+    facets_out.write_text(json.dumps([{"session_id": s, "approach": "planned", "summary": s} for s in ("s0", "s1")]))
+    assert retro.merge_facets(tmp_path / "run1")["from_cache"] == 0
+    second = retro.gather(*span, tmp_path / "run2", [root])
+    assert (second["facets_cached"], second["batches"]) == (2, []), "cached sessions get no batch"
+    merged = retro.merge_facets(tmp_path / "run2")
+    assert (merged["sessions"], merged["from_cache"]) == (2, 2), merged
+    lines = [json.loads(x) for x in Path(merged["facets_path"]).read_text().splitlines()]
+    assert [(f["session_id"], f["approach"], f["cwd"]) for f in lines] == [
+        ("s0", ["planned"], None),
+        ("s1", ["planned"], "/work/widgets"),
+    ], lines
+    assert lines[1]["start"] == "2026-01-05T10:00:00+00:00" and lines[1]["repo"] is None, lines[1]
 
 
 def test_fold_tags_refuses_tags_that_do_not_match_the_batches(tmp_path: Path):
@@ -301,7 +338,7 @@ def test_collate_joins_packaged_retros_one_column_per_person(tmp_path: Path):
         retro.package(run, name)
         (run / "discovery.json").unlink()
     summary = retro.collate(tmp_path, tmp_path / "out")
-    assert summary["names"] == ["ada", "bo"], summary
+    assert [p["name"] for p in summary["people"]] == ["ada", "bo"], summary
     md = (tmp_path / "out" / "collation.md").read_text()
     assert "| steering | 0.75 | 0.75 |" in md and "- bo (far): Bo says so" in md and "Why: w" in md, md
     assert "| tool_or_env | 2.0 | 2.0 |" in md, md
@@ -329,3 +366,24 @@ def test_collate_groups_own_skills_by_closest_path_and_counts_shared_names_once(
     md = (tmp_path / "out" / "collation.md").read_text()
     assert "### research question: 2 people, 1 independent\n" in md, md
     assert "- ada rq (skill, 3 runs): answers a question" in md and "Possibly one origin with: bo." in md, md
+
+
+def test_collate_skips_underscore_folders_and_names_the_older_window_it_dropped(tmp_path: Path):
+    def run(folder: str, since: str, until: str) -> None:
+        disc = {
+            "generated_at": f"{until}T00:00:00+00:00",
+            "approval": {"status": "approved"},
+            "window": {"since": since, "until": until},
+            "sessions": {"count": 1, "shipyard": {"level": "none"}},
+        }
+        (tmp_path / folder).mkdir(parents=True)
+        (tmp_path / folder / "ada-discovery.json").write_text(json.dumps(disc))
+
+    run("w48", "2026-11-23", "2026-11-29")
+    run("w47", "2026-11-16", "2026-11-22")
+    run("w49/_draft", "2026-11-30", "2026-12-06")
+    summary = retro.collate(tmp_path, tmp_path / "out")
+    assert summary["people"] == [{"name": "ada", "until": "2026-11-29"}], summary
+    assert summary["skipped_windows"] == [{"name": "ada", "since": "2026-11-16", "until": "2026-11-22"}], summary
+    assert "- skipped older window: ada 2026-11-16 to 2026-11-22" in Path(summary["collation_md"]).read_text()
+    assert Path(summary["themes_recipe"]).is_file()

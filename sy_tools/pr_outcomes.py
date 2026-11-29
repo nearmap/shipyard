@@ -88,14 +88,23 @@ query($q: String!, $first: Int!, $after: String) {
 """
 
 
-def fetch(repo: str, since: date, author: str = "@me", runner: Runner | None = None) -> list[dict[str, Any]]:
-    """Every PR in `repo` (`owner/name`) by `author` created on or after `since`, any state, as outcome rows.
+def fetch(
+    repo: str,
+    since: date | datetime,
+    author: str = "@me",
+    runner: Runner | None = None,
+    until: datetime | None = None,
+) -> list[dict[str, Any]]:
+    """Every PR in `repo` (`owner/name`) by `author` created on or after `since` and before `until`, as outcome rows.
 
     Reverts are also looked for among PRs by anyone (one extra search); follow-ups only among `author`'s own PRs.
     A failed `gh` call raises with its stderr.
     """
     run = runner or run_graphql
-    base = f"repo:{repo} is:pr created:>={since.isoformat()} sort:created-asc"
+    created = f">={since.isoformat()}"
+    if until is not None:
+        created = f"{since.isoformat()}..{(until - timedelta(seconds=1)).isoformat()}"
+    base = f"repo:{repo} is:pr created:{created} sort:created-asc"
     prs = _search_all(run, PR_QUERY, f"{base} author:{author}")
     _attach_failed_checks(run, prs)
     reverts = _search_all(run, REVERT_QUERY, f"{base} revert")

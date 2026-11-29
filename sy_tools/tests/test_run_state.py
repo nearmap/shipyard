@@ -1,0 +1,114 @@
+"""`run_state`: the tool's merge and round trip, and the SessionStart hook's resume block."""
+from __future__ import annotations
+
+import io
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+
+import pytest
+import yaml
+
+from sy_tools import config, run_state, server
+
+SHIP_FIXTURE = Path(__file__).parent / "fixtures" / "ship_state" / "mid-gate-d98b090.yaml"
+
+
+@pytest.fixture
+def scratch(tmp_path, monkeypatch) -> Path:
+    root = tmp_path / "scratch"
+    root.mkdir()
+    real_get = config.get
+    monkeypatch.setattr(config, "get", lambda key, **kw: str(root) if key == "scratch.dir" else real_get(key, **kw))
+    return root
+
+
+def _checkout(tmp_path: Path, branch: str) -> Path:
+    repo = tmp_path / "repo"
+    subprocess.run(["git", "init", "-q", "-b", branch, str(repo)], check=True)
+    return repo
+
+
+def _hook(monkeypatch, capsys, cwd: Path) -> tuple[int, str, str]:
+    monkeypatch.setattr(sys, "argv", ["run_state", "hook"])
+    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps({"hook_event_name": "SessionStart", "cwd": str(cwd)})))
+    code = run_state.main()
+    out, err = capsys.readouterr()
+    return code, out, err
+
+
+def test_the_tool_merges_named_fields_and_reads_back_what_it_wrote(tmp_path, monkeypatch):
+    monkeypatch.setattr(server.config, "scratch_dir", lambda ticket: tmp_path)
+    first = {
+        "workflow": "mvp", "resume_command": "/sy:mvp PROJ-1", "next": "deploy", "goal": "ship it",
+        "done": [{"item": "login page", "evidence": "abc123 smoke pass"}], "open_threads": ["flaky test"],
+    }
+    server.run_state("PROJ-1", first)
+    written = server.run_state("PROJ-1", {"next": "harvest"})["state"]
+
+    assert {k: written[k] for k in first} == {**first, "next": "harvest"}, f"a merge dropped a field: {written}"
+    assert (written["ticket"], written["repo"]) == ("PROJ-1", config.repo_name()), written
+    assert server.run_state("PROJ-1")["state"] == written, "a read must return exactly what the write left"
+    assert json.loads((tmp_path / run_state.FILENAME).read_text(encoding="utf-8")) == written
+    with pytest.raises(server.ToolError, match="unknown run-state fields"):
+        server.run_state("PROJ-1", {"phase": "x"})
+    (tmp_path / run_state.FILENAME).unlink()
+    with pytest.raises(server.ToolError, match="needs"):
+        server.run_state("PROJ-2", {"goal": "no workflow"})
+
+
+def test_the_hook_prints_the_branch_tickets_mvp_run_state(tmp_path, scratch, monkeypatch, capsys):
+    cwd = _checkout(tmp_path, "PROJ-1/build")
+    (scratch / "PROJ-1").mkdir()
+    state = {
+        "workflow": "mvp", "ticket": "PROJ-1", "repo": "repo", "resume_command": "/sy:mvp PROJ-1",
+        "updated_at": "2026-11-29T00:00:00+00:00", "next": "deploy to staging",
+        "open_threads": [f"thread {i}" for i in range(8)], "tracker_record": "comment 1001",
+    }
+    (scratch / "PROJ-1" / run_state.FILENAME).write_text(json.dumps(state), encoding="utf-8")
+
+    code, out, err = _hook(monkeypatch, capsys, cwd)
+
+    assert (code, err) == (0, ""), err
+    assert "`/sy:mvp PROJ-1`" in out and "next: deploy to staging" in out and "comment 1001" in out, out
+    assert "+2 more" in out and len(out.splitlines()) <= 15, out
+
+
+def test_the_hook_derives_a_ship_block_without_writing_the_state(tmp_path, scratch, monkeypatch, capsys):
+    cwd = _checkout(tmp_path, "TASK-123/example-fix")
+    (scratch / "TASK-123").mkdir()
+    shipped = scratch / "TASK-123" / run_state.SHIP_FILENAME
+    shutil.copy(SHIP_FIXTURE, shipped)
+
+    code, out, _ = _hook(monkeypatch, capsys, cwd)
+
+    assert code == 0
+    assert "`/sy:ship TASK-123`" in out and "phase_active: GATE" in out and "pull/42" in out, out
+    assert "gate rounds so far: 2" in out and "next: Round 2 dispositioned" in out, out
+    parsed = yaml.safe_load(SHIP_FIXTURE.read_text(encoding="utf-8"))
+    read = run_state.load(shipped)
+    assert {k: str(v) for k, v in read.items()} == {k: str(parsed[k]) for k in run_state.SHIP_KEYS}, read
+    seeded = "task: T-1  # seeded by hand\npr: 'PR #4'  # draft\nphase_checkpoint: 'a #b\n  c'\nphase_active: null\n"
+    assert run_state.ship_scalars(seeded, shipped) == {
+        "task": "T-1", "pr": "PR #4", "phase_checkpoint": "a #b c", "phase_active": None,
+    }, "a hand-seeded file's comments and quoted scalars must read as YAML reads them"
+    assert shipped.read_bytes() == SHIP_FIXTURE.read_bytes(), "the hook must never write ship state"
+
+
+def test_the_hook_is_silent_with_no_recent_run_of_this_repo(tmp_path, scratch, monkeypatch, capsys):
+    cwd = _checkout(tmp_path, "main")
+    for ticket, repo, age in (("PROJ-2", "other-repo", 0), ("PROJ-3", "repo", 25 * 3600)):
+        (scratch / ticket).mkdir()
+        path = scratch / ticket / run_state.FILENAME
+        path.write_text(json.dumps({"workflow": "spike", "repo": repo, "next": "x"}), encoding="utf-8")
+        stamp = path.stat().st_mtime - age
+        os.utime(path, (stamp, stamp))
+
+    assert _hook(monkeypatch, capsys, cwd) == (0, "", ""), "another repo's run, or a stale one, is not this one"
+
+    (scratch / "PROJ-3" / run_state.FILENAME).write_text("[]\n", encoding="utf-8")
+    code, out, err = _hook(monkeypatch, capsys, _checkout(tmp_path / "b", "PROJ-3/x"))
+    assert (code, out) == (1, "") and "not a mapping" in err, "a malformed state must fail loudly, not read as none"

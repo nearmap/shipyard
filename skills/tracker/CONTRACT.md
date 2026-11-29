@@ -45,7 +45,7 @@ The complete set of tracker operations. An adapter must implement every verb.
 | `preflight` | Confirm the tracker's credential and account are usable, naming nothing secret. Run once, first. |
 | `create-issue` | Create an issue with `type`, `title`, Markdown `body`. Returns an opaque issue ID. |
 | `create-child` | Create an issue of `type` parented to a given issue. Returns an opaque ID. |
-| `get-issue` | Fetch title, body, canonical status, type, parent, children, labels, dependencies, comments. |
+| `get-issue` | Fetch title, body, canonical status, type, parent, children, labels, dependencies, comments. With `latest_comment_heading`, `comments` holds only the newest comment whose body starts with that heading, plus `comments_total` and `comments_matching`. |
 | `update-issue` | Replace an issue's Markdown body. |
 | `find-issues` | Query by status / type / parent / free text within the configured project. |
 | `set-status` | Move an issue to a canonical status. |

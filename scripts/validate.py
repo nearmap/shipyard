@@ -1171,6 +1171,7 @@ def check_hooks(errors: list[str]) -> None:
         ("sy_tools.usage", ("Stop", "SubagentStop")),
         ("sy_tools.eval_events", ("PreToolUse", "SubagentStop", "Stop")),
         ("sy_tools.context_watch", ("PostToolUse", "Stop")),
+        ("sy_tools.run_state", ("SessionStart",)),
     ):
         for event in events:
             if not any(f"python -m {module}" in command for command in commands_by_event.get(event, [])):

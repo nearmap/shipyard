@@ -51,6 +51,7 @@ TOOL_NAMES = {
     "pr_comment",
     "preflight",
     "reload_config",
+    "run_state",
     "scratch_dir",
     "set-status",
     "ship_gate_round",
@@ -73,6 +74,13 @@ WIRING = [
         {"issue_type": "task", "title": "T", "body": "B", "parent": "PROJ-1"},
     ),
     ("get-issue", {"issue": "PROJ-2"}, "get_issue", ("PROJ-2",), {}),
+    (
+        "get-issue",
+        {"issue": "PROJ-2", "latest_comment_heading": "# MVP ledger"},
+        "get_issue",
+        ("PROJ-2",),
+        {"latest_comment_heading": "# MVP ledger"},
+    ),
     ("update-issue", {"issue": "PROJ-3", "body": "replacement"}, "update_issue", ("PROJ-3", "replacement"), {}),
     (
         "find-issues",
@@ -140,14 +148,14 @@ class _Recorder:
         self.calls: list[tuple[str, tuple, dict]] = []
         self.issue = issue
 
-    async def get_issue(self, issue: str) -> dict:
+    async def get_issue(self, issue: str, **kwargs: str) -> dict:
         """A real method, not `__getattr__`'s stub: `plan_file` reads the thread this returns.
 
         Still recorded, so the wiring assertion above keeps covering `get-issue` unchanged. `issue`
         unset falls back to that stub's answer rather than to an empty thread, which would make a
         `plan_file` test pass for having found no plan when the fixture simply was not wired.
         """
-        self.calls.append(("get_issue", (issue,), {}))
+        self.calls.append(("get_issue", (issue,), kwargs))
         return self.issue if self.issue is not None else {"verb": "get_issue"}
 
     def __getattr__(self, verb: str):

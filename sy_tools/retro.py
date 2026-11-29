@@ -4,6 +4,7 @@
 adding `--repo owner/name ...` fetches their PR outcomes, links them to sessions, renders one digest per session,
 writes facet and comment batches, and drafts `discovery.json`. `fold-tags --out DIR` folds `sy:comment-tag` results
 back in. `analyze --out DIR` folds the `sy:session-read` facets in and writes `analysis.json`, one section per goal.
+`own-skills --out DIR` lists the person's own most-run skills and agents and the files that define them.
 `report --out DIR` writes `analysis-agents.md` and, when the person used Shipyard, `shipyard-feedback.md`.
 `package --out DIR --name NAME` zips the approved files to share.
 `collate --src DIR --out DIR` joins every approved retro under DIR (zips or folders) into `collation.json` and `.md`.
@@ -61,6 +62,9 @@ _NOTIFIED = re.compile(
 )
 _AGENT_ID = re.compile(r"agentId: (\w+)")
 _COMMAND_NAME = re.compile(r"<command-name>/?([^<]*)</command-name>")
+BUILTIN_AGENTS = {"general-purpose", "Explore", "Plan", "statusline-setup", "claude-code-guide", "claude", "fork"}
+OWN_SKILLS = 8
+OWN_SKILL_SOURCES = "own-skills-sources.json"
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -71,7 +75,7 @@ def main(argv: list[str] | None = None) -> int:
     d.add_argument("--out", type=Path, required=True)
     d.add_argument("--repo", nargs="*")
     d.add_argument("--projects", type=Path, nargs="+")
-    for name in ("fold-tags", "analyze", "report", "package"):
+    for name in ("fold-tags", "analyze", "own-skills", "report", "package"):
         sub.add_parser(name).add_argument("--out", type=Path, required=True)
     sub.choices["package"].add_argument("--name", required=True)
     c = sub.add_parser("collate")
@@ -86,6 +90,9 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.cmd == "report":
         print(json.dumps(report(args.out)))
+        return 0
+    if args.cmd == "own-skills":
+        print(json.dumps(own_skills(args.out)))
         return 0
     if args.cmd == "fold-tags":
         print(json.dumps(fold_tags(args.out)))
@@ -160,6 +167,42 @@ def collate(src: Path, out: Path) -> dict[str, Any]:
     (out / "collation.json").write_text(json.dumps({"people": people}, indent=1) + "\n", encoding="utf-8")
     (out / "collation.md").write_text(_collation_md(people), encoding="utf-8")
     return {"people": len(people), "names": [p["name"] for p in people]}
+
+
+def own_skills(out: Path) -> list[dict[str, Any]]:
+    """Add the person's own most-run skills and agents to discovery.json `own_skills`, and list their definition files.
+
+    Own means not Shipyard's and not a Claude Code built-in: a skill with no definition file and no plugin prefix
+    counts as built-in. Files are looked for in each transcript folder's config dir, `$CLAUDE_CONFIG_DIR`, each
+    session's `<cwd>/.claude`, and the plugins under each config dir. Paths go to `own-skills-sources.json`, which
+    is never shared. The fields the agent fills from those files start `unknown`; entries already filled are kept.
+    """
+    disc = json.loads((out / "discovery.json").read_text(encoding="utf-8"))
+    rows = _read_jsonl(out / "sessions.jsonl")
+    env = os.environ.get("CLAUDE_CONFIG_DIR")
+    configs = {Path(r["projects_root"]).parent for r in rows} | ({Path(env).expanduser()} if env else set())
+    dirs = [*configs, *{Path(r["cwd"]) / ".claude" for r in rows if r.get("cwd")}]
+    runs = [
+        (k, n, "skill") for k, n in (disc["sessions"].get("skills") or {}).items() if k not in sessions.HOUSEKEEPING
+    ]
+    runs += [(k, n, "agent") for k, n in (disc["sessions"].get("agents") or {}).items() if k not in BUILTIN_AGENTS]
+    prior = {x["name"]: x for x in disc.get("own_skills") or []}
+    found, sources = [], {}
+    for name, n, kind in sorted(runs, key=lambda x: -x[1]):
+        if name.startswith("sy:") or len(found) == OWN_SKILLS:
+            continue
+        paths = _definitions(name, kind, dirs)
+        if not paths and kind == "skill" and ":" not in name:
+            continue
+        sources[name] = [str(p) for p in paths]
+        blank = dict.fromkeys(("purpose", "ending", "approval_points", "writes", "records", "closest"), "unknown")
+        found.append(
+            {**blank, **prior.get(name, {}), "name": name, "runs": n, "kind": kind, "source_found": bool(paths)}
+        )
+    disc["own_skills"] = found
+    (out / "discovery.json").write_text(json.dumps(disc, indent=1) + "\n", encoding="utf-8")
+    (out / OWN_SKILL_SOURCES).write_text(json.dumps(sources, indent=1) + "\n", encoding="utf-8")
+    return [{k: x[k] for k in ("name", "runs", "kind", "source_found")} for x in found]
 
 
 def candidate_repos(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -654,6 +697,16 @@ def shipyard_signals(out: Path) -> dict[str, Any] | None:
     return disc["shipyard_feedback"]
 
 
+def _definitions(name: str, kind: str, dirs: list[Path]) -> list[Path]:
+    plugin, _, base = name.rpartition(":")
+    rel = [f"agents/{base}.md"] if kind == "agent" else [f"skills/{base}/SKILL.md", f"commands/{base}.md"]
+    found = {d / f for d in dirs if not plugin for f in rel if (d / f).is_file()}
+    for d in dirs:
+        if (d / "plugins").is_dir():
+            found |= {p for f in rel for p in (d / "plugins").rglob(f) if not plugin or plugin in p.parts}
+    return sorted(found)
+
+
 def _skill_names(r: dict[str, Any]) -> dict[str, int]:
     return {**(r["skills"].get("slash") or {}), **(r["skills"].get("tool") or {})}
 
@@ -1052,6 +1105,7 @@ def _person(disc: dict[str, Any], facets: list[dict[str, Any]]) -> dict[str, Any
         "median_peak_context": t3.get("median_peak_context"),
         "compactions_per_session": round((t3.get("compactions") or 0) / n, 2),
         "own_skills": dict(Counter({k: v for k, v in skills.items() if not k.startswith("sy:")}).most_common(8)),
+        "own_skill_records": disc.get("own_skills") or [],
         "shipyard_skills": {k: v for k, v in skills.items() if k.startswith("sy:")},
         "patterns": disc.get("patterns") or [],
         "pain_points": disc.get("pain_points") or [],
@@ -1161,9 +1215,37 @@ def _collation_md(people: list[dict[str, Any]]) -> str:
             f"- {p['name']} try ({x.get('targets') or 'untargeted'}): {x.get('try')}. Why: {x.get('why')}"
             for x in p["suggestions"]
         ]
+    if any(p["own_skill_records"] for p in people):
+        lines += _own_skills_collation(people)
     if any(p["shipyard_findings"] for p in people):
         lines += _feedback_collation(people, head)
     return "\n".join(lines) + "\n"
+
+
+def _own_skills_collation(people: list[dict[str, Any]]) -> list[str]:
+    """Own skills grouped by closest Shipyard path; a skill sharing its name with an earlier person's counts once."""
+    groups: dict[str, list[tuple[str, dict[str, Any]]]] = {}
+    for p in people:
+        for x in p["own_skill_records"]:
+            groups.setdefault(x.get("closest") or "unknown", []).append((p["name"], x))
+    lines = ["", "## Own skills, by closest Shipyard path", ""]
+    for closest, items in sorted(groups.items(), key=lambda g: (-len({n for n, _ in g[1]}), g[0])):
+        seen: set[str] = set()
+        independent = 0
+        for name in dict.fromkeys(n for n, _ in items):
+            mine = {x["name"].lower() for n, x in items if n == name}
+            independent += not mine <= seen
+            seen |= mine
+        people_n = len({n for n, _ in items})
+        lines += ["", f"### {closest}: {people_n} people, {independent} independent{' (shared)' * (independent >= 2)}"]
+        for name, x in items:
+            twins = sorted({n for n, y in items if n != name and y["name"].lower() == x["name"].lower()})
+            lines.append(
+                f"- {name} {x['name']} ({x['kind']}, {x['runs']} runs): {x.get('purpose')} Ends: {x.get('ending')}."
+                f" Asks: {x.get('approval_points')}. Writes: {x.get('writes')}. Records: {x.get('records')}."
+                + (f" Possibly one origin with: {', '.join(twins)}." if twins else "")
+            )
+    return lines
 
 
 def _feedback_collation(people: list[dict[str, Any]], head: str) -> list[str]:

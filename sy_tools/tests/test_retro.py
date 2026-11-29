@@ -229,3 +229,21 @@ def test_collate_joins_packaged_retros_one_column_per_person(tmp_path: Path):
     assert "| answers by source | own_words 1, both 1, option 1, unmarked 1 | unmarked 2 |" in md, md
     assert "Why: picked (pick)" in md and "- does not apply for 1 of 2:" in md, md
     assert '  - ada: "research ends in documents" (with a pick) (planned path: spike)' in md, md
+
+
+def test_collate_groups_own_skills_by_closest_path_and_counts_shared_names_once(tmp_path: Path):
+    rq = {"name": "rq", "kind": "skill", "runs": 3, "purpose": "answers a question", "closest": "research question"}
+    for name, own in (("ada", [rq]), ("bo", [{**rq, "runs": 5}]), ("cy", None)):
+        disc = {
+            "generated_at": "2026-11-28T00:00:00+00:00",
+            "approval": {"status": "approved"},
+            "window": {"since": "2026-11-01", "until": "2026-11-28"},
+            "sessions": {"count": 1, "shipyard": {"level": "none"}},
+            **({"own_skills": own} if own else {}),
+        }
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "discovery.json").write_text(json.dumps(disc))
+    retro.collate(tmp_path, tmp_path / "out")
+    md = (tmp_path / "out" / "collation.md").read_text()
+    assert "### research question: 2 people, 1 independent\n" in md, md
+    assert "- ada rq (skill, 3 runs): answers a question" in md and "Possibly one origin with: bo." in md, md

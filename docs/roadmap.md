@@ -30,6 +30,7 @@ The vision and the goals (P1 to P6, T1 to T3) live in [`docs/vision.md`](vision.
 9. **Report by approach, never by person.** Results where Shipyard does worse are published. Report an approach only when at least three people use it. Each person sees their own results first.
 10. **Cost is a regression metric.** Each phase reports tokens per merged PR and reviewer time next to its gain. Fixed tests give one leaf agent the same input on a schedule, so a change in cost or pass rate comes from Shipyard or the model, not from the mix of work.
 11. **Every claim traces to evidence.** Each handover links to the one before it, by ID or path. A claim with no source is an open question, not a decision.
+12. **Every path leaves a record.** The record goes to the record store. A path that saves none states why.
 
 ## Decisions taken
 
@@ -55,14 +56,14 @@ Each step hands the next one a record. Records live in the record store (the tra
 | Handover | What it holds | Why it exists |
 |---|---|---|
 | Context pack | The problem, who it affects, the result it should change, and pinned links to the evidence. | It starts every flow, and the outcome check measures against it. |
-| Evidence record | A research or spike result: the question, the success bar set before the work, the method, the results in both directions, the verdict and the limits. | Decisions rest on evidence, not opinion. It states the sample and the uncertainty. |
+| Evidence record | A research or spike result: the question, the success bar set before the work, the method, the results in both directions, the verdict and the limits. A research answer is its light form: the question, the direct answer, citations, confidence, and what could not be verified. It has no success bar. | Decisions rest on evidence, not opinion. It states the sample and the uncertainty. |
 | Decision record | The options, the choice, why the others lost, and the evidence it cites. | A later reader sees why. A decision reopens only with new evidence. |
-| Plan brief | The goal of an objective or epic, and its next few tasks. | Every task traces back to the reason for it. |
-| Spec | What we build and why, the main choice and the best rejected option, scope, interfaces and rules, what is left to the implementer, and the acceptance checks. It has a length limit. | It is the one sign-off before the build. Ship builds from it. |
+| Plan brief | The goal of an objective or epic, and its next few tasks. An append-only decision log: each re-plan adds an entry and never overwrites the last (single-person evidence). | Every task traces back to the reason for it. |
+| Spec | What we build and why, the main choice and the best rejected option, scope, interfaces and rules, what is left to the implementer, the acceptance checks, and what could not be verified. It has a length limit. | It is the one sign-off before the build. Ship builds from it. |
 | Acceptance check | One check with an ID and a kind: a scenario, a metric against a baseline and threshold, an output against a reference with a tolerance, or a pipeline run. | Every check maps to the proof that it passed. |
 | Escalation | Options, a recommendation and the evidence. Only the owner decides. | An agent asks when nothing written answers the question. It never guesses. |
 | PR record | The intent record (what and why, written from the code when there is no spec), the proof for each acceptance check, and what the reviewer should look at. | A reviewer reads the why first, then the proof. |
-| Run and retro records | Per run: time, tokens, cost, review rounds, bails and interventions. Per retro: each change as a hypothesis, with its metric and status. | Approaches are compared by outcome. We keep only changes that moved their metric. |
+| Run and retro records | Per run: time, tokens, cost, review rounds, bails and interventions. Per retro: each change as a hypothesis, with its metric and status. PR outcomes are read from the forge, not from transcripts (single-person evidence). | Approaches are compared by outcome. We keep only changes that moved their metric. |
 | Outcome check | After release, whether the result named in the context pack changed. | It shows whether the work made a difference. |
 
 ## Planned paths
@@ -75,6 +76,7 @@ These are the paths Shipyard is building toward. Work that fits one of them is n
   - *Join mode*: a colleague and their agent review one spec. A catch-up brief comes first, then questions, then gaps backed by code or a rule. Agents settle what evidence can settle; people make the value judgements.
   - Hand-offs: `/sy:spec`, `/sy:doit`, `/sy:plan`, `/sy:spike`, `/sy:mvp`, or a record with no hand-off.
 - **`/sy:spike`** answers a question with throwaway work and ends in an evidence record. Research that ends in an evidence record, with or without a spike, fits this path.
+- **Research question** (planned; no skill name yet) answers one question in one session. It is read-only, and every claim is checked against the source. It ends in a research answer saved to the record store: a comment on the ticket the question belongs to, or a new ticket. It is not a spike (no success bar, no experiment) and not an explain (no layered doc).
 - **`/sy:mvp`** builds a working reference that never merges, then harvests it into tasks with a coverage manifest. Prototype-first work fits this path.
 - **`/sy:doit`** takes a small task from ticket to a mergeable PR in one session: a short spec, a build, the full gate and a handoff. Merge stays user-authorised. Larger or riskier work goes to `/sy:spec`, with the draft attached.
 
@@ -197,6 +199,7 @@ Status: planned.
 
 ## Open questions
 
+- Is the research question its own skill or an answer mode of `/sy:explain`? Both read only and check every claim against the source; they differ in the ending (a saved answer or a layered doc). A separate skill needs evidence that people use the two for different jobs, not only a different ending.
 - Which failure classes dominate once the observer counts semantic state errors? Phase 1 answers this.
 - How many approaches does the team's data support, at three or more people each? Phase 3 answers this.
 - Does a `tools:` grant reach a repo's MCP servers on the current Claude Code? Phase 1 answers this.
@@ -206,4 +209,5 @@ Status: planned.
 - Can a git-markdown spec store serve a team without Claude Artifacts?
 - Does a git-folder record store belong in the code repo or a separate repo?
 - What exact shape does each handover take, and which acceptance check kinds do data pipelines need? Phase 9 answers this.
-- Is research its own path? Two shapes show up. A research question is answered in one session: read-only, every claim checked against the source, a cited answer with its confidence and what could not be checked. `/sy:explain` is the closest skill, but it ends in a layered doc, not a direct answer. A research thread runs for weeks and ends in documents and decisions, and it needs an evidence record and a ledger like `/sy:mvp`'s. Retro collation answers whether two or more people work either way.
+- What does a multi-week research thread need? The research question is now a planned path (see § Planned paths). A research thread runs for weeks and ends in documents and decisions, and it may need an evidence record and a ledger like `/sy:mvp`'s. The only evidence so far is one person's session data. Retro collation answers whether two or more people work this way.
+- One teammate's PR skill forbids any AI credit in commits and PR text; Phase 0 adds a session-ID commit trailer. How do the two fit?

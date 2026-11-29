@@ -733,6 +733,61 @@
           }
         }
       }
+    },
+    "own_skills": {
+      "type": "array",
+      "description": "The person's own (non-Shipyard) skills and agents most run in the window. `own-skills` fills name, runs, kind and source_found; the agent fills the rest in plain words from each definition file, and the person approves it with the run. Absent in older runs.",
+      "items": {
+        "type": "object",
+        "required": [
+          "name",
+          "runs",
+          "kind",
+          "source_found"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "runs": {
+            "type": "integer"
+          },
+          "kind": {
+            "enum": [
+              "skill",
+              "agent"
+            ]
+          },
+          "purpose": {
+            "type": "string",
+            "description": "What it is for, in one plain sentence."
+          },
+          "ending": {
+            "type": "string",
+            "description": "What it ends in: an answer, a doc, a ticket, a PR."
+          },
+          "approval_points": {
+            "type": "string",
+            "description": "Where it stops for the person to decide, or none."
+          },
+          "writes": {
+            "type": "string",
+            "description": "What it changes: none, files, tracker, git, or several."
+          },
+          "records": {
+            "type": "string",
+            "description": "What it saves and where, or none."
+          },
+          "closest": {
+            "type": "string",
+            "description": "The closest Shipyard skill or planned path in docs/roadmap.md, or none."
+          },
+          "source_found": {
+            "type": "boolean",
+            "description": "Whether a definition file was found."
+          }
+        }
+      }
     }
   }
 }

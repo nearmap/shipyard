@@ -13,7 +13,7 @@ Discovery mode: evidence of how one person works, linked to what their PRs did, 
 
 $ARGUMENTS
 
-Two modes exist: `discover` (steps 1 to 7) and `collate` (§ Collate); any other mode stops with that sentence. The window defaults to the last 30 days. A run resumes from its output directory: continue at the first step whose output is missing, and never redo a finished one. `--reuse <dir>`, or `--reuse latest` for the newest dated folder under the output root, reruns an approved run from its own folder: keep its session table, digests, facets and analysis, ask only the step 5 questions whose fields are still `unknown` (an empty `shipyard_usage` at level `none` counts as unknown), then do steps 6 and 7 again, the name and zip included. At Shipyard level `light` or `regular`, also do the Shipyard feedback step in § 4 when `shipyard_feedback.summary` is `unknown` or missing.
+Two modes exist: `discover` (steps 1 to 7) and `collate` (§ Collate); any other mode stops with that sentence. The window defaults to the last 30 days. A run resumes from its output directory: continue at the first step whose output is missing, and never redo a finished one. `--reuse <dir>`, or `--reuse latest` for the newest dated folder under the output root, reruns an approved run from its own folder: keep its session table, digests, facets and analysis, ask only the step 5 questions whose fields are still `unknown` (an empty `shipyard_usage` at level `none` counts as unknown), then do steps 6 and 7 again, the name and zip included. At Shipyard level `light` or `regular`, also do the Shipyard feedback step in § 4 when `shipyard_feedback.summary` is `unknown` or missing. When `own_skills` is missing, run `own-skills` (§ 1) and do the own skills step in § 4.
 
 ## 1. Collect, in code
 
@@ -24,6 +24,14 @@ PYTHONPATH=${CLAUDE_PLUGIN_ROOT} pixi run --manifest-path ${CLAUDE_PLUGIN_ROOT}/
 ```
 
 Name the transcript folders it read and ask, in the same turn as the repositories, whether any folder is missing; add a missing one with `--projects <dir>...`, which replaces the folders it found. Ask which repositories to include with one multi-select `AskUserQuestion` (`${CLAUDE_PLUGIN_ROOT}/skills/shared/references/user-interaction.md`), the busiest first. Sessions tied to no repository are always kept; a person who picks no repository passes `--repo` with no names. Then confirm each chosen repository's standards resolve from this session: they may need that repository's own MCP servers. For any that cannot, ask whether to drop it or to finish its step 2 in a session started in that repository. Then run the same command with `--repo <owner/name>...` added. It reuses the session table and writes `prs.jsonl`, `links.json`, one digest per session under `digests/`, facet batches under `facets/`, comment batches under `comments/`, and `discovery.json` with every measured field filled, costs included. Never read `sessions.jsonl`, `prs.jsonl` or a digest yourself.
+
+Then list the person's own skills and agents, those that are not Shipyard's or built in, most run first:
+
+```
+PYTHONPATH=${CLAUDE_PLUGIN_ROOT} pixi run --manifest-path ${CLAUDE_PLUGIN_ROOT}/pyproject.toml python -P -m sy_tools.retro own-skills --out <dir>
+```
+
+It adds them to `discovery.json` `own_skills` and writes the files that define them to `own-skills-sources.json`, which is never shared.
 
 ## 2. Tag review comments
 
@@ -52,6 +60,10 @@ In steps 2 and 3, keep at most the resolved `limits.max_depth_agents` dispatches
 Read `analysis.json`, `${CLAUDE_PLUGIN_ROOT}/docs/vision.md` and `${CLAUDE_PLUGIN_ROOT}/docs/roadmap.md` (planned paths and handover formats), then write `analysis.md`, at most 750 words. Open with the vision in two sentences, in plain words: each engineer leads a team of agents, scoping the work, delegating it and judging the result, and every path ends in the same outputs. Give each goal, P1 to P6, T1 and T3, a short section: the goal in one plain sentence, how far the numbers are from it, then at most 3 patterns, each a plain statement with its pointers (a PR, `<session>:L<line>`, or a count). A pattern is something that stands between the person's work and the goal, or carries it toward the goal, and that the numbers alone cannot explain. Work that fits a planned path in the roadmap is reported as `fits planned path <x>, not built yet`, never as a gap. Under P1, name unplanned PRs from `unplanned_prs`, never from another list. Where a goal's numbers move across `weekly`, say which way. Under T3, lead with the cost shares: cache reads, cache writes by TTL, rewrites after idle gaps, subagents, and the costliest skills and agents. Say once that the dollar figures are list-price estimates, so the shares matter more than the totals.
 
 Record each pattern in `discovery.json` `patterns` as `{id, goal, pattern, evidence, why: "unknown"}`. Write facts and patterns only, never a judgement of the person. The numbers describe the work: few merged PRs, or work that ends in documents or analyses, is a data point, not a shortfall.
+
+### Own skills
+
+For each `own_skills` entry, read the files `own-skills-sources.json` lists for it, and fill in plain words: `purpose`, `ending` (what it ends in), `approval_points` (where it stops for the person, or `none`), `writes` (`none`, `files`, `tracker`, `git`, or several), `records` (what it saves and where, or `none`) and `closest`, the closest Shipyard skill or planned path in the roadmap, or `none`. Quote nothing from a file beyond a short phrase. An entry with `source_found: false` keeps `unknown` where the name alone does not say. Add a short `## Own skills` section to `analysis.md`, one line per skill, and under P2 and P3 compare each to its `closest`: what it does that the Shipyard path does not, and the reverse.
 
 ### Shipyard feedback
 
@@ -88,7 +100,7 @@ At Shipyard level `light` or `regular` it also writes `shipyard-feedback.md`: th
 
 ## 7. Approve
 
-Show `analysis.md` in full, and `shipyard-feedback.md` when it exists. Say that `analysis-agents.md` holds the full evidence for agents, and that `facets.jsonl` holds one line per session: its classes and a one-sentence summary. Then ask with one `AskUserQuestion`: approve as written; edit or redact entries (name them in Other); or delete the run. Apply any edit to every file it touches, then ask again. On approval set `approval.status` to `approved` with the time. The person's review is the privacy control: the credential scrubber only catches values set in the current environment.
+Show `analysis.md` in full, and `shipyard-feedback.md` when it exists. Say that `own_skills` in `discovery.json` describes their own skills as in the `Own skills` section, and is shared with the rest. Say that `analysis-agents.md` holds the full evidence for agents, and that `facets.jsonl` holds one line per session: its classes and a one-sentence summary. Then ask with one `AskUserQuestion`: approve as written; edit or redact entries (name them in Other); or delete the run. Apply any edit to every file it touches, then ask again. On approval set `approval.status` to `approved` with the time. The person's review is the privacy control: the credential scrubber only catches values set in the current environment.
 
 Then ask the person's name with one `AskUserQuestion`: offer `git config user.name` when it is set, and `anonymous`; Other takes any name. Zip the files to share (`discovery.json`, `analysis.md`, `analysis-agents.md`, `facets.jsonl`, and `shipyard-feedback.md` unless the level is `none`), each prefixed with the name:
 
@@ -106,7 +118,7 @@ Close with the zip's path. Sharing it is the person's own step.
 PYTHONPATH=${CLAUDE_PLUGIN_ROOT} pixi run --manifest-path ${CLAUDE_PLUGIN_ROOT}/pyproject.toml python -P -m sy_tools.retro collate --src <folder> --out <folder>/collation
 ```
 
-It writes `collation.json` and `collation.md`: one column per person for the headline, human turns, friction, cost shares by token class, outputs and work types, then answers by source per person, every pattern by goal with each person's why (own words first, picks marked) and who says the goal does not apply, and every pain point, control wish, Shipyard use and suggestion. A Shipyard feedback section counts findings per skill and class across people, marks those two or more people share, gives each person's Shipyard signals, and lists every proposed fix. Never open a person's zip or digest yourself.
+It writes `collation.json` and `collation.md`: one column per person for the headline, human turns, friction, cost shares by token class, outputs and work types, then answers by source per person, every pattern by goal with each person's why (own words first, picks marked) and who says the goal does not apply, and every pain point, control wish, Shipyard use and suggestion. An Own skills section groups each person's own skills by their closest Shipyard path, counts the people, marks a group `shared` when two or more independent people are in it, and flags a skill with the same name as another person's as possibly one origin, counted once. A Shipyard feedback section counts findings per skill and class across people, marks those two or more people share, gives each person's Shipyard signals, and lists every proposed fix. Never open a person's zip or digest yourself.
 
 Read `collation.md` and `${CLAUDE_PLUGIN_ROOT}/docs/vision.md`, then write `<folder>/collation/themes.md`, at most 900 words:
 
@@ -114,9 +126,10 @@ Read `collation.md` and `${CLAUDE_PLUGIN_ROOT}/docs/vision.md`, then write `<fol
 2. Per goal: each theme that two or more people share, with the count and names, their whys and the pointers. Quote own-words answers and weigh them above picks; give the count of each, and say when a theme rests on picks alone. T2 is the bar: only a shared theme may become a proposed Shipyard change.
 3. Fit: one line per goal with how many people say it does not apply to their work, who, and their whys.
 4. Shipyard: each skill and class that two or more people share, from the Shipyard feedback section, with the fixes proposed and the signals behind it. Each becomes a proposed change.
-5. Proposed changes: each with the theme it answers, the people behind it, and the goal it moves.
-6. Watch: themes and Shipyard findings from one person only; no change yet.
-7. Retro fixes: what the runs show about the retro itself, such as fields left `unknown`, a large `other` class, or a person whose work the measures miss.
+5. Own skills: each group with two or more independent people, what their skills do that the Shipyard path does not, and whether the path should carry it. Read the purposes of a possible one origin: when they match, count them as one.
+6. Proposed changes: each with the theme it answers, the people behind it, and the goal it moves.
+7. Watch: themes and Shipyard findings from one person only; no change yet.
+8. Retro fixes: what the runs show about the retro itself, such as fields left `unknown`, a large `other` class, or a person whose work the measures miss.
 
 Facts and the people's words only; never rank people. Rerun after each new retro arrives: the newest run per person wins.
 

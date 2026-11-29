@@ -35,7 +35,7 @@ Patterns are judged against today's skills and the planned paths in [`docs/roadm
 | --- | --- |
 | P1 | planning layer of each session; planning skill runs; merged PRs that had a plan |
 | P2 | Shipyard use level; how often sessions reach their goal, with and without Shipyard |
-| P3 | approaches and work types; which handover formats each path produced, counting research or spike work that ends in an evidence record |
+| P3 | approaches and work types; which handover formats each path produced, counting research or spike work that ends in an evidence record or a research answer |
 | P4 | each human turn classed as value judgement, factual, approval, steering or rescue; questions and interrupts by skill |
 | P5 | sessions, human turns, hours and failed CI commits per merged PR |
 | P6 | review comments and rounds per merged PR; which standards rule each comment enforces |

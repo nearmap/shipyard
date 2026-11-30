@@ -1,0 +1,86 @@
+"""`update_notice`: the SessionStart line that names the update command when a newer release is tagged."""
+from __future__ import annotations
+
+import io
+import json
+from pathlib import Path
+import sys
+
+from sy_tools import update_notice
+
+
+def _install(tmp_path: Path, version: str, project: Path | None) -> tuple[Path, Path]:
+    root = tmp_path / "cache" / "sy" / version
+    (root / ".claude-plugin").mkdir(parents=True)
+    manifest = {"version": version, "repository": "https://example.invalid/shipyard"}
+    (root / ".claude-plugin" / "plugin.json").write_text(json.dumps(manifest), encoding="utf-8")
+    entries = [{"scope": "user", "projectPath": None, "installPath": str(root), "version": version}]
+    if project:
+        entries.append({"scope": "project", "projectPath": str(project), "installPath": str(root), "version": version})
+    installed = tmp_path / "installed_plugins.json"
+    installed.write_text(json.dumps({"version": 2, "plugins": {"sy@shipyard": entries}}), encoding="utf-8")
+    return root, installed
+
+
+def _run(monkeypatch, capsys, tmp_path, root, installed, cwd, tags):
+    calls = []
+
+    def ls_remote(repo):
+        calls.append(repo)
+        return tags
+
+    monkeypatch.setattr(update_notice, "_remote_tags", ls_remote)
+    monkeypatch.setattr(update_notice, "INSTALLED", installed)
+    monkeypatch.setattr(update_notice, "_cache_path", lambda: tmp_path / "update-check.json")
+    monkeypatch.setenv("CLAUDE_PLUGIN_ROOT", str(root))
+    monkeypatch.setattr(sys, "argv", ["update_notice", "hook"])
+    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps({"cwd": str(cwd)})))
+    code = update_notice.main()
+    out, err = capsys.readouterr()
+    return code, out, err, calls
+
+
+def test_an_old_project_install_is_told_the_project_scope_command_once_a_day(tmp_path, monkeypatch, capsys):
+    project = tmp_path / "repo"
+    (project / "sub").mkdir(parents=True)
+    root, installed = _install(tmp_path, "1.45.0", project)
+    tags = ["sy--v1.9.0", "sy--v1.45.0", "sy--v1.46.2", "other-v9.0.0"]
+
+    code, out, err, _ = _run(monkeypatch, capsys, tmp_path, root, installed, project / "sub", tags)
+
+    assert (code, err) == (0, ""), err
+    assert "1.45.0" in out and "1.46.2" in out, out
+    assert f"cd {project} && claude plugin update sy@shipyard --scope project -y" in out, out
+    again = _run(monkeypatch, capsys, tmp_path, root, installed, project / "sub", tags)
+    assert again[3] == [] and "1.46.2" in again[1], "a second start within a day must read the cache, not the network"
+
+
+def test_a_current_user_install_and_a_dev_checkout_print_nothing(tmp_path, monkeypatch, capsys):
+    root, installed = _install(tmp_path, "1.46.2", None)
+    code, out, err, _ = _run(monkeypatch, capsys, tmp_path, root, installed, tmp_path, ["sy--v1.46.2"])
+    assert (code, out, err) == (0, "", ""), out + err
+
+    checkout = tmp_path / "worktree"
+    (checkout / ".claude-plugin").mkdir(parents=True)
+    (checkout / ".claude-plugin" / "plugin.json").write_text('{"version": "1.0.0"}', encoding="utf-8")
+    code, out, err, calls = _run(monkeypatch, capsys, tmp_path, checkout, installed, tmp_path, ["sy--v9.0.0"])
+    assert (code, out, err, calls) == (0, "", "", []), "a --plugin-dir checkout is no install to update"
+
+
+def test_an_unreachable_remote_is_reported_and_not_retried_the_same_day(tmp_path, monkeypatch, capsys):
+    root, installed = _install(tmp_path, "1.45.0", None)
+
+    def offline(repo):
+        raise OSError("network unreachable")
+
+    monkeypatch.setattr(update_notice, "_remote_tags", offline)
+    monkeypatch.setattr(update_notice, "INSTALLED", installed)
+    monkeypatch.setattr(update_notice, "_cache_path", lambda: tmp_path / "update-check.json")
+    monkeypatch.setenv("CLAUDE_PLUGIN_ROOT", str(root))
+    monkeypatch.setattr(sys, "argv", ["update_notice", "hook"])
+    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps({"cwd": str(tmp_path)})))
+    assert update_notice.main() == 1
+    assert "network unreachable" in capsys.readouterr().err
+
+    code, out, err, calls = _run(monkeypatch, capsys, tmp_path, root, installed, tmp_path, ["sy--v2.0.0"])
+    assert (code, out, err, calls) == (0, "", "", []), "a failed check waits a day like a successful one"

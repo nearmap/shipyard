@@ -387,3 +387,25 @@ def test_collate_skips_underscore_folders_and_names_the_older_window_it_dropped(
     assert summary["skipped_windows"] == [{"name": "ada", "since": "2026-11-16", "until": "2026-11-22"}], summary
     assert "- skipped older window: ada 2026-11-16 to 2026-11-22" in Path(summary["collation_md"]).read_text()
     assert Path(summary["themes_recipe"]).is_file()
+
+
+def test_collate_names_a_mac_rezipped_retro_by_its_folder_and_skips_appledouble(tmp_path: Path):
+    """A retro unzipped and re-zipped on a Mac: no name prefix, a share folder, and `__MACOSX/._*` members."""
+    disc = {
+        "generated_at": "2026-11-27T00:00:00+00:00", "approval": {"status": "approved"},
+        "window": {"since": "2026-11-01", "until": "2026-11-27"},
+        "sessions": {"count": 1, "skills": {}, "shipyard": {"level": "none"}},
+    }
+    (tmp_path / "wei").mkdir()
+    with zipfile.ZipFile(tmp_path / "wei" / "2026-11-29.zip", "w") as zf:
+        zf.writestr("retro-share-2026-11-27/discovery.json", json.dumps(disc))
+        zf.writestr("retro-share-2026-11-27/facets.jsonl", "")
+        zf.writestr("__MACOSX/retro-share-2026-11-27/._discovery.json", b"\x00\x05\x16\x07binary")
+    unzipped = tmp_path / "kai"
+    unzipped.mkdir()
+    (unzipped / "discovery.json").write_text(json.dumps(disc))
+    (unzipped / "._discovery.json").write_bytes(b"\x00\x05\x16\x07binary")
+
+    summary = retro.collate(tmp_path, tmp_path / "_out")
+
+    assert [p["name"] for p in summary["people"]] == ["kai", "wei"], summary

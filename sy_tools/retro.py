@@ -1136,16 +1136,20 @@ def _retros(src: Path) -> list[tuple[str, dict[str, Any], list[dict[str, Any]]]]
     def kept(path: Path) -> bool:
         return not any(part.startswith("_") for part in path.relative_to(src).parent.parts)
 
+    def appledouble(name: str) -> bool:
+        return "__MACOSX" in Path(name).parts or Path(name).name.startswith("._")
+
     for z in sorted(filter(kept, src.rglob("*.zip"))):
         with zipfile.ZipFile(z) as zf:
-            members = {Path(n).name: n for n in zf.namelist()}
+            members = {Path(n).name: n for n in zf.namelist() if not appledouble(n)}
             for base, member in members.items():
                 if base.endswith("discovery.json"):
                     prefix = base[: -len("discovery.json")]
                     facets = members.get(prefix + "facets.jsonl")
                     rows = zf.read(facets).decode().splitlines() if facets else []
-                    found.append((prefix.strip("-") or z.stem, json.loads(zf.read(member)), _json_lines(rows)))
-    for d in sorted(filter(kept, src.rglob("*discovery.json"))):
+                    owner = z.parent.name if z.parent != src else z.stem
+                    found.append((prefix.strip("-") or owner, json.loads(zf.read(member)), _json_lines(rows)))
+    for d in sorted(d for d in src.rglob("*discovery.json") if kept(d) and not appledouble(d.name)):
         prefix = d.name[: -len("discovery.json")]
         facets = d.with_name(prefix + "facets.jsonl")
         rows = facets.read_text(encoding="utf-8").splitlines() if facets.is_file() else []

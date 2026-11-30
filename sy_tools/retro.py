@@ -97,7 +97,13 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def gather(
-    since: date, until: date, tz: str, repos: list[str] | None, out: Path, projects: list[Path] | None = None
+    since: date,
+    until: date,
+    tz: str,
+    repos: list[str] | None,
+    out: Path,
+    projects: list[Path] | None = None,
+    seed: Path | None = None,
 ) -> dict[str, Any]:
     """Build the session table for local days `since`..`until` in `tz`, then everything up to the facet batches.
 
@@ -105,6 +111,8 @@ def gather(
     sessions in those repositories and every session tied to none, fetches their PR outcomes, links them, renders one
     digest per session, writes comment batches and facet batches, and drafts `discovery.json`. A session whose facet
     is in `<out>/../facets-cache.jsonl` for its transcript's current size and mtime is left out of every batch.
+    `seed`, an older run folder, first adds to that cache each of its facets whose session still ends where its
+    `sessions.jsonl` says, so a run whose table predates the current schema is not read again.
     """
     assert since <= until, f"since {since} is after until {until}"
     window = _window(since, until, tz)
@@ -122,6 +130,7 @@ def gather(
     (out / "links.json").write_text(json.dumps(links, indent=1) + "\n", encoding="utf-8")
     keys = {r["session_id"]: _transcript_key(r) for r in rows}
     cache = _read_cache(out.parent / FACETS_CACHE)
+    seeded = _seed_cache(seed, rows, keys, cache, out.parent / FACETS_CACHE) if seed else 0
     cached = [cache[s]["facet"] for s, k in keys.items() if s in cache and _same_key(cache[s], k)]
     batches = write_digests(rows, out, frozenset(f["session_id"] for f in cached))
     (out / "facets" / "run.json").write_text(
@@ -138,6 +147,7 @@ def gather(
         ],
         "sessions": len(rows),
         "facets_cached": len(cached),
+        **({"facets_seeded": seeded} if seed else {}),
     }
 
 
@@ -1511,6 +1521,22 @@ def _window(since: date, until: date, tz: str) -> tuple[datetime, datetime]:
 def _transcript_key(r: dict[str, Any]) -> dict[str, int]:
     st = (Path(r["projects_root"]) / r["project_dir"] / f"{r['session_id']}.jsonl").stat()
     return {"size": st.st_size, "mtime": st.st_mtime_ns}
+
+
+def _seed_cache(
+    seed: Path, rows: list[dict[str, Any]], keys: dict[str, dict[str, int]], cache: dict[str, Any], path: Path
+) -> int:
+    """Add `seed`'s facets for sessions that still end where its table says to `cache` and `path`; return how many."""
+    ended = {r["session_id"]: r.get("ended_at") for r in _read_jsonl(seed / "sessions.jsonl")}
+    old = {f["session_id"]: f for f in _read_jsonl(seed / "facets.jsonl")}
+    added = 0
+    for r in rows:
+        s = r["session_id"]
+        if s in old and ended.get(s) == r.get("ended_at") and not (s in cache and _same_key(cache[s], keys[s])):
+            cache[s] = {"session_id": s, **keys[s], "facet": {"approach_own_words": "unknown", **old[s]}}
+            added += 1
+    atomic_write(path, "".join(json.dumps(e) + "\n" for e in cache.values()))
+    return added
 
 
 def _same_key(entry: dict[str, Any], key: dict[str, int]) -> bool:

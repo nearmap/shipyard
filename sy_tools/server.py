@@ -1194,18 +1194,22 @@ async def retro_gather(
     projects: Annotated[
         list[str] | None, Field(description="Transcript `projects` folders, replacing the found ones.")
     ] = None,
+    seed: Annotated[
+        str, Field(description="An older run folder whose facets are reused for sessions that still end the same.")
+    ] = "",
 ) -> dict[str, Any]:
     """`/sy:retro` steps 1-3: session table, PR outcomes, digests, comment and facet batches, draft discovery.json.
 
     Sessions with a cached facet get no batch. Returns `{out, batches: [{batch, facets_out}], sessions,
-    facets_cached}`."""
+    facets_cached}`, plus `facets_seeded` with `seed`."""
     try:
         zone = ZoneInfo(tz)
         first = date.fromisoformat(since)
         last = date.fromisoformat(until) if until.strip() else datetime.now(zone).date()
         folder = Path(out) if out.strip() else config.scratch_dir("retro") / f"{first}_{last}"
         roots = [Path(p) for p in projects] if projects else None
-        return await to_thread.run_sync(lambda: retro.gather(first, last, tz, repos, folder, roots))
+        old = Path(seed) if seed.strip() else None
+        return await to_thread.run_sync(lambda: retro.gather(first, last, tz, repos, folder, roots, old))
     except (*RETRO_REFUSALS, config.ConfigError) as exc:
         raise ToolError(f"{type(exc).__name__}: {exc}") from None
 

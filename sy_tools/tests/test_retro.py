@@ -410,3 +410,31 @@ def test_collate_names_a_mac_rezipped_retro_by_its_folder_and_skips_appledouble(
 
     assert [(p["name"], p["approval"]) for p in summary["people"]] == [("kai", "approved"), ("wei", "draft")], summary
     assert "| | kai | wei (draft) |" in (tmp_path / "_out" / "collation.md").read_text(), "a draft must be marked"
+
+
+def test_seed_reuses_an_old_runs_facet_only_where_the_session_still_ends_the_same(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.setattr(retro.pr_outcomes, "fetch", lambda *a, **k: [])
+    root = Path(__file__).parent / "fixtures" / "sessions"
+    span = (date(2025, 1, 1), date(2026, 12, 31), "UTC", ["example/widgets"])
+    probe = retro.gather(*span, tmp_path / "probe", [root])
+    rows = [json.loads(x) for x in (tmp_path / "probe" / "sessions.jsonl").read_text().splitlines()]
+    ended = {r["session_id"]: r["ended_at"] for r in rows}
+    old = tmp_path / "old"
+    old.mkdir()
+    old_rows = [{"session_id": "s0", "ended_at": ended["s0"]}, {"session_id": "s1", "ended_at": "2020-01-01T00:00:00Z"}]
+    (old / "sessions.jsonl").write_text("".join(json.dumps(r) + "\n" for r in old_rows))
+    facets = [{"session_id": s, "approach": "incremental"} for s in ended]
+    (old / "facets.jsonl").write_text("".join(json.dumps(f) + "\n" for f in facets))
+    assert probe["facets_cached"] == 0, probe
+
+    run = retro.gather(*span, tmp_path / "run", [root], seed=old)
+
+    assert (run["facets_seeded"], run["facets_cached"]) == (1, 1), "only the unchanged session's facet is reused"
+    batched = [s["session_id"] for s in json.loads(Path(run["batches"][0]["batch"]).read_text())]
+    assert batched == ["s1"], batched
+    cached = json.loads((tmp_path / "run" / "facets" / "cached.json").read_text())
+    assert cached == [{"session_id": "s0", "approach": "incremental", "approach_own_words": "unknown"}], cached
+    again = retro.gather(*span, tmp_path / "again", [root])
+    assert again["facets_cached"] == 1, "a seeded facet stays in the cache for later runs"

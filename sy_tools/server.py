@@ -35,6 +35,7 @@ from typing import Annotated, Any, Literal
 from zoneinfo import ZoneInfo
 
 from anyio import to_thread
+import jsonschema
 from mcp.server import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError as MCPToolError
 from pydantic import AliasChoices, BeforeValidator, Field, ValidationError
@@ -1223,6 +1224,27 @@ def retro_facets(out: Annotated[str, Field(description="The run folder `retro_ga
         return retro.merge_facets(Path(out))
     except RETRO_REFUSALS as exc:
         raise ToolError(f"{type(exc).__name__}: {exc}") from None
+
+
+@tool("retro_record", writes=False)
+def retro_record(
+    out: Annotated[str, Field(description="The run folder.")],
+    updates: Annotated[
+        dict[str, Any],
+        Field(
+            description="Fields to write: `patterns` and `own_skills` (merged by `id` / `name`), `shipyard_feedback` "
+            "and `not_applicable` (merged by key), `vision_closeness`, `control`, `shipyard_usage`, `pain_points`, "
+            "`suggestions`, `approval` (replaced)."
+        ),
+    ],
+) -> dict[str, Any]:
+    """`/sy:retro` steps 4-7: write patterns, own skills, Shipyard findings, interview answers with their `source`,
+    suggestions and approval into `<out>/discovery.json`. The result is checked against the discovery schema and
+    nothing is written when it fails. Returns `{discovery, written, patterns}`."""
+    try:
+        return retro.record(Path(out), updates)
+    except (*RETRO_REFUSALS, jsonschema.ValidationError) as exc:
+        raise ToolError(f"{type(exc).__name__}: {str(exc)[:2000]}") from None
 
 
 @tool("retro_collate", writes=False)

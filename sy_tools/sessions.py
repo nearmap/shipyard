@@ -103,6 +103,7 @@ def session_row(main: Path) -> dict[str, Any]:
         "session_id": main.stem,
         "project_dir": main.parent.name,
         "cwd": scan.cwd,
+        "entrypoint": scan.entrypoint,
         "started_at": _iso(stamps[0]) if stamps else None,
         "ended_at": _iso(stamps[-1]) if stamps else None,
         "active_minutes": round(active.total_seconds() / 60, 1),
@@ -153,6 +154,7 @@ def main(argv: list[str] | None = None) -> int:
 class _Scan:
     timestamps: list[datetime] = field(default_factory=list)
     cwd: str | None = None
+    entrypoint: str | None = None
     branches: set[str] = field(default_factory=set)
     slash: Counter[str] = field(default_factory=Counter)
     skill_tool: Counter[str] = field(default_factory=Counter)
@@ -184,6 +186,7 @@ class _Scan:
             if is_main:
                 self.timestamps.append(_parse_ts(record["timestamp"]))
                 self.cwd = self.cwd or record.get("cwd")
+                self.entrypoint = self.entrypoint or record.get("entrypoint")
             if record.get("gitBranch"):
                 self.branches.add(record["gitBranch"])
             kind = record["type"]

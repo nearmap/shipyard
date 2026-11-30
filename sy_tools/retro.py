@@ -23,6 +23,8 @@ from typing import Any
 import zipfile
 from zoneinfo import ZoneInfo
 
+import jsonschema
+
 from . import pr_outcomes, sessions
 from .atomic import atomic_write
 
@@ -68,7 +70,9 @@ _COMMAND_NAME = re.compile(r"<command-name>/?([^<]*)</command-name>")
 BUILTIN_AGENTS = {"general-purpose", "Explore", "Plan", "statusline-setup", "claude-code-guide", "claude", "fork"}
 OWN_SKILLS = 8
 OWN_SKILL_SOURCES = "own-skills-sources.json"
-SESSION_TABLE_VERSION = 3
+SESSION_TABLE_VERSION = 4
+HEADLESS = "sdk-cli"
+REUSED_COMMENTS = "reused-comments.json"
 LINK_URL_KEYS = ("pr_urls_created", "pr_urls_linked")
 _BILLED = ("input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")
 
@@ -112,16 +116,19 @@ def gather(
     digest per session, writes comment batches and facet batches, and drafts `discovery.json`. A session whose facet
     is in `<out>/../facets-cache.jsonl` for its transcript's current size and mtime is left out of every batch.
     `seed`, an older run folder, first adds to that cache each of its facets whose session still ends where its
-    `sessions.jsonl` says, so a run whose table predates the current schema is not read again.
+    `sessions.jsonl` says, so a run whose table predates the current schema is not read again. Headless sessions
+    (`claude -p`, the Agent SDK) have no person in them and are left out, counted in `headless_left_out`.
     """
     assert since <= until, f"since {since} is after until {until}"
     window = _window(since, until, tz)
     out.mkdir(parents=True, exist_ok=True)
     roots = projects or projects_roots()
     rows = _session_table(roots, window, out)
+    headless = sum(1 for r in rows if r.get("entrypoint") == HEADLESS)
+    rows = [r for r in rows if r.get("entrypoint") != HEADLESS]
     if repos is None:
         no_repo = sum(1 for r in rows if not _session_repos(r))
-        listing = {"out": str(out), "sessions": len(rows), "no_repo_sessions": no_repo}
+        listing = {"out": str(out), "sessions": len(rows), "headless_left_out": headless, "no_repo_sessions": no_repo}
         return {**listing, "projects": [str(p) for p in roots], "candidate_repos": candidate_repos(rows)}
     rows = [r for r in rows if not (rr := _session_repos(r)) or rr & set(repos)]
     prs = [p for repo in repos for p in pr_outcomes.fetch(repo, window[0], until=window[1])]
@@ -137,8 +144,9 @@ def gather(
         json.dumps({"sessions": [{"session_id": s, **k} for s, k in keys.items()]}, indent=1) + "\n", encoding="utf-8"
     )
     (out / "facets" / "cached.json").write_text(json.dumps(cached, indent=1) + "\n", encoding="utf-8")
-    write_comment_batches(prs, out / "comments")
+    comments = write_comment_batches(prs, out / "comments", _earlier_runs(out, seed))
     draft = draft_discovery(rows, prs, links, repos, since, until, tz)
+    draft["sessions"]["headless_left_out"] = headless
     (out / "discovery.json").write_text(json.dumps(draft, indent=1) + "\n", encoding="utf-8")
     return {
         "out": str(out),
@@ -146,8 +154,10 @@ def gather(
             {"batch": str(b), "facets_out": str(b.with_name(b.name.replace("batch-", "facets-")))} for b in batches
         ],
         "sessions": len(rows),
+        "headless_left_out": headless,
         "facets_cached": len(cached),
         **({"facets_seeded": seeded} if seed else {}),
+        "comments": comments,
     }
 
 
@@ -224,7 +234,9 @@ def collate(src: Path, out: Path) -> dict[str, Any]:
     skipped: list[dict[str, Any]] = []
     for name, disc, facets in _retros(src):
         person = {
-            **_person(disc, facets), "name": name, "generated_at": disc["generated_at"],
+            **_person(disc, facets),
+            "name": name,
+            "generated_at": disc["generated_at"],
             "approval": disc["approval"]["status"],
         }
         older = found.get(name)
@@ -378,21 +390,43 @@ def write_digests(rows: list[dict[str, Any]], out: Path, skip: frozenset[str] = 
     return paths
 
 
-def write_comment_batches(prs: list[dict[str, Any]], comments_dir: Path) -> int:
-    """Review comments from anyone but the PR author, in batches for `sy:comment-tag`; earlier batches and tags go."""
-    _clear(comments_dir, "batch-*.json", "tags-*.json")
+def write_comment_batches(prs: list[dict[str, Any]], comments_dir: Path, earlier: list[Path] = ()) -> dict[str, int]:
+    """Review comments from anyone but the PR author, in batches for `sy:comment-tag`; earlier batches and tags go.
+
+    A bot's comment on no file (an overview, a plan or a dependency report) asks the author for nothing and is left
+    out. A comment an `earlier` run folder tagged, by the same id and body, keeps that tag: it goes to
+    `reused-comments.json` and `tags-reused.json` and in no batch. The newest earlier folder wins.
+    """
+    _clear(comments_dir, "batch-*.json", "tags-*.json", REUSED_COMMENTS)
+    known = _earlier_tags(earlier)
     by_repo: dict[str, list[dict[str, Any]]] = {}
+    reused: list[tuple[dict[str, Any], dict[str, Any]]] = []
+    overviews = 0
     for p in prs:
         for c in p.get("comments") or []:
-            if c.get("author") != p.get("author"):
-                by_repo.setdefault(p["repo"], []).append(
-                    {
-                        "id": f"{_ref(p)}/{c['id']}",
-                        "path": c.get("path"),
-                        "body": c["body"],
-                        "author_kind": c["author_kind"],
-                    }
-                )
+            if c.get("author") == p.get("author"):
+                continue
+            if c["author_kind"] == "bot" and not c.get("path"):
+                overviews += 1
+                continue
+            item = {
+                "id": f"{_ref(p)}/{c['id']}",
+                "path": c.get("path"),
+                "body": c["body"],
+                "author_kind": c["author_kind"],
+            }
+            old = known.get(item["id"])
+            if old and old[0] == item["body"]:
+                reused.append((item, old[1]))
+            else:
+                by_repo.setdefault(p["repo"], []).append(item)
+    if reused:
+        (comments_dir / REUSED_COMMENTS).write_text(
+            json.dumps([c for c, _ in reused], indent=1) + "\n", encoding="utf-8"
+        )
+        (comments_dir / "tags-reused.json").write_text(
+            json.dumps([t for _, t in reused], indent=1) + "\n", encoding="utf-8"
+        )
     n = 0
     for repo, items in by_repo.items():
         for i in range(0, len(items), COMMENT_BATCH):
@@ -401,17 +435,30 @@ def write_comment_batches(prs: list[dict[str, Any]], comments_dir: Path) -> int:
             (comments_dir / name).write_text(
                 json.dumps(items[i : i + COMMENT_BATCH], indent=1) + "\n", encoding="utf-8"
             )
-    return n
+    return {"batches": n, "to_tag": sum(map(len, by_repo.values())), "reused": len(reused), "bot_overviews": overviews}
 
 
 def fold_tags(out: Path) -> dict[str, int]:
     """Count each PR's tagged rules from `comments/tags-*.json` into discovery.json's `rules_hit`.
 
-    The tags must cover exactly the comments in `comments/batch-*.json`, each once.
+    The tags must cover exactly the comments in `comments/batch-*.json` and `reused-comments.json`, each once. A
+    batch with no tags file whose repository's `rules-<owner>__<name>.json` is `[]` is tagged `no rule` here.
     """
     disc_path = out / "discovery.json"
     disc = json.loads(disc_path.read_text(encoding="utf-8"))
-    comments = [c["id"] for f in sorted((out / "comments").glob("batch-*.json")) for c in _read_json(f)]
+    comments_dir = out / "comments"
+    for batch in sorted(comments_dir.glob("batch-*.json")):
+        tags = batch.with_name(batch.name.replace("batch-", "tags-", 1))
+        rules = comments_dir / f"rules-{batch.stem.removeprefix('batch-').rsplit('-', 1)[0]}.json"
+        if not tags.is_file() and rules.is_file() and _read_json(rules) == []:
+            no_rule = [
+                {"id": c["id"], "rule": "no rule", "also": None, "kind": None, "why": "the repository has no standards"}
+                for c in _read_json(batch)
+            ]
+            tags.write_text(json.dumps(no_rule, indent=1) + "\n", encoding="utf-8")
+    reused = _read_json(comments_dir / REUSED_COMMENTS) if (comments_dir / REUSED_COMMENTS).is_file() else []
+    batched = [c for f in sorted(comments_dir.glob("batch-*.json")) for c in _read_json(f)]
+    comments = [c["id"] for c in [*batched, *reused]]
     tags = [t for f in sorted((out / "comments").glob("tags-*.json")) for t in _read_json(f)]
     _reconcile(comments, [t["id"] for t in tags], "comment tags; run sy:comment-tag over every batch")
     hits: dict[str, Counter] = {}
@@ -422,6 +469,42 @@ def fold_tags(out: Path) -> dict[str, int]:
         p["outcome"]["rules_hit"] = dict(hits.get(p["ref"], {}))
     disc_path.write_text(json.dumps(disc, indent=1) + "\n", encoding="utf-8")
     return {"tagged": tagged, "prs_with_tags": len(hits)}
+
+
+RECORD_UPSERT = {"patterns": "id", "own_skills": "name"}
+RECORD_MERGE = ("shipyard_feedback", "not_applicable")
+RECORD_REPLACE = ("vision_closeness", "control", "shipyard_usage", "pain_points", "suggestions", "approval")
+
+
+def record(out: Path, updates: dict[str, Any]) -> dict[str, Any]:
+    """Write steps 4 to 7's fields into `discovery.json`, checked against the schema before anything is written.
+
+    `patterns` and `own_skills` entries merge into the entry with the same `id` or `name`, or are added.
+    `shipyard_feedback` and `not_applicable` merge key by key. Every other field replaces the old value. An
+    `approval` of `approved` without `approved_at` is stamped now.
+    """
+    allowed = {*RECORD_UPSERT, *RECORD_MERGE, *RECORD_REPLACE}
+    unknown = set(updates) - allowed
+    assert not unknown, f"retro_record does not write {sorted(unknown)}; it writes {sorted(allowed)}"
+    path = out / "discovery.json"
+    disc = json.loads(path.read_text(encoding="utf-8"))
+    for field_name, value in updates.items():
+        if field_name in RECORD_UPSERT:
+            key = RECORD_UPSERT[field_name]
+            entries = {e[key]: e for e in disc.get(field_name) or []}
+            for e in value:
+                entries[e[key]] = {**entries.get(e[key], {}), **e}
+            disc[field_name] = list(entries.values())
+        elif field_name in RECORD_MERGE:
+            disc[field_name] = {**(disc.get(field_name) or {}), **value}
+        else:
+            disc[field_name] = value
+    approval = disc["approval"]
+    if approval.get("status") == "approved" and not approval.get("approved_at"):
+        approval["approved_at"] = datetime.now(UTC).isoformat(timespec="seconds")
+    jsonschema.validate(disc, json.loads((REFERENCES / "discovery-schema.json").read_text(encoding="utf-8")))
+    atomic_write(path, json.dumps(disc, indent=1) + "\n")
+    return {"discovery": str(path), "written": sorted(updates), "patterns": len(disc["patterns"])}
 
 
 def session_costs(rows: list[dict[str, Any]], prices: dict[str, Any]) -> dict[str, Any]:
@@ -847,7 +930,9 @@ def _goal_metrics(
         or any(k in PLANNING_SKILLS for s in p["sessions"] if s in by_sid for k in _skill_names(by_sid[s]))
     }
     lines = {p["ref"]: _lines(p) for p in merged}
-    unplanned = sorted((r for r in lines if r not in planned), key=lambda r: -lines[r])
+    unlinked = {p["ref"] for p in merged if not p["sessions"] and p["ref"] not in planned}
+    unplanned = sorted((r for r in lines if r not in planned | unlinked), key=lambda r: -lines[r])
+    starts = [r["started_at"] for r in rows if r.get("started_at")]
     rework = [
         p["ref"]
         for p in disc["prs"]
@@ -864,12 +949,15 @@ def _goal_metrics(
             "P1": {
                 "planning_layers": tally("planning_layer"),
                 "planning_skill_runs": dict(plan_runs.most_common()),
-                "merged_prs_with_a_plan": f"{len(planned)}/{len(merged)}",
+                "merged_prs_with_a_plan": f"{len(planned)}/{len(merged) - len(unlinked)}",
+                "merged_prs_unknown": len(unlinked),
+                "transcripts_from": min(starts) if starts else None,
                 "median_changed_lines": {
                     "planned": _median([lines[r] for r in planned]),
                     "unplanned": _median([lines[r] for r in unplanned]),
                 },
                 "unplanned_prs": [{"ref": r, "changed_lines": lines[r]} for r in unplanned],
+                "unknown_prs": sorted(unlinked),
             },
             "P2": {
                 "shipyard_level": disc["sessions"]["shipyard"]["level"],
@@ -1537,6 +1625,32 @@ def _seed_cache(
             added += 1
     atomic_write(path, "".join(json.dumps(e) + "\n" for e in cache.values()))
     return added
+
+
+def _earlier_runs(out: Path, seed: Path | None) -> list[Path]:
+    """Run folders beside `out`, and `seed`, newest first: where comment tags may already exist."""
+    found = [
+        d for d in out.parent.iterdir() if d.is_dir() and d.resolve() != out.resolve() and (d / "comments").is_dir()
+    ]
+    if seed and (seed / "comments").is_dir():
+        found.append(seed)
+    return sorted(set(found), key=lambda d: (d / "comments").stat().st_mtime, reverse=True)
+
+
+def _earlier_tags(runs: list[Path]) -> dict[str, tuple[str, dict[str, Any]]]:
+    """Comment id to `(body, tag)` from each run's tagged batches; the first run to tag an id wins."""
+    known: dict[str, tuple[str, dict[str, Any]]] = {}
+    for run in runs:
+        for tags in sorted((run / "comments").glob("tags-*.json")):
+            suffix = tags.name.removeprefix("tags-")
+            batch = tags.with_name(REUSED_COMMENTS if suffix == "reused.json" else f"batch-{suffix}")
+            if not batch.is_file():
+                continue
+            bodies = {c["id"]: c["body"] for c in _read_json(batch)}
+            for t in _read_json(tags):
+                if t["id"] in bodies:
+                    known.setdefault(t["id"], (bodies[t["id"]], t))
+    return known
 
 
 def _same_key(entry: dict[str, Any], key: dict[str, int]) -> bool:

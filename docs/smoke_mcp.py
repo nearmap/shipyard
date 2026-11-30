@@ -124,7 +124,7 @@ UNEXERCISED_TOOLS = frozenset({
     "fingerprint_config", "usage_summarize", "worker_handbacks",
     "memory_add", "memory_search", "memory_list", "memory_refute",
     "ship_state_update", "ship_gate_round", "ship_phase", "run_state", "pr_comment",
-    "retro_gather", "retro_facets", "retro_collate",
+    "retro_gather", "retro_facets", "retro_collate", "retro_record",
 })
 """Tools the server registers that this scenario deliberately does not call.
 

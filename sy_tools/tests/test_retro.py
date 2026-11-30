@@ -438,3 +438,67 @@ def test_seed_reuses_an_old_runs_facet_only_where_the_session_still_ends_the_sam
     assert cached == [{"session_id": "s0", "approach": "incremental", "approach_own_words": "unknown"}], cached
     again = retro.gather(*span, tmp_path / "again", [root])
     assert again["facets_cached"] == 1, "a seeded facet stays in the cache for later runs"
+
+
+def test_a_merged_pr_with_no_linked_session_is_unknown_not_unplanned():
+    def pr(ref: str, sids: list[str]) -> dict:
+        size = {"additions": 5, "deletions": 5}
+        return {"ref": ref, "sessions": sids, "approach_marker": None, "size": size, "outcome": {"state": "MERGED"}}
+
+    disc = {"prs": [pr("o/r#1", ["a"]), pr("o/r#2", [])], "sessions": {"shipyard": {"level": "light"}}}
+    p1 = retro._goal_metrics([_row("a", 4)], {}, disc)["goals"]["P1"]
+    assert (p1["merged_prs_with_a_plan"], p1["merged_prs_unknown"]) == ("1/1", 1), p1
+    assert (p1["unknown_prs"], p1["unplanned_prs"]) == (["o/r#2"], []), "no transcript says how #2 was made"
+
+
+def test_comment_batches_drop_bot_overviews_and_reuse_an_earlier_runs_tag_by_id(tmp_path: Path):
+    def comment(cid: str, body: str, kind: str = "person", path: str | None = "a.py") -> dict:
+        return {"id": cid, "author": "rev", "author_kind": kind, "path": path, "body": body}
+
+    comments = [comment("c1", "rename x"), comment("c2", "add a test"), comment("c3", "## Plan", "bot", None)]
+    prs = [{"repo": "o/r", "number": 1, "author": "me", "comments": comments}]
+    earlier = tmp_path / "old" / "comments"
+    earlier.mkdir(parents=True)
+    (earlier / "batch-o__r-001.json").write_text(json.dumps([{"id": "o/r#1/c1", "body": "rename x"}]))
+    (earlier / "tags-o__r-001.json").write_text(json.dumps([{"id": "o/r#1/c1", "rule": "R1"}]))
+    run = tmp_path / "run"
+    (run / "comments").mkdir(parents=True)
+
+    got = retro.write_comment_batches(prs, run / "comments", [tmp_path / "old"])
+
+    assert got == {"batches": 1, "to_tag": 1, "reused": 1, "bot_overviews": 1}, got
+    batch = json.loads((run / "comments" / "batch-o__r-001.json").read_text())
+    assert [c["id"] for c in batch] == ["o/r#1/c2"], batch
+    (run / "comments" / "rules-o__r.json").write_text("[]")
+    (run / "discovery.json").write_text(json.dumps({"prs": [{"ref": "o/r#1", "outcome": {}}]}))
+    assert retro.fold_tags(run) == {"tagged": 2, "prs_with_tags": 1}, "no rules tags the batch without an agent"
+    hits = json.loads((run / "discovery.json").read_text())["prs"][0]["outcome"]["rules_hit"]
+    assert hits == {"R1": 1, "no rule": 1}, hits
+
+
+def test_gather_leaves_headless_sessions_out(tmp_path: Path):
+    project = tmp_path / "projects" / "-x"
+    project.mkdir(parents=True)
+    for sid, entry in (("person", "cli"), ("probe", "sdk-cli")):
+        rec = {"type": "user", "timestamp": "2026-11-20T01:00:00Z", "entrypoint": entry, "message": {"content": "hi"}}
+        (project / f"{sid}.jsonl").write_text(json.dumps(rec) + "\n")
+    got = retro.gather(date(2026, 11, 19), date(2026, 11, 21), "UTC", None, tmp_path / "out", [tmp_path / "projects"])
+    assert (got["sessions"], got["headless_left_out"]) == (1, 1), got
+
+
+def test_record_merges_patterns_by_id_stamps_approval_and_refuses_what_the_schema_does(tmp_path: Path):
+    disc = retro.draft_discovery([], [], {}, ["o/r"], date(2026, 11, 1), date(2026, 11, 30), "UTC")
+    disc["patterns"] = [{"id": "P1-1", "goal": "P1", "pattern": "p", "evidence": ["s:L1"], "why": "unknown"}]
+    (tmp_path / "discovery.json").write_text(json.dumps(disc))
+    answer = {"id": "P1-1", "why": "no time", "source": "own_words"}
+
+    retro.record(tmp_path, {"patterns": [answer], "approval": {"status": "approved", "redactions": 0}})
+
+    out = json.loads((tmp_path / "discovery.json").read_text())
+    assert out["patterns"] == [{**disc["patterns"][0], **answer}], out["patterns"]
+    assert out["approval"]["approved_at"], "an approval is stamped when it is given"
+    with pytest.raises(retro.jsonschema.ValidationError):
+        retro.record(tmp_path, {"vision_closeness": {"rating": "nearly", "why": "x"}})
+    with pytest.raises(AssertionError, match="does not write"):
+        retro.record(tmp_path, {"prs": []})
+    assert json.loads((tmp_path / "discovery.json").read_text())["vision_closeness"]["rating"] == "unknown"

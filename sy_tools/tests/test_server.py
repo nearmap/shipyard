@@ -54,6 +54,7 @@ TOOL_NAMES = {
     "retro_collate",
     "retro_facets",
     "retro_gather",
+    "retro_record",
     "run_state",
     "scratch_dir",
     "set-status",

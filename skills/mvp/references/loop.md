@@ -2,7 +2,7 @@
 
 ## The ledger entry
 
-Every entry is a `post-comment` whose `human` half opens `# MVP ledger` and says what changed, in the user's words. Its `agent_detail` half is a full snapshot, never a delta, posted as one ```text fenced block:
+Every entry is a `post-comment` whose `human` half opens `# MVP ledger` and says what changed, in the user's words. Its `agent_detail` half is a full snapshot, never a delta: the previous entry's, carried forward, with this change applied. Post it as one ```text fenced block:
 
 ```text
 change: rule | decision | deploy | hold | harvest
@@ -14,6 +14,8 @@ deploys:
 - target: <name>; sha: <pushed SHA>; version_check: <result>; smoke: pass | fail <numbers>
 hold: <target>; since: <date>; side_effect: <from the brief>   # or: hold: none
 harvest: <reference SHA>   # or: harvest: none
+read_on_resume:
+- <a file holding this MVP's rules, beyond the ticket>   # or: read_on_resume: none
 ```
 
 A posted entry is never edited; a correction is the next entry.

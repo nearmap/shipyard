@@ -5,7 +5,7 @@ One document per row key (the format the standards contract names; a Quarto `.qm
 ## A turn
 
 1. Classify what you asked for (table below).
-2. Dispatch `sy:slice` in the recorded worktree with the cell to add or change, the document, the parquet path and the standards primitives; it commits locally and returns the figure paths, one image file per `fig-*` cell even when the document renders as one self-contained HTML. One slice per turn; batch several small asks into it.
+2. Dispatch `sy:slice` in the recorded worktree with the cell to add or change, the document, the parquet path and the standards primitives; it commits locally and returns the figure paths, one image file per `fig-*` cell even when the document renders as one self-contained HTML. One slice per turn; batch several small asks into it. The slice also lists every number, comparison or ranking its prose states, each with its evidence cell, and returns the list; the session enters them in the claims ledger (`references/claims-check.md`).
 3. Render to HTML in the worktree; route the render log to the scratch directory and read back only failures.
 4. Run the checklist in `references/anticipate.md` over every new or changed figure and headline number; build the cell-cost hits now as variants under their primary figure, in the same slice, labelled and grouped as `references/variant-picker.md` § In the document says.
 5. Fan every new or changed figure, variants included, out to `sy:img-inspector` with the cell's column names and the intended story (`${CLAUDE_PLUGIN_ROOT}/skills/shared/references/image-inspection.md`). A verdict of `regenerate` is folded into the same turn.
@@ -27,7 +27,8 @@ The first turn drafts every figure the intake listed on the sample parquet; once
 | a column derivable from the parquet | change, cell | a cell; no extraction |
 | a column from a new source on the same row key | change to the data contract | `references/data-contract.md` § 2 for that column alone, posted as `# Data contract vN+1` with `Supersedes`; one more parquet on the same key, joined at load. Sample first, full in the background. One `AskUserQuestion` naming the cost: sample first · full only · skip the figure |
 | a figure whose row is a different thing | change to the data contract, new row key | never refused. Contract vN+1 names the new key with its own sample rule and asserts, usually built from the existing parquet; the figure lives in a new document; the same cost question; the `# Report` comment will state both keys next to their artifacts |
-| a site upload now | publish | `references/check-publish.md` § Site, mid-loop; the loop continues |
+| a conclusion, in your words ("model 3 is best or close to best for all 6 classes") | conclusion | entered in the claims ledger verbatim, with the table and rows that bear on it as evidence, and checked at once (`references/claims-check.md`); the status turn reports supported, contradicted or unsupported and the groups behind it. The wording is never changed without a question |
+| a post to the Task, a README or a site, or a `publish` | post | `references/claims-check.md` § Gate on the post over the text going out, then the post or upload itself (`references/check-publish.md` § Site for a site); the loop continues |
 | done | check | `references/check-publish.md` |
 
 ## Status line
@@ -40,4 +41,4 @@ Every status turn opens with one line, so where things are is never a question y
 
 ## Checkpoints
 
-`report-state.yaml` is updated before each `AskUserQuestion` and after each slice commit: contract version, parquet paths and hashes, documents and their parameters, the variants built per primary figure and the selections last read, head SHA, artifact URLs and versions, the turn in flight. A resumed session reads it (`SKILL.md` § Rebuild first) and continues from the last closed turn; it re-does no committed slice and re-posts no comment.
+`report-state.yaml` is updated before each `AskUserQuestion` and after each slice commit: contract version, parquet paths and hashes, documents and their parameters, the variants built per primary figure and the selections last read, the claims ledger, head SHA, artifact URLs and versions, the turn in flight. A resumed session reads it (`SKILL.md` § Rebuild first) and continues from the last closed turn; it re-does no committed slice and re-posts no comment.

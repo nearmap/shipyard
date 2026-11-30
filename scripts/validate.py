@@ -2265,7 +2265,7 @@ def check_invariants(errors: list[str]) -> None:
         ("immutable-gate", gate_ref), ("handoff-accounting", handoff), ("merge-accounting", merge),
         ("tracker", tracker_skill), ("roadmap-shaping", roadmap_shaping),
         ("checkpoint-handoff", checkpoint_handoff), ("gate", gate), ("mvp", mvp), ("shutdown", shutdown),
-        ("whiteboard", whiteboard), ("doit", doit), ("report", report), ("report", report),
+        ("whiteboard", whiteboard), ("doit", doit), ("report", report),
     ):
         if "config-values.md" not in text:
             fail(f"{name} names a live-resolved config value and must cite config-values.md", errors)

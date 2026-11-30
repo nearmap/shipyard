@@ -16,6 +16,7 @@ import json
 import mimetypes
 import os
 from pathlib import Path
+import re
 import secrets
 from urllib.parse import quote
 
@@ -96,6 +97,7 @@ decomposition checks above this seam read as "nothing has been planned here yet"
 
 NOT_FOUND = 404
 """The one status that means a configured project key names nothing this account can read."""
+_MEDIA_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 
 
 class JiraStatusError(TrackerError):
@@ -658,9 +660,12 @@ def _resolve_attachment(attachments: list[dict], filename_or_id: str, issue: str
         f"id={_field(a, 'id')} filename={a.get('filename')!r} created={_field(a, 'created')}"
         for a in (matches or attachments)
     )
+    media = " A comment's 📎 id is a media id, not an attachment id: match the comment's time to `created`." * (
+        _MEDIA_ID.fullmatch(filename_or_id) is not None
+    )
     raise TrackerError(
         f"{len(matches)} attachments on {issue} match {filename_or_id!r}; expected exactly one, so pass an "
-        f"attachment id to name the one you mean. Candidates: {listing or 'none'}"
+        f"attachment id to name the one you mean.{media} Candidates: {listing or 'none'}"
     )
 
 

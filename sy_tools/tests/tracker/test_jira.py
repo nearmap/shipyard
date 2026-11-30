@@ -1456,8 +1456,9 @@ async def test_an_attachment_with_no_content_url_is_refused_rather_than_written_
     [
         (_attachments(_attachment("10501"), _attachment("10502")), ARTIFACT_NAME, "2 attachments"),
         (_attachments(_attachment("10501")), "other.txt", "0 attachments"),
+        (_attachments(_attachment("10501")), "361ac3da-86af-49f7-8d72-edb54f949ee1", "media id, not an attachment id"),
     ],
-    ids=["ambiguous-filename", "absent-filename"],
+    ids=["ambiguous-filename", "absent-filename", "comment-media-id"],
 )
 async def test_a_name_matching_other_than_exactly_one_attachment_is_refused(
     credentials, monkeypatch, field, wanted, count, tmp_path

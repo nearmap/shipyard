@@ -241,7 +241,7 @@ The preflight cache invalidates itself: its fingerprint folds in the resolved co
 
 ## Language servers are not a Shipyard setting
 
-Claude Code, not Shipyard, runs language servers: a repository declares them in its own `lspServers` block — a plugin manifest, a plugin-root `.lsp.json`, or `.claude/settings.json` — and Claude Code exposes whatever it started to an agent as one built-in tool named `LSP`. There is deliberately no key for this here and none to add: Shipyard starts no processes, so a server list in this file could never take effect, and it would compete with the repository's real declaration. Every agent can call that tool, and `skills/shared/references/lsp.md` governs how. Where a repository declares no server the tool is simply absent, which is not a fault to configure around.
+Claude Code, not Shipyard, runs language servers: a repository declares them in its own `lspServers` block — a plugin manifest, a plugin-root `.lsp.json`, or `.claude/settings.json` — and Claude Code exposes whatever it started to an agent as one built-in tool named `LSP`. There is no key for this: Shipyard starts no processes, so a server list here could never take effect and would compete with the repository's own. Every agent can call that tool, and `skills/shared/references/lsp.md` governs how. With no server declared, the tool is absent; that is not a fault.
 
 ## MCP servers are not a Shipyard setting
 

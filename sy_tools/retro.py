@@ -202,18 +202,21 @@ def package(out: Path, name: str) -> Path:
 
 
 def collate(src: Path, out: Path) -> dict[str, Any]:
-    """Join every approved retro under `src` into `collation.json` and `collation.md`, one column per person.
+    """Join every retro under `src` into `collation.json` and `collation.md`, one column per person.
 
     A retro is a `retro-<name>-<date>.zip` from `package`, or a folder holding `[<name>-]discovery.json`; anything
     under a directory whose name starts with `_` is skipped. The newest window per person wins, by `until` and then
-    by generation time, and the older ones are named as skipped. Only shares and medians cross people; dollar totals
+    by generation time, and the older ones are named as skipped. A retro sent before its owner approved it is
+    collated and marked with its approval status. Only shares and medians cross people; dollar totals
     stay in each person's own files.
     """
     found: dict[str, dict[str, Any]] = {}
     skipped: list[dict[str, Any]] = []
     for name, disc, facets in _retros(src):
-        assert disc["approval"]["status"] == "approved", f"{name}'s retro is not approved"
-        person = {**_person(disc, facets), "name": name, "generated_at": disc["generated_at"]}
+        person = {
+            **_person(disc, facets), "name": name, "generated_at": disc["generated_at"],
+            "approval": disc["approval"]["status"],
+        }
         older = found.get(name)
         if older and _newness(older) >= _newness(person):
             older, person = person, older
@@ -230,7 +233,7 @@ def collate(src: Path, out: Path) -> dict[str, Any]:
     assert THEMES_RECIPE.is_file(), f"{THEMES_RECIPE} missing"
     return {
         "collation_md": str(out / "collation.md"),
-        "people": [{"name": p["name"], "until": p["window"]["until"]} for p in people],
+        "people": [{"name": p["name"], "until": p["window"]["until"], "approval": p["approval"]} for p in people],
         "skipped_windows": skipped,
         "themes_recipe": str(THEMES_RECIPE),
     }
@@ -1222,11 +1225,12 @@ _PER_SESSION_SIGNALS = (
 
 
 def _collation_md(people: list[dict[str, Any]], skipped: list[dict[str, Any]]) -> str:
-    names = [p["name"] for p in people]
+    names = [p["name"] + ("" if p["approval"] == "approved" else f" ({p['approval']})") for p in people]
     head = "| | " + " | ".join(names) + " |\n|---|" + "---|" * len(names)
     lines = [f"# Retro collation: {len(people)} people", ""]
     lines += [
-        f"- {p['name']}: {p['window']['since']} to {p['window']['until']}, {p['sessions']} sessions" for p in people
+        f"- {n}: {p['window']['since']} to {p['window']['until']}, {p['sessions']} sessions"
+        for n, p in zip(names, people, strict=True)
     ]
     lines += [f"- skipped older window: {x['name']} {x['since']} to {x['until']}" for x in skipped]
 

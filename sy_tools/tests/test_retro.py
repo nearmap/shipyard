@@ -383,7 +383,7 @@ def test_collate_skips_underscore_folders_and_names_the_older_window_it_dropped(
     run("w47", "2026-11-16", "2026-11-22")
     run("w49/_draft", "2026-11-30", "2026-12-06")
     summary = retro.collate(tmp_path, tmp_path / "out")
-    assert summary["people"] == [{"name": "ada", "until": "2026-11-29"}], summary
+    assert summary["people"] == [{"name": "ada", "until": "2026-11-29", "approval": "approved"}], summary
     assert summary["skipped_windows"] == [{"name": "ada", "since": "2026-11-16", "until": "2026-11-22"}], summary
     assert "- skipped older window: ada 2026-11-16 to 2026-11-22" in Path(summary["collation_md"]).read_text()
     assert Path(summary["themes_recipe"]).is_file()
@@ -398,7 +398,7 @@ def test_collate_names_a_mac_rezipped_retro_by_its_folder_and_skips_appledouble(
     }
     (tmp_path / "wei").mkdir()
     with zipfile.ZipFile(tmp_path / "wei" / "2026-11-29.zip", "w") as zf:
-        zf.writestr("retro-share-2026-11-27/discovery.json", json.dumps(disc))
+        zf.writestr("retro-share-2026-11-27/discovery.json", json.dumps({**disc, "approval": {"status": "draft"}}))
         zf.writestr("retro-share-2026-11-27/facets.jsonl", "")
         zf.writestr("__MACOSX/retro-share-2026-11-27/._discovery.json", b"\x00\x05\x16\x07binary")
     unzipped = tmp_path / "kai"
@@ -408,4 +408,5 @@ def test_collate_names_a_mac_rezipped_retro_by_its_folder_and_skips_appledouble(
 
     summary = retro.collate(tmp_path, tmp_path / "_out")
 
-    assert [p["name"] for p in summary["people"]] == ["kai", "wei"], summary
+    assert [(p["name"], p["approval"]) for p in summary["people"]] == [("kai", "approved"), ("wei", "draft")], summary
+    assert "| | kai | wei (draft) |" in (tmp_path / "_out" / "collation.md").read_text(), "a draft must be marked"

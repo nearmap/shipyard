@@ -53,6 +53,13 @@ def test_the_tool_merges_named_fields_and_reads_back_what_it_wrote(tmp_path, mon
     assert (written["ticket"], written["repo"]) == ("PROJ-1", config.repo_name()), written
     assert server.run_state("PROJ-1")["state"] == written, "a read must return exactly what the write left"
     assert json.loads((tmp_path / run_state.FILENAME).read_text(encoding="utf-8")) == written
+    ruling = {"decision": "named collation", "why": "owner"}
+    server.run_state("PROJ-1", {"decisions": [ruling]})
+    kept = server.run_state("PROJ-1", {"decisions": [{"decision": "trailer on", "why": "owner"}, ruling]})["state"]
+    assert kept["decisions"] == [ruling, {"decision": "trailer on", "why": "owner"}], f"decisions must append: {kept}"
+    assert server.run_state("PROJ-1", {"next": "x"})["state"]["decisions"] == kept["decisions"], "a write dropped one"
+    with pytest.raises(server.ToolError, match="decisions"):
+        server.run_state("PROJ-1", {"decisions": ["bare string"]})
     with pytest.raises(server.ToolError, match="unknown run-state fields"):
         server.run_state("PROJ-1", {"phase": "x"})
     (tmp_path / run_state.FILENAME).unlink()
@@ -67,6 +74,7 @@ def test_the_hook_prints_the_branch_tickets_mvp_run_state(tmp_path, scratch, mon
         "workflow": "mvp", "ticket": "PROJ-1", "repo": "repo", "resume_command": "/sy:mvp PROJ-1",
         "updated_at": "2026-11-29T00:00:00+00:00", "next": "deploy to staging",
         "open_threads": [f"thread {i}" for i in range(8)], "tracker_record": "comment 1001",
+        "decisions": [{"decision": "d1", "why": "w"}, {"decision": "d2", "why": "w"}],
     }
     (scratch / "PROJ-1" / run_state.FILENAME).write_text(json.dumps(state), encoding="utf-8")
 
@@ -75,6 +83,7 @@ def test_the_hook_prints_the_branch_tickets_mvp_run_state(tmp_path, scratch, mon
     assert (code, err) == (0, ""), err
     assert "`/sy:mvp PROJ-1`" in out and "next: deploy to staging" in out and "comment 1001" in out, out
     assert "+2 more" in out and len(out.splitlines()) <= 15, out
+    assert "decisions: 2" in out, out
 
 
 def test_the_hook_derives_a_ship_block_without_writing_the_state(tmp_path, scratch, monkeypatch, capsys):

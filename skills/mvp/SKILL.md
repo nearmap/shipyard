@@ -35,7 +35,7 @@ A reference read earlier in this session is only a summary after compaction; re-
 
 ## The run-state
 
-At the end of every loop step, write `run_state {"ticket": "<ticket>", "fields": {...}}`: `workflow: mvp`, `resume_command: /sy:mvp <ticket>`, `goal`, `done` (each scope item built and shown working, with its evidence: SHA, smoke result), `open_threads` (each open scope item, each bug with its ticket), `next`, `dont_reread` (what is already digested), and `tracker_record` (the newest ledger comment's id). It is local resume plumbing; the ledger keeps every decision.
+At the end of every loop step, write `run_state {"ticket": "<ticket>", "fields": {...}}`: `workflow: mvp`, `resume_command: /sy:mvp <ticket>`, `goal`, `decisions` (each user rule or decision, with its reason), `done` (each scope item built and shown working, with its evidence: SHA, smoke result), `open_threads` (each open scope item, each bug with its ticket), `next`, `dont_reread` (what is already digested), and `tracker_record` (the newest ledger comment's id). It is local resume plumbing; the ledger keeps every decision.
 
 ## Invariants
 

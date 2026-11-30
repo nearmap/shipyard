@@ -27,10 +27,10 @@ FILENAME = "run-state.json"
 SHIP_FILENAME = "ship-state.yaml"
 TEXT_FIELDS = ("workflow", "resume_command", "goal", "next", "tracker_record")
 LIST_FIELDS = ("open_threads", "dont_reread")
-CALLER_FIELDS = (*TEXT_FIELDS, *LIST_FIELDS, "done")
+CALLER_FIELDS = (*TEXT_FIELDS, *LIST_FIELDS, "done", "decisions")
 REQUIRED = ("workflow", "resume_command", "next")
 ORDER = (
-    "workflow", "ticket", "repo", "resume_command", "updated_at", "goal", "done", "open_threads", "next",
+    "workflow", "ticket", "repo", "resume_command", "updated_at", "goal", "decisions", "done", "open_threads", "next",
     "dont_reread", "tracker_record",
 )
 SHIP_KEYS = ("task", "worktree", "pr", "phase_active", "phase_checkpoint", "gate_rounds_total", "bail")
@@ -41,7 +41,10 @@ _TOP_KEY = re.compile(r"([A-Za-z_][\w-]*):(?:\s+(.*))?$")
 
 
 def write(directory: Path, ticket: str, fields: dict[str, Any]) -> dict[str, Any]:
-    """Merge `fields` into the run-state in `directory`, creating it, and return the whole state written."""
+    """Merge `fields` into the run-state in `directory`, creating it, and return the whole state written.
+
+    `decisions` only appends: an entry already recorded is skipped, and a write never drops one.
+    """
     unknown = sorted(set(fields) - set(CALLER_FIELDS))
     if unknown:
         raise ValueError(f"unknown run-state fields {unknown}; the schema is {list(CALLER_FIELDS)}")
@@ -49,10 +52,14 @@ def write(directory: Path, ticket: str, fields: dict[str, Any]) -> dict[str, Any
     path = directory / FILENAME
     loaded = load(path) if path.is_file() else {}
     stamp = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    decisions = list(loaded.get("decisions") or [])
+    decisions += [d for d in fields.get("decisions", []) if d not in decisions]
     merged = {**loaded, **fields, "ticket": ticket, "repo": config.repo_name(), "updated_at": stamp}
     missing = [name for name in REQUIRED if not merged.get(name)]
     if missing:
         raise ValueError(f"a run-state needs {missing} before it can be written")
+    if decisions:
+        merged["decisions"] = decisions
     state = {key: merged[key] for key in ORDER if key in merged}
     atomic_write(path, json.dumps(state, indent=2, ensure_ascii=False) + "\n")
     return state
@@ -137,6 +144,8 @@ def block(path: Path, state: dict[str, Any]) -> str:
         f"sy: active run {state.get('workflow')} {state.get('ticket')}; resume with `{state.get('resume_command')}`. "
         f"Run-state: {path}, updated {state.get('updated_at')}.",
         f"next: {state.get('next')}",
+        *([f"decisions: {len(state['decisions'])} in the run-state; read them before acting"]
+          if state.get("decisions") else []),
         *(["open threads:"] if threads else []),
         *(f"- {t}" for t in threads[:MAX_THREADS]),
         *([f"- (+{len(threads) - MAX_THREADS} more in the run-state)"] if len(threads) > MAX_THREADS else []),
@@ -176,6 +185,12 @@ def _check(fields: dict[str, Any]) -> None:
         for d in done
     ):
         raise ValueError("run-state field 'done' must be a list of {item, evidence} strings")
+    decisions = fields.get("decisions", [])
+    if not isinstance(decisions, list) or not all(
+        isinstance(d, dict) and set(d) == {"decision", "why"} and all(isinstance(v, str) for v in d.values())
+        for d in decisions
+    ):
+        raise ValueError("run-state field 'decisions' must be a list of {decision, why} strings")
 
 
 def _scalar(raw: str) -> Any:

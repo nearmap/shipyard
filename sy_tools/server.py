@@ -1287,7 +1287,8 @@ def run_state(
         BeforeValidator(_json_object),
         Field(
             description="Fields to merge: workflow, resume_command, goal, done [{item, evidence}], "
-            "open_threads, next, dont_reread, tracker_record. Omit to read."
+            "decisions [{decision, why}], open_threads, next, dont_reread, tracker_record. Omit to read. "
+            "Write each rule or decision the user gives to `decisions` when it is given; it only appends."
         ),
     ] = None,
 ) -> dict[str, Any]:

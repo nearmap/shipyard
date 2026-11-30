@@ -105,5 +105,5 @@ Set the spike Task's status to `done` via the `tracker` skill only after the ver
 ## Recycle
 
 - Boundary: between experiments, before a Question. From 400k, start no new experiment: write the checkpoint, give one `## Action needed` block (run `/clear`, then the resume command) and close the turn with the `AskUserQuestion` that follows it.
-- Checkpoint: the run-state, written after every experiment: the question as `goal`, the baseline's status and each experiment's result and artifact path in `done`, and `next`. Post a `# Spike checkpoint` comment only when a load-bearing choice changed: the decision and its reason.
+- Checkpoint: the run-state, written after every experiment: the question as `goal`, the baseline's status and each experiment's result and artifact path in `done`, and `next`. Post a `# Spike checkpoint` comment only when a load-bearing choice changed: every decision so far, each with its reason (`${CLAUDE_PLUGIN_ROOT}/skills/shared/references/context-recycle.md` § Every decision survives a resume).
 - Resume: `/sy:spike <key>`.

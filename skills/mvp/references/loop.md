@@ -2,7 +2,7 @@
 
 ## The ledger entry
 
-Every entry is a `post-comment` whose `human` half opens `# MVP ledger` and says what changed, in the user's words. Its `agent_detail` half is a full snapshot, never a delta: the previous entry's, carried forward, with this change applied. Post it as one ```text fenced block:
+Every entry is a `post-comment` whose `human` half opens `# MVP ledger` and says what changed, in the user's words. Its `agent_detail` half is a full snapshot (`${CLAUDE_PLUGIN_ROOT}/skills/shared/references/context-recycle.md` § Every decision survives a resume), posted as one ```text fenced block:
 
 ```text
 change: rule | decision | deploy | hold | harvest

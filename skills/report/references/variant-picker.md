@@ -51,7 +51,7 @@ button{font:inherit;padding:.15rem .7rem;border:1px solid var(--line);border-rad
 section{max-width:1400px;margin:2rem auto}
 h2{font-size:1.1rem;margin:0 0 .5rem}
 figure{margin:0}
-img{display:block;max-width:100%;height:auto;background:#fff;border:1px solid var(--line)}
+img{display:block;max-width:100%;height:auto;background:#fff;border:1px solid var(--line);cursor:zoom-in}
 figcaption{color:var(--mute);font-size:.9rem;margin:.35rem 0}
 figcaption b{color:var(--fg)}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,440px),1fr));gap:1.2rem;margin-top:1.2rem}
@@ -59,6 +59,12 @@ figcaption b{color:var(--fg)}
 .pick{display:inline-flex}
 .pick button{border-radius:0}
 .pick button:first-child{border-radius:4px 0 0 4px}.pick button:last-child{border-radius:0 4px 4px 0;border-left:0}
+.zoom{position:fixed;inset:0;z-index:10;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:.6rem;padding:16px;overflow:auto;background:rgba(10,12,14,.9);color:#eee}
+.zoom[hidden]{display:none}
+.zoom img{max-height:78vh;cursor:zoom-out;border:0}
+.zoom .cap{max-width:1100px;text-align:center;font-size:.9rem}
+.zoom .x{position:absolute;top:10px;right:14px;color:#eee;border-color:#888}
+.zoom .pick button{color:#eee;border-color:#888}
 .pick button[aria-pressed="true"]{color:#fff;background:var(--keep);border-color:var(--keep)}
 .pick button[data-keep="false"][aria-pressed="true"]{background:var(--omit);border-color:var(--omit)}
 </style>
@@ -74,12 +80,35 @@ figcaption b{color:var(--fg)}
   const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text) e.textContent = text; return e; };
   const state = {}, cards = {};  // figure id -> {variant id -> keep}; variant id -> its card
   let db = null;
-  const figure = (f, cls, name) => {
+  const figure = (f, cls, name, owner) => {  // owner: the primary's id, for a variant; undefined for a primary
     const fig = el('figure', cls), img = el('img'), cap = el('figcaption');
-    img.src = f.src; img.alt = f.id; img.loading = 'lazy';
+    img.src = f.src; img.alt = f.id; img.loading = 'lazy'; img.title = 'click to zoom'; img.onclick = () => openZoom(f, name, owner);
     cap.append(el('b', '', name + '. '), f.caption || '');
     fig.append(img, cap); return fig;
   };
+  const zoom = el('div', 'zoom'), zimg = el('img'), zcap = el('div', 'cap'), zpick = el('div', 'pick'), zx = el('button', 'x', 'close');
+  let zid = null, zfig = null;  // the variant shown in the zoom, and its primary; null when a primary or nothing is shown
+  zoom.hidden = true; zoom.append(zx, zimg, zcap, zpick); document.body.append(zoom);
+  const closeZoom = () => { zoom.hidden = true; zid = null; };
+  zoom.onclick = e => { if (e.target === zoom || e.target === zimg || e.target === zx) closeZoom(); };
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') closeZoom(); });
+  function syncZoom() {
+    zpick.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String((b.dataset.keep === 'true') === state[zfig][zid])));
+  }
+  function openZoom(f, name, owner) {
+    zimg.src = f.src; zcap.textContent = name + '. ' + (f.caption || ''); zpick.replaceChildren();
+    zid = null; zfig = null;
+    if (owner && pick) {
+      zid = f.id; zfig = owner;
+      for (const keep of [true, false]) {
+        const b = el('button', '', keep ? 'keep' : 'omit'); b.dataset.keep = keep;
+        b.onclick = () => { set(zfig, zid, keep); save(zfig); };
+        zpick.append(b);
+      }
+      syncZoom();
+    }
+    zoom.hidden = false;
+  }
   for (const f of figs) {
     const sec = el('section'); sec.append(el('h2', '', f.section || f.id), figure(f, '', f.id));
     const vars = f.variants || [];
@@ -87,7 +116,7 @@ figcaption b{color:var(--fg)}
       state[f.id] = {};
       const grid = el('div', 'grid');
       for (const v of vars) {
-        const card = figure(v, 'var', v.key);
+        const card = figure(v, 'var', v.key, f.id);
         state[f.id][v.id] = true; cards[v.id] = card;
         if (pick) {
           const row = el('div', 'pick');
@@ -110,6 +139,7 @@ figcaption b{color:var(--fg)}
     cards[id].querySelectorAll('.pick button').forEach(b => b.setAttribute('aria-pressed', String((b.dataset.keep === 'true') === keep)));
     const all = Object.values(state).flatMap(s => Object.values(s));
     $('count').textContent = all.filter(Boolean).length + ' of ' + all.length + ' kept';
+    if (zid === id) syncZoom();
   }
   const kept = fig => Object.keys(state[fig]).filter(id => state[fig][id]);
   async function save(fig) {
@@ -150,8 +180,10 @@ figcaption b{color:var(--fg)}
 
 Every variant starts kept. The keep/omit pair below a variant sets that variant; the bar buttons act on the page. An omitted variant stays visible, dimmed, so the choice can be reversed. A primary figure has no button.
 
+Clicking any figure opens it enlarged over the page (close with the close button, the backdrop, the image or `Escape`). A zoomed variant carries the same keep/omit pair as its card, writing the same `state` and the same `selections/<figure id>` document, and the card and the zoom stay in step; a zoomed primary, and every zoom on a `data-pick="false"` page, has no buttons. The zoom reuses the card's image, so the page size is unchanged, and it enlarges only up to the 1600 px cap.
+
 ## Reading selections back
 
 Before dispatching the next slice, and at the start of CHECK, the session reads the `selections` collection of the artifact with the `ArtifactData` tool (`list` on `selections`); each document's `kept` is the list of variant ids to keep for that primary figure. A primary with no document keeps every variant. Where the page could not save, the user pastes the `copy selections` text into the chat: the same mapping of primary figure to kept ids, and it replaces what the database holds. Record the read selections in `report-state.yaml` under `selections`.
 
-At CHECK, the slice removes every omitted variant cell from the document before the final render, and the `# Report` comment names the omitted ids and the last draft commit that held them, so an omission is reversible from the record. The first publish of a page that declares `db` gets the one functional pass the capability requires: one `ArtifactData` `list` of `selections`, reported to you in a line.
+At CHECK, the slice removes every omitted variant cell from the document before the final render, and the `# Report` comment names the omitted ids and the last draft commit that held them, so an omission is reversible from the record. The first publish of a page that declares `db` gets the one functional pass the capability requires: one `ArtifactData` `list` of `selections`, reported to you in a line. The same first publish gets a zoom pass in the browser: click a primary (no buttons) and a variant (buttons); toggle omit in the zoom, confirm the card dims and `selections` shows it after a reload; `Escape` and the backdrop close it while keep/omit do not; at phone width the image, caption and buttons fit or scroll; the overlay is a dark scrim in both themes.

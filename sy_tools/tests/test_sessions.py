@@ -114,6 +114,11 @@ def test_a_gate_dispatch_costs_its_whole_agent_tree_against_the_round_it_recorde
     assert d["tokens"]["model-big"]["input_tokens"] == 150, "the gate worker and its sy:gate child, not the sweep"
     legacy = {"type": "tool_use", "id": "u", "name": "mcp__plugin_sy_sy__ship_state_update"}
     legacy["input"] = {"fields": {"gate_round_log": [{"round": 1}, {"round": 2, "findings": [finding]}]}}
-    jsonl(sub / "agent-w.jsonl", usage("m1", 100, legacy))
+    done = {"type": "tool_result", "tool_use_id": "u", "content": "{}"}
+    jsonl(
+        sub / "agent-w.jsonl",
+        usage("m1", 100, legacy),
+        {"type": "user", "timestamp": "2026-01-05T10:01:00Z", "message": {"role": "user", "content": [done]}},
+    )
     [d] = sessions.session_row(main)["gate_dispatches"]
     assert [e["round"] for e in d["rounds"]] == [2], "an older build's round is the newest entry it appended"

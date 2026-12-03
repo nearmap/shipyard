@@ -70,7 +70,7 @@ _COMMAND_NAME = re.compile(r"<command-name>/?([^<]*)</command-name>")
 BUILTIN_AGENTS = {"general-purpose", "Explore", "Plan", "statusline-setup", "claude-code-guide", "claude", "fork"}
 OWN_SKILLS = 8
 OWN_SKILL_SOURCES = "own-skills-sources.json"
-SESSION_TABLE_VERSION = 4
+SESSION_TABLE_VERSION = 5
 HEADLESS = "sdk-cli"
 REUSED_COMMENTS = "reused-comments.json"
 LINK_URL_KEYS = ("pr_urls_created", "pr_urls_linked")
@@ -1009,11 +1009,60 @@ def _goal_metrics(
                     median([r["cache"]["peak_context"] for r in rows if r.get("cache")] or [0])
                 ),
                 "compactions": sum(r.get("compactions", 0) for r in rows),
+                "gate_rounds": _gate_round_costs(rows, disc["prs"], _prices()),
             },
         },
         "friction": {k: {"count": v, "evidence": where("friction", k, 3)} for k, v in tally("friction").items()},
         "weekly": _weekly(rows, facets),
         "friction_details": [f["friction_detail"] for f in facets.values() if f.get("friction_detail")][:20],
+    }
+
+
+def _gate_round_costs(rows: list[dict[str, Any]], prs: list[dict[str, Any]], prices: dict[str, Any]) -> dict[str, Any]:
+    """Cost of each GATE round against the breaking findings it accepted, by round, repository and path.
+
+    A round is one `ship-gate` dispatch, costed with every agent it ran. Its repository and path (the PR's
+    `Approach:` marker) come from the PR its session links to, else `unknown`. `source` and `kind` exist only on
+    rounds recorded after they were added; earlier findings count under `unrecorded`.
+    """
+    pr_of = {s: p for p in prs for s in p["sessions"]}
+    empty = {"dispatches": 0, "usd": 0.0, "accepted_breaking": 0, "rounds_with_breaking": 0, "evidence": []}
+    by: dict[str, dict[str, dict[str, Any]]] = {"round": {}, "repo": {}, "path": {}}
+    sources: Counter[str] = Counter()
+    kinds: Counter[str] = Counter()
+    seen: dict[str, str | None] = {}
+    for r in rows:
+        pr = pr_of.get(r["session_id"]) or {}
+        repo = pr.get("repo") or _remote_slug(r.get("cwd")) or "unknown"
+        for d in r.get("gate_dispatches") or []:
+            numbers = [e["round"] for e in d["rounds"] if isinstance(e.get("round"), int)]
+            label = "unrecorded" if not numbers else str(numbers[-1]) if numbers[-1] < 4 else "4+"
+            usd = sum(sum(_cost(m, c, prices, seen).values()) for m, c in d["tokens"].items())
+            accepted = [f for e in d["rounds"] for f in e["findings"] if f.get("disposition") == "accepted"]
+            breaking = [f for f in accepted if f.get("impact") == "breaking"]
+            sources.update(f.get("source") or "unrecorded" for f in breaking)
+            kinds.update(f.get("kind") or "unrecorded" for f in accepted)
+            for axis, key in (("round", label), ("repo", repo), ("path", pr.get("approach_marker") or "unknown")):
+                b = by[axis].setdefault(key, {**empty, "evidence": []})
+                b["dispatches"] += 1
+                b["usd"] += usd
+                b["accepted_breaking"] += len(breaking)
+                b["rounds_with_breaking"] += bool(breaking)
+                if len(b["evidence"]) < 3 and r["session_id"] not in b["evidence"]:
+                    b["evidence"].append(r["session_id"])
+    for axis in by.values():
+        for b in axis.values():
+            b["usd_per_accepted_breaking"] = (
+                round(b["usd"] / b["accepted_breaking"], 2) if b["accepted_breaking"] else None
+            )
+            b["usd"] = round(b["usd"], 2)
+    return {
+        "dispatches": sum(b["dispatches"] for b in by["round"].values()),
+        "by_round": dict(sorted(by["round"].items())),
+        "by_repo": by["repo"],
+        "by_path": by["path"],
+        "accepted_breaking_by_source": dict(sources.most_common()),
+        "accepted_by_kind": dict(kinds.most_common()),
     }
 
 

@@ -392,7 +392,8 @@ def test_collate_skips_underscore_folders_and_names_the_older_window_it_dropped(
 def test_collate_names_a_mac_rezipped_retro_by_its_folder_and_skips_appledouble(tmp_path: Path):
     """A retro unzipped and re-zipped on a Mac: no name prefix, a share folder, and `__MACOSX/._*` members."""
     disc = {
-        "generated_at": "2026-11-27T00:00:00+00:00", "approval": {"status": "approved"},
+        "generated_at": "2026-11-27T00:00:00+00:00",
+        "approval": {"status": "approved"},
         "window": {"since": "2026-11-01", "until": "2026-11-27"},
         "sessions": {"count": 1, "skills": {}, "shipyard": {"level": "none"}},
     }
@@ -502,3 +503,28 @@ def test_record_merges_patterns_by_id_stamps_approval_and_refuses_what_the_schem
     with pytest.raises(AssertionError, match="does not write"):
         retro.record(tmp_path, {"prs": []})
     assert json.loads((tmp_path / "discovery.json").read_text())["vision_closeness"]["rating"] == "unknown"
+
+
+def test_gate_round_cost_groups_by_round_repo_and_path_and_prices_per_accepted_breaking_finding():
+    prices = {
+        "models": {"m": {"input": 1e6, "output": 0, "cache_read": 0}},
+        "cache_write_multipliers": {"5m": 1, "1h": 1},
+    }
+    found = [{"disposition": "accepted", "impact": "breaking", "source": "gate", "kind": "spec_gap"}]
+    rows = [
+        {
+            "session_id": "a",
+            "cwd": None,
+            "gate_dispatches": [{"rounds": [{"round": 1, "findings": found}], "tokens": {"m": {"input_tokens": 3}}}],
+        },
+        {
+            "session_id": "b",
+            "cwd": None,
+            "gate_dispatches": [{"rounds": [{"round": 5, "findings": []}], "tokens": {"m": {"input_tokens": 2}}}],
+        },
+    ]
+    prs = [{"repo": "o/r", "sessions": ["a"], "approach_marker": "doit"}]
+    out = retro._gate_round_costs(rows, prs, prices)
+    assert out["by_round"]["1"]["usd_per_accepted_breaking"] == 3.0 and out["by_round"]["4+"]["accepted_breaking"] == 0
+    assert out["by_path"]["doit"]["dispatches"] == 1 and out["by_path"]["unknown"]["usd"] == 2.0
+    assert out["by_repo"]["o/r"]["evidence"] == ["a"] and out["accepted_by_kind"] == {"spec_gap": 1}

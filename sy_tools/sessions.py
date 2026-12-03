@@ -94,6 +94,7 @@ def session_row(main: Path) -> dict[str, Any]:
         tokens = by_model.setdefault(item["model"], Counter())
         tokens.update({k: item[k] for k in usage["totals"]})
     tokens_split = _token_split(main, usage["by_transcript"], scan)
+    gate_rounds = _gate_dispatches(main, usage["by_transcript"], scan)
 
     stamps = sorted(scan.timestamps)
     active = sum((b - a for a, b in pairwise(stamps) if b - a < ACTIVE_GAP), timedelta())
@@ -124,6 +125,7 @@ def session_row(main: Path) -> dict[str, Any]:
         "tool_error_classes": dict(scan.error_classes),
         "by_skill": {k: dict(v) for k, v in scan.by_skill.items()},
         "compactions": scan.compactions,
+        "gate_dispatches": gate_rounds,
         "links": {
             "branches": branches,
             "commits": sorted(scan.commits),
@@ -178,10 +180,13 @@ class _Scan:
     pr_mentioned: set[str] = field(default_factory=set)
     pr_linked: set[str] = field(default_factory=set)
     warnings: int = 0
+    gate_entries: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
+    _path: str = ""
 
     def read(self, path: Path, *, is_main: bool) -> None:
         # Tool-use ids are per transcript, so the id -> (tool, input) map is too.
         tool_uses: _ToolUses = {}
+        self._path = str(path.resolve())
         for record in self._records(path):
             if is_main:
                 self.timestamps.append(_parse_ts(record["timestamp"]))
@@ -288,6 +293,8 @@ class _Scan:
                 self._tally("permission_denials", issued_under)
         elif name == "AskUserQuestion" and is_main:
             self.ask_answers += 1
+        elif name.endswith("ship_gate_round") and tool_input.get("entry"):
+            self.gate_entries.setdefault(self._path, []).append(_gate_entry(tool_input["entry"], text))
         if name != "Bash":
             return
         command = str(tool_input.get("command", ""))
@@ -364,6 +371,60 @@ def _token_split(main: Path, by_transcript: dict[str, dict[str, dict[str, int]]]
         if k.startswith("by_")
         else {m: dict(c) for m, c in v.items()}
         for k, v in out.items()
+    }
+
+
+def _gate_dispatches(
+    main: Path, by_transcript: dict[str, dict[str, dict[str, int]]], scan: _Scan
+) -> list[dict[str, Any]]:
+    """Each `ship-gate` worker dispatch: the rounds it recorded and the tokens of its whole agent tree, per model.
+
+    One dispatch is one GATE round, and the tree holds the `sy:gate`, triage, hunt and fix agents it ran.
+    """
+    metas = {
+        p.name.removesuffix(".meta.json").removeprefix("agent-"): json.loads(p.read_text(encoding="utf-8"))
+        for p in _tree_files(main.with_suffix(""), ".meta.json")
+    }
+    roots = {a for a, m in metas.items() if str(m.get("agentType") or "").split(":")[-1] == "ship-gate"}
+
+    def root_of(agent_id: str) -> str | None:
+        seen = set()
+        while agent_id in metas and agent_id not in seen:
+            if agent_id in roots:
+                return agent_id
+            seen.add(agent_id)
+            agent_id = metas[agent_id].get("parentAgentId") or ""
+        return None
+
+    out: dict[str, dict[str, Any]] = {a: {"agent_id": a, "rounds": [], "tokens": {}} for a in sorted(roots)}
+    for path, models in by_transcript.items():
+        agent_id = Path(path).name.removesuffix(".jsonl").removeprefix("agent-")
+        if (root := root_of(agent_id)) is None:
+            continue
+        for model, counts in models.items():
+            bucket = out[root]["tokens"].setdefault(model, Counter())
+            bucket.update(counts)
+        if agent_id == root:
+            out[root]["rounds"] = scan.gate_entries.get(path, [])
+    return [{**d, "tokens": {m: dict(c) for m, c in d["tokens"].items()}} for d in out.values()]
+
+
+def _gate_entry(entry: Any, result: str) -> dict[str, Any]:
+    """One recorded GATE round: the number the tool gave it, and each finding's grading labels."""
+    if isinstance(entry, str):
+        try:
+            entry = json.loads(entry)
+        except json.JSONDecodeError:
+            entry = {}
+    try:
+        number = json.loads(result).get("rounds_total")
+    except (json.JSONDecodeError, AttributeError):
+        number = None
+    findings = entry.get("findings") if isinstance(entry, dict) else None
+    keep = ("disposition", "impact", "source", "kind")
+    return {
+        "round": number,
+        "findings": [{k: f.get(k) for k in keep} for f in findings or [] if isinstance(f, dict)],
     }
 
 

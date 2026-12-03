@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
+import json
 from pathlib import Path
 
 from sy_tools import sessions
@@ -63,3 +64,51 @@ def test_row_folds_subagents_and_extracts_links_and_interventions():
         "gt_5m": {"gaps": 1, "write_tokens": {"model-big": {"5m": 0, "1h": 900}}},
         "gt_1h": {"gaps": 0, "write_tokens": {}},
     }, "the reply after the 55-minute gap rewrote the cache"
+
+
+def test_a_gate_dispatch_costs_its_whole_agent_tree_against_the_round_it_recorded(tmp_path):
+    def jsonl(path: Path, *records: dict) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("".join(json.dumps(r) + "\n" for r in records))
+
+    def usage(msg: str, n: int, *content: dict) -> dict:
+        model = {
+            "id": msg,
+            "model": "model-big",
+            "usage": {"input_tokens": n, "output_tokens": 1},
+            "content": list(content),
+        }
+        return {"type": "assistant", "timestamp": "2026-01-05T10:00:00Z", "message": model}
+
+    finding = {
+        "root_cause_key": "k",
+        "disposition": "accepted",
+        "impact": "breaking",
+        "source": "gate",
+        "kind": "spec_gap",
+    }
+    call = {
+        "type": "tool_use",
+        "id": "g",
+        "name": "mcp__plugin_sy_sy__ship_gate_round",
+        "input": {"entry": json.dumps({"findings": [finding]})},
+    }
+    result = {"type": "tool_result", "tool_use_id": "g", "content": json.dumps({"rounds_total": 2})}
+    main = tmp_path / "s.jsonl"
+    jsonl(main, usage("m0", 1))
+    sub = tmp_path / "s" / "subagents"
+    jsonl(
+        sub / "agent-w.jsonl",
+        usage("m1", 100, call),
+        {"type": "user", "timestamp": "2026-01-05T10:01:00Z", "message": {"role": "user", "content": [result]}},
+    )
+    jsonl(sub / "agent-v.jsonl", usage("m2", 50))
+    jsonl(sub / "agent-x.jsonl", usage("m3", 7))
+    (sub / "agent-w.meta.json").write_text(json.dumps({"agentType": "sy:ship-gate", "spawnDepth": 1}))
+    (sub / "agent-v.meta.json").write_text(json.dumps({"agentType": "sy:gate", "parentAgentId": "w", "spawnDepth": 2}))
+    (sub / "agent-x.meta.json").write_text(json.dumps({"agentType": "sy:sweep", "spawnDepth": 1}))
+    [d] = sessions.session_row(main)["gate_dispatches"]
+    assert d["rounds"] == [
+        {"round": 2, "findings": [{k: finding[k] for k in ("disposition", "impact", "source", "kind")}]}
+    ]
+    assert d["tokens"]["model-big"]["input_tokens"] == 150, "the gate worker and its sy:gate child, not the sweep"

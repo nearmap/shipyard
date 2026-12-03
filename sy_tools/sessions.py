@@ -295,6 +295,8 @@ class _Scan:
             self.ask_answers += 1
         elif name.endswith("ship_gate_round") and tool_input.get("entry"):
             self.gate_entries.setdefault(self._path, []).append(_gate_entry(tool_input["entry"], text))
+        elif name.endswith("ship_state_update") and (legacy := _legacy_round(tool_input)):
+            self.gate_entries.setdefault(self._path, []).append(legacy)
         if name != "Bash":
             return
         command = str(tool_input.get("command", ""))
@@ -407,6 +409,21 @@ def _gate_dispatches(
         if agent_id == root:
             out[root]["rounds"] = scan.gate_entries.get(path, [])
     return [{**d, "tokens": {m: dict(c) for m, c in d["tokens"].items()}} for d in out.values()]
+
+
+def _legacy_round(tool_input: dict[str, Any]) -> dict[str, Any] | None:
+    """The newest `gate_round_log` entry an older build wrote via `ship_state_update`, as `_gate_entry` reads one."""
+    fields = tool_input.get("fields") or tool_input.get("updates") or tool_input.get("patch")
+    if isinstance(fields, str):
+        try:
+            fields = json.loads(fields)
+        except json.JSONDecodeError:
+            return None
+    log = fields.get("gate_round_log") if isinstance(fields, dict) else None
+    if not isinstance(log, list) or not log or not isinstance(log[-1], dict):
+        return None
+    number = log[-1].get("round")
+    return _gate_entry(log[-1], json.dumps({"rounds_total": number if isinstance(number, int) else len(log)}))
 
 
 def _gate_entry(entry: Any, result: str) -> dict[str, Any]:

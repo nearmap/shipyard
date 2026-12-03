@@ -13,7 +13,14 @@ from sy_tools import server, ship_events
 
 
 def _finding(key: str, disposition: str = "accepted", impact: str = "breaking") -> dict[str, Any]:
-    return {"root_cause_key": key, "disposition": disposition, "severity": "MED", "impact": impact}
+    return {
+        "root_cause_key": key,
+        "source": "gate",
+        "kind": "build_defect",
+        "disposition": disposition,
+        "severity": "MED",
+        "impact": impact,
+    }
 
 
 def _round(*findings: dict[str, Any]) -> dict[str, Any]:
@@ -98,7 +105,9 @@ OBSERVED = {
     "SHIP-S04": lambda: ship_events.record_round({"phase_active": "GATE", "gate_round_log": "x"}, _round(), None, None),
     "SHIP-S05": lambda: ship_events.finish_round(FINISHED, False, []),
     "SHIP-S08": lambda: ship_events.add_findings(FINISHED, [_finding("late")]),
-    "SHIP-S09": lambda: ship_events.generic_write({}, {"gate_rounds_total": 0}),
+    "SHIP-S10": lambda: ship_events.add_findings(
+        {"gate_round_log": [{"round": 1}]}, [{**_finding("x"), "source": "linter", "kind": None}]
+    ),
     "SHIP-P01": lambda: ship_events.phase({}, "dispatch", "SHIP"),
     "SHIP-P02": lambda: ship_events.phase({"phase_active": "BUILD"}, "dispatch", "GATE"),
     "SHIP-P03": lambda: ship_events.phase({}, "return", "GATE"),
@@ -112,7 +121,7 @@ def test_each_observable_rule_is_emitted_by_its_own_violation(rule):
 
 
 def test_every_rule_is_either_observed_or_marked_prose_only():
-    assert set(OBSERVED) | ship_events.PROSE_ONLY == set(ship_events.RULES)
+    assert set(OBSERVED) | ship_events.PROSE_ONLY | {"SHIP-S09"} == set(ship_events.RULES)
     assert not set(OBSERVED) & ship_events.PROSE_ONLY
 
 
@@ -123,11 +132,12 @@ def test_the_tool_owns_the_round_number_and_logs_a_generic_write_to_an_event_fie
     entry = yaml.safe_load(state.read_text())["gate_round_log"][0]
     assert entry["round"] == 1 and entry["legacy_note"] == "kept", "the tool numbers; extra keys survive"
     assert entry["findings"] == [_finding("late")]
-    out = server.ship_state_update(p, fields={"phase_active": None, "bail": None})
-    saved = yaml.safe_load(state.read_text())
-    assert saved["phase_active"] is None and "bail" in saved, "an older run's write still lands"
-    assert out["illegal"] == ["SHIP-S09 phase_active written by ship_state_update, not ship_phase"], out
-    assert saved["transition_log"][-1]["illegal"] == out["illegal"]
+    before = state.read_text()
+    with pytest.raises(server.ToolError, match="SHIP-S09 phase_active is written only by ship_phase"):
+        server.ship_state_update(p, fields={"phase_active": None, "bail": None})
+    assert state.read_text() == before, "a refused write writes nothing, not even its other fields"
+    server.ship_state_update(p, fields={"phase_active": "GATE", "bail": None})
+    assert "bail" in yaml.safe_load(state.read_text()), "restamping an event field unchanged is accepted"
 
 
 LEGACY = yaml.safe_load((Path(__file__).parent / "fixtures" / "ship_state" / "mid-gate-d98b090.yaml").read_text())

@@ -2361,7 +2361,7 @@ def test_ship_state_update_writes_only_the_named_fields_and_appends_rather_than_
     before = yaml.safe_load(ship_state.read_text(encoding="utf-8"))
     result = server.ship_state_update(str(ship_state), {"phase": "GATE", "gate_verdict": "PASS"})
     after = yaml.safe_load(ship_state.read_text(encoding="utf-8"))
-    assert result == {"path": str(ship_state), "fields": ["phase", "gate_verdict"], "illegal": []}, result
+    assert result == {"path": str(ship_state), "fields": ["phase", "gate_verdict"]}, result
     assert after["phase"] == "GATE", after
     untouched = {k: v for k, v in before.items() if k != "phase"}
     assert {k: after[k] for k in untouched} == untouched, "an unnamed field was rewritten or dropped"
@@ -2450,10 +2450,12 @@ def test_ship_state_update_refuses_a_relative_path(ship_state, monkeypatch):
         server.ship_state_update(ship_state.name, {"phase": "GATE"})
 
 
-def test_appending_a_gate_round_round_trips_through_the_yaml_dump(ship_state):
-    """The list of mappings a later phase resumes from has to read back with its keys and values intact."""
+def test_a_list_of_mappings_round_trips_and_a_generic_gate_log_write_is_refused(ship_state):
+    """The list of mappings a later phase resumes from has to read back intact; the round log is the verb's alone."""
     rounds = yaml.safe_load(ship_state.read_text(encoding="utf-8"))["gate_round_log"]
-    appended = {"round": 2, "verdict": "PASS", "findings": []}
-    server.ship_state_update(str(ship_state), {"gate_round_log": [*rounds, appended]})
-    written = yaml.safe_load(ship_state.read_text(encoding="utf-8"))["gate_round_log"]
-    assert written == [*rounds, appended], f"the appended round did not survive the round trip: {written}"
+    with pytest.raises(server.ToolError, match="SHIP-S09 gate_round_log is written only by ship_gate_round"):
+        server.ship_state_update(str(ship_state), {"gate_round_log": [*rounds, {"round": 2}]})
+    events = [{"at": "t", "from": 1, "to": 2, "nested": {"k": [1, 2]}}]
+    server.ship_state_update(str(ship_state), {"plan_supersede_events": events})
+    written = yaml.safe_load(ship_state.read_text(encoding="utf-8"))
+    assert written["plan_supersede_events"] == events and written["gate_round_log"] == rounds, written

@@ -1294,15 +1294,18 @@ def ship_state_update(
     Takes the file by `path` or by `task`, not both. The round trip drops YAML comments, so the file has to
     stay comment-free. A path with no file at it is an error and never a new file: the ship START phase seeds
     the state, and creating one at a mistyped path strands the run's real state where nothing will read it.
-    A write to a field an event verb owns is applied, logged in `transition_log`, and named in `illegal`
-    with the verb to call instead.
+    A write that changes a field an event verb owns is refused, naming the verb to call instead, and
+    nothing is written.
     """
     if not fields:
         raise ToolError("'fields' is required and must name at least one field to write")
     state, loaded = _ship_state("ship_state_update", path, task)
-    after = {**loaded, **ship_events.generic_write(loaded, fields)}
+    try:
+        after = {**loaded, **ship_events.generic_write(loaded, fields)}
+    except ship_events.EventOwnedWrite as exc:
+        raise ToolError(str(exc)) from None
     atomic_write(state, yaml.safe_dump(after, sort_keys=False))
-    return {"path": str(state), "fields": list(fields), "illegal": _new_illegal({**loaded, **fields}, after)}
+    return {"path": str(state), "fields": list(fields)}
 
 
 @tool("run_state", writes=True)
@@ -1342,6 +1345,7 @@ def ship_gate_round(
         BeforeValidator(_json_object),
         Field(
             description="Record a pass: `reviewed_sha`, `verdict`, `findings` (each `root_cause_key`, "
+            "`source` gate|repo-review|automated-reviewer|human, `kind` spec_gap|build_defect|taste, "
             "`disposition` accepted|rejected|deferred, `severity`, `impact` breaking|non-breaking), and "
             "`terminal_pass` when it is one. The tool numbers the round."
         ),

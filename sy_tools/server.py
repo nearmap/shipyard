@@ -1043,6 +1043,7 @@ def validate_config() -> dict[str, Any]:
             errors.append(str(exc))
     report: dict[str, Any] = {"valid": not errors, "errors": errors}
     try:
+        report["below_shipped_default"] = config.weakened()
         report["tracker"] = config.get("tracker")
         report["fingerprint"] = config.fingerprint()
     except config.ConfigError:

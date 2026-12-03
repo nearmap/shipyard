@@ -126,6 +126,10 @@ def session_row(main: Path) -> dict[str, Any]:
         "by_skill": {k: dict(v) for k, v in scan.by_skill.items()},
         "compactions": scan.compactions,
         "gate_dispatches": gate_rounds,
+        "dispatch_bindings": [
+            {"agent": a, "model": m or None, "effort": e or None, "count": n}
+            for (a, m, e), n in sorted(scan.bindings.items())
+        ],
         "links": {
             "branches": branches,
             "commits": sorted(scan.commits),
@@ -181,6 +185,7 @@ class _Scan:
     pr_linked: set[str] = field(default_factory=set)
     warnings: int = 0
     gate_entries: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
+    bindings: Counter[tuple[str, str, str]] = field(default_factory=Counter)
     _path: str = ""
 
     def read(self, path: Path, *, is_main: bool) -> None:
@@ -239,8 +244,11 @@ class _Scan:
                 (self.skill_tool if is_main else self.skill_nested)[tool_input["skill"]] += 1
                 if is_main:
                     self.skill = tool_input["skill"]
-            elif name in AGENT_TOOLS and is_main:
-                self.dispatched[tool_input.get("subagent_type") or "general-purpose"] += 1
+            elif name in AGENT_TOOLS:
+                agent = str(tool_input.get("subagent_type") or "general-purpose")
+                self.bindings[(agent, str(tool_input.get("model") or ""), str(tool_input.get("effort") or ""))] += 1
+                if is_main:
+                    self.dispatched[agent] += 1
             elif name == "AskUserQuestion" and is_main:
                 self.asks += 1
                 self._tally("asks")

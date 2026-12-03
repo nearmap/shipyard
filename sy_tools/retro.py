@@ -25,7 +25,7 @@ from zoneinfo import ZoneInfo
 
 import jsonschema
 
-from . import pr_outcomes, sessions
+from . import config, pr_outcomes, sessions
 from .atomic import atomic_write
 
 COMMENT_BATCH = 50
@@ -1010,6 +1010,7 @@ def _goal_metrics(
                 ),
                 "compactions": sum(r.get("compactions", 0) for r in rows),
                 "gate_rounds": _gate_round_costs(rows, disc["prs"], _prices()),
+                "below_default_dispatches": _below_default(rows, disc["prs"]),
             },
         },
         "friction": {k: {"count": v, "evidence": where("friction", k, 3)} for k, v in tally("friction").items()},
@@ -1064,6 +1065,38 @@ def _gate_round_costs(rows: list[dict[str, Any]], prs: list[dict[str, Any]], pri
         "accepted_breaking_by_source": dict(sources.most_common()),
         "accepted_by_kind": dict(kinds.most_common()),
     }
+
+
+def _below_default(rows: list[dict[str, Any]], prs: list[dict[str, Any]]) -> dict[str, Any]:
+    """Shipyard dispatches whose model or effort sat below the shipped default, per agent, with their PRs' outcomes.
+
+    Models compare through the shipped tiers; a dispatch that passed no model or effort is not counted for it.
+    """
+    shipped = json.loads((config.plugin_root() / "config" / "defaults.json").read_text(encoding="utf-8"))["models"]
+    tiers, order, efforts = shipped["tiers"], config.MODEL_ORDER, config.EFFORT_ORDER
+    outcomes = {s: p["outcome"]["state"] for p in prs for s in p["sessions"]}
+    out: dict[str, dict[str, Any]] = {}
+    for r in rows:
+        for b in r.get("dispatch_bindings") or []:
+            name = b["agent"].split(":")[-1]
+            want = shipped["agents"].get(name) if b["agent"].startswith("sy:") else None
+            if not want:
+                continue
+            low = []
+            model, floor = tiers.get(b["model"], b["model"]), tiers.get(want["model"], want["model"])
+            if model in order and floor in order and order.index(model) < order.index(floor):
+                low.append("model")
+            if b["effort"] in efforts and want.get("effort") in efforts:
+                low += ["effort"] * (efforts.index(b["effort"]) < efforts.index(want["effort"]))
+            if not low:
+                continue
+            e = out.setdefault(name, {"dispatches": 0, "fields": [], "sessions": [], "pr_outcomes": Counter()})
+            e["dispatches"] += b["count"]
+            e["fields"] = sorted(set(e["fields"]) | set(low))
+            if r["session_id"] not in e["sessions"]:
+                e["sessions"].append(r["session_id"])
+                e["pr_outcomes"][outcomes.get(r["session_id"], "no PR")] += 1
+    return {k: {**v, "pr_outcomes": dict(v["pr_outcomes"])} for k, v in sorted(out.items())}
 
 
 def _weekly(rows: list[dict[str, Any]], facets: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:

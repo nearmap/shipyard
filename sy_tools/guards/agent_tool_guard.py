@@ -130,18 +130,17 @@ def _dispatch_reason(event: dict) -> str | None:
 
 
 def _binding_reason(agent: str, model: object, effort: object) -> str | None:
-    """Why a dispatch of `agent` passing `model`/`effort` below its `config/floors.json` floor is denied, or None.
+    """Why a dispatch of `agent` passing `model`/`effort` below its resolved floor is denied, or None.
 
     Only the floor binds: a ship profile may pass a value below the repo's configured binding but at or above
     the floor, as in-flight runs on older prose do. A value left out is allowed for the same reason.
     """
     if model is None and effort is None:
         return None
-    floor = config._load_json(config.plugin_root() / "config" / "floors.json").get(agent, {})
-    if not floor:
-        return None
-    tiers = config.resolve()[0].get("models", {}).get("tiers", {})
-    want_model, want_effort = config._resolve_tier(floor.get("min_model"), tiers), floor.get("min_effort")
+    values = config.resolve()[0]
+    floor = config.agent_floor(agent, values)
+    tiers = values.get("models", {}).get("tiers", {})
+    want_model, want_effort = floor["min_model"], floor["min_effort"]
     model_ok = (
         model is None
         or want_model is None
@@ -153,7 +152,8 @@ def _binding_reason(agent: str, model: object, effort: object) -> str | None:
         return None
     return (
         f"agent_tool_guard: dispatch sy:{agent} with model={want_model!r} and effort={want_effort!r} (got "
-        f"model={model!r}, effort={effort!r}): that is its floor in config/floors.json; a higher value is allowed."
+        f"model={model!r}, effort={effort!r}): that is its resolved floor (`agent_model` reports it); a higher value "
+        "is allowed."
     )
 
 

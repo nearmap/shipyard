@@ -120,6 +120,12 @@
               "effort": {
                 "type": "string",
                 "enum": ["low", "medium", "high", "xhigh", "max"]
+              },
+              "min_model": { "type": "string", "minLength": 1, "description": "Replaces the shipped floor in config/floors.json; a value below it is reported, not refused." },
+              "min_effort": {
+                "type": "string",
+                "enum": ["low", "medium", "high", "xhigh", "max"],
+                "description": "Replaces the shipped effort floor in config/floors.json; a value below it is reported, not refused."
               }
             }
           }

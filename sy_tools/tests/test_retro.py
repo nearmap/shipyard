@@ -528,3 +528,21 @@ def test_gate_round_cost_groups_by_round_repo_and_path_and_prices_per_accepted_b
     assert out["by_round"]["1"]["usd_per_accepted_breaking"] == 3.0 and out["by_round"]["4+"]["accepted_breaking"] == 0
     assert out["by_path"]["doit"]["dispatches"] == 1 and out["by_path"]["unknown"]["usd"] == 2.0
     assert out["by_repo"]["o/r"]["evidence"] == ["a"] and out["accepted_by_kind"] == {"spec_gap": 1}
+
+
+def test_a_dispatch_below_the_shipped_default_is_counted_with_its_pr_outcome():
+    rows = [
+        {"session_id": "a", "dispatch_bindings": [{"agent": "sy:gate", "model": "opus", "effort": "max", "count": 2}]},
+        {"session_id": "b", "dispatch_bindings": [{"agent": "sy:gate", "model": None, "effort": "high", "count": 1}]},
+        {"session_id": "c", "dispatch_bindings": [{"agent": "Explore", "model": "haiku", "effort": "low", "count": 1}]},
+    ]
+    prs = [{"sessions": ["a"], "outcome": {"state": "MERGED"}}]
+    out = retro._below_default(rows, prs)
+    assert out == {
+        "gate": {
+            "dispatches": 3,
+            "fields": ["effort", "model"],
+            "sessions": ["a", "b"],
+            "pr_outcomes": {"MERGED": 1, "no PR": 1},
+        }
+    }, out

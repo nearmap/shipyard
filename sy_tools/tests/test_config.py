@@ -695,7 +695,7 @@ def test_agent_binding_reports_the_clamped_dispatch_values_and_where_they_came_f
         "agent": "sweep", "model": "opus", "effort": "high", "model_requested": "opus",
         "effort_requested": "high", "model_clamped": False, "effort_clamped": False,
         "effort_expected": "high", "effort_ceiling": "max", "effort_ceiling_source": "none",
-        "source": "repo-committed",
+        "source": "repo-committed", "below_shipped_default": {},
     }
     inspector = config.agent_binding("img-inspector")
     assert inspector["model"] in config.MODEL_ORDER, "a tier alias must be resolved to a model, never passed on"
@@ -713,8 +713,19 @@ def test_agent_binding_reports_the_clamped_dispatch_values_and_where_they_came_f
         "agent": "gate", "model": tiers[floor["min_model"]], "effort": floor["min_effort"],
         "model_requested": "haiku", "effort_requested": "low", "model_clamped": True,
         "effort_clamped": True, "effort_expected": floor["min_effort"], "effort_ceiling": "max",
-        "effort_ceiling_source": "none", "source": "repo-local",
+        "effort_ceiling_source": "none", "source": "repo-local", "below_shipped_default": {},
     }
+
+    # A layer that lowers the floor itself is obeyed, and what sits below the shipped default is reported.
+    (fixture_repo / ".shipyard" / "config.local.json").write_text(
+        json.dumps({"models": {"agents": {"gate": {"model": "haiku", "effort": "low", "min_model": "haiku",
+                                                   "min_effort": "low"}}}}), encoding="utf-8"
+    )
+    config.reload()
+    lowered = config.agent_binding("gate")
+    assert (lowered["model"], lowered["effort"], lowered["model_clamped"]) == ("haiku", "low", False), lowered
+    assert set(lowered["below_shipped_default"]) == {"model", "effort"}, lowered
+    assert any(w.startswith("gate model is 'haiku', below the shipped") for w in config.weakened())
 
     with pytest.raises(config.ConfigError, match="unknown agent"):
         config.agent_binding("no-such-agent")

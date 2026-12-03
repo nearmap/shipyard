@@ -1191,3 +1191,16 @@ def test_a_docs_mcp_reference_that_lost_its_fallback_is_refused(tmp_path, monkey
     reference = _DOCS_MCP_REFERENCE.replace(dropped, "elsewhere")
     errors = _docs_mcp_check(tmp_path, monkeypatch, _DOCS_MCP_CITATION, reference=reference)
     assert any("fallback" in error for error in errors), f"dropping {dropped!r} must be refused: {errors}"
+
+
+def test_dispatch_declarations_catch_drift_both_ways(monkeypatch):
+    spec = importlib.util.spec_from_file_location("word_count", REAL_ROOT / "scripts" / "word_count.py")
+    assert spec is not None and spec.loader is not None
+    word_count = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(word_count)
+    assert word_count.dispatch_errors(REAL_ROOT) == []
+    declared = {k: v for k, v in word_count.DISPATCHES.items() if k != "skill:retro"}
+    monkeypatch.setattr(word_count, "DISPATCHES", {**declared, "skill:doit": ("debate", "explain-author")})
+    errors = word_count.dispatch_errors(REAL_ROOT)
+    assert any(e.startswith("skill:retro names comment-tag") for e in errors), errors
+    assert any("skill:doit declares it dispatches explain-author" in e for e in errors), errors

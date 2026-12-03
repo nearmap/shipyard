@@ -24,6 +24,29 @@ _LOCAL_REF = re.compile(r"`(references/" + _CITABLE + ")`")
 _AGENT = re.compile(r"`sy:([a-z][a-z0-9-]*)`")
 _WORKFLOW = re.compile(r"/sy:([a-z][a-z0-9-]*)")
 
+DISPATCHES = {
+    "skill:ci": ("sweep",),
+    "skill:config": (),
+    "skill:doit": ("debate", "repo-standards"),
+    "skill:explain": ("explain-author",),
+    "skill:mvp": ("img-inspector", "slice", "sweep", "trace"),
+    "skill:plan": ("seam", "sweep"),
+    "skill:pr": ("sweep",),
+    "skill:retro": ("comment-tag", "repo-standards", "session-read"),
+    "skill:ship": ("img-inspector", "ship-build", "ship-gate", "ship-start", "trace"),
+    "skill:spec": ("debate", "img-inspector", "repo-standards", "spec-gate", "sweep", "trace"),
+    "skill:spike": ("debate", "sweep", "trace"),
+    "skill:standards": (),
+    "skill:whiteboard": ("debate", "img-inspector", "sweep", "trace"),
+    "agent:debate": ("debater",),
+    "agent:gate": ("hunt", "img-inspector", "repo-review", "sweep"),
+    "agent:ship-build": ("img-inspector", "slice", "sweep"),
+    "agent:ship-gate": ("gate", "gate-triage", "slice"),
+    "agent:ship-start": ("repo-standards",),
+}
+"""The agents each phase dispatches itself, kept by hand: a named agent is often one the phase only mentions, or
+one a worker it dispatches runs. `dispatch_errors` holds this to the files."""
+
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
@@ -49,10 +72,10 @@ def main() -> int:
 def phase_counts(root: Path, dispatchers: frozenset[str] | None = None) -> dict:
     """Words per phase entry point, the agents each dispatches, and the count of workflow names in shared references.
 
-    `total` is the phase's own context: its entry file plus every file it cites, one level deep. A skill dispatches the
-    agents its own directory's files name; an agent in `dispatchers` (default: the guard's `DISPATCHERS` in `root`)
-    those its entry and cited procedure references name, and any other agent none. A dispatched agent's context is its
-    own row, never added to the dispatcher's.
+    `total` is the phase's own context: its entry file plus every file it cites, one level deep. `agents` is the
+    phase's `DISPATCHES` entry; a dispatched agent's context is its own row, never added to the dispatcher's. `named`
+    is every agent its own files name as `sy:<agent>`: a skill's directory, or for an agent in `dispatchers` (default:
+    the guard's `DISPATCHERS` in `root`) its entry and cited procedure references.
     """
     dispatchers = _dispatchers(root) if dispatchers is None else dispatchers
     agents = {p.stem for p in (root / "agents").glob("*.md")}
@@ -65,8 +88,9 @@ def phase_counts(root: Path, dispatchers: frozenset[str] | None = None) -> dict:
         own = _words(entry)
         refs = sum(_words(f) for f in loaded - {entry})
         own_files = _own_files(root, entry, loaded) if phase.startswith("skill:") or entry.stem in dispatchers else []
-        dispatched = {a for f in own_files for a in _AGENT.findall(_text(f)) if a in agents}
-        phases[phase] = {"own": own, "refs": refs, "total": own + refs, "agents": sorted(dispatched - {entry.stem})}
+        named = {a for f in own_files for a in _AGENT.findall(_text(f)) if a in agents} - {entry.stem}
+        phases[phase] = {"own": own, "refs": refs, "total": own + refs, "agents": sorted(DISPATCHES.get(phase, ()))}
+        phases[phase]["named"] = sorted(named)
     core = sum(1 for f in (root / SHARED).glob("*.md") for name in _WORKFLOW.findall(_text(f)) if name in skills)
     return {"phases": phases, "core_workflow_names": core}
 
@@ -100,6 +124,32 @@ def budget_errors(root: Path = ROOT) -> list[str]:
             f"core files name workflows {now['core_workflow_names']} times, up from {base['core_workflow_names']}"
         )
     errors += [f"reference cycle through a shared reference: {' -> '.join(c)}" for c in reference_cycles(root)]
+    return errors + dispatch_errors(root)
+
+
+def dispatch_errors(root: Path = ROOT) -> list[str]:
+    """One error per `DISPATCHES` drift: an undeclared phase that names agents, a declared agent its files never
+    name, or an agent phase the guard would stop from dispatching."""
+    phases = phase_counts(root)["phases"]
+    dispatchers = _dispatchers(root)
+    errors = []
+    for phase, row in sorted(phases.items()):
+        if phase not in DISPATCHES and row["named"]:
+            errors.append(f"{phase} names {', '.join(row['named'])}; add it to DISPATCHES in {Path(__file__).name}")
+    for phase, declared in sorted(DISPATCHES.items()):
+        kind, _, name = phase.partition(":")
+        entry = root / "skills" / name / "SKILL.md" if kind == "skill" else root / "agents" / f"{name}.md"
+        if phase not in phases:
+            errors.append(f"DISPATCHES names {phase}, which does not exist")
+            continue
+        text = "\n".join(_text(f) for f in {entry} | _cited(root, entry))
+        errors += [
+            f"{phase} declares it dispatches {a}, but its files never name `sy:{a}` or `{a}`"
+            for a in declared
+            if f"`sy:{a}`" not in text and f"`{a}`" not in text
+        ]
+        if kind == "agent" and declared and name not in dispatchers:
+            errors.append(f"{phase} declares dispatches, but {GUARD} DISPATCHERS would deny them")
     return errors
 
 

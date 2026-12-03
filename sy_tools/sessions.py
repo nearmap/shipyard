@@ -186,6 +186,7 @@ class _Scan:
     warnings: int = 0
     gate_entries: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
     bindings: Counter[tuple[str, str, str]] = field(default_factory=Counter)
+    started: dict[str, str] = field(default_factory=dict)
     _path: str = ""
 
     def read(self, path: Path, *, is_main: bool) -> None:
@@ -193,6 +194,7 @@ class _Scan:
         tool_uses: _ToolUses = {}
         self._path = str(path.resolve())
         for record in self._records(path):
+            self.started.setdefault(self._path, record["timestamp"])
             if is_main:
                 self.timestamps.append(_parse_ts(record["timestamp"]))
                 self.cwd = self.cwd or record.get("cwd")
@@ -406,7 +408,7 @@ def _gate_dispatches(
             agent_id = metas[agent_id].get("parentAgentId") or ""
         return None
 
-    out: dict[str, dict[str, Any]] = {a: {"agent_id": a, "rounds": [], "tokens": {}} for a in sorted(roots)}
+    out: dict[str, dict[str, Any]] = {a: {"agent_id": a, "started_at": None, "rounds": [], "tokens": {}} for a in roots}
     for path, models in by_transcript.items():
         agent_id = Path(path).name.removesuffix(".jsonl").removeprefix("agent-")
         if (root := root_of(agent_id)) is None:
@@ -416,7 +418,9 @@ def _gate_dispatches(
             bucket.update(counts)
         if agent_id == root:
             out[root]["rounds"] = scan.gate_entries.get(path, [])
-    return [{**d, "tokens": {m: dict(c) for m, c in d["tokens"].items()}} for d in out.values()]
+            out[root]["started_at"] = scan.started.get(path)
+    ordered = sorted(out.values(), key=lambda d: (d["started_at"] or "", d["agent_id"]))
+    return [{**d, "tokens": {m: dict(c) for m, c in d["tokens"].items()}} for d in ordered]
 
 
 def _legacy_round(tool_input: dict[str, Any]) -> dict[str, Any] | None:

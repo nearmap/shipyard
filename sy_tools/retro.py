@@ -1022,9 +1022,11 @@ def _goal_metrics(
 def _gate_round_costs(rows: list[dict[str, Any]], prs: list[dict[str, Any]], prices: dict[str, Any]) -> dict[str, Any]:
     """Cost of each GATE round against the breaking findings it accepted, by round, repository and path.
 
-    A round is one `ship-gate` dispatch, costed with every agent it ran. Its repository and path (the PR's
-    `Approach:` marker) come from the PR its session links to, else `unknown`. `source` and `kind` exist only on
-    rounds recorded after they were added; earlier findings count under `unrecorded`.
+    A round is the `ship-gate` dispatch that recorded it, costed with every agent it ran, plus any earlier
+    dispatch in the session that recorded none: a worker that ends its turn while its `sy:gate` runs in the
+    background leaves the round to a continuation. `unrecorded` is what no later round claimed. Its repository
+    and path (the PR's `Approach:` marker) come from the PR its session links to, else `unknown`. `source` and
+    `kind` exist only on rounds recorded after they were added; earlier findings count under `unrecorded`.
     """
     pr_of = {s: p for p in prs for s in p["sessions"]}
     empty = {"dispatches": 0, "usd": 0.0, "accepted_breaking": 0, "rounds_with_breaking": 0, "evidence": []}
@@ -1035,10 +1037,15 @@ def _gate_round_costs(rows: list[dict[str, Any]], prs: list[dict[str, Any]], pri
     for r in rows:
         pr = pr_of.get(r["session_id"]) or {}
         repo = pr.get("repo") or _remote_slug(r.get("cwd")) or "unknown"
-        for d in r.get("gate_dispatches") or []:
+        carried, dispatches = 0.0, list(r.get("gate_dispatches") or [])
+        for i, d in enumerate(dispatches):
             numbers = [e["round"] for e in d["rounds"] if isinstance(e.get("round"), int)]
-            label = "unrecorded" if not numbers else str(numbers[-1]) if numbers[-1] < 4 else "4+"
             usd = sum(sum(_cost(m, c, prices, seen).values()) for m, c in d["tokens"].items())
+            if not numbers and i < len(dispatches) - 1:
+                carried += usd
+                continue
+            usd, carried = usd + carried, 0.0
+            label = "unrecorded" if not numbers else str(numbers[-1]) if numbers[-1] < 4 else "4+"
             accepted = [f for e in d["rounds"] for f in e["findings"] if f.get("disposition") == "accepted"]
             breaking = [f for f in accepted if f.get("impact") == "breaking"]
             sources.update(f.get("source") or "unrecorded" for f in breaking)

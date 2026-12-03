@@ -125,21 +125,18 @@ Tiers exist so that raising the frontier tier is one edit rather than one per ag
 
 An agent's `model` is either a tier name or a concrete alias (`haiku`, `sonnet`, `opus`, `fable`). Shipped defaults are in `config/defaults.json`. Resolution happens at dispatch: the resolved model and effort are passed as the `Agent` invocation's `model` and `effort` parameters, so they take effect on the next dispatch with no restart.
 
-### Floors are enforced, not advised
+### Floors have strong defaults, and lowering one is visible
 
-`config/floors.json` declares a `min_model` and `min_effort` per agent that **no config layer can lower**. It is plugin-shipped precisely so it is not locally negotiable. Cost-scaling may raise a floor; never lower it.
-
-A config that tries is refused by name, with the reason:
+`config/floors.json` ships a `min_model` and `min_effort` per agent. Every dispatch is clamped up to the agent's floor, and the dispatch guard denies one passed below it. A binding below its floor is refused by name:
 
 ```
-models.agents.gate.model is 'sonnet' (from repo-local) but gate has a floor of 'fable':
-the independent reviewer is the one thing cost-scaling may never touch; a weaker reviewer
-silently weakens every verdict. Cost-scaling may raise a floor, never lower it.
+models.agents.gate.model is 'sonnet' (from repo-local) but gate has a floor of 'fable'.
+Lower the floor itself with models.agents.gate.min_model to dispatch below it.
 ```
 
-`python scripts/validate.py` fails too, so a shipped default below a shipped floor cannot land. This is the mechanical replacement for what used to be a sentence repeated across six files and checked by nothing.
+Any config layer may set `models.agents.<name>.min_model` and `min_effort`, which replace the shipped floor, lower included, so a repo can trial a cheaper reviewer. Nothing below what Shipyard ships is silent: `agent_model` returns it in `below_shipped_default`, `validate_config` lists it with the layer that set it, and `/sy:retro` counts dispatches below the shipped default per agent, beside their PRs' outcomes. Raising a floor locks a repo's own minimum.
 
-Most agents have permissive floors, so economising is expected — `{"models": {"agents": {"hunt": {"model": "cheap"}}}}` is fine. The reviewer is the exception.
+`python scripts/validate.py` fails when a shipped default sits below a shipped floor. Most agents have permissive floors, so `{"models": {"agents": {"hunt": {"model": "cheap"}}}}` is fine.
 
 ### Effort is set per dispatch
 

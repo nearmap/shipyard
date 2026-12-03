@@ -21,7 +21,7 @@ The vision and the goals (P1 to P6, T1 to T3) live in [`docs/vision.md`](vision.
 
 1. **Standardise the outputs, not the path.** Each handover has a fixed shape. How a person gets there is their choice. Shipyard's workflows are one paved path, never a requirement.
 2. **Generic defaults, repo control.** Everything Shipyard standardises has a generic default. A repo extends or replaces it through one of three patterns: a named repo skill, an overlay file at a fixed path, or extra values merged into a built-in default.
-3. **Floors stay.** No repo setting can weaken review, remove verification obligations, or remove what Shipyard needs to work.
+3. **Strong defaults, visible changes.** Every model and effort floor ships at a strong default, and a repo or person may change it in config. A setting below the shipped default is reported where it is set and in the retro, beside PR outcomes. No setting can remove verification obligations or what Shipyard needs to work.
 4. **Code only for state the harness owns.** A rule moves to code only when its inputs are structured (SHAs, enums, counts, tool arguments) and it can be written as a table of states and events. Harness state never comes from parsing prose or model output. Retro estimates from old transcripts and tool output may parse text, but each parser is marked heuristic, versioned, and reports how often it could not decide. Change the interface to take structured input instead. Fix a tool's interface before writing prose about how to call it.
 5. **Evidence first.** Session history and PR outcomes decide what changes first. Rank failures by how often they occur across all classes. A rule that has not failed in real sessions stays as it is.
 6. **New text has a budget.** The budget applies to the words each phase loads, so moving text between files cannot hide growth.
@@ -178,7 +178,7 @@ Status: `/sy:doit` built early as an experiment, before the core split.
 - Goal: a small task gets from ticket to a mergeable PR in one session, on the split core. Serves P5.
 - Give doit its manifest and the Phase 6 formats. Change a shared phase only where doit shows a real gap.
 - Repo control: doit size limits are config keys.
-- Done when: doit has shipped real tasks on the split core, the gate floor is unchanged, and core needed no new doit-specific edits after Phase 6.
+- Done when: doit has shipped real tasks on the split core, the gate's shipped default is unchanged, and core needed no new doit-specific edits after Phase 6.
 
 ### Phase 8: Work together
 

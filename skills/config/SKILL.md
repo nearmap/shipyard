@@ -37,7 +37,7 @@ Four failure classes are worth recognising on sight, because each has a differen
 
 - **A required key is unset.** Set it in the committed layer, or run `/sy:init-repo`.
 - **A retired `SY_*` variable is still in the environment.** This is an error, not an override, deliberately: two resolution paths for one key is what made the old secret/config boundary illegible. Move the value into config and unset the variable. Note that a variable which merely *agrees* with config is still an error.
-- **A floor refusal.** A config layer tried to drop an agent below `config/floors.json`. Cost-scaling may raise a floor, never lower it; the fix is to accept the floor, not to edit the floors file, which is plugin-shipped precisely so it is not locally negotiable.
+- **A floor refusal.** A config layer bound an agent below its floor. Either raise the binding, or lower the floor itself with `models.agents.<name>.min_model` or `min_effort`; `validate_config` then lists it under `below_shipped_default`, and the retro reports it.
 - **`CLAUDE_CODE_SUBAGENT_MODEL` is set.** It outranks the per-invocation model parameter on Claude Code before 2.1.251, or when `CLAUDE_CODE_SUBAGENT_MODEL_FORCE=1`, so it silently reroutes every agent off whatever the resolver decided. Unset it.
 - **`CLAUDE_CODE_EFFORT_LEVEL` is set.** It outranks the per-invocation effort parameter, so it silently runs every agent at one effort. Unset it.
 

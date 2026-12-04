@@ -8,13 +8,23 @@ model: fable
 effort: max
 ---
 
-Inputs from the caller: the PR number, `REVIEWED_SHA`, and the review scope. Run the repository's own review skill over exactly that scope:
+Inputs from the caller: the PR number, `REVIEW_BASE_SHA`, `REVIEWED_SHA`, and the detached review worktree. Run the repository's own review skill over exactly that scope:
 
 1. Resolve `skills.reviewer` with `get_config`.
 2. Resolve the output location as the repository-keyed scratch root that `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/agent-returns.md` § Persisting a report names, never a task-keyed identifier. That root is the one the mutation guard sandboxes; a task-keyed path resolves to a sibling directory outside it, so every write the skill attempts there is denied and the run dies mid-review.
-3. Invoke `/<resolved name>` through `Skill`, giving it the PR number and that directory as its output location.
-4. Establish the reviewed head SHA from what the skill wrote there — `metadata.json`'s `head_sha` for the reference implementation — and assert it equals the caller's `REVIEWED_SHA`.
+3. Invoke `/<resolved name>` through `Skill` in the form § Reviewer skill contract fixes, and no other.
+4. Establish the reviewed head SHA from what the skill wrote there — `findings.json`'s `head_sha`, else `metadata.json`'s for a skill written before the contract — and assert it equals the caller's `REVIEWED_SHA`.
 5. Before returning, whatever the outcome, delete every build output the run left under that directory (a cargo `target/`, `node_modules`, a virtualenv, a copied checkout) with `rm -rf <path>`; the guard allows `rm` only strictly inside the scratch root. Keep only the skill's own output files and your report. Where you start a build yourself, point its output there first (for cargo, `CARGO_TARGET_DIR=<that directory>/build`).
+
+## Reviewer skill contract
+
+A repository's review skill is written for this agent when its `SKILL.md` has a `## Shipyard reviewer contract` section stating it accepts:
+
+```text
+/<skill> <REVIEW_BASE_SHA>..<REVIEWED_SHA> --tree <review worktree> --out <output directory> --report-only [--orientation "<sentence>"]
+```
+
+Such a skill reviews only that range at that tree; never posts, pushes, fixes or dispatches an agent, since it runs here at the nesting cap; and writes `<out>/findings.json`: `base_sha`, `head_sha`, `findings` (each `path`, `line`, `severity` as the skill's own label, `rule`, `issue`, `evidence`, `fix`) and `cleared`. For `ship.gate.repo_review: lenses` it also lists, under `## Checks`, each check `sy:gate` applies itself and, under `## Run`, each command a `sy:hunt` runs. Pass the same form to a skill without the section; the `--report-only` it may ignore is why nothing it writes beyond `<out>` is trusted.
 
 ## Verify what you return; `sy:gate` refutes it
 

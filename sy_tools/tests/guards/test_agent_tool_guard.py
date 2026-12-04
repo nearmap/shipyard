@@ -175,6 +175,8 @@ def test_harness_tools_are_denied_to_shipyard_agents_only(tool: str) -> None:
 def test_an_omitted_model_or_effort_is_filled_with_the_binding_and_a_passed_one_kept(monkeypatch, capsys) -> None:
     binding = {"model": "fable", "effort": "max"}
     monkeypatch.setattr(config, "agent_binding", lambda name: binding if name == "gate" else {})
+    monkeypatch.setattr(config, "resolve", lambda: ({"models": {"tiers": {}}}, {}))
+    monkeypatch.setattr(config, "agent_floor", lambda name, v: {"min_model": None, "min_effort": "max"})
 
     def run(event: dict) -> dict | None:
         monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(event)))

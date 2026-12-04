@@ -38,7 +38,7 @@ usage_summarize {"session_id": "$SHIP_SESSION_ID", "phase": "ship", "task": "$TA
                  "output": "<scratch_dir($TASK_KEY)>/claude-usage-$TASK_KEY.json"}
 ```
 
-Give `session_id` or an explicit `transcript` path, not both and not neither. `<scratch_dir($TASK_KEY)>` is the `path` the `scratch_dir` tool reports for `{"identifier": "$TASK_KEY"}`; pass that literal path, since the tool expands no substitution of its own. The summary comes back from the call as well as being written to `output`.
+Give `session_id` or an explicit `transcript` path, not both and not neither. `$SHIP_SESSION_ID` is what `echo "$CLAUDE_CODE_SESSION_ID"` prints in your own Bash tool, never an id from the plan or ship state. `<scratch_dir($TASK_KEY)>` is the `path` the `scratch_dir` tool reports for `{"identifier": "$TASK_KEY"}`; pass that literal path, since the tool expands no substitution of its own.
 
 Inspect the JSON before posting:
 

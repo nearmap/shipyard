@@ -177,12 +177,14 @@ def derive(state: dict[str, Any], cap: int) -> dict[str, Any]:
     """What the next GATE decision reads: budget, recurring root causes, and whether the next pass is terminal.
 
     Only substantive rounds count against the cap: one that accepted a breaking finding or pushed a
-    human-thread fix. A round not yet finished counts, so an interrupted round never frees budget.
+    human-thread fix. A round not yet finished counts, so an interrupted round never frees budget. A terminal
+    pass that fixed non-breaking findings is followed by one more, which fixes none (`terminal_may_fix`).
     """
     log = [e for e in _log(state) if isinstance(e, dict)]
     base = int(state.get("gate_rounds_budget_base") or 0)
     used = sum(1 for n, e in enumerate(log, 1) if n > base and _substantive(e))
     last = log[-1] if log else {}
+    prev = log[-2] if len(log) > 1 else {}
     earlier = _accept_rounds(log[:-1])
     breaking_recurrences = sorted(
         {
@@ -196,7 +198,8 @@ def derive(state: dict[str, Any], cap: int) -> dict[str, Any]:
         "budget": {"used": used, "cap": cap, "left": max(cap - used, 0), "base": base},
         "prior_accepts": dict(_accept_rounds(log).most_common()),
         "breaking_recurrences": breaking_recurrences,
-        "next_pass_terminal": _all_low(last),
+        "next_pass_terminal": _all_low(last) and not (last.get("terminal_pass") and prev.get("terminal_pass")),
+        "terminal_may_fix": not last.get("terminal_pass"),
     }
 
 
@@ -211,7 +214,6 @@ def _all_low(entry: dict[str, Any]) -> bool:
     accepted = [f for f in _findings(entry, keyed=False) if f.get("disposition") in ACCEPTS]
     return bool(
         accepted
-        and not entry.get("terminal_pass", True)
         and not entry.get("human_thread_fix", True)
         and all(f.get("impact", "breaking") == "non-breaking" for f in accepted)
     )

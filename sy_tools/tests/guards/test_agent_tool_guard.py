@@ -170,3 +170,31 @@ def test_harness_tools_are_denied_to_shipyard_agents_only(tool: str) -> None:
     assert "parent session owns" in (decision(_event(tool, "sy:ship-gate", "a1")) or "")
     assert decision(_event(tool)) is None
     assert decision(_event(tool, "patent:trace", "a1")) is None
+
+
+def test_an_omitted_model_or_effort_is_filled_with_the_binding_and_a_passed_one_kept(monkeypatch, capsys) -> None:
+    binding = {"model": "fable", "effort": "max"}
+    monkeypatch.setattr(config, "agent_binding", lambda name: binding if name == "gate" else {})
+
+    def run(event: dict) -> dict | None:
+        monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(event)))
+        agent_tool_guard.main()
+        out = capsys.readouterr().out
+        return json.loads(out)["hookSpecificOutput"] if out else None
+
+    out = run(_event("Agent", "sy:ship-gate", "a1", subagent_type="sy:gate", prompt="p", effort="high"))
+    assert out is not None and out["permissionDecision"] == "deny", "the effort given is still held to the floor"
+    out = run(_event("Agent", "sy:ship-gate", "a1", subagent_type="sy:gate", prompt="p"))
+    assert out == {**out, "permissionDecision": "allow"}, out
+    assert out["updatedInput"] == {"subagent_type": "sy:gate", "prompt": "p", "model": "fable", "effort": "max"}
+    assert run(_event("Agent", subagent_type="sy:gate", model="fable", effort="max")) is None
+    assert run(_event("Agent", subagent_type="general-purpose")) is None
+
+
+def test_the_configured_delta_effort_lets_a_gate_dispatch_run_below_its_effort_floor(monkeypatch) -> None:
+    values = {"models": {"tiers": {}}, "ship": {"gate": {"delta_effort": "high"}}}
+    monkeypatch.setattr(config, "resolve", lambda: (values, {}))
+    monkeypatch.setattr(config, "agent_floor", lambda name, v: {"min_model": None, "min_effort": "max"})
+    assert decision(_event("Agent", subagent_type="sy:gate", effort="high")) is None
+    assert decision(_event("Agent", subagent_type="sy:gate", effort="medium")) is not None
+    assert decision(_event("Agent", subagent_type="sy:hunt", effort="high")) is not None, "gate only"

@@ -48,6 +48,13 @@ def test_rounds_append_with_their_total_and_only_substantive_ones_spend_budget(s
     assert out["budget"] == {"used": 1, "cap": 3, "left": 2, "base": 0}, "a LOW-only round spends no budget"
     assert out["next_pass_terminal"] is True, "the pass after an all-LOW round is terminal"
     assert out["illegal"] == []
+    nb = {**_round(_finding("med", impact="non-breaking")), "terminal_pass": True}
+    server.ship_gate_round(p, entry=nb, phase_checkpoint="c3")
+    out = server.ship_gate_round(p, human_thread_fix=False, next_round_causes=["gate-finding"])
+    assert out["next_pass_terminal"] and not out["terminal_may_fix"], "one check of a terminal pass's fixes"
+    server.ship_gate_round(p, entry=nb, phase_checkpoint="c4")
+    out = server.ship_gate_round(p, human_thread_fix=False, next_round_causes=[])
+    assert not out["next_pass_terminal"], "never a third terminal pass in a row"
     before = state.read_text()
     assert server.ship_gate_round(p)["budget"] == out["budget"] and state.read_text() == before, "a read writes nothing"
 

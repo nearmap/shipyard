@@ -1791,10 +1791,8 @@ def check_invariants(errors: list[str]) -> None:
         fail("ship state must stamp config_fingerprint at START and compare it before review", errors)
 
     dispatch_ref = read("skills/shared/references/model-dispatch.md")
-    if "does not inherit a model override" not in dispatch_ref:
-        fail("model-dispatch must state that a nested Agent call does not inherit a model override", errors)
-    if "`effort` parameter" not in dispatch_ref or "inherit an effort override" not in dispatch_ref:
-        fail("model-dispatch must state that effort is passed as the Agent `effort` parameter and is not inherited", errors)
+    if "fills each one left out" not in dispatch_ref or "at every depth" not in dispatch_ref:
+        fail("model-dispatch must state that the guard fills an omitted model and effort at every depth", errors)
     if 'agent_model {"name": "<agent-name>"}' not in dispatch_ref:
         fail("model-dispatch must resolve the model through the agent_model tool", errors)
     for name, text in (

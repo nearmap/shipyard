@@ -1,6 +1,6 @@
 # Model and effort at dispatch
 
-Before dispatching a Shipyard agent, call `agent_model {"name": "<agent-name>"}` and pass the reported `model` and `effort` as the `Agent` invocation's own `model` and `effort` parameters, never as prompt text. A ship profile's phase model or effort goes in as the call's `model` or `effort` argument; the report is already clamped to the agent's floor in `config/floors.json`. A nested `Agent` call does not inherit a model override, and does not inherit an effort override either, so pass both on every dispatch at every depth. The agent tool guard denies a dispatch whose `model` or `effort` is below the binding and names the values to pass.
+Dispatch a Shipyard agent without `model` or `effort`: the agent tool guard fills each one left out with what `agent_model {"name": "<agent-name>"}` reports, at every depth. Pass one only to raise it, such as a ship profile's phase model, or where a phase records what it requested; the guard denies a value below the floor and names the one to pass.
 
 ## Skill delegates
 

@@ -40,6 +40,10 @@
     "request_ci_reviewer": true,
     "merge_strategy": "squash",
     "merge_admin": false,
+    "gate": {
+      "delta_effort": null,
+      "repo_review": "separate"
+    },
     "escalation": {
       "max_needs_decision": 3,
       "max_needs_trace": 2,

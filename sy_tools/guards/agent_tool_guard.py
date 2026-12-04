@@ -12,7 +12,8 @@ the call, so a broken guard is loud rather than open.
 Known gap: a dispatcher's `general-purpose` delegate has no Shipyard agent_type, so it is not traced to its dispatcher.
 
 Commands:
-  (no args)   read Claude Code hook JSON from stdin; deny a governed call the calling agent does not own
+  (no args)   read Claude Code hook JSON from stdin; deny a governed call the calling agent does not own, and
+              fill an omitted `model` or `effort` on a Shipyard agent dispatch with its binding
 """
 
 from __future__ import annotations
@@ -103,9 +104,22 @@ def main() -> None:
         if not isinstance(event, dict):
             raise TypeError(f"the hook event is a JSON {type(event).__name__}, not an object")
         reason = decision(event)
+        filled = None if reason is not None else _filled_input(event)
     # Deliberately broad: under the hook contract an uncaught error lets the call through.
     except Exception as exc:
-        reason = f"agent_tool_guard failed, so the call is denied: {type(exc).__name__}: {exc}"
+        reason, filled = f"agent_tool_guard failed, so the call is denied: {type(exc).__name__}: {exc}", None
+    if filled is not None:
+        print(
+            json.dumps(
+                {
+                    "hookSpecificOutput": {
+                        "hookEventName": "PreToolUse",
+                        "permissionDecision": "allow",
+                        "updatedInput": filled,
+                    }
+                }
+            )
+        )
     if reason is not None:
         print(
             json.dumps(
@@ -118,6 +132,21 @@ def main() -> None:
                 }
             )
         )
+
+
+def _filled_input(event: dict) -> dict | None:
+    """A Shipyard agent dispatch's input with an omitted `model` or `effort` set to its binding, or None.
+
+    The binding is what `agent_model` reports, so a dispatcher passes either only to raise it.
+    """
+    args = event.get("tool_input") or {}
+    target = shipyard_agent(args.get("subagent_type"))
+    omitted = args.get("model") is None or args.get("effort") is None
+    if str(event.get("tool_name")) not in DISPATCH_TOOLS or target is None or not omitted:
+        return None
+    binding = config.agent_binding(target)
+    filled = {**args, **{k: args.get(k) or binding[k] for k in ("model", "effort") if args.get(k) or binding[k]}}
+    return filled if filled != args else None
 
 
 def _dispatch_reason(event: dict) -> str | None:
@@ -147,7 +176,13 @@ def _binding_reason(agent: str, model: object, effort: object) -> str | None:
         or _at_least(model, want_model, config.MODEL_ORDER)
         or (want_model == tiers.get("frontier") and model == tiers.get("frontier_fallback"))
     )
-    effort_ok = effort is None or want_effort is None or _at_least(effort, want_effort, config.EFFORT_ORDER)
+    delta = values.get("ship", {}).get("gate", {}).get("delta_effort") if agent == "gate" else None
+    effort_ok = (
+        effort is None
+        or want_effort is None
+        or _at_least(effort, want_effort, config.EFFORT_ORDER)
+        or (delta is not None and _at_least(effort, delta, config.EFFORT_ORDER))
+    )
     if model_ok and effort_ok:
         return None
     return (

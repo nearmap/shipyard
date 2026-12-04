@@ -10,18 +10,13 @@ Run it after the normal research pass (sweep/seam/trace as applicable), so the d
 
 ## Dispatch it
 
-```
-DEBATE_MODEL, DEBATE_EFFORT = the model and effort `agent_model {"name": "debate"}` reports
-```
-
-Dispatch `sy:debate` once, foreground, with the explicit `model` and `effort` parameters `DEBATE_MODEL` and `DEBATE_EFFORT` (an `Agent` call inherits neither from the parent) plus, in the prompt itself:
+Dispatch `sy:debate` once, foreground, with, in the prompt itself:
 
 - the decision under debate — the core premise or approach — as a single neutral sentence, not pre-weighted toward either side;
 - the seed evidence already gathered — paths, findings, anchors — so it isn't rediscovered;
 - `scale: small` when the caller is `/sy:doit`, and no `scale` line otherwise. It narrows the attack, never skips the pass and never lowers the model or effort floor; `${CLAUDE_PLUGIN_ROOT}/agents/debate.md` says what it changes;
-- the literal `DEBATER_MODEL` and `DEBATER_EFFORT` strings — the model and effort `agent_model {"name": "debater"}` reports — for `sy:debate` to forward to each of its own nested dispatches, which inherit nothing.
 
-Raise `DEBATE_MODEL` (e.g. to the frontier tier, `agent_model {"name": "debate", "model": "frontier"}`) for a fork whose blast radius justifies the extra cost; the default floor is opus because this is a judgment task, not a lookup.
+Pass `model` (e.g. the frontier tier, as `agent_model {"name": "debate", "model": "frontier"}` reports it) for a fork whose blast radius justifies the extra cost; the default floor is opus because this is a judgment task, not a lookup.
 
 ## Hand it back
 

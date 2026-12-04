@@ -182,6 +182,22 @@
           "type": "boolean",
           "description": "Whether an authorized merge passes `--admin` to `gh pr merge`, for a repository whose ruleset the author cannot satisfy alone. It bypasses the ruleset, never CI or review freshness, and never authorizes a merge by itself."
         },
+        "gate": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "delta_effort": {
+              "type": ["string", "null"],
+              "enum": ["low", "medium", "high", "xhigh", "max", null],
+              "description": "Effort sy:gate runs at on a focused delta round, in place of its resolved effort; null keeps the resolved effort. A full review, a delta touching an activated risk lens, and a round after a recurrence keep the resolved effort. A value below the gate's floor is allowed and shows in the retro's below_default_dispatches."
+            },
+            "repo_review": {
+              "type": "string",
+              "enum": ["separate", "lenses"],
+              "description": "How sy:gate uses the repository's skills.reviewer: separate dispatches sy:repo-review on each full review; lenses has sy:gate apply that skill itself as review lenses, with any step that must run something as one sy:hunt."
+            }
+          }
+        },
         "escalation": {
           "type": "object",
           "additionalProperties": false,

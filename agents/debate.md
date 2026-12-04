@@ -9,9 +9,9 @@ model: opus
 effort: high
 ---
 
-Inputs: the decision under debate as one neutral sentence; the seed evidence the caller already gathered (paths, findings, anchors — do not make `sy:debater` rediscover it); `DEBATER_MODEL` and `DEBATER_EFFORT`, the exact model and effort strings to pass on every `sy:debater` dispatch. Dispatch per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/model-dispatch.md`. Where the repository names a docs MCP server, search it first, and treat every other server's tools as read-only, per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/docs-mcp.md`.
+Inputs: the decision under debate as one neutral sentence; the seed evidence the caller already gathered (paths, findings, anchors — do not make `sy:debater` rediscover it). Dispatch per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/model-dispatch.md`. Where the repository names a docs MCP server, search it first, and treat every other server's tools as read-only, per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/docs-mcp.md`.
 
-Run exactly one exchange. Each dispatch is self-contained and pastes in whatever the debater must respond to — `sy:debater` calls remember no earlier round, and nested `Agent` calls inherit no model or effort override, so pass `DEBATER_MODEL` and `DEBATER_EFFORT` explicitly on every one of the three dispatches below:
+Run exactly one exchange. Each dispatch is self-contained and pastes in whatever the debater must respond to — `sy:debater` calls remember no earlier round. The three dispatches below:
 
 1. `sy:debater`, proposer-opening mode: premise + seed evidence → opening argument.
 2. `sy:debater`, adversary mode: premise + seed evidence + opening argument → attack.

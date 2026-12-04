@@ -27,6 +27,8 @@ import re
 import shutil
 import sys
 
+from .usage import context_tokens
+
 RECYCLE_TOKENS = 250_000
 BAND_TOKENS = 150_000
 HARD_RECYCLE_TOKENS = RECYCLE_TOKENS + BAND_TOKENS
@@ -149,10 +151,7 @@ def recent_requests(path: Path) -> tuple[list[Request], str | None]:
         if request is None:
             request = by_id[rid] = Request()
             order.append(rid)
-        # Both spellings occur across Claude Code surfaces, as `usage.py` notes.
-        request.context = max(request.context, int(usage.get("input_tokens") or 0)
-                              + int(usage.get("cache_read_input_tokens", usage.get("cache_read_tokens")) or 0)
-                              + int(usage.get("cache_creation_input_tokens", usage.get("cache_creation_tokens")) or 0))
+        request.context = max(request.context, context_tokens(usage))
         cache = usage.get("cache_creation") or {}
         one_hour, five_min = cache.get("ephemeral_1h_input_tokens"), cache.get("ephemeral_5m_input_tokens")
         if not request.wrote_cache and (one_hour or five_min):

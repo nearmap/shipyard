@@ -66,7 +66,8 @@ class Usage:
             usage.get("cache_creation_input_tokens", usage.get("cache_creation_tokens", 0))
         )
         # The TTL split prices a write: 1.25x input for 5 minutes, 2x for an hour. Older records lack it.
-        ttl = usage.get("cache_creation") if isinstance(usage.get("cache_creation"), dict) else {}
+        ttl = usage.get("cache_creation")
+        ttl = ttl if isinstance(ttl, dict) else {}
         self.cache_write_5m_input_tokens += _nonnegative_int(ttl.get("ephemeral_5m_input_tokens", 0))
         self.cache_write_1h_input_tokens += _nonnegative_int(ttl.get("ephemeral_1h_input_tokens", 0))
 
@@ -76,6 +77,26 @@ class Usage:
 
     def as_dict(self) -> dict[str, int]:
         return {key: getattr(self, key) for key in TOKEN_KEYS}
+
+
+def context_tokens(usage: dict[str, Any]) -> int:
+    """The tokens in one request's context window: input plus cache reads and cache writes.
+
+    An advisor call sums every `usage.iterations` entry into the top-level usage, so the last `message` iteration is
+    the request's own; without iterations the top level is.
+    """
+    iterations = usage.get("iterations")
+    messages = (
+        [i for i in iterations if isinstance(i, dict) and i.get("type") == "message"]
+        if isinstance(iterations, list)
+        else []
+    )
+    own = messages[-1] if messages else usage
+    return (
+        _nonnegative_int(own.get("input_tokens"))
+        + _nonnegative_int(own.get("cache_read_input_tokens", own.get("cache_read_tokens")))
+        + _nonnegative_int(own.get("cache_creation_input_tokens", own.get("cache_creation_tokens")))
+    )
 
 
 def _nonnegative_int(value: Any) -> int:

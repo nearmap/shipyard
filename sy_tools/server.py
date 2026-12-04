@@ -1243,8 +1243,9 @@ async def retro_gather(
 ) -> dict[str, Any]:
     """`/sy:retro` steps 1-3: session table, PR outcomes, digests, comment and facet batches, draft discovery.json.
 
-    Sessions with a cached facet get no batch. Returns `{out, batches: [{batch, facets_out}], sessions,
-    facets_cached}`, plus `facets_seeded` with `seed`."""
+    Sessions with a cached facet get no batch. With `repos` it returns `{out, batches: [{batch, facets_out}],
+    sessions, headless_left_out, facets_cached, comments}`, plus `facets_seeded` with `seed`; without, `{out,
+    sessions, headless_left_out, no_repo_sessions, projects, candidate_repos: [{repo, sessions}]}`."""
     try:
         zone = ZoneInfo(tz)
         first = date.fromisoformat(since)
@@ -1259,9 +1260,11 @@ async def retro_gather(
 
 @tool("retro_facets", writes=False)
 def retro_facets(out: Annotated[str, Field(description="The run folder `retro_gather` returned.")]) -> dict[str, Any]:
-    """Merge new and cached session facets into `<out>/facets.jsonl` and update the facet cache.
+    """Merge new and cached session facets into `<out>/facets-local.jsonl`, never shared, and its scrubbed form
+    `<out>/facets.jsonl`, which is shared, and update the facet cache.
 
-    Fails on a missing, extra or duplicated session. Returns `{facets_path, sessions, from_cache}`."""
+    Fails on a missing, extra or duplicated session. Returns `{facets_path, local_facets_path, sessions,
+    from_cache}`."""
     try:
         return retro.merge_facets(Path(out))
     except RETRO_REFUSALS as exc:
@@ -1294,8 +1297,8 @@ def retro_collate(
     src: Annotated[str, Field(description="Folder of retro zips or run folders; `_`-named folders are skipped.")],
     out: Annotated[str, Field(description="Folder for collation.json and collation.md.")],
 ) -> dict[str, Any]:
-    """Join approved retros, newest window per person. Returns `{collation_md, people, skipped_windows,
-    themes_recipe}`."""
+    """Join retros, newest window per person, marking any not yet approved. Returns `{collation_md, people,
+    skipped_windows, themes_recipe}`."""
     try:
         return retro.collate(Path(src), Path(out))
     except RETRO_REFUSALS as exc:

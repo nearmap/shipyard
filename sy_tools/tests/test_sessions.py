@@ -6,7 +6,7 @@ from datetime import UTC, datetime
 import json
 from pathlib import Path
 
-from sy_tools import sessions
+from sy_tools import context_watch, sessions
 
 FIXTURES = Path(__file__).parent / "fixtures" / "sessions"
 
@@ -124,3 +124,30 @@ def test_a_gate_dispatch_costs_its_whole_agent_tree_against_the_round_it_recorde
     )
     [d] = sessions.session_row(main)["gate_dispatches"]
     assert [e["round"] for e in d["rounds"]] == [2], "an older build's round is the newest entry it appended"
+
+
+def test_an_advisor_call_counts_the_requests_own_context_not_the_sum_of_its_iterations(tmp_path):
+    """Top-level usage sums the iterations (here 301k); the context is the last `message` iteration's 101k."""
+
+    def it(kind: str, read: int) -> dict:
+        return {"type": kind, "input_tokens": 10, "cache_read_input_tokens": read, "cache_creation_input_tokens": 990}
+
+    iterations = [it("message", 99_000), it("advisor_message", 99_000), it("message", 100_000)]
+    usage = {"input_tokens": 30, "cache_read_input_tokens": 298_000, "cache_creation_input_tokens": 2970}
+    user = {"type": "user", "timestamp": "2026-11-20T01:00:00Z", "message": {"role": "user", "content": "hi"}}
+    reply = {
+        "type": "assistant",
+        "timestamp": "2026-11-20T01:00:05Z",
+        "requestId": "r1",
+        "message": {
+            "id": "m1",
+            "model": "claude-opus-5-5",
+            "content": [{"type": "text", "text": "ok"}],
+            "usage": {**usage, "iterations": iterations},
+        },
+    }
+    path = tmp_path / "s.jsonl"
+    path.write_text("".join(json.dumps(r) + "\n" for r in (user, reply)), encoding="utf-8")
+    assert sessions.session_row(path)["cache"]["peak_context"] == 101_000
+    requests, problem = context_watch.recent_requests(path)
+    assert problem is None and [r.context for r in requests] == [101_000], (problem, requests)

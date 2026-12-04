@@ -1,5 +1,6 @@
 """`/sy:retro` costing and analysis: cache classes priced apart, PR shares, and facets scored per goal."""
 
+from collections import Counter
 from datetime import date
 import json
 from pathlib import Path
@@ -49,12 +50,12 @@ def test_cost_prices_reads_and_each_write_ttl_apart():
 
 
 def test_a_session_linked_to_two_prs_gives_each_half_and_unpriced_tokens_make_cost_unknown():
-    share = retro._split_share([_row("a", 2)], {"a": 2}, retro._prices())
-    assert share["usd_estimate"] == pytest.approx(44.0 / 2) and share["input_tokens"] == 500_000
+    share = retro._split_share([_row("a", 2)], Counter({"a": 2}), retro._prices())
+    assert share is not None and share["usd_estimate"] == pytest.approx(44.0 / 2) and share["input_tokens"] == 500_000
     row = _row("b", 1)
     row["tokens"]["subagents"] = {"model-unknown": COUNTS}
-    share = retro._split_share([row], {"b": 1}, retro._prices())
-    assert share["usd_estimate"] is None and share["unpriced_models"] == ["model-unknown"], share
+    share = retro._split_share([row], Counter({"b": 1}), retro._prices())
+    assert share is not None and share["usd_estimate"] is None and share["unpriced_models"] == ["model-unknown"], share
     cost = retro.session_costs([row], retro._prices())
     assert cost["unpriced_models"] == ["model-unknown"] and cost["unpriced_tokens"] == 15_000_000, cost
 
@@ -128,7 +129,7 @@ def test_analyze_folds_facets_into_goal_sections(tmp_path: Path):
         },
         {"session_id": "b", "approach": "planned", "outcome": "not_achieved", "human_turns": {"approval": 2}},
     ]
-    (tmp_path / "facets.jsonl").write_text("".join(json.dumps(f) + "\n" for f in facets))
+    (tmp_path / retro.LOCAL_FACETS).write_text("".join(json.dumps(f) + "\n" for f in facets))
     retro.analyze(tmp_path)
     out = json.loads((tmp_path / "discovery.json").read_text())
     goals = out["analysis"]["goals"]
@@ -197,8 +198,8 @@ def test_shipyard_scan_reads_a_real_headless_transcript():
 def test_session_table_is_rebuilt_for_new_inputs_and_digests_drop_stale_batches(tmp_path: Path):
     root = Path(__file__).parent / "fixtures" / "sessions"
     window = retro._window(date(2026, 1, 1), date(2026, 12, 31), "UTC")
-    assert [r["session_id"] for r in retro._session_table([root], window, tmp_path)] == ["s1"]
-    rows = retro._session_table([root], retro._window(date(2025, 1, 1), date(2026, 12, 31), "UTC"), tmp_path)
+    assert [r["session_id"] for r in retro._session_table([root], window, tmp_path)[0]] == ["s1"]
+    rows, _ = retro._session_table([root], retro._window(date(2025, 1, 1), date(2026, 12, 31), "UTC"), tmp_path)
     assert [r["session_id"] for r in rows] == ["s0", "s1"], "an earlier start date must not reuse the narrower table"
     for stale in ("batch-002.json", "facets-002.json"):
         (tmp_path / "facets").mkdir(exist_ok=True)
@@ -216,9 +217,9 @@ def test_window_days_are_local_to_tz_so_an_aest_monday_morning_lands_in_its_own_
     roots = [tmp_path / "projects"]
     (tmp_path / "out").mkdir()
     week = (date(2026, 11, 23), date(2026, 11, 29))
-    rows = retro._session_table(roots, retro._window(*week, "Australia/Brisbane"), tmp_path / "out")
+    rows, _ = retro._session_table(roots, retro._window(*week, "Australia/Brisbane"), tmp_path / "out")
     assert [r["session_id"] for r in rows] == ["this_monday"], "08:00 AEST Mondays open and close the week"
-    rows = retro._session_table(roots, retro._window(*week, "UTC"), tmp_path / "out")
+    rows, _ = retro._session_table(roots, retro._window(*week, "UTC"), tmp_path / "out")
     assert [r["session_id"] for r in rows] == ["next_monday"], "a new tz must rebuild, not reuse, the table"
 
 
@@ -237,18 +238,40 @@ def test_cached_facets_skip_batches_and_merge_reconciles_against_the_run(
     facets_out.write_text(json.dumps([{"session_id": s, "approach": "planned"} for s in ("s0", "s1", "s1")]))
     with pytest.raises(AssertionError, match=r"duplicated \['s1'\]"):
         retro.merge_facets(tmp_path / "run1")
-    facets_out.write_text(json.dumps([{"session_id": s, "approach": "planned", "summary": s} for s in ("s0", "s1")]))
+    words = {"approach_own_words": "said 'ship it'", "friction_detail": "retried s1:L4"}
+    finding = {"class": "rework", "skill": "sy:ship", "what": "w", "evidence": ['s1:L4 "again"'], "fix": "f"}
+    facets = [
+        {"session_id": s, "approach": "planned", "summary": s, **words, "shipyard_findings": [finding]}
+        for s in ("s0", "s1")
+    ]
+    facets_out.write_text(json.dumps(facets))
     assert retro.merge_facets(tmp_path / "run1")["from_cache"] == 0
     second = retro.gather(*span, tmp_path / "run2", [root])
     assert (second["facets_cached"], second["batches"]) == (2, []), "cached sessions get no batch"
     merged = retro.merge_facets(tmp_path / "run2")
     assert (merged["sessions"], merged["from_cache"]) == (2, 2), merged
-    lines = [json.loads(x) for x in Path(merged["facets_path"]).read_text().splitlines()]
+    lines = [json.loads(x) for x in Path(merged["local_facets_path"]).read_text().splitlines()]
     assert [(f["session_id"], f["approach"], f["cwd"]) for f in lines] == [
         ("s0", ["planned"], None),
         ("s1", ["planned"], "/work/widgets"),
     ], lines
     assert lines[1]["start"] == "2026-01-05T10:00:00+00:00" and lines[1]["repo"] is None, lines[1]
+    shared = Path(merged["facets_path"]).read_text()
+    assert "/work" not in shared and "ship it" not in shared and "again" not in shared, shared
+    assert json.loads(shared.splitlines()[1]) == {
+        "session_id": "s1",
+        "start": "2026-01-05T10:00:00+00:00",
+        "cwd": None,
+        "repo": None,
+        "approach": ["planned"],
+        "summary": "s1",
+        "approach_own_words": "",
+        "friction_detail": "",
+        "shipyard_findings": [{"class": "rework", "skill": "sy:ship", "what": "", "evidence": [], "fix": ""}],
+    }
+    monkeypatch.setattr(retro, "FACET_SCHEMA_VERSION", retro.FACET_SCHEMA_VERSION + 1)
+    third = retro.gather(*span, tmp_path / "run3", [root])
+    assert (third["facets_cached"], len(third["batches"])) == (0, 1), "a facet read by an older prompt is read again"
 
 
 def test_fold_tags_refuses_tags_that_do_not_match_the_batches(tmp_path: Path):
@@ -287,6 +310,8 @@ def test_projects_roots_finds_config_dirs_outside_home_claude(tmp_path: Path, mo
 def test_package_zips_the_approved_files_under_the_persons_name(tmp_path: Path):
     for f in retro.SHARED_FILES:
         (tmp_path / f).write_text("x")
+    facet = {"session_id": "a", "cwd": "/home/ada/widgets", "repo": "o/r", "summary": "s", "friction_detail": "d"}
+    (tmp_path / "facets.jsonl").write_text(json.dumps(facet) + "\n")
     disc = {"approval": {"status": "draft"}, "window": {"until": "2026-11-28"}}
     (tmp_path / "discovery.json").write_text(json.dumps(disc))
     with pytest.raises(AssertionError, match="approve"):
@@ -296,6 +321,10 @@ def test_package_zips_the_approved_files_under_the_persons_name(tmp_path: Path):
     path = retro.package(tmp_path, "Ada Lovelace")
     assert path.name == "retro-ada-lovelace-2026-11-28.zip"
     assert sorted(zipfile.ZipFile(path).namelist()) == sorted(f"ada-lovelace-{f}" for f in retro.SHARED_FILES)
+    shared = json.loads(zipfile.ZipFile(path).read("ada-lovelace-facets.jsonl"))
+    assert shared == {"session_id": "a", "cwd": None, "repo": "o/r", "summary": "s", "friction_detail": ""}, shared
+    assert retro.scrub_facets(tmp_path / "facets.jsonl") == 1
+    assert json.loads((tmp_path / "facets.jsonl").read_text()) == shared, "an already-shared file scrubs the same"
 
 
 def test_collate_joins_packaged_retros_one_column_per_person(tmp_path: Path):
@@ -336,7 +365,6 @@ def test_collate_joins_packaged_retros_one_column_per_person(tmp_path: Path):
         for f in ("analysis.md", "analysis-agents.md", retro.FEEDBACK_FILE):
             (run / f).write_text("x")
         retro.package(run, name)
-        (run / "discovery.json").unlink()
     summary = retro.collate(tmp_path, tmp_path / "out")
     assert [p["name"] for p in summary["people"]] == ["ada", "bo"], summary
     md = (tmp_path / "out" / "collation.md").read_text()
@@ -413,6 +441,27 @@ def test_collate_names_a_mac_rezipped_retro_by_its_folder_and_skips_appledouble(
     assert "| | kai | wei (draft) |" in (tmp_path / "_out" / "collation.md").read_text(), "a draft must be marked"
 
 
+def test_collate_keeps_two_anonymous_people_apart_and_refuses_a_run_folder_that_names_no_one(tmp_path: Path):
+    disc = {
+        "generated_at": "2026-11-28T00:00:00+00:00",
+        "approval": {"status": "approved"},
+        "window": {"since": "2026-11-01", "until": "2026-11-28"},
+        "sessions": {"count": 1, "shipyard": {"level": "none"}},
+    }
+    for folder in ("x", "y"):
+        (tmp_path / folder).mkdir()
+        with zipfile.ZipFile(tmp_path / folder / "retro-anonymous-2026-11-28.zip", "w") as zf:
+            zf.writestr("anonymous-discovery.json", json.dumps(disc))
+    summary = retro.collate(tmp_path, tmp_path / "out")
+    names = [p["name"] for p in summary["people"]]
+    assert names == ["anonymous (x/retro-anonymous-2026-11-28.zip)", "anonymous (y/retro-anonymous-2026-11-28.zip)"]
+    assert summary["skipped_windows"] == [], summary
+    (tmp_path / "2026-11-01_2026-11-28").mkdir()
+    (tmp_path / "2026-11-01_2026-11-28" / "discovery.json").write_text(json.dumps(disc))
+    with pytest.raises(AssertionError, match="names no person"):
+        retro.collate(tmp_path, tmp_path / "out")
+
+
 def test_seed_reuses_an_old_runs_facet_only_where_the_session_still_ends_the_same(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
@@ -446,10 +495,11 @@ def test_a_merged_pr_with_no_linked_session_is_unknown_not_unplanned():
         size = {"additions": 5, "deletions": 5}
         return {"ref": ref, "sessions": sids, "approach_marker": None, "size": size, "outcome": {"state": "MERGED"}}
 
-    disc = {"prs": [pr("o/r#1", ["a"]), pr("o/r#2", [])], "sessions": {"shipyard": {"level": "light"}}}
+    prs = [pr("o/r#1", ["a"]), pr("o/r#2", []), pr("o/r#3", ["no-local-transcript"])]
+    disc = {"prs": prs, "sessions": {"shipyard": {"level": "light"}}}
     p1 = retro._goal_metrics([_row("a", 4)], {}, disc)["goals"]["P1"]
-    assert (p1["merged_prs_with_a_plan"], p1["merged_prs_unknown"]) == ("1/1", 1), p1
-    assert (p1["unknown_prs"], p1["unplanned_prs"]) == (["o/r#2"], []), "no transcript says how #2 was made"
+    assert (p1["merged_prs_with_a_plan"], p1["merged_prs_unknown"]) == ("1/1", 2), p1
+    assert (p1["unknown_prs"], p1["unplanned_prs"]) == (["o/r#2", "o/r#3"], []), "no transcript says how they were made"
 
 
 def test_comment_batches_drop_bot_overviews_and_reuse_an_earlier_runs_tag_by_id(tmp_path: Path):
@@ -485,6 +535,10 @@ def test_gather_leaves_headless_sessions_out(tmp_path: Path):
         (project / f"{sid}.jsonl").write_text(json.dumps(rec) + "\n")
     got = retro.gather(date(2026, 11, 19), date(2026, 11, 21), "UTC", None, tmp_path / "out", [tmp_path / "projects"])
     assert (got["sessions"], got["headless_left_out"]) == (1, 2), got
+    table = [json.loads(x)["session_id"] for x in (tmp_path / "out" / "sessions.jsonl").read_text().splitlines()]
+    assert table == ["person"], "analyze rereads the table, so a PR trailer naming a headless run must not readmit it"
+    again = retro.gather(date(2026, 11, 19), date(2026, 11, 21), "UTC", None, tmp_path / "out", [tmp_path / "projects"])
+    assert again["headless_left_out"] == 2, "a reused table keeps its headless count"
 
 
 def test_record_merges_patterns_by_id_stamps_approval_and_refuses_what_the_schema_does(tmp_path: Path):

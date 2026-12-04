@@ -39,7 +39,7 @@ PYTHONPATH=${CLAUDE_PLUGIN_ROOT} pixi run --manifest-path ${CLAUDE_PLUGIN_ROOT}/
 
 ## 3. Classify every session, then analyse
 
-Dispatch `sy:session-read` once per `retro_gather` batch, given its `batch` and `facets_out` (on a resume, each `facets/batch-<n>.json` writes `facets/facets-<n>.json`), in the background. Its return is one line; the facets are in the file. Never read a facets file in this thread, and say nothing between dispatches beyond one progress line per handful of returns. Then call `retro_facets {"out": "<dir>"}`, which writes `facets.jsonl`, and fold them in:
+Dispatch `sy:session-read` once per `retro_gather` batch, given its `batch` and `facets_out` (on a resume, each `facets/batch-<n>.json` writes `facets/facets-<n>.json`), in the background. Its return is one line; the facets are in the file. Never read a facets file in this thread, and say nothing between dispatches beyond one progress line per handful of returns. Then call `retro_facets {"out": "<dir>"}`, which writes `facets-local.jsonl` (kept) and its scrubbed `facets.jsonl` (shared), and fold them in:
 
 ```
 PYTHONPATH=${CLAUDE_PLUGIN_ROOT} pixi run --manifest-path ${CLAUDE_PLUGIN_ROOT}/pyproject.toml python -P -m sy_tools.retro analyze --out <dir>
@@ -78,7 +78,7 @@ Ask one `AskUserQuestion` per turn, at most 16 in all, keeping 4 for the person'
 
 Word every question from what the person did, in their own tools' terms. `sessions.shipyard.level` in `discovery.json` decides how much Shipyard enters it: at `regular`, ask as listed; at `light`, ask about only the skills they ran, as a first impression; at `none`, name no Shipyard skill, path or term in any question except one: ask what kept them off Shipyard, describing it in one plain sentence (skills that plan work, write a spec and ship it as a PR). Offer likely reasons: did not know of it, my own skills already do this, it does not fit my work, it failed to set up. Record the answer as `shipyard_usage.skipped` `[{skill: "shipyard", why, source}]`.
 
-When the person asks a question of the evidence, such as whether something is improving, answer it from `analysis.json`, `facets.jsonl` and `sessions.jsonl` in code, never from memory, and add the answer to the pattern it belongs to.
+When the person asks a question of the evidence, such as whether something is improving, answer it from `analysis.json`, `facets-local.jsonl` and `sessions.jsonl` in code, never from memory, and add the answer to the pattern it belongs to.
 
 A field the person does not answer stays `unknown`. Never fill one from a guess. While a question is open, ask nothing else and never repeat it.
 
@@ -96,7 +96,7 @@ At Shipyard level `light` or `regular` it also writes `shipyard-feedback.md`: th
 
 ## 7. Approve
 
-Show `analysis.md` in full, and `shipyard-feedback.md` when it exists. Say that `own_skills` in `discovery.json` describes their own skills as in the `Own skills` section, and is shared with the rest. Say that `analysis-agents.md` holds the full evidence for agents, and that `facets.jsonl` holds one line per session: its classes and a one-sentence summary. Then ask with one `AskUserQuestion`: approve as written; edit or redact entries (name them in Other); or delete the run. Apply any edit to every file it touches, then ask again. On approval set `approval.status` to `approved` with the time. The person's review is the privacy control: the credential scrubber only catches values set in the current environment.
+Show `analysis.md` in full, and `shipyard-feedback.md` when it exists. Say that `own_skills` in `discovery.json` describes their own skills as in the `Own skills` section, and is shared with the rest. Say what each other shared file holds: `discovery.json`, the measures, PR refs and outcomes, up to 20 friction details, and every interview answer in the person's words; `analysis-agents.md`, the full evidence for agents, PR titles, session summaries and every friction detail included; `facets.jsonl`, one line per session with its id, start, repository, classes, counts and one-sentence summary, and no folder path or other words of theirs. Then ask with one `AskUserQuestion`: approve as written; edit or redact entries (name them in Other); or delete the run. Apply any edit to every file it touches, then ask again. On approval set `approval.status` to `approved` with the time. No scrubber runs over these files: the person's review is the privacy control.
 
 Then ask the person's name with one `AskUserQuestion`: offer `git config user.name` when it is set, and `anonymous`; Other takes any name. Zip the files to share (`discovery.json`, `analysis.md`, `analysis-agents.md`, `facets.jsonl`, and `shipyard-feedback.md` unless the level is `none`), each prefixed with the name:
 

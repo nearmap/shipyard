@@ -793,7 +793,7 @@
   },
   "$defs": {
     "facet": {
-      "description": "One line of facets.jsonl. These fields are stable for other consumers; values as agents/session-read.md defines them.",
+      "description": "One line of facets.jsonl. These fields are stable for other consumers; values as agents/session-read.md defines them, except that the shared file sets `cwd` to null and `approach_own_words` to \"\". facets-local.jsonl, never shared, keeps them.",
       "type": "object",
       "required": [
         "session_id",

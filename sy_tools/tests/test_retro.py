@@ -480,11 +480,11 @@ def test_comment_batches_drop_bot_overviews_and_reuse_an_earlier_runs_tag_by_id(
 def test_gather_leaves_headless_sessions_out(tmp_path: Path):
     project = tmp_path / "projects" / "-x"
     project.mkdir(parents=True)
-    for sid, entry in (("person", "cli"), ("probe", "sdk-cli")):
+    for sid, entry in (("person", "cli"), ("probe", "sdk-cli"), ("agent", "sdk-ts")):
         rec = {"type": "user", "timestamp": "2026-11-20T01:00:00Z", "entrypoint": entry, "message": {"content": "hi"}}
         (project / f"{sid}.jsonl").write_text(json.dumps(rec) + "\n")
     got = retro.gather(date(2026, 11, 19), date(2026, 11, 21), "UTC", None, tmp_path / "out", [tmp_path / "projects"])
-    assert (got["sessions"], got["headless_left_out"]) == (1, 1), got
+    assert (got["sessions"], got["headless_left_out"]) == (1, 2), got
 
 
 def test_record_merges_patterns_by_id_stamps_approval_and_refuses_what_the_schema_does(tmp_path: Path):

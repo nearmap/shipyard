@@ -4,10 +4,10 @@ description: >-
   Create, promote, or clean up the GitHub PR for the current branch; keep the description
   brutally short, preserve durable acceptance evidence in comments, and handle review threads.
   On an explicit `merge`, merge it once CI is green and reviewers are settled.
-argument-hint: "[optional emphasis, draft, or merge]"
+argument-hint: "[optional emphasis, draft, draft-replies, or merge]"
 ---
 
-Create/update the GitHub PR for the **current branch**. `$ARGUMENTS` may provide emphasis, `draft`, or `merge` (§4).
+Create/update the GitHub PR for the **current branch**. `$ARGUMENTS` may provide emphasis, `draft`, `draft-replies` (§3), or `merge` (§4).
 
 This skill inherits caller model/effort. Assess scope before reading: a handful of short comments can be read directly; long review/thread tails go to `sy:sweep` and return briefs.
 
@@ -78,6 +78,8 @@ Every relevant review thread gets an answer; push back on bad trade-offs instead
 - long auto-reviewer/multi-round tail ⇒ `sy:sweep` brief with open suggestion, target `file:line`, and addressed/unaddressed state.
 
 Caller reads decisive threads and writes replies. Post every reply and every top-level PR comment through the `pr_comment` tool only, with `session` set to what `echo "$CLAUDE_CODE_SESSION_ID"` prints in your own Bash tool, and `reply_to` set to the review comment's id for an inline thread reply. The tool marks the comment with that session and verifies the stored body itself. There is no edit: a correction is a new reply.
+
+`draft-replies` in `$ARGUMENTS` drafts instead of posting. Read every unanswered review thread as above, then print one table: thread link, `file:line`, the comment in one line, the proposed fix (or the pushback and why), and the drafted reply. It posts no reply or comment, pushes nothing, resolves no thread, and creates or edits no PR.
 
 ## 4. Merge (verified-head only)
 

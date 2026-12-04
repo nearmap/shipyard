@@ -71,7 +71,7 @@ BUILTIN_AGENTS = {"general-purpose", "Explore", "Plan", "statusline-setup", "cla
 OWN_SKILLS = 8
 OWN_SKILL_SOURCES = "own-skills-sources.json"
 SESSION_TABLE_VERSION = 6
-HEADLESS = "sdk-cli"
+HEADLESS = frozenset({"sdk-cli", "sdk-ts", "sdk-py"})
 REUSED_COMMENTS = "reused-comments.json"
 LINK_URL_KEYS = ("pr_urls_created", "pr_urls_linked")
 _BILLED = ("input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")
@@ -124,8 +124,8 @@ def gather(
     out.mkdir(parents=True, exist_ok=True)
     roots = projects or projects_roots()
     rows = _session_table(roots, window, out)
-    headless = sum(1 for r in rows if r.get("entrypoint") == HEADLESS)
-    rows = [r for r in rows if r.get("entrypoint") != HEADLESS]
+    headless = sum(1 for r in rows if r.get("entrypoint") in HEADLESS)
+    rows = [r for r in rows if r.get("entrypoint") not in HEADLESS]
     if repos is None:
         no_repo = sum(1 for r in rows if not _session_repos(r))
         listing = {"out": str(out), "sessions": len(rows), "headless_left_out": headless, "no_repo_sessions": no_repo}

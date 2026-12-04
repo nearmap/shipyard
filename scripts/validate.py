@@ -1161,13 +1161,16 @@ def check_hooks(errors: list[str]) -> None:
         ("sy_tools.run_state", ("SessionStart",)),
     ):
         for event in events:
-            if not any(f"python -m {module}" in command for command in commands_by_event.get(event, [])):
-                fail(f"hooks/hooks.json must wire `python -m {module}` under {event}", errors)
+            if not any(f"python -P -m {module}" in command for command in commands_by_event.get(event, [])):
+                fail(f"hooks/hooks.json must wire `python -P -m {module}` under {event}", errors)
     # The plugin root has to reach `sys.path` for `python -m sy_tools.…` to resolve at all, and a hook runs
     # on bare `python`: `pixi run` would make every hook depend on a resolved environment in the caller's repo.
     for command in commands:
         if 'PYTHONPATH="${CLAUDE_PLUGIN_ROOT}"' not in command:
             fail(f"hooks/hooks.json: {command!r} must put the plugin root on PYTHONPATH", errors)
+        # `-P`: `python -m` puts the cwd ahead of PYTHONPATH, so a session inside a Shipyard checkout loads its sy_tools.
+        if "python -P -m" not in command:
+            fail(f"hooks/hooks.json: {command!r} must run `python -P -m` so the cwd cannot shadow the plugin", errors)
         if "pixi run" in command:
             fail(f"hooks/hooks.json: {command!r} must not route a hook through `pixi run`", errors)
 

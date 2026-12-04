@@ -16,6 +16,7 @@ import json
 import mimetypes
 import os
 from pathlib import Path
+import re
 import secrets
 from urllib.parse import quote
 
@@ -26,6 +27,12 @@ from .. import TIMEOUT_SECONDS, TrackerError, canonical_status, canonical_type, 
 from . import adf
 
 TOKEN_ENV = "ACLI_TOKEN"
+# The sy server reads its environment once, from the Claude Code process that started it.
+TOKEN_HINT = (
+    f"a wrong or revoked {TOKEN_ENV} or a wrong tracker_config.email causes this; the sy server holds the "
+    f"{TOKEN_ENV} Claude Code started with, so after exporting or rotating it since, restart Claude Code: "
+    "/mcp reconnect does not refresh it"
+)
 API = "/rest/api/3"
 
 SUMMARY_FIELDS = ("summary", "status", "issuetype", "parent", "labels")
@@ -88,6 +95,7 @@ decomposition checks above this seam read as "nothing has been planned here yet"
 
 NOT_FOUND = 404
 """The one status that means a configured project key names nothing this account can read."""
+_MEDIA_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 
 
 class JiraStatusError(TrackerError):
@@ -106,11 +114,11 @@ class JiraAdapter:
     """The canonical tracker verbs, implemented against the Jira Cloud REST API."""
 
     name = "jira"
-    # Characters. Atlassian's JCMA migration KB states the 32767 limit applies to both description and
-    # comments on Cloud (citing JRACLOUD-59124); the jira.text.field.character.limit property behind it
-    # is tunable in Data Center only (JRACLOUD-63007); JRACLOUD-68949 corroborates the
-    # description-field limit. Its unit is still undocumented under ADF.
-    body_limit: int = 32_767
+    # Characters, a margin under the Cloud limit that Atlassian's JCMA migration KB states for both description
+    # and comments (citing JRACLOUD-59124); the jira.text.field.character.limit property behind it is tunable
+    # in Data Center only (JRACLOUD-63007); JRACLOUD-68949 corroborates the description-field limit. Its unit
+    # is undocumented under ADF, and Jira has refused a plan a few hundred Markdown characters under it.
+    body_limit: int = 30_000
 
     def __init__(self) -> None:
         self._account_id: str | None = None
@@ -524,8 +532,9 @@ async def request(
             # byte-for-byte.
             resp = await client.request(method, url, content=data, headers=sent)
             if not resp.is_success:
+                hint = f"; {TOKEN_HINT}" if resp.status_code == 401 else ""
                 raise JiraStatusError(
-                    f"HTTP {resp.status_code} from {method} {url}: {resp.text[:2000]}", resp.status_code
+                    f"HTTP {resp.status_code} from {method} {url}: {resp.text[:2000]}{hint}", resp.status_code
                 )
             if binary:
                 return resp.status_code, resp.content
@@ -649,9 +658,12 @@ def _resolve_attachment(attachments: list[dict], filename_or_id: str, issue: str
         f"id={_field(a, 'id')} filename={a.get('filename')!r} created={_field(a, 'created')}"
         for a in (matches or attachments)
     )
+    media = " A comment's 📎 id is a media id, not an attachment id: match the comment's time to `created`." * (
+        _MEDIA_ID.fullmatch(filename_or_id) is not None
+    )
     raise TrackerError(
         f"{len(matches)} attachments on {issue} match {filename_or_id!r}; expected exactly one, so pass an "
-        f"attachment id to name the one you mean. Candidates: {listing or 'none'}"
+        f"attachment id to name the one you mean.{media} Candidates: {listing or 'none'}"
     )
 
 
@@ -938,7 +950,7 @@ def _credentials() -> tuple[str, str]:
         )
     if not token:
         raise TrackerError(
-            f"{TOKEN_ENV} is unset in the environment; it is a secret and never lives in a config file"
+            f"{TOKEN_ENV} is unset in the environment; it is a secret and never lives in a config file. {TOKEN_HINT}"
         )
     base = (site if site.startswith("http") else f"https://{site}").rstrip("/")
     if "@" in base.partition("://")[2].partition("/")[0]:

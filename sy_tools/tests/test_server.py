@@ -106,7 +106,7 @@ class _Recorder:
     name = "recorder"
     # A real attribute, not left to `__getattr__`: that returns an async callable for any name, so every
     # write test below would compare a function to an int in the body-size check and raise TypeError.
-    body_limit = 32_767
+    body_limit = 30_000
 
     def __init__(self, issue: dict | None = None) -> None:
         self.calls: list[tuple[str, tuple, dict]] = []
@@ -411,7 +411,7 @@ async def test_post_log_refuses_a_title_that_spans_lines_before_the_adapter_is_t
 STUB_BODY_LIMIT = 400
 """A small stand-in for the real per-adapter limit, so a case can be built out of a short string.
 
-Building a genuine 32,767-character body would pin this suite to one adapter's number and make every
+Building a genuine 30,000-character body would pin this suite to one adapter's number and make every
 case here re-derive it; the guard's behaviour is the same at any limit.
 """
 

@@ -44,7 +44,7 @@ Listed as **kept**, with the reason and the files named: a branch not judged rec
 
 ## 5. A denied action stays denied
 
-Apply the denied-write boundary in `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/write-integrity.md`: never retry a denied action another way. Finish everything else, then end with one `## Action needed` block listing each denied action as an exact `! <command>` line the user can run.
+Apply the denied-write boundary in `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/write-integrity.md`: never retry a denied action another way. Finish everything else, then put each denied action in one `## Action needed` block as an exact `! <command>` line.
 
 ## 6. Summary
 

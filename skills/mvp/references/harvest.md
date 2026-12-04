@@ -49,7 +49,7 @@ Post the `# MVP coverage manifest` on the MVP ticket, its `agent_detail` carryin
 
 When the parent epic carries a `/sy:plan` roadmap (a decision-log comment), post one decision-log delta without a `Plan checkpoint` footer, so earlier retros stay in `/sy:plan` re-entry's window, per `${CLAUDE_PLUGIN_ROOT}/skills/plan/references/checkpoint-handoff.md`: the new leaves, with the MVP ticket as their conceptual parent branch. Leave the epic body for `/sy:plan <epic>` to re-render.
 
-When the harvest changes a phase status, a decision or a planned path, update the repository's roadmap doc, if it keeps one (Shipyard: `docs/roadmap.md`), in the same change.
+When the harvest changes a phase status, a decision or a planned path and the repository keeps a roadmap doc, add that doc's update to the first new Task's scope: the MVP branch never merges, so it lands with that Task's PR.
 
 ## 9. Handoff
 

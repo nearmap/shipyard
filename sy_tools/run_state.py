@@ -5,13 +5,13 @@ The tracker keeps the team-facing record, so losing this file costs a slower res
 
 Commands:
   PYTHONPATH="${CLAUDE_PLUGIN_ROOT}" python -m sy_tools.run_state hook
-      SessionStart: print the active run's resume block on stdout, or nothing when there is none.
+      SessionStart: print the resume block of the run this branch's ticket drives, or nothing when there is none.
 """
 from __future__ import annotations
 
 # Runs as a hook on whatever bare `python` is on `PATH`: stdlib-only, so the run-state is JSON, and
 # ship state is read through `ship_scalars` rather than a YAML library.
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime
 import json
 import os
 from pathlib import Path
@@ -34,7 +34,6 @@ ORDER = (
     "dont_reread", "tracker_record",
 )
 SHIP_KEYS = ("task", "worktree", "pr", "phase_active", "phase_checkpoint", "gate_rounds_total", "bail")
-RECENT = timedelta(hours=24)
 MAX_THREADS = 6
 TICKET = re.compile(r"[A-Za-z][A-Za-z0-9_]*-\d+")
 _TOP_KEY = re.compile(r"([A-Za-z_][\w-]*):(?:\s+(.*))?$")
@@ -43,7 +42,8 @@ _TOP_KEY = re.compile(r"([A-Za-z_][\w-]*):(?:\s+(.*))?$")
 def write(directory: Path, ticket: str, fields: dict[str, Any]) -> dict[str, Any]:
     """Merge `fields` into the run-state in `directory`, creating it, and return the whole state written.
 
-    `decisions` only appends: an entry already recorded is skipped, and a write never drops one.
+    `decisions` only appends: an entry already recorded is skipped, and a write never drops one. Every other
+    field a write names, a list included, replaces the stored value whole.
     """
     unknown = sorted(set(fields) - set(CALLER_FIELDS))
     if unknown:
@@ -51,7 +51,7 @@ def write(directory: Path, ticket: str, fields: dict[str, Any]) -> dict[str, Any
     _check(fields)
     path = directory / FILENAME
     loaded = load(path) if path.is_file() else {}
-    stamp = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    stamp = datetime.now(UTC).isoformat(timespec="seconds")
     decisions = list(loaded.get("decisions") or [])
     decisions += [d for d in fields.get("decisions", []) if d not in decisions]
     merged = {**loaded, **fields, "ticket": ticket, "repo": config.repo_name(), "updated_at": stamp}
@@ -107,19 +107,18 @@ def ship_scalars(text: str, path: Path) -> dict[str, Any]:
     return found
 
 
-def active(cwd: Path, now: datetime | None = None) -> tuple[Path, dict[str, Any]] | None:
-    """The newest state file of the run this checkout drives: its branch's ticket, else this repo's last 24h."""
-    root = Path(str(config.get("scratch.dir")))
+def active(cwd: Path) -> tuple[Path, dict[str, Any]] | None:
+    """The newest unfinished state file of the run this checkout's branch ticket drives, else none.
+
+    Off a ticket branch nothing is active: the hook cannot tell this session's run from another's.
+    """
     ticket = _branch_ticket(cwd)
-    if ticket:
-        owned = [p for p in (root / ticket / FILENAME, root / ticket / SHIP_FILENAME) if p.is_file()]
-        if owned:
-            newest = max(owned, key=lambda p: p.stat().st_mtime)
-            return newest, load(newest)
-    cutoff = ((now or datetime.now(timezone.utc)) - RECENT).timestamp()
-    recent = [p for name in (FILENAME, SHIP_FILENAME) for p in root.glob(f"*/{name}") if p.stat().st_mtime >= cutoff]
+    if not ticket:
+        return None
+    root = Path(str(config.get("scratch.dir")))
     repo = config.repo_name(cwd)
-    for path in sorted(recent, key=lambda p: p.stat().st_mtime, reverse=True):
+    owned = [p for p in (root / ticket / FILENAME, root / ticket / SHIP_FILENAME) if p.is_file()]
+    for path in sorted(owned, key=lambda p: p.stat().st_mtime, reverse=True):
         state = load(path)
         if _repo_of(path, state) == repo:
             return path, state

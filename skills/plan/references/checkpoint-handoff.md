@@ -29,7 +29,7 @@ Processed retros: TASK-123, TASK-124
 Current active leaves: TASK-125, TASK-126
 ```
 
-When a checkpoint changes a phase status, a decision or a planned path, update the repository's roadmap doc, if it keeps one (Shipyard: `docs/roadmap.md`), in the same change.
+When a checkpoint changes a phase status, a decision or a planned path and the repository keeps a roadmap doc, add that doc's update to the first active leaf's scope, so it lands with that Task's PR.
 
 ## Handoff
 

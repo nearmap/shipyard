@@ -53,7 +53,7 @@ Load only the reference for the current state. Do not preload mutually exclusive
 
 ## Recycle
 
-- Boundary: between SHAPING and CAPTURE, before a Question. Before the Epic exists, key the run-state by a short slug of the objective.
+- Boundary: between SHAPING and CAPTURE, before a Question. Before the Epic exists, key the run-state by a short slug of the objective; CAPTURE posts its `decisions` in the new Epic's first decision-log comment.
 - Checkpoint: the run-state (`run_state`): the objective as `goal`, its `decisions`, the evidence already read in `dont_reread`, and `next`.
 - Resume: `/sy:plan <epic>`, or `/sy:plan <slug>` before the Epic exists; either reads that run-state first.
 

@@ -20,10 +20,10 @@ $ARGUMENTS
 
 On every invocation, and after any compaction or resume, before other work:
 
-1. Read the run-state: `run_state {"ticket": "<ticket>"}`. It holds the goal, what is done with evidence, open threads and the next step. A session whose `sy` server started before this tool or `latest_comment_heading` existed has neither: use `get-issue` in full instead.
+1. Read the run-state: `run_state {"ticket": "<ticket>"}`. It holds the goal, what is done with evidence, open threads and the next step.
 2. `get-issue` with `latest_comment_heading: "# MVP ledger"` and take that entry's `agent_detail`: the team record of rules, decisions, deploys, hold and harvest. Every entry is a snapshot, so the newest alone is enough; read each file its `read_on_resume` names. Only when that finds no entry, `get-issue` in full. If no entry is found, and `comments_truncated` is set, stop loudly rather than rebuild from less.
 3. When the ledger records a harvest SHA, `get-issue` with `latest_comment_heading: "# MVP coverage manifest"`; with none found and `comments_truncated` set, stop loudly.
-4. With no run-state, rebuild it from the ledger (an older entry's `scope` and `bugs` included), the brief's scope, the shortcuts and the branch, and write it.
+4. With no run-state, rebuild it from the ledger, the MVP ticket's child bugs, the brief's scope, the shortcuts and the branch, and write it.
 
 Read the shortcuts taken so far in the MVP worktree:
 
@@ -35,7 +35,7 @@ A reference read earlier in this session is only a summary after compaction; re-
 
 ## The run-state
 
-At the end of every loop step, write `run_state {"ticket": "<ticket>", "fields": {...}}`: `workflow: mvp`, `resume_command: /sy:mvp <ticket>`, `goal`, `decisions` (each user rule or decision, with its reason), `done` (each scope item built and shown working, with its evidence: SHA, smoke result), `open_threads` (each open scope item, each bug with its ticket), `next`, `dont_reread` (what is already digested), and `tracker_record` (the newest ledger comment's id). It is local resume plumbing; the ledger keeps every decision.
+At the end of every loop step, write `run_state {"ticket": "<ticket>", "fields": {...}}`: `workflow: mvp`, `resume_command: /sy:mvp <ticket>`, `goal`, `decisions` (each user rule or decision, with its reason), `done` (each scope item built and shown working, with its evidence: SHA, smoke result), `open_threads` (each open scope item, each bug with its ticket), `next`, `dont_reread` (what is already digested), and `tracker_record` (the newest ledger comment's id). A list field is replaced whole, so write `done` and `open_threads` in full every time. It is local resume plumbing; the ledger keeps every decision.
 
 ## Invariants
 

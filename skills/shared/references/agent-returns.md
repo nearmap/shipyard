@@ -8,7 +8,6 @@ An agent gets exactly one hand-back, and four rules follow from that. This file 
 - **no mid-round channel** — most delegates hold no `SendMessage`, whatever the refusal text suggests. Mid-round state goes to a file; the agent returns once.
 - **persist before the return** — an agent whose report the caller cannot cheaply regenerate writes it to the repo-keyed scratch root before returning and names the path in its return block, so the return is a pointer to a durable artifact rather than the artifact's only copy.
 - **a return ends the agent's turn** — no further work after emitting one.
-- **plain git from inside the checkout** — not a return rule, but every agent reads this file: `cd` into the worktree once, then run plain `git`. Never `git -C <path>`; some users block it with a hook, and each block costs a refused call.
 
 ## Persisting a report
 

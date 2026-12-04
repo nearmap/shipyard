@@ -17,6 +17,7 @@ ROOT = Path(__file__).resolve().parent.parent
 BASELINE = "scripts/word_baseline.json"
 SHARED = "skills/shared/references"
 GUARD = "sy_tools/guards/agent_tool_guard.py"
+REBASELINE = "cut it, or record justified growth with `python scripts/word_count.py --write-baseline --base <main>`"
 
 _CITABLE = r"[A-Za-z0-9_./-]+\.(?:md|json|ya?ml)"
 _PLUGIN_REF = re.compile(r"\$\{CLAUDE_PLUGIN_ROOT\}/(" + _CITABLE + ")")
@@ -115,10 +116,13 @@ def budget_errors(root: Path = ROOT) -> list[str]:
     for phase, row in sorted(now["phases"].items()):
         entry = base["phases"].get(phase)
         if entry is None:
-            errors.append(f"{phase} has no entry in {BASELINE}")
+            errors.append(f"{phase} has no entry in {BASELINE}; record it with `--write-baseline`")
         elif row["total"] > entry["total"]:
             against = "its new-phase entry" if entry.get("new") else f"base {base['base'][:7]}"
-            errors.append(f"{phase} loads {row['total']} words, +{row['total'] - entry['total']} over {against}")
+            errors.append(
+                f"{phase} loads {row['total']} words, +{row['total'] - entry['total']} over {against} "
+                f"({entry['total']} in {BASELINE}): {REBASELINE}"
+            )
     if now["core_workflow_names"] > base["core_workflow_names"]:
         errors.append(
             f"core files name workflows {now['core_workflow_names']} times, up from {base['core_workflow_names']}"
@@ -183,7 +187,7 @@ def reference_cycles(root: Path) -> list[list[str]]:
 def shared_reference_citations(root: Path = ROOT) -> list[str]:
     """Each citation from a shared reference to any skill file: shared references cite only agents."""
     return [
-        f"{f.relative_to(root).as_posix()} cites {c.relative_to(root).as_posix()}"
+        f"{f.relative_to(root).as_posix()} cites {c.relative_to(root).as_posix()}: a shared reference cites only agents"
         for f in sorted((root / SHARED).glob("*.md"))
         for c in sorted(_cited(root, f))
         if c.is_relative_to(root / "skills")

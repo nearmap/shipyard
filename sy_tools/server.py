@@ -32,7 +32,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, TypeVar
 from zoneinfo import ZoneInfo
 
 from anyio import to_thread
@@ -58,7 +58,10 @@ TOOL_WRITES: dict[str, bool] = {}
 which calls it governs, so a tool registered any other way is refused there."""
 
 
-def tool(name: str, *, writes: bool) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
+_Tool = TypeVar("_Tool", bound=Callable[..., Any])
+
+
+def tool(name: str, *, writes: bool) -> Callable[[_Tool], _Tool]:
     """Register one MCP tool under `name`, marked as a write or a read for the agent tool guard."""
     TOOL_WRITES[name] = writes
     return mcp.tool(name=name)
@@ -1144,8 +1147,9 @@ def agent_model(
 
     Names are taken with or without the `sy:` prefix. The reported `model` and `effort` are what the
     `Agent` invocation passes as its `model` and `effort` parameters, never the configured or overridden
-    value read raw: a per-agent floor is a quality floor rather than a cost dial, so an override may raise
-    one and never lower it, and the report says whether either value was clamped.
+    value read raw: an override is clamped up to the floor, which only a config layer's `min_model` or
+    `min_effort` lowers, and the report says whether either value was clamped and what sits below the
+    shipped default.
     """
     if bool(name.strip()) == bool(names):
         raise ToolError("give either `name` or `names`, not both and not neither")

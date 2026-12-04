@@ -563,3 +563,11 @@ def test_a_dispatch_below_the_shipped_default_is_counted_with_its_pr_outcome():
             "pr_outcomes": {"MERGED": 1, "no PR": 1},
         }
     }, out
+
+
+def test_a_binding_the_guard_filled_in_below_the_shipped_default_is_counted():
+    rows = [{"session_id": "a", "dispatch_bindings": [{"agent": "sy:gate", "model": None, "effort": None, "count": 1}]}]
+    fills = {"a": [{"agent": "sy:gate", "model": None, "effort": "low", "count": 1}]}
+    assert retro._below_default(rows, [], fills) == {
+        "gate": {"dispatches": 1, "fields": ["effort"], "sessions": ["a"], "pr_outcomes": {"no PR": 1}}
+    }

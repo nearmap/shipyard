@@ -69,6 +69,7 @@ class _Resolved:
     values: dict
     provenance: dict[str, str]
     root: Path
+    refused_locks: list[str]
 
 
 _STATE: _Resolved | None = None
@@ -469,6 +470,25 @@ def weakened() -> list[str]:
     return out
 
 
+def record_dispatch_fill(session_id: str, agent: str, model: str | None, effort: str | None) -> None:
+    """Log one dispatch whose omitted `model`/`effort` the agent tool guard filled below the shipped default.
+
+    The transcript keeps the dispatch as the caller wrote it, so `/sy:retro` reads the filled fields here.
+    """
+    entry = {"session_id": session_id, "agent": agent, "model": model, "effort": effort, "count": 1}
+    with _fill_ledger().open("a", encoding="utf-8") as ledger:
+        ledger.write(json.dumps(entry) + "\n")
+
+
+def dispatch_fills() -> dict[str, list[dict]]:
+    """Every logged guard fill, by session id, shaped like a session row's `dispatch_bindings`."""
+    path, out = _fill_ledger(), {}
+    for line in path.read_text(encoding="utf-8").splitlines() if path.is_file() else []:
+        entry = json.loads(line)
+        out.setdefault(entry.pop("session_id"), []).append(entry)
+    return out
+
+
 def effort_ceiling() -> tuple[str, str]:
     """The highest effort this runtime grants a subagent, and where that answer came from.
 
@@ -536,10 +556,9 @@ def repo_name(start: Path | None = None) -> str:
 def repo_scratch_dir(start: Path | None = None) -> Path:
     """This repository's own scratch directory, resolved identically from any worktree of it.
 
-    `start` names the directory to resolve from — a hook passes the event's own cwd, so guard and
-    guarded resolve from one cwd concept; the default is the resolved repository root, which is what a
-    direct in-session caller means. Refuses when the resolved directory contains, or is, any worktree
-    of this repository.
+    `start` names the directory to resolve from; the default is the resolved repository root, which the
+    `scratch_dir` tool and the review guard both use, so guard and guarded agree. Refuses when the resolved
+    directory contains, or is, any worktree of this repository.
     """
     origin = Path(start) if start is not None else repo_root()
     common = _git_common_dir(origin)
@@ -692,6 +711,8 @@ def validate() -> list[str]:
         values, provenance = resolve()
     except ConfigError as exc:
         return [str(exc), *errors]
+    assert _STATE is not None
+    errors.extend(_STATE.refused_locks)
 
     # Everything past resolution reports its own read failure as an error too, warm or cold: the server
     # resolves once per process, so a layer edited into invalid JSON afterwards raised out of the one
@@ -867,16 +888,38 @@ def _resolve_uncached() -> _Resolved:
     root = repo_root()
     values = _load_json(plugin_root() / "config" / "defaults.json")
     provenance = {key: "shipped-default" for key in _flatten(values)}
+    loaded: dict[str, dict] = {}
     for label, path in layers(root):
         if not path.is_file():
             continue
-        layer = _load_json(path)
+        layer = loaded[label] = _load_json(path)
         for key in _flatten(layer):
             provenance[key] = label
         values = _deep_merge(values, layer)
     values.pop("$schema", None)
     _apply_derived_defaults(values, provenance, root)
-    return _Resolved(values=values, provenance=provenance, root=root)
+    refused = _hold_committed_floors(values, provenance, loaded.get("repo-committed", {}))
+    return _Resolved(values=values, provenance=provenance, root=root, refused_locks=refused)
+
+
+def _hold_committed_floors(values: dict, provenance: dict[str, str], committed: dict) -> list[str]:
+    """Restore each committed `min_model`/`min_effort` a repo-local layer lowered, one refusal per restore."""
+    tiers = values.get("models", {}).get("tiers", {})
+    refused = []
+    for name, locked in sorted(committed.get("models", {}).get("agents", {}).items()):
+        for field, order in (("min_model", MODEL_ORDER), ("min_effort", EFFORT_ORDER)):
+            key, lock = f"models.agents.{name}.{field}", locked.get(field)
+            if lock is None or provenance.get(key) != "repo-local":
+                continue
+            binding = values["models"]["agents"][name]
+            local, floor = _resolve_tier(binding[field], tiers), _resolve_tier(lock, tiers)
+            if floor in order and (local not in order or order.index(local) < order.index(floor)):
+                refused.append(
+                    f"{key} is {binding[field]!r} (from repo-local) but the committed config locks it at {lock!r}; "
+                    "the committed floor holds. Remove the repo-local value, or lower the committed one."
+                )
+                binding[field], provenance[key] = lock, "repo-committed"
+    return refused
 
 
 def _apply_derived_defaults(values: dict, provenance: dict[str, str], root: Path) -> None:
@@ -1021,6 +1064,10 @@ def _looks_like_secret(name: str) -> bool:
     except ConfigError:
         extra = frozenset()
     return looks_like_secret_name(name, extra=extra)
+
+
+def _fill_ledger() -> Path:
+    return scratch_dir("dispatch-fills") / "fills.jsonl"
 
 
 def _resolve_tier(value: object, tiers: dict) -> object:

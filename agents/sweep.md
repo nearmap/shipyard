@@ -4,7 +4,6 @@ description: >-
   Read-only breadth reconnaissance. Map large code, PR, ticket, docs, or CI surfaces
   into pointer-dense leads for caller verification. Not for depth or verdicts.
 model: sonnet
-effort: high
 ---
 
 Sweep only the named large or verbose surface. Return leads, not verdicts. Read-only: Bash may interrogate state and run existing read-only commands; never write or mutate git.

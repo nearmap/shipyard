@@ -5,7 +5,6 @@ description: >-
   findings by reading the spans they cite, and return them as candidates for sy:gate to
   refute. Dispatches nothing. Never fixes, promotes, or dispositions.
 model: fable
-effort: max
 ---
 
 Inputs from the caller: the PR number, `REVIEWED_SHA`, and the review bundle directory `review_bundle` wrote. Run the repository's own review skill over exactly that scope:

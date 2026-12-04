@@ -137,7 +137,7 @@ models.agents.gate.model is 'sonnet' (from repo-local) but gate has a floor of '
 Lower the floor itself with models.agents.gate.min_model to dispatch below it.
 ```
 
-Any config layer may set `models.agents.<name>.min_model` and `min_effort`, which replace the shipped floor, lower included, so a repo can trial a cheaper reviewer. Nothing below what Shipyard ships is silent: `agent_model` returns it in `below_shipped_default`, `validate_config` lists it with the layer that set it, and `/sy:retro` counts dispatches below the shipped default per agent, beside their PRs' outcomes. Raising a floor locks a repo's own minimum.
+Any config layer may set `models.agents.<name>.min_model` and `min_effort`, which replace the shipped floor, lower included, so a repo can trial a cheaper reviewer. Nothing below what Shipyard ships is silent: `agent_model` returns it in `below_shipped_default`, `validate_config` lists it with the layer that set it, and `/sy:retro` counts dispatches below the shipped default per agent, beside their PRs' outcomes, guard-filled ones included. A committed floor locks a repo's own minimum: `validate_config` refuses a repo-local value below it.
 
 `python scripts/validate.py` fails when a shipped default sits below a shipped floor. Most agents have permissive floors, so `{"models": {"agents": {"hunt": {"model": "cheap"}}}}` is fine.
 
@@ -146,8 +146,8 @@ Any config layer may set `models.agents.<name>.min_model` and `min_effort`, whic
 The `Agent` tool takes an `effort` parameter (Claude Code 2.1.292 and later), so effort resolves and dispatches exactly like model: `agent_model` reports the agent's `models.agents.<name>.effort`, clamped up to its `min_effort` floor, and the dispatch passes that value. A caller with its own source of truth — a ship profile's effort — passes it as `agent_model`'s `effort` argument and gets the same clamp. So:
 
 - changing `models.agents.<name>.effort` and reloading changes the next dispatch, never a running agent;
-- frontmatter `effort:` is only the fallback when a dispatch passes none, and it must not sit below the floor;
-- precedence is `CLAUDE_CODE_EFFORT_LEVEL`, then the per-dispatch parameter, then frontmatter, then the session's effort, and the `maxEffortLevel` setting caps all of them — which is why `validate_config` fails when `CLAUDE_CODE_EFFORT_LEVEL` is set;
+- an omitted effort is filled from the binding; frontmatter names only `model:`;
+- precedence is `CLAUDE_CODE_EFFORT_LEVEL`, then the per-dispatch parameter, then the session's effort, and the `maxEffortLevel` setting caps all of them — which is why `validate_config` fails when `CLAUDE_CODE_EFFORT_LEVEL` is set;
 - the effort an agent actually ran at is the `efforts` list on its `by_agent` row of the `usage_summarize` roll-up.
 
 ### The effort ceiling

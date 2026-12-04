@@ -6,6 +6,7 @@ from pathlib import Path
 import subprocess
 
 import mcp
+from mcp.types import TextContent
 import pytest
 
 from sy_tools import config, server
@@ -48,7 +49,9 @@ async def test_the_sandbox_is_the_scratch_dir_tools_root_even_when_the_event_cwd
     try:
         async with mcp.Client(server.mcp) as client:
             result = await client.call_tool('scratch_dir', {'repo': True})
-        tool_root = Path(json.loads(result.content[0].text)['path'])
+        content = result.content[0]
+        assert isinstance(content, TextContent), content
+        tool_root = Path(json.loads(content.text)['path'])
         assert tool_root.name == 'target-repo', tool_root
         cwd = str(other)
         assert review_guard.decision('gate', 'Write', {'file_path': str(tool_root / 'v.md')}, cwd=cwd) is None
@@ -68,6 +71,15 @@ def test_every_sandbox_write_mode_is_contained_by_the_resolved_root(mode):
     assert review_guard.decision(mode, 'Write', {'file_path': '/tmp/out.txt'}, cwd=cwd) is not None
     escape = {'file_path': str(root / '..' / 'elsewhere' / 'a.py')}
     assert review_guard.decision(mode, 'Write', escape, cwd=cwd) is not None
+
+
+@pytest.mark.parametrize('mode', sorted(review_guard.SANDBOX_WRITE_MODES))
+def test_no_sandbox_write_brief_resolves_a_scratch_dir_the_guard_denies(mode):
+    """A brief that resolves `scratch_dir` by identifier writes into a sibling of the sandbox root."""
+    brief = (Path(__file__).parents[3] / 'agents' / f'{mode}.md').read_text()
+    assert '{"identifier"' not in brief and 'scratch_dir(<' not in brief, (
+        f'agents/{mode}.md resolves a scratch_dir outside the repository root its guard allows'
+    )
 
 
 def test_repo_standards_is_refused_a_write_even_inside_the_sandbox_root():

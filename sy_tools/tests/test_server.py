@@ -2285,7 +2285,7 @@ def fixed_config(monkeypatch) -> dict[str, Any]:
 
 def test_get_config_reads_keys_in_one_call_and_leaves_the_single_key_return_alone(fixed_config):
     """`keys` is additive: every caller parsing `key`/`value` today has to keep working."""
-    keys = ["ci.poll_timeout", "columns.ready"]
+    keys = ("ci.poll_timeout", "columns.ready")
     assert server.get_config(keys=keys) == {"values": {k: fixed_config[k] for k in keys}}, (
         "`keys` must report every key it was given, keyed by name"
     )
@@ -2296,8 +2296,8 @@ def test_get_config_reads_keys_in_one_call_and_leaves_the_single_key_return_alon
 
 def test_get_config_refuses_an_unknown_key_unless_a_default_or_optional_covers_it(fixed_config):
     with pytest.raises(server.ToolError, match=re.escape("ghost.key")):
-        server.get_config(keys=["columns.ready", "ghost.key"])
-    assert server.get_config(keys=["ghost.key", "columns.ready"], default="fallback") == {
+        server.get_config(keys=("columns.ready", "ghost.key"))
+    assert server.get_config(keys=("ghost.key", "columns.ready"), default="fallback") == {
         "values": {"ghost.key": "fallback", "columns.ready": "Fixture Ready"}
     }, "a default must cover every key in `keys`"
     assert server.get_config("ghost.key", optional=True) == {"key": "ghost.key", "value": ""}, (
@@ -2326,12 +2326,12 @@ def test_agent_model_resolves_names_in_one_call_with_or_without_the_plugin_prefi
         "ship-build": {"model": "sonnet", "effort": "medium", "clamped": True},
     }
     monkeypatch.setattr(server.config, "agent_binding", lambda name, **_: bindings[name])
-    assert server.agent_model(names=["sy:ship-build", "gate"]) == {
+    assert server.agent_model(names=("sy:ship-build", "gate")) == {
         "agents": {"sy:ship-build": bindings["ship-build"], "gate": bindings["gate"]}
     }, "`names` must report one binding per name as given, resolved without the `sy:` prefix"
     assert server.agent_model("sy:gate") == bindings["gate"], "the single-name return shape must be unchanged"
     with pytest.raises(server.ToolError, match="pass `name`, not `names`"):
-        server.agent_model(names=["gate"], effort="high")
+        server.agent_model(names=("gate",), effort="high")
     calls = []
     monkeypatch.setattr(server.config, "agent_binding", lambda name, **kw: calls.append((name, kw)) or bindings[name])
     server.agent_model("gate", model="opus", effort="max")

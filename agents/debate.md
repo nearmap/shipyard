@@ -6,7 +6,6 @@ description: >-
   and returns only the synthesized findings — never the raw exchange — for the
   user to steer.
 model: opus
-effort: high
 ---
 
 Inputs: the decision under debate as one neutral sentence; the seed evidence the caller already gathered (paths, findings, anchors — do not make `sy:debater` rediscover it). Dispatch per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/model-dispatch.md`. Where the repository names a docs MCP server, search it first, and treat every other server's tools as read-only, per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/docs-mcp.md`.

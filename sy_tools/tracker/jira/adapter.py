@@ -28,10 +28,10 @@ from . import adf
 
 TOKEN_ENV = "ACLI_TOKEN"
 # The sy server reads its environment once, from the Claude Code process that started it.
-TOKEN_HINT = (
-    f"a wrong or revoked {TOKEN_ENV} or a wrong tracker_config.email causes this; the sy server holds the "
-    f"{TOKEN_ENV} Claude Code started with, so after exporting or rotating it since, restart Claude Code: "
-    "/mcp reconnect does not refresh it"
+TOKEN_CAUSES = f"a wrong or revoked {TOKEN_ENV} or a wrong tracker_config.email causes this"
+TOKEN_RESTART = (
+    f"The sy server holds the {TOKEN_ENV} Claude Code started with, so after exporting or rotating it since, "
+    "restart Claude Code: /mcp reconnect does not refresh it"
 )
 API = "/rest/api/3"
 
@@ -532,7 +532,7 @@ async def request(
             # byte-for-byte.
             resp = await client.request(method, url, content=data, headers=sent)
             if not resp.is_success:
-                hint = f"; {TOKEN_HINT}" if resp.status_code == 401 else ""
+                hint = f"; {TOKEN_CAUSES}. {TOKEN_RESTART}" if resp.status_code == 401 else ""
                 raise JiraStatusError(
                     f"HTTP {resp.status_code} from {method} {url}: {resp.text[:2000]}{hint}", resp.status_code
                 )
@@ -950,7 +950,7 @@ def _credentials() -> tuple[str, str]:
         )
     if not token:
         raise TrackerError(
-            f"{TOKEN_ENV} is unset in the environment; it is a secret and never lives in a config file. {TOKEN_HINT}"
+            f"{TOKEN_ENV} is unset in the environment; it is a secret and never lives in a config file. {TOKEN_RESTART}"
         )
     base = (site if site.startswith("http") else f"https://{site}").rstrip("/")
     if "@" in base.partition("://")[2].partition("/")[0]:

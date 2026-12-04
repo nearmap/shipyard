@@ -2,8 +2,8 @@
 
 Commands:
   PYTHONPATH="${CLAUDE_PLUGIN_ROOT}" python -P -m sy_tools.update_notice hook
-      Print one line naming the installed and released versions and the exact update command, or nothing
-      when the install is current or the plugin runs from a checkout (`--plugin-dir`), which is no install.
+      Print a `systemMessage` JSON naming the installed and released versions and the exact update command,
+      or nothing when the install is current or the plugin runs from a checkout (`--plugin-dir`), which is no install.
       The release tags are read at most once a day; a failed read is reported once and waits a day too.
 """
 from __future__ import annotations
@@ -14,19 +14,20 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import subprocess
 import sys
 from typing import Any
 
 from . import config
 
-INSTALLED = Path.home() / ".claude" / "plugins" / "installed_plugins.json"
 TAG = re.compile(r"sy--v(\d+)\.(\d+)\.(\d+)")
 CHECK_EVERY = timedelta(days=1)
+PROJECT_SCOPES = ("project", "local")
 
 
 def main() -> int:
-    """Run the `hook` command: one notice line on stdout when behind, loud on stderr when the check fails.
+    """Run the `hook` command: a `systemMessage` JSON on stdout when behind, loud on stderr when the check fails.
 
     Exits 0 or 1, never 2: a startup hook reports and never blocks.
     """
@@ -47,29 +48,39 @@ def main() -> int:
         print(f"sy update check: cannot read the release tags: {exc}", file=sys.stderr)
         return 1
     if latest and _version(latest) > _version(manifest["version"]):
-        where = f"cd {entry['projectPath']} && " if entry.get("scope") == "project" else ""
-        print(
+        scope = entry.get("scope", "user")
+        where = f"cd {shlex.quote(entry['projectPath'])} && " if scope in PROJECT_SCOPES else ""
+        notice = (
             f"sy: Shipyard {manifest['version']} is installed and {latest} is released. Update with "
-            f"`{where}claude plugin update {key} --scope {entry.get('scope', 'user')} -y`; "
-            "it takes effect in the next session."
+            f"`{where}claude plugin update {key} --scope {scope} -y`; it takes effect in the next session."
         )
+        print(json.dumps({"systemMessage": notice}))
     return 0
 
 
 def _install_for(root: Path, cwd: Path) -> tuple[str, dict[str, Any]] | None:
-    """The installed-plugins entry this session runs, preferring a project entry whose path holds `cwd`."""
-    if not INSTALLED.is_file():
+    """The installed-plugins entry this session runs: a project or local entry whose path holds `cwd`, else user."""
+    installed = _installed()
+    if not installed.is_file():
         return None
-    plugins = json.loads(INSTALLED.read_text(encoding="utf-8")).get("plugins", {})
+    plugins = json.loads(installed.read_text(encoding="utf-8")).get("plugins", {})
     matches = [
         (key, entry) for key, entries in plugins.items() for entry in entries
         if Path(str(entry.get("installPath", ""))).resolve() == root
     ]
     project = [
-        m for m in matches if m[1].get("scope") == "project" and m[1].get("projectPath")
+        m for m in matches if m[1].get("scope") in PROJECT_SCOPES and m[1].get("projectPath")
         and cwd.is_relative_to(Path(m[1]["projectPath"]).resolve())
     ]
-    return (project or [m for m in matches if m[1].get("scope") != "project"] or [None])[0]
+    return (project or [m for m in matches if m[1].get("scope", "user") == "user"] or [None])[0]
+
+
+def _installed() -> Path:
+    """Claude Code's plugin registry; `CLAUDE_CODE_PLUGIN_CACHE_DIR` names the plugins root, despite its name."""
+    root = os.environ.get("CLAUDE_CODE_PLUGIN_CACHE_DIR")
+    if not root:
+        root = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude") / "plugins"
+    return Path(root) / "installed_plugins.json"
 
 
 def _latest(repository: str) -> str | None:

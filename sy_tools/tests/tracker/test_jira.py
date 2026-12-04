@@ -314,6 +314,8 @@ async def test_missing_inputs_name_what_is_missing(credentials, artifact, monkey
         await adapter.JiraAdapter().attach_artifact("PROJ-1", artifact)
     assert adapter.TOKEN_ENV in str(missing_token.value)
     assert "config" in str(missing_token.value), "the message must say where the secret does not belong"
+    assert "restart Claude Code" in str(missing_token.value), "a token exported after start needs a restart"
+    assert "revoked" not in str(missing_token.value), "an unset token has no revoked or wrong-email cause"
 
     monkeypatch.setenv(adapter.TOKEN_ENV, FAKE_TOKEN)
     monkeypatch.setattr(adapter.config, "get", lambda path, *, default=None: default)

@@ -1026,5 +1026,6 @@ def _build_inputs() -> str:
     parts = [f"{f.name}:{f.read_text(encoding='utf-8')}" for f in sorted((root / "config").glob("*.json"))]
     for agent in sorted((root / "agents").glob("*.md")):
         lines = agent.read_text(encoding="utf-8").splitlines()
-        parts += [f"{agent.stem}:{line}" for line in lines if line.startswith(("model:", "effort:"))]
+        head = lines[1:lines.index("---", 1)] if lines[:1] == ["---"] else []
+        parts += [f"{agent.stem}:{line}" for line in head if line.startswith(("model:", "effort:"))]
     return hashlib.sha256("\n".join(parts).encode()).hexdigest()

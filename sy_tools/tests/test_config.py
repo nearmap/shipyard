@@ -1205,6 +1205,10 @@ def test_the_fingerprint_moves_with_config_build_inputs_and_not_with_other_plugi
         (plugin / "skills" / "x.md").write_text("new prose", encoding="utf-8")
         (plugin / "agents" / "gate.md").write_text("---\nname: gate\neffort: max\n---\nnew body\n", encoding="utf-8")
         assert config.fingerprint() == first, "a skill or agent-body edit must not move the digest"
+        (plugin / "agents" / "gate.md").write_text(
+            "---\nname: gate\neffort: max\n---\nnew body\nmodel: x\n", encoding="utf-8"
+        )
+        assert config.fingerprint() == first, "a body line that looks like frontmatter must not move the digest"
         (plugin / "agents" / "gate.md").write_text("---\nname: gate\neffort: high\n---\nnew body\n", encoding="utf-8")
         second = config.fingerprint()
         assert second != first, "an agent effort edit must move the digest"

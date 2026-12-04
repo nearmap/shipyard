@@ -20,6 +20,7 @@ from . import config, ship_events
 from .atomic import atomic_write
 
 FIELD = re.compile(r"^(TL;DR|REVIEWED_SHA|VERDICT_FILE):\s*(.+?)\s*$", re.M)
+SPLIT = re.compile(r"^SPLIT_REQUIRED\b", re.M)
 
 
 def record(event: dict[str, Any]) -> Path | None:
@@ -28,7 +29,8 @@ def record(event: dict[str, Any]) -> Path | None:
         return None
     brief, last = brief_and_verdict(Path(event["agent_transcript_path"]))
     fields = dict(FIELD.findall(last))
-    if not {"REVIEWED_SHA", "VERDICT_FILE"} <= fields.keys() or "SPLIT_REQUIRED" in last:
+    split = SPLIT.search(last) or fields.get("TL;DR", "").endswith("review incomplete")
+    if not {"REVIEWED_SHA", "VERDICT_FILE"} <= fields.keys() or split:
         return None
     state = _state_file(brief)
     if state is None:

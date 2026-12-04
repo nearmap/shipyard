@@ -29,30 +29,30 @@ SKIP = ("*.lock", "*.lock.json", "pixi.lock", "package-lock.json", "*.min.js", "
 def build(tree: Path, base: str, head: str, description: str = "", state: Path | None = None) -> Path:
     """Write the bundle for `base..head` as checked out at `tree`, and return its directory.
 
-    `tree` must be at `head` and `base` an ancestor of it. Skipped paths are lock files, generated or binary
-    files and anything `.gitattributes` marks `linguist-generated`; they stay in `metadata.json`.
+    `tree` must be at `head`. The diff is between the two trees, so `base` need not be an ancestor: after a
+    rebase it is the prior reviewed head, which has left the branch. Skipped paths are lock files, generated or
+    binary files and anything `.gitattributes` marks `linguist-generated`; they stay in `metadata.json`.
     """
     at = _git(tree, "rev-parse", "HEAD")
     assert at == _git(tree, "rev-parse", head), f"{tree} is at {at}, not {head}"
     head, base = at, _git(tree, "rev-parse", base)
-    assert subprocess.run(["git", "-C", str(tree), "merge-base", "--is-ancestor", base, head]).returncode == 0, (
-        f"{base} is not an ancestor of {head}"
-    )
     out = config.repo_scratch_dir(tree) / f"review-bundle-{head[:12]}"
     out.mkdir(parents=True, exist_ok=True)
     generated = _generated(tree)
-    status = {}
+    status: dict[str, str] = {}
     for row in _git(tree, "diff", "--name-status", "--no-renames", f"{base}..{head}").splitlines():
         code, path = row.split("\t", 1)
         status[path] = code
-    files = []
+    files: list[dict[str, Any]] = []
     for row in _git(tree, "diff", "--numstat", "--no-renames", f"{base}..{head}").splitlines():
         added, deleted, path = row.split("\t", 2)
-        skip = any(fnmatch.fnmatch(Path(path).name, g) for g in SKIP) or any(
-            fnmatch.fnmatch(path, g) for g in generated
+        skip = (
+            added == "-"
+            or any(fnmatch.fnmatch(Path(path).name, g) for g in SKIP)
+            or any(fnmatch.fnmatch(path, g) for g in generated)
         )
         files.append({"path": path, "status": status[path], "additions": added, "deletions": deleted, "skip": skip})
-    kept = [f["path"] for f in files if not f["skip"]]
+    kept: list[str] = [f["path"] for f in files if not f["skip"]]
     meta = {
         "tree": str(tree),
         "base_sha": base,
@@ -105,7 +105,7 @@ def _notebook_diff(tree: Path, base: str, head: str, path: str) -> str:
 
 
 def _governing(tree: Path, paths: list[str]) -> list[dict[str, Any]]:
-    """Each governing doc at the head, nearest directory first, with the changed paths under it."""
+    """Each governing doc at the head, sorted by path, with the changed paths under it."""
     docs: dict[str, list[str]] = {}
     for path in paths:
         for parent in [*Path(path).parents]:

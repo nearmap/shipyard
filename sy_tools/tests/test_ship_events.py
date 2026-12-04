@@ -84,8 +84,11 @@ def test_an_illegal_transition_is_logged_and_still_applied(state):
     ]
     out = server.ship_phase("return", "gate", p)
     assert out["phase_active"] is None and out["illegal"] == ["SHIP-P03 return GATE while phase_active is 'BUILD'"]
+    server.ship_state_update(p, fields={"phase_checkpoint": {"slices": "keep me"}})
     out = server.ship_gate_round(p, entry={"verdict": "PASS"})
-    assert yaml.safe_load(state.read_text())["gate_rounds_total"] == 1, "the round lands despite the log"
+    saved = yaml.safe_load(state.read_text())
+    assert saved["gate_rounds_total"] == 1, "the round lands despite the log"
+    assert saved["phase_checkpoint"] == {"slices": "keep me"}, "an entry without a checkpoint keeps the saved one"
     assert len(out["illegal"]) == 3, out["illegal"]
     assert len(yaml.safe_load(state.read_text())["transition_log"]) == 3, "one entry per illegal event"
 
@@ -163,7 +166,7 @@ def test_a_pending_question_is_kept_for_a_resume_only_when_it_can_be_re_asked(st
 
 def test_a_round_of_only_low_and_nit_findings_makes_the_next_pass_terminal_whatever_their_impact():
     low = [{**_finding("doc"), "severity": "LOW"}, {**_finding("nit"), "severity": "NIT"}]
-    log = [{"round": 1, "human_thread_fix": False, **_round(*low)}]
+    log: list[dict[str, Any]] = [{"round": 1, "human_thread_fix": False, **_round(*low)}]
     assert ship_events.derive({"gate_round_log": log}, cap=3)["next_pass_terminal"]
     log[0]["findings"].append(_finding("med"))
     assert not ship_events.derive({"gate_round_log": log}, cap=3)["next_pass_terminal"], "a breaking MED is not"
@@ -173,7 +176,14 @@ LEGACY = yaml.safe_load((Path(__file__).parent / "fixtures" / "ship_state" / "mi
 OBSERVED_LOG = [{"at": "2026-11-29T06:06:17+00:00", "event": "return START", "illegal": ["SHIP-P03 return START"]}]
 
 
-@pytest.mark.parametrize("seed", [LEGACY, {**LEGACY, "transition_log": OBSERVED_LOG}], ids=["d98b090", "831495b"])
+LEGACY_STACKED = {**LEGACY, "stacked_on_pr": 12, "stacked_on_synced_sha": "5" * 40, "stacked_on_landed_sha": "6" * 40}
+
+
+@pytest.mark.parametrize(
+    "seed",
+    [LEGACY, LEGACY_STACKED, {**LEGACY, "transition_log": OBSERVED_LOG}],
+    ids=["d98b090", "d98b090-stacked", "831495b"],
+)
 def test_a_state_file_from_an_older_build_loads_and_keeps_every_field(seed, tmp_path, monkeypatch):
     monkeypatch.setattr(server.config, "get", lambda key: 3)
     path = tmp_path / "ship-state.yaml"
@@ -223,3 +233,28 @@ def test_a_finished_gate_opens_its_round_once_and_the_worker_entry_fills_it(tmp_
     after = yaml.safe_load(state.read_text())
     assert after["gate_rounds_total"] == 3 and after["gate_round_log"][-1]["opened_by"] == "gate_stop"
     assert not after.get("transition_log"), after.get("transition_log")
+
+
+@pytest.mark.parametrize(
+    ("tldr", "extra", "opens"),
+    [
+        ("not safe to ship", "- agents/x.md:3 quotes `SPLIT_REQUIRED` in its prose", True),
+        ("not safe to ship — review incomplete", "SPLIT_REQUIRED\n- partition: sy_tools/", False),
+    ],
+    ids=["quoted", "split"],
+)
+def test_only_a_split_return_keeps_the_hook_from_opening_a_round(tldr, extra, opens, tmp_path, monkeypatch):
+    root = tmp_path / "scratch"
+    state = root / "AM-1" / "ship-state.yaml"
+    state.parent.mkdir(parents=True)
+    state.write_text(yaml.safe_dump({"phase_active": "GATE", "gate_rounds_total": 0, "gate_round_log": []}))
+    monkeypatch.setattr(gate_stop.config, "get", lambda key: str(root))
+    ret = f"{extra}\nTL;DR: {tldr}\nREVIEWED_SHA: abc\nVERDICT_FILE: /v/v1"
+    rows = [
+        {"type": "user", "message": {"content": f"Review. Plan: {root}/AM-1/plan-v1.md"}},
+        {"type": "assistant", "message": {"content": [{"type": "text", "text": ret}]}},
+    ]
+    transcript = tmp_path / "gate.jsonl"
+    transcript.write_text("\n".join(json.dumps(r) for r in rows))
+    written = gate_stop.record({"agent_type": "sy:gate", "agent_transcript_path": str(transcript)})
+    assert (written == state) is opens, written

@@ -230,7 +230,10 @@ async def update_issue(
 async def find_issues(
     status: Annotated[
         str | None,
-        Field(description="Keep only issues at this stage: `backlog`, `ready`, `in-progress`, `in-review`, `done`."),
+        Field(
+            description="Keep only issues at this stage: `backlog`, `ready-to-spec`, `ready`, `in-progress`, "
+            "`in-review`, `done`."
+        ),
     ] = None,
     issue_type: Annotated[
         str | None, Field(description="Keep only issues of this kind: `epic`, `task` or `bug`.")
@@ -262,7 +265,10 @@ async def set_status(
     issue: IssueId,
     status: Annotated[
         str,
-        Field(description="Stage to move the issue to: `backlog`, `ready`, `in-progress`, `in-review` or `done`."),
+        Field(
+            description="Stage to move the issue to: `backlog`, `ready-to-spec`, `ready`, `in-progress`, "
+            "`in-review` or `done`."
+        ),
     ],
 ) -> dict[str, Any]:
     """Move an issue to a canonical lifecycle status.

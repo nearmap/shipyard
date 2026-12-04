@@ -20,7 +20,7 @@ PLUGIN_ROOT = Path(__file__).resolve().parents[2]
 
 FIXTURE_COLUMNS = {
     "backlog": "Fixture Backlog", "ready": "Fixture Ready", "in_progress": "Fixture In Progress",
-    "in_review": "Fixture In Review", "done": "Fixture Done",
+    "in_review": "Fixture In Review", "done": "Fixture Done", "ready_to_spec": "Fixture Ready To Spec",
 }
 FIXTURE_LAYER = {
     "$schema": "https://raw.githubusercontent.com/nearmap/shipyard/main/config/schema.json",

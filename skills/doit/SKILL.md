@@ -17,7 +17,7 @@ $ARGUMENTS
 
 ## 1. Scope it
 
-Plan against fresh `origin/main`. Do `/sy:spec` §1's premise and prior-work check, and stop on its terms when the premise fails (`${CLAUDE_PLUGIN_ROOT}/skills/spec/SKILL.md`). Read an existing Task's body and comments directly. Read the surface directly: doit dispatches no `sy:sweep` and no `sy:trace`. Read durable memory early (`memory_list`, per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/memory.md`), and refute a lesson this research contradicts with `memory_refute`. Resolve standards in the `repo-standards` delegate, as `/sy:spec` §3's first bullet does.
+Plan against fresh `origin/main`. Do `/sy:spec` §1's premise and prior-work check, and stop on its terms when the premise fails (`${CLAUDE_PLUGIN_ROOT}/skills/spec/SKILL.md`). Read an existing Task's body and comments directly; set it `ready-to-spec` and `assign` it to yourself. Read the surface directly: doit dispatches no `sy:sweep` and no `sy:trace`. Read durable memory early (`memory_list`, per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/memory.md`), and refute a lesson this research contradicts with `memory_refute`. Resolve standards in the `repo-standards` delegate, as `/sy:spec` §3's first bullet does.
 
 ## 2. Route bigger work to /sy:spec
 
@@ -27,7 +27,7 @@ Stop and route to `/sy:spec` when any of these holds:
 - an open decision changes scope, design or acceptance, and it cannot be put as named candidates without more research;
 - the work does not fit one PR.
 
-An open question that a cheap read-only check can settle in minutes, such as sampling more cases or reading more logs, is not a route: run the check, or ask through `AskUserQuestion` with running it as one option. A lens in the standards contract's `LENSES` is not a route: write each one into the plan as a verification obligation. An owner choice between named candidates is not a route either: ask it in §4's sign-off. Doit runs a narrowed `sy:debate` pass and skips the `sy:spec-gate` review, and these conditions are what keep that safe. Send a status update that names the condition and the evidence, then end with `/sy:spec <the same argument>`. Write nothing to the tracker on this path.
+An open question that a cheap read-only check can settle in minutes, such as sampling more cases or reading more logs, is not a route: run the check, or ask through `AskUserQuestion` with running it as one option. A lens in the standards contract's `LENSES` is not a route: write each one into the plan as a verification obligation. An owner choice between named candidates is not a route either: ask it in §4's sign-off. Doit runs a narrowed `sy:debate` pass and skips the `sy:spec-gate` review, and these conditions are what keep that safe. Send a status update that names the condition and the evidence, then end with `/sy:spec <the same argument>`. Write nothing else to the tracker on this path.
 
 ## 3. Draft the short plan
 

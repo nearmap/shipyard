@@ -30,11 +30,12 @@ A drifted board option — the real `Status` column or `Type` option name no lon
 
 ## Type and status mapping (both are Projects v2 single-select fields)
 
-`Type` options are fixed (`Epic`/`Task`/`Bug`, case-insensitive). `Status` options are the five per-repo column names, read from config, so the table shows the config source:
+`Type` options are fixed (`Epic`/`Task`/`Bug`, case-insensitive). `Status` options are the per-repo column names, read from config, so the table shows the config source:
 
 | Canonical type | `Type` option | | Canonical status | `Status` option (from config) |
 |---|---|---|---|---|
 | `epic` | Epic | | `backlog` | `columns.backlog` |
+| | | | `ready-to-spec` | `columns.ready_to_spec`, else `columns.backlog` |
 | `task` | Task | | `ready` | `columns.ready` |
 | `bug` | Bug | | `in-progress` | `columns.in_progress` |
 | | | | `in-review` | `columns.in_review` |

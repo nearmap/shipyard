@@ -34,7 +34,7 @@ Run `sy:debate` over the decomposition unconditionally (`${CLAUDE_PLUGIN_ROOT}/s
 
 ## 6. Approval
 
-One `AskUserQuestion` naming every mutation: create N Tasks in `backlog` under the epic; `add-dependency` each blocker; post one `# MVP reference` comment per derived Task; post a `harvest` ledger entry carrying the reference SHA and `# MVP coverage manifest` on the MVP ticket; when the parent epic carries a `/sy:plan` roadmap, post one decision-log delta on it.
+One `AskUserQuestion` naming every mutation: create N Tasks under the epic, each in `ready-to-spec`, or `backlog` while an open blocker holds it; `add-dependency` each blocker; post one `# MVP reference` comment per derived Task; post a `harvest` ledger entry carrying the reference SHA and `# MVP coverage manifest` on the MVP ticket; when the parent epic carries a `/sy:plan` roadmap, post one decision-log delta on it.
 
 ## 7. Write and verify by read-back
 

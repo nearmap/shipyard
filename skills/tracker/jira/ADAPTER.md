@@ -33,6 +33,7 @@ Each canonical status maps to the Jira status named by the shared, required per-
 | Canonical | Jira status (transition target) |
 |---|---|
 | `backlog` | `columns.backlog` |
+| `ready-to-spec` | `columns.ready_to_spec`, else `columns.backlog` |
 | `ready` | `columns.ready` |
 | `in-progress` | `columns.in_progress` |
 | `in-review` | `columns.in_review` |

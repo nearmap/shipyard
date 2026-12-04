@@ -39,7 +39,7 @@ Each canonical status maps to the Jira status named by the shared, required per-
 | `in-review` | `columns.in_review` |
 | `done` | `columns.done` |
 
-`set-status` resolves the column name, matches it against each reachable transition's *target* status (not the transition's own name — they often coincide but are different fields, and matching the wrong one is a silent move to the wrong column), performs the transition, and re-reads to confirm. When nothing reachable matches, it fails **listing the reachable targets** so a workflow gap is visible rather than absorbed; transition to the correct reachable target, or surface the gap loudly if none maps to the requested canonical status.
+`set-status` resolves the column name, matches it against each reachable transition's *target* status (not the transition's own name — they often coincide but are different fields, and matching the wrong one is a silent move to the wrong column), performs the transition, and re-reads to confirm. An issue already in that column is left there as a success, since many workflows have no self-transition. Otherwise, when nothing reachable matches, it fails **listing the reachable targets** so a workflow gap is visible rather than absorbed; transition to the correct reachable target, or surface the gap loudly if none maps to the requested canonical status.
 
 Inspect the closure reason before treating a `done` issue as delivered — decomposed/superseded closure is not delivery.
 

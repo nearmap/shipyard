@@ -3,9 +3,7 @@ from __future__ import annotations
 
 import io
 import json
-import os
 from pathlib import Path
-import shutil
 import subprocess
 import sys
 
@@ -90,33 +88,35 @@ def test_the_hook_derives_a_ship_block_without_writing_the_state(tmp_path, scrat
     cwd = _checkout(tmp_path, "TASK-123/example-fix")
     (scratch / "TASK-123").mkdir()
     shipped = scratch / "TASK-123" / run_state.SHIP_FILENAME
-    shutil.copy(SHIP_FIXTURE, shipped)
+    seeded_ship = SHIP_FIXTURE.read_text(encoding="utf-8").replace("/tmp/worktrees/TASK-123-example-fix", str(cwd))
+    shipped.write_text(seeded_ship, encoding="utf-8")
 
     code, out, _ = _hook(monkeypatch, capsys, cwd)
 
     assert code == 0
     assert "`/sy:ship TASK-123`" in out and "phase_active: GATE" in out and "pull/42" in out, out
     assert "gate rounds so far: 2" in out and "next: Round 2 dispositioned" in out, out
-    parsed = yaml.safe_load(SHIP_FIXTURE.read_text(encoding="utf-8"))
+    parsed = yaml.safe_load(seeded_ship)
     read = run_state.load(shipped)
     assert {k: str(v) for k, v in read.items()} == {k: str(parsed[k]) for k in run_state.SHIP_KEYS}, read
     seeded = "task: T-1  # seeded by hand\npr: 'PR #4'  # draft\nphase_checkpoint: 'a #b\n  c'\nphase_active: null\n"
     assert run_state.ship_scalars(seeded, shipped) == {
         "task": "T-1", "pr": "PR #4", "phase_checkpoint": "a #b c", "phase_active": None,
     }, "a hand-seeded file's comments and quoted scalars must read as YAML reads them"
-    assert shipped.read_bytes() == SHIP_FIXTURE.read_bytes(), "the hook must never write ship state"
+    assert shipped.read_text(encoding="utf-8") == seeded_ship, "the hook must never write ship state"
+    shipped.write_text(SHIP_FIXTURE.read_text(encoding="utf-8"), encoding="utf-8")
+    assert _hook(monkeypatch, capsys, cwd) == (0, "", ""), "a ship whose worktree is gone has finished"
 
 
-def test_the_hook_is_silent_with_no_recent_run_of_this_repo(tmp_path, scratch, monkeypatch, capsys):
-    cwd = _checkout(tmp_path, "main")
-    for ticket, repo, age in (("PROJ-2", "other-repo", 0), ("PROJ-3", "repo", 25 * 3600)):
+def test_the_hook_is_silent_off_the_runs_ticket_branch(tmp_path, scratch, monkeypatch, capsys):
+    for ticket, repo in (("PROJ-2", "other-repo"), ("PROJ-3", "repo")):
         (scratch / ticket).mkdir()
         path = scratch / ticket / run_state.FILENAME
         path.write_text(json.dumps({"workflow": "spike", "repo": repo, "next": "x"}), encoding="utf-8")
-        stamp = path.stat().st_mtime - age
-        os.utime(path, (stamp, stamp))
 
-    assert _hook(monkeypatch, capsys, cwd) == (0, "", ""), "another repo's run, or a stale one, is not this one"
+    assert _hook(monkeypatch, capsys, _checkout(tmp_path, "main")) == (0, "", ""), "main drives no one run"
+    other = _checkout(tmp_path / "a", "PROJ-2/x")
+    assert _hook(monkeypatch, capsys, other) == (0, "", ""), "another repo's run is not this one"
 
     (scratch / "PROJ-3" / run_state.FILENAME).write_text("[]\n", encoding="utf-8")
     code, out, err = _hook(monkeypatch, capsys, _checkout(tmp_path / "b", "PROJ-3/x"))

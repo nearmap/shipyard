@@ -1360,7 +1360,9 @@ def run_state(
         Field(
             description="Fields to merge: workflow, resume_command, goal, done [{item, evidence}], "
             "decisions [{decision, why}], open_threads, next, dont_reread, tracker_record. Omit to read. "
-            "Write each rule or decision the user gives to `decisions` when it is given; it only appends."
+            "A first write needs workflow, resume_command and next. "
+            "Write each rule or decision the user gives to `decisions` when it is given; it only appends. "
+            "Every other named field, a list included, replaces the stored value whole."
         ),
     ] = None,
 ) -> dict[str, Any]:

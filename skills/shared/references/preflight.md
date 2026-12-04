@@ -25,7 +25,7 @@ The fingerprint, cache and TTL mechanics are tracker-agnostic and live inside th
 
 ## On failure: name it once, then stop
 
-A failed check — presence or liveness — never surfaces as a raw tool error partway through a run. It closes the turn with exactly one `## Action needed` block, stating:
+A failed check — presence or liveness — never surfaces as a raw tool error partway through a run. It stops the run at exactly one `## Action needed` block, stating:
 
 - exactly which variable, file, or command is missing — the adapter's own error text, verbatim, since it already names the specific gap;
 - the one-line fix — set the key in `.shipyard/config.json`, export the adapter's credential, run its one-time login command, or run `/sy:init-repo`;

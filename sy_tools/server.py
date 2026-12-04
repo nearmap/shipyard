@@ -1337,14 +1337,15 @@ def ship_state_update(
     stay comment-free. A path with no file at it is an error and never a new file: the ship START phase seeds
     the state, and creating one at a mistyped path strands the run's real state where nothing will read it.
     A write that changes a field an event verb owns is refused, naming the verb to call instead, and
-    nothing is written.
+    nothing is written. `pending_question`, the owner question a resume re-asks, is null or
+    `{question, options}`; any other shape is refused.
     """
     if not fields:
         raise ToolError("'fields' is required and must name at least one field to write")
     state, loaded = _ship_state("ship_state_update", path, task)
     try:
         after = {**loaded, **ship_events.generic_write(loaded, fields)}
-    except ship_events.EventOwnedWrite as exc:
+    except (ship_events.EventOwnedWrite, ship_events.MalformedField) as exc:
         raise ToolError(str(exc)) from None
     atomic_write(state, yaml.safe_dump(after, sort_keys=False))
     return {"path": str(state), "fields": list(fields)}

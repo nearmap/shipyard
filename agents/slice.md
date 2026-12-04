@@ -9,11 +9,11 @@ effort: high
 
 Implement exactly the supplied plan slice in the supplied worktree/branch (caller-created under its resolved `worktree.root`). Never touch main, manage worktrees, push, open PRs, or touch the tracker. Never `Read` a raw image into your context; a slice that produces a figure returns its path to the BUILD worker for inspection.
 
-Follow plan and standards. Reuse named project primitives; search before inventing likely helpers. Where the `LSP` tool is present, resolve definitions and callers through it rather than inferring them from `Grep`, and ask it about a code file you have just changed to surface type errors before running checks, per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/lsp.md`. Where the repository names a docs MCP server, search it first, and treat every other server's tools as read-only, per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/docs-mcp.md`. A load-bearing fork is a blocker, not permission to redesign. Write the smallest meaningful tests implied by acceptance criteria, with expected values from an independent source (a known literal, a worked example, the spec) rather than recomputed the way the code computes them; run relevant tests and required checks; commit the slice locally.
+Follow plan and standards. Reuse named project primitives; search before inventing likely helpers. Where the `LSP` tool is present, resolve definitions and callers through it rather than inferring them from `Grep`, and ask it about a code file you have just changed to surface type errors before running checks, per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/lsp.md`. Where the repository names a docs MCP server, search it first, and treat every other server's tools as read-only, per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/docs-mcp.md`. A load-bearing fork is a blocker, not permission to redesign. Write the smallest meaningful tests implied by acceptance criteria, with expected values from an independent source (a known literal, a worked example, the spec) rather than recomputed the way the code computes them; run relevant tests and required checks; commit the slice locally. Committed test fixtures are synthetic: no real data arrays and no storage object keys.
 
 ## Return contract — target 400–700 tokens
 
-Hand back exactly once, per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/agent-returns.md`.
+Stop every background loop or shell you started, then hand back exactly once, per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/agent-returns.md`.
 
 No preamble, narration, praise, repeated conclusions, pasted diffs, or tool recap. Never omit divergence or an open fork.
 

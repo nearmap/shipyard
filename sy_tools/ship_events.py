@@ -18,6 +18,7 @@ NEXT_ROUND_CAUSES = frozenset({"gate-finding", "ci-fix", "automated-reviewer", "
 ROUND_KEYS = ("reviewed_sha", "verdict", "findings")
 SOURCES = frozenset({"gate", "repo-review", "automated-reviewer", "human"})
 KINDS = frozenset({"spec_gap", "build_defect", "taste"})
+LOW_GRADES = frozenset({"LOW", "NIT"})
 RULES = {
     "SHIP-S01": "A GATE round entry carries reviewed_sha, verdict and findings.",
     "SHIP-S02": "A GATE round is recorded only while phase_active is GATE.",
@@ -51,6 +52,10 @@ PROSE_ONLY = frozenset(
 
 class EventOwnedWrite(ValueError):
     """A `ship_state_update` write that would change a field only an event verb writes."""
+
+
+class MalformedField(ValueError):
+    """A `ship_state_update` write whose `pending_question` a resume could not re-ask."""
 
 
 EVENT_OWNED = {
@@ -137,13 +142,26 @@ def finish_round(state: dict[str, Any], human_thread_fix: bool, next_round_cause
 def generic_write(state: dict[str, Any], fields: dict[str, Any]) -> dict[str, Any]:
     """`fields` as `ship_state_update` writes them; a change to an event-owned field raises `EventOwnedWrite`.
 
-    A write that leaves such a field as it is, such as a retry or a seed restamp, is accepted.
+    A write that leaves such a field as it is, such as a retry or a seed restamp, is accepted. A
+    `pending_question` that is neither null nor a question with options raises `MalformedField`.
     """
     changed = [f for f in fields if f in EVENT_OWNED and state.get(f) != fields[f]]
     if changed:
         raise EventOwnedWrite(
             "; ".join(f"SHIP-S09 {f} is written only by {EVENT_OWNED[f]}, not ship_state_update" for f in changed)
             + ". Nothing was written."
+        )
+    question = fields.get("pending_question")
+    if question is not None and not (
+        isinstance(question, dict)
+        and isinstance(question.get("question"), str)
+        and question["question"].strip()
+        and isinstance(question.get("options"), list)
+        and question["options"]
+    ):
+        raise MalformedField(
+            "pending_question must be null or a mapping with a non-empty 'question' string and a non-empty "
+            "'options' list, so a resume can re-ask it. Nothing was written."
         )
     return dict(fields)
 
@@ -177,8 +195,9 @@ def derive(state: dict[str, Any], cap: int) -> dict[str, Any]:
     """What the next GATE decision reads: budget, recurring root causes, and whether the next pass is terminal.
 
     Only substantive rounds count against the cap: one that accepted a breaking finding or pushed a
-    human-thread fix. A round not yet finished counts, so an interrupted round never frees budget. A terminal
-    pass that fixed non-breaking findings is followed by one more, which fixes none (`terminal_may_fix`).
+    human-thread fix. A round not yet finished counts, so an interrupted round never frees budget. The pass after
+    a round that accepted only non-breaking or LOW/NIT findings is terminal; a terminal pass that fixed some is
+    followed by one more, which fixes none (`terminal_may_fix`).
     """
     log = [e for e in _log(state) if isinstance(e, dict)]
     base = int(state.get("gate_rounds_budget_base") or 0)
@@ -215,7 +234,7 @@ def _all_low(entry: dict[str, Any]) -> bool:
     return bool(
         accepted
         and not entry.get("human_thread_fix", True)
-        and all(f.get("impact", "breaking") == "non-breaking" for f in accepted)
+        and all(f.get("impact", "breaking") == "non-breaking" or f.get("severity") in LOW_GRADES for f in accepted)
     )
 
 

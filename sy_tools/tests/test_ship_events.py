@@ -148,6 +148,27 @@ def test_the_tool_owns_the_round_number_and_logs_a_generic_write_to_an_event_fie
     assert "bail" in yaml.safe_load(state.read_text()), "restamping an event field unchanged is accepted"
 
 
+def test_a_pending_question_is_kept_for_a_resume_only_when_it_can_be_re_asked(state):
+    p = str(state)
+    asked = {"question": "Raise the round budget?", "options": ["Raise", "Re-spec"]}
+    server.ship_state_update(p, fields={"pending_question": asked})
+    assert yaml.safe_load(state.read_text())["pending_question"] == asked
+    before = state.read_text()
+    with pytest.raises(server.ToolError, match="pending_question must be null"):
+        server.ship_state_update(p, fields={"pending_question": {"question": "Raise?", "options": []}})
+    assert state.read_text() == before, "a question a resume cannot re-ask is refused whole"
+    server.ship_state_update(p, fields={"pending_question": None})
+    assert yaml.safe_load(state.read_text())["pending_question"] is None, "an answer clears it"
+
+
+def test_a_round_of_only_low_and_nit_findings_makes_the_next_pass_terminal_whatever_their_impact():
+    low = [{**_finding("doc"), "severity": "LOW"}, {**_finding("nit"), "severity": "NIT"}]
+    log = [{"round": 1, "human_thread_fix": False, **_round(*low)}]
+    assert ship_events.derive({"gate_round_log": log}, cap=3)["next_pass_terminal"]
+    log[0]["findings"].append(_finding("med"))
+    assert not ship_events.derive({"gate_round_log": log}, cap=3)["next_pass_terminal"], "a breaking MED is not"
+
+
 LEGACY = yaml.safe_load((Path(__file__).parent / "fixtures" / "ship_state" / "mid-gate-d98b090.yaml").read_text())
 OBSERVED_LOG = [{"at": "2026-11-29T06:06:17+00:00", "event": "return START", "illegal": ["SHIP-P03 return START"]}]
 

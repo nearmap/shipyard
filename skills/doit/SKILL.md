@@ -17,7 +17,7 @@ $ARGUMENTS
 
 ## 1. Scope it
 
-Plan against fresh `origin/main`. Do `/sy:spec` §1's premise and prior-work check, and stop on its terms when the premise fails (`${CLAUDE_PLUGIN_ROOT}/skills/spec/SKILL.md`). Read an existing Task's body and comments directly; set it `ready-to-spec` and `assign` it to yourself. Read the surface directly: doit dispatches no `sy:sweep` and no `sy:trace`. Read durable memory early (`memory_list`, per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/memory.md`), and refute a lesson this research contradicts with `memory_refute`. Resolve standards in the `repo-standards` delegate, as `/sy:spec` §3's first bullet does.
+Plan against fresh `origin/main`. Do `/sy:spec` §1's premise and prior-work check, and stop on its terms when the premise fails (`${CLAUDE_PLUGIN_ROOT}/skills/spec/SKILL.md`). Read an existing Task's body and comments directly; set it `ready-to-spec` and `assign` it to yourself. Confirm the scope and ask every question as `/sy:spec` § Scope before routing and §1 do. Read the surface directly: doit dispatches no `sy:sweep` and no `sy:trace`. Read durable memory early (`memory_list`, per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/memory.md`), and refute a lesson this research contradicts with `memory_refute`. Resolve standards in the `repo-standards` delegate, as `/sy:spec` §3's first bullet does.
 
 ## 2. Route bigger work to /sy:spec
 
@@ -33,7 +33,7 @@ An open question that a cheap read-only check can settle in minutes, such as sam
 
 Draft both halves `/sy:spec` §7 defines, with every field it requires: `/sy:ship` and its workers read those fields by name. §7's requirement that spec-gate runs first, and its `reviewer orientation` question, do not apply here: this section replaces them. Write each one as short as the task allows, under `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/context-economy.md`.
 
-- Before the sign-off, run the `sy:debate` pass over the core decision unconditionally, with `scale: small` (`${CLAUDE_PLUGIN_ROOT}/skills/shared/references/debate.md`). The strongest rejected alternative comes from it, as in `/sy:spec` §7. A `CONTESTED` item that needs research beyond a direct read routes as §2 does.
+- Before the sign-off, run the `sy:debate` pass over the core decision unconditionally, with `scale: small` (`${CLAUDE_PLUGIN_ROOT}/skills/shared/references/debate.md`), except for a text-or-metadata-only ticket, which takes `/sy:spec` §3's minimum-change path. The strongest rejected alternative comes from it, as in `/sy:spec` §7. A `CONTESTED` item that needs research beyond a direct read routes as §2 does.
 - A Bug keeps `/sy:spec` §3's standing regression obligation.
 - `pre-gate checkpoint` is `none` unless the user asks for one.
 - For UI work, ask through `AskUserQuestion` before the sign-off how the change will be checked in a real browser: the flows to exercise, who opens it, and whether the agent runs a browser smoke test itself. Write the answer as an acceptance criterion.

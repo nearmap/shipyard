@@ -498,6 +498,9 @@ def test_record_merges_patterns_by_id_stamps_approval_and_refuses_what_the_schem
     out = json.loads((tmp_path / "discovery.json").read_text())
     assert out["patterns"] == [{**disc["patterns"][0], **answer}], out["patterns"]
     assert out["approval"]["approved_at"], "an approval is stamped when it is given"
+    retro.record(tmp_path, {"control": [], "pain_points": [{"what": "x", "evidence": [], "source": "interview"}]})
+    left = json.loads((tmp_path / "discovery.json").read_text())["unknown"]
+    assert left == ["analysis", "vision_closeness", "shipyard_usage"], f"answered fields must leave unknown: {left}"
     with pytest.raises(retro.jsonschema.ValidationError):
         retro.record(tmp_path, {"vision_closeness": {"rating": "nearly", "why": "x"}})
     with pytest.raises(AssertionError, match="does not write"):

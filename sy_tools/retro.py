@@ -499,12 +499,31 @@ def record(out: Path, updates: dict[str, Any]) -> dict[str, Any]:
             disc[field_name] = {**(disc.get(field_name) or {}), **value}
         else:
             disc[field_name] = value
+    disc["unknown"] = [u for u in still_unknown(disc) if u not in updates]
     approval = disc["approval"]
     if approval.get("status") == "approved" and not approval.get("approved_at"):
         approval["approved_at"] = datetime.now(UTC).isoformat(timespec="seconds")
     jsonschema.validate(disc, json.loads((REFERENCES / "discovery-schema.json").read_text(encoding="utf-8")))
     atomic_write(path, json.dumps(disc, indent=1) + "\n")
     return {"discovery": str(path), "written": sorted(updates), "patterns": len(disc["patterns"])}
+
+
+def still_unknown(disc: dict[str, Any]) -> list[str]:
+    """The entries of `discovery.json`'s `unknown` list that its content has still not filled.
+
+    An entry leaves the list once its field holds an answer, so a retro recorded before `retro_record` kept the
+    list current reads the same as one recorded after.
+    """
+    usage = disc.get("shipyard_usage") or {}
+    filled = {
+        "analysis": bool(disc.get("analysis")),
+        "patterns[].why": all(x.get("why") not in (None, "", "unknown") for x in disc.get("patterns") or []),
+        "vision_closeness": (disc.get("vision_closeness") or {}).get("rating") not in (None, "", "unknown"),
+        "shipyard_usage": bool(usage.get("tried") or usage.get("skipped")),
+        "control": bool(disc.get("control")),
+        "pain_points": bool(disc.get("pain_points")),
+    }
+    return [u for u in disc.get("unknown") or [] if not filled.get(u, False)]
 
 
 def session_costs(rows: list[dict[str, Any]], prices: dict[str, Any]) -> dict[str, Any]:
@@ -1406,7 +1425,7 @@ def _person(disc: dict[str, Any], facets: list[dict[str, Any]]) -> dict[str, Any
                 if signals.get(k) is not None
             },
         },
-        "unknown": disc.get("unknown") or [],
+        "unknown": still_unknown(disc),
     }
 
 

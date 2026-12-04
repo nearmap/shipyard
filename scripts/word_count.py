@@ -39,7 +39,7 @@ DISPATCHES = {
     "skill:standards": (),
     "skill:whiteboard": ("debate", "img-inspector", "sweep", "trace"),
     "agent:debate": ("debater",),
-    "agent:gate": ("hunt", "img-inspector", "repo-review", "sweep"),
+    "agent:gate": ("hunt", "img-inspector", "repo-review", "repo-standards", "sweep"),
     "agent:ship-build": ("img-inspector", "slice", "sweep"),
     "agent:ship-gate": ("gate", "gate-triage", "slice"),
     "agent:ship-start": ("repo-standards",),

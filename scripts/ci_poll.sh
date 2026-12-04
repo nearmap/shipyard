@@ -289,9 +289,9 @@ exit 0' "$green"
     _fake_gh "$tmp/gh" 'if (( $(cat "$CI_POLL_FAKE_STATE") < 2 )); then echo aaa1110000000000000000000000000000000000; else echo bbb2220000000000000000000000000000000000; fi
 exit 0' 'if (( n < 2 )); then echo "some checks are still pending"; exit 8; fi
 '"$green"
-    # a 3s bound rather than 0: a head pinned across iterations can never re-match, and must surface as
-    # this assertion failing rather than as the suite spinning to a long timeout
-    _assert "(g) an advancing head still reaches a verdict without --head" "$(_poll_rc "$tmp" 99 0 3)" 0
+    # a 30s bound rather than 0: a head pinned across iterations can never re-match, and must surface as
+    # this assertion failing; 3s was too tight where each fake gh process start takes about a second
+    _assert "(g) an advancing head still reaches a verdict without --head" "$(_poll_rc "$tmp" 99 0 30)" 0
 
     _fake_gh "$tmp/gh" "$head_a" "$empty"
     _assert "(d) an empty set on an expected head is not green" "$(_poll_rc "$tmp" 99 0 0 --head aaa1110000000000000000000000000000000000)" 2

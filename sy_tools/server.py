@@ -1394,7 +1394,7 @@ def ship_gate_round(
         ),
     ] = None,
     phase_checkpoint: Annotated[
-        Any, Field(description="With `entry`: dispositioned vs pending findings and the pushed SHA.")
+        Any, Field(description="With `entry`: dispositioned vs pending findings and the pushed SHA; omitted keeps it.")
     ] = None,
     standards_reviewed_sha: Annotated[
         str, Field(description="With `entry`: the pass's REVIEWED_SHA when its STANDARDS_SCOPE was full or since.")
@@ -1437,7 +1437,7 @@ def ship_gate_round(
     after = {**loaded, **fields}
     if fields:
         atomic_write(state, yaml.safe_dump(after, sort_keys=False))
-    cap = int(config.get("ship.escalation.max_gate_rounds"))
+    cap = int(str(config.get("ship.escalation.max_gate_rounds")))
     return {"path": str(state), **ship_events.derive(after, cap), "illegal": _new_illegal(loaded, after)}
 
 

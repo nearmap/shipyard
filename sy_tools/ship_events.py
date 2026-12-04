@@ -77,17 +77,17 @@ def record_round(
 
     When the last round is one `open_round` opened for the same `reviewed_sha` and nothing has finished it,
     the entry fills that round in instead, so the worker's record and the hook's never count one pass twice.
+    A None `phase_checkpoint` or `standards_reviewed_sha` leaves the saved value as it is.
     """
     log = _log(state)
     total = int(state.get("gate_rounds_total") or 0)
     illegal = [f"SHIP-S01 round entry missing {k}" for k in ROUND_KEYS if k not in entry]
+    given = {"phase_checkpoint": phase_checkpoint, "standards_reviewed_sha": standards_reviewed_sha}
+    kept = {k: v for k, v in given.items() if v is not None}
     if _opened_for(log, entry.get("reviewed_sha")):
         illegal += _finding_labels(entry.get("findings"))
         log[-1] = {**log[-1], **entry, "round": log[-1].get("round"), "recorded": True}
-        fields = {"gate_round_log": log, "phase_checkpoint": phase_checkpoint}
-        if standards_reviewed_sha:
-            fields["standards_reviewed_sha"] = standards_reviewed_sha
-        return _with_log(state, fields, "gate_round", illegal)
+        return _with_log(state, {"gate_round_log": log, **kept}, "gate_round", illegal)
     if not isinstance(state.get("gate_round_log") or [], list):
         illegal.append("SHIP-S04 gate_round_log was not a list and is restarted")
     if state.get("phase_active") != "GATE":
@@ -96,14 +96,11 @@ def record_round(
         illegal.append(f"SHIP-S03 gate_rounds_total {total} disagreed with {len(log)} logged rounds before this one")
     illegal += _finding_labels(entry.get("findings"))
     round_no = max(total, len(log)) + 1
-    fields: dict[str, Any] = {
+    fields = {
         "gate_round_log": [*log, {"terminal_pass": False, **entry, "round": round_no}],
         "gate_rounds_total": round_no,
-        "phase_checkpoint": phase_checkpoint,
     }
-    if standards_reviewed_sha:
-        fields["standards_reviewed_sha"] = standards_reviewed_sha
-    return _with_log(state, fields, "gate_round", illegal)
+    return _with_log(state, {**fields, **kept}, "gate_round", illegal)
 
 
 def open_round(state: dict[str, Any], reviewed_sha: str, verdict: str, verdict_file: str) -> dict[str, Any] | None:
@@ -124,7 +121,7 @@ def open_round(state: dict[str, Any], reviewed_sha: str, verdict: str, verdict_f
         log[-1] = {**last, "verdict_files": [*(last.get("verdict_files") or []), verdict_file]}
         return _with_log(state, {"gate_round_log": log}, "gate_round_verdict", [])
     entry = {"reviewed_sha": reviewed_sha, "verdict": verdict, "findings": [], "verdict_files": [verdict_file]}
-    return record_round(state, {**entry, "opened_by": "gate_stop"}, state.get("phase_checkpoint"), None)
+    return record_round(state, {**entry, "opened_by": "gate_stop"}, None, None)
 
 
 def finish_round(state: dict[str, Any], human_thread_fix: bool, next_round_causes: list[str]) -> dict[str, Any]:

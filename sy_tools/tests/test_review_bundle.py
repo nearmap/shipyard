@@ -36,6 +36,7 @@ def test_a_bundle_holds_the_reviewable_diff_its_governing_docs_and_earlier_findi
     (repo / "pkg" / "CLAUDE.md").write_text("pkg rules\n")
     (repo / "pkg" / "a.py").write_text("x = 2\n")
     (repo / "pixi.lock").write_text("lock\n")
+    (repo / "logo.ico").write_bytes(b"\x00\x01\x02")
     (repo / "nb.ipynb").write_text(_notebook("y = 2", "out-after"))
     _git(repo, "add", "-A")
     _git(repo, "commit", "-qm", "head")
@@ -49,7 +50,7 @@ def test_a_bundle_holds_the_reviewable_diff_its_governing_docs_and_earlier_findi
 
     out = server.review_bundle(str(repo), base, head, task="AM-1")
     bundle = Path(out["path"])
-    assert out["skipped"] == ["pixi.lock"] and out["files"] == 3, out
+    assert out["skipped"] == ["logo.ico", "pixi.lock"] and out["files"] == 3, "a binary file is skipped"
     assert (bundle / "files.txt").read_text().split() == ["nb.ipynb", "pkg/CLAUDE.md", "pkg/a.py"]
     diff = (bundle / "diff.patch").read_text()
     assert "x = 2" in diff and "lock" not in diff
@@ -59,3 +60,29 @@ def test_a_bundle_holds_the_reviewable_diff_its_governing_docs_and_earlier_findi
     assert json.loads((bundle / "known.json").read_text()) == [{"round": 1, "reviewed_sha": base, **finding}]
     with pytest.raises(server.ToolError, match="is at"):
         server.review_bundle(str(repo), head, base)
+
+
+def test_a_focused_delta_after_a_rebase_diffs_from_the_reviewed_head_that_left_the_branch(tmp_path, monkeypatch):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _git(repo, "init", "-q", "-b", "main")
+    (repo / "base.py").write_text("b = 1\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "base")
+    _git(repo, "checkout", "-qb", "layer")
+    (repo / "a.py").write_text("x = 1\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "layer")
+    reviewed = _git(repo, "rev-parse", "HEAD")
+    _git(repo, "checkout", "-q", "main")
+    (repo / "base.py").write_text("b = 2\n")
+    _git(repo, "commit", "-qam", "blocker moved")
+    _git(repo, "checkout", "-q", "layer")
+    _git(repo, "rebase", "-q", "main")
+    (repo / "a.py").write_text("x = 2\n")
+    _git(repo, "commit", "-qam", "fix")
+    monkeypatch.setattr(config, "repo_scratch_dir", lambda start=None: tmp_path / "scratch")
+
+    out = server.review_bundle(str(repo), reviewed, "HEAD")
+    diff = (Path(out["path"]) / "diff.patch").read_text()
+    assert "-x = 1" in diff and "+x = 2" in diff, diff

@@ -2,15 +2,16 @@
 
 The bundle is a directory under the repository's scratch root, named for the reviewed head:
 
-- `metadata.json`: `tree`, `base_sha`, `head_sha`, `description` (the change's purpose, when given), `files` (path, status,
-  additions, deletions, `skip`), and `governing` (each governing doc and the changed paths it applies to);
-- `diff.patch`: `git diff <base>..<head>` of the files not skipped;
+- `metadata.json`: `tree`, `base_sha`, `head_sha`, `description` (the change's purpose, when given), `files`
+  (path, status, additions, deletions, `skip`), and `governing` (each governing doc and the paths it applies to);
+- `diff.patch`: `git diff <base>..<head>` of the files not skipped, a notebook as its cell sources without outputs;
 - `files.txt`: the changed paths not skipped, one per line;
 - `known.json`: findings earlier rounds already dispositioned, when a ship state is given.
 """
 
 from __future__ import annotations
 
+import difflib
 import fnmatch
 import json
 from pathlib import Path
@@ -22,7 +23,7 @@ import yaml
 from . import config
 
 GOVERNING = ("CLAUDE.md", "AGENTS.md", "CONTRIBUTING.md", "REVIEW.md")
-SKIP = ("*.lock", "*.lock.json", "pixi.lock", "package-lock.json", "*.min.js", "*.snap", "*.svg", "*.png", "*.ipynb")
+SKIP = ("*.lock", "*.lock.json", "pixi.lock", "package-lock.json", "*.min.js", "*.snap", "*.svg", "*.png")
 
 
 def build(tree: Path, base: str, head: str, description: str = "", state: Path | None = None) -> Path:
@@ -62,7 +63,9 @@ def build(tree: Path, base: str, head: str, description: str = "", state: Path |
     }
     (out / "metadata.json").write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
     (out / "files.txt").write_text("".join(f"{p}\n" for p in kept), encoding="utf-8")
-    diff = _git(tree, "diff", "-M", f"{base}..{head}", "--", *kept) if kept else ""
+    plain = [p for p in kept if not p.endswith(".ipynb")]
+    diff = _git(tree, "diff", "-M", f"{base}..{head}", "--", *plain) if plain else ""
+    diff += "".join(_notebook_diff(tree, base, head, p) for p in kept if p.endswith(".ipynb"))
     (out / "diff.patch").write_text(diff + "\n", encoding="utf-8")
     if state is not None:
         (out / "known.json").write_text(json.dumps(_known(state), indent=2) + "\n", encoding="utf-8")
@@ -79,6 +82,26 @@ def _generated(tree: Path) -> list[str]:
         return []
     rows = (line.split() for line in attributes.read_text(encoding="utf-8").splitlines())
     return [r[0] for r in rows if len(r) > 1 and any(a in ("linguist-generated", "linguist-generated=true") for a in r)]
+
+
+def _notebook_diff(tree: Path, base: str, head: str, path: str) -> str:
+    """A unified diff of one notebook's cell sources, outputs left out."""
+
+    def cells(sha: str) -> list[str]:
+        shown = subprocess.run(["git", "-C", str(tree), "show", f"{sha}:{path}"], capture_output=True, text=True)
+        if shown.returncode != 0:
+            return []
+        out = []
+        for cell in json.loads(shown.stdout).get("cells", []):
+            source = cell.get("source", "")
+            out += [
+                f"# %% [{cell.get('cell_type')}]\n",
+                *("".join(source) if isinstance(source, list) else source).splitlines(True),
+            ]
+        return [line if line.endswith("\n") else line + "\n" for line in out]
+
+    lines = difflib.unified_diff(cells(base), cells(head), f"a/{path}", f"b/{path}")
+    return "\n" + "".join(lines)
 
 
 def _governing(tree: Path, paths: list[str]) -> list[dict[str, Any]]:

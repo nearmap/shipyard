@@ -18,18 +18,25 @@ def _git(repo: Path, *args: str) -> str:
     return run.stdout.strip()
 
 
+def _notebook(source: str, output: str) -> str:
+    cell = {"cell_type": "code", "source": [source], "outputs": [{"text": [output]}]}
+    return json.dumps({"cells": [cell], "nbformat": 4})
+
+
 def test_a_bundle_holds_the_reviewable_diff_its_governing_docs_and_earlier_findings(tmp_path, monkeypatch):
     repo = tmp_path / "repo"
     (repo / "pkg").mkdir(parents=True)
     _git(repo, "init", "-q")
     (repo / "CLAUDE.md").write_text("root rules\n")
     (repo / "pkg" / "a.py").write_text("x = 1\n")
+    (repo / "nb.ipynb").write_text(_notebook("y = 1", "out-before"))
     _git(repo, "add", "-A")
     _git(repo, "commit", "-qm", "base")
     base = _git(repo, "rev-parse", "HEAD")
     (repo / "pkg" / "CLAUDE.md").write_text("pkg rules\n")
     (repo / "pkg" / "a.py").write_text("x = 2\n")
     (repo / "pixi.lock").write_text("lock\n")
+    (repo / "nb.ipynb").write_text(_notebook("y = 2", "out-after"))
     _git(repo, "add", "-A")
     _git(repo, "commit", "-qm", "head")
     head = _git(repo, "rev-parse", "HEAD")
@@ -42,9 +49,11 @@ def test_a_bundle_holds_the_reviewable_diff_its_governing_docs_and_earlier_findi
 
     out = server.review_bundle(str(repo), base, head, task="AM-1")
     bundle = Path(out["path"])
-    assert out["skipped"] == ["pixi.lock"] and out["files"] == 2, out
-    assert (bundle / "files.txt").read_text().split() == ["pkg/CLAUDE.md", "pkg/a.py"]
-    assert "x = 2" in (bundle / "diff.patch").read_text() and "lock" not in (bundle / "diff.patch").read_text()
+    assert out["skipped"] == ["pixi.lock"] and out["files"] == 3, out
+    assert (bundle / "files.txt").read_text().split() == ["nb.ipynb", "pkg/CLAUDE.md", "pkg/a.py"]
+    diff = (bundle / "diff.patch").read_text()
+    assert "x = 2" in diff and "lock" not in diff
+    assert "+y = 2" in diff and "out-after" not in diff, "a notebook diffs by cell source, outputs left out"
     governing = json.loads((bundle / "metadata.json").read_text())["governing"]
     assert {g["doc"] for g in governing} == {"CLAUDE.md", "pkg/CLAUDE.md"}, governing
     assert json.loads((bundle / "known.json").read_text()) == [{"round": 1, "reviewed_sha": base, **finding}]

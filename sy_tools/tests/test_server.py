@@ -56,6 +56,7 @@ TOOL_NAMES = {
     "retro_gather",
     "retro_record",
     "run_state",
+    "review_bundle",
     "scratch_dir",
     "set-status",
     "ship_gate_round",

@@ -1,0 +1,104 @@
+"""One review scope's inputs, built once per GATE round and read by `sy:gate` and the repository's review skills.
+
+The bundle is a directory under the repository's scratch root, named for the reviewed head:
+
+- `metadata.json`: `tree`, `base_sha`, `head_sha`, `description` (the change's purpose, when given), `files` (path, status,
+  additions, deletions, `skip`), and `governing` (each governing doc and the changed paths it applies to);
+- `diff.patch`: `git diff <base>..<head>` of the files not skipped;
+- `files.txt`: the changed paths not skipped, one per line;
+- `known.json`: findings earlier rounds already dispositioned, when a ship state is given.
+"""
+
+from __future__ import annotations
+
+import fnmatch
+import json
+from pathlib import Path
+import subprocess
+from typing import Any
+
+import yaml
+
+from . import config
+
+GOVERNING = ("CLAUDE.md", "AGENTS.md", "CONTRIBUTING.md", "REVIEW.md")
+SKIP = ("*.lock", "*.lock.json", "pixi.lock", "package-lock.json", "*.min.js", "*.snap", "*.svg", "*.png", "*.ipynb")
+
+
+def build(tree: Path, base: str, head: str, description: str = "", state: Path | None = None) -> Path:
+    """Write the bundle for `base..head` as checked out at `tree`, and return its directory.
+
+    `tree` must be at `head` and `base` an ancestor of it. Skipped paths are lock files, generated or binary
+    files and anything `.gitattributes` marks `linguist-generated`; they stay in `metadata.json`.
+    """
+    at = _git(tree, "rev-parse", "HEAD")
+    assert at == _git(tree, "rev-parse", head), f"{tree} is at {at}, not {head}"
+    head, base = at, _git(tree, "rev-parse", base)
+    assert subprocess.run(["git", "-C", str(tree), "merge-base", "--is-ancestor", base, head]).returncode == 0, (
+        f"{base} is not an ancestor of {head}"
+    )
+    out = config.repo_scratch_dir(tree) / f"review-bundle-{head[:12]}"
+    out.mkdir(parents=True, exist_ok=True)
+    generated = _generated(tree)
+    status = {}
+    for row in _git(tree, "diff", "--name-status", "--no-renames", f"{base}..{head}").splitlines():
+        code, path = row.split("\t", 1)
+        status[path] = code
+    files = []
+    for row in _git(tree, "diff", "--numstat", "--no-renames", f"{base}..{head}").splitlines():
+        added, deleted, path = row.split("\t", 2)
+        skip = any(fnmatch.fnmatch(Path(path).name, g) for g in SKIP) or any(
+            fnmatch.fnmatch(path, g) for g in generated
+        )
+        files.append({"path": path, "status": status[path], "additions": added, "deletions": deleted, "skip": skip})
+    kept = [f["path"] for f in files if not f["skip"]]
+    meta = {
+        "tree": str(tree),
+        "base_sha": base,
+        "head_sha": head,
+        "description": description,
+        "files": files,
+        "governing": _governing(tree, kept),
+    }
+    (out / "metadata.json").write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
+    (out / "files.txt").write_text("".join(f"{p}\n" for p in kept), encoding="utf-8")
+    diff = _git(tree, "diff", "-M", f"{base}..{head}", "--", *kept) if kept else ""
+    (out / "diff.patch").write_text(diff + "\n", encoding="utf-8")
+    if state is not None:
+        (out / "known.json").write_text(json.dumps(_known(state), indent=2) + "\n", encoding="utf-8")
+    return out
+
+
+def _git(tree: Path, *args: str) -> str:
+    return subprocess.run(["git", "-C", str(tree), *args], capture_output=True, text=True, check=True).stdout.strip()
+
+
+def _generated(tree: Path) -> list[str]:
+    attributes = tree / ".gitattributes"
+    if not attributes.is_file():
+        return []
+    rows = (line.split() for line in attributes.read_text(encoding="utf-8").splitlines())
+    return [r[0] for r in rows if len(r) > 1 and any(a in ("linguist-generated", "linguist-generated=true") for a in r)]
+
+
+def _governing(tree: Path, paths: list[str]) -> list[dict[str, Any]]:
+    """Each governing doc at the head, nearest directory first, with the changed paths under it."""
+    docs: dict[str, list[str]] = {}
+    for path in paths:
+        for parent in [*Path(path).parents]:
+            for name in GOVERNING:
+                if (tree / parent / name).is_file():
+                    docs.setdefault((parent / name).as_posix(), []).append(path)
+    return [{"doc": d, "applies_to": p} for d, p in sorted(docs.items())]
+
+
+def _known(state: Path) -> list[dict[str, Any]]:
+    """Every finding an earlier GATE round recorded, with its round and disposition."""
+    loaded = yaml.safe_load(state.read_text(encoding="utf-8")) or {}
+    return [
+        {"round": e.get("round"), "reviewed_sha": e.get("reviewed_sha"), **f}
+        for e in loaded.get("gate_round_log") or []
+        if isinstance(e, dict)
+        for f in e.get("findings") or []
+        if isinstance(f, dict)
+    ]

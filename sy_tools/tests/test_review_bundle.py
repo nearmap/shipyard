@@ -1,0 +1,52 @@
+"""`review_bundle`: one review scope's diff, files, governing docs and known findings, written once."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+import subprocess
+
+import pytest
+import yaml
+
+from sy_tools import config, server
+
+
+def _git(repo: Path, *args: str) -> str:
+    env = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"}
+    run = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, check=True, env=env)
+    return run.stdout.strip()
+
+
+def test_a_bundle_holds_the_reviewable_diff_its_governing_docs_and_earlier_findings(tmp_path, monkeypatch):
+    repo = tmp_path / "repo"
+    (repo / "pkg").mkdir(parents=True)
+    _git(repo, "init", "-q")
+    (repo / "CLAUDE.md").write_text("root rules\n")
+    (repo / "pkg" / "a.py").write_text("x = 1\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "base")
+    base = _git(repo, "rev-parse", "HEAD")
+    (repo / "pkg" / "CLAUDE.md").write_text("pkg rules\n")
+    (repo / "pkg" / "a.py").write_text("x = 2\n")
+    (repo / "pixi.lock").write_text("lock\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "head")
+    head = _git(repo, "rev-parse", "HEAD")
+    state = tmp_path / "scratch" / "AM-1" / "ship-state.yaml"
+    state.parent.mkdir(parents=True)
+    finding = {"root_cause_key": "k", "disposition": "rejected"}
+    state.write_text(yaml.safe_dump({"gate_round_log": [{"round": 1, "reviewed_sha": base, "findings": [finding]}]}))
+    monkeypatch.setattr(config, "repo_scratch_dir", lambda start=None: tmp_path / "scratch" / "repo")
+    monkeypatch.setattr(config, "scratch_dir", lambda key: tmp_path / "scratch" / key)
+
+    out = server.review_bundle(str(repo), base, head, task="AM-1")
+    bundle = Path(out["path"])
+    assert out["skipped"] == ["pixi.lock"] and out["files"] == 2, out
+    assert (bundle / "files.txt").read_text().split() == ["pkg/CLAUDE.md", "pkg/a.py"]
+    assert "x = 2" in (bundle / "diff.patch").read_text() and "lock" not in (bundle / "diff.patch").read_text()
+    governing = json.loads((bundle / "metadata.json").read_text())["governing"]
+    assert {g["doc"] for g in governing} == {"CLAUDE.md", "pkg/CLAUDE.md"}, governing
+    assert json.loads((bundle / "known.json").read_text()) == [{"round": 1, "reviewed_sha": base, **finding}]
+    with pytest.raises(server.ToolError, match="is at"):
+        server.review_bundle(str(repo), head, base)

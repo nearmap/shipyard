@@ -31,6 +31,7 @@ import json
 import os
 from pathlib import Path
 import re
+import subprocess
 from typing import Annotated, Any, Literal
 from zoneinfo import ZoneInfo
 
@@ -43,6 +44,7 @@ import yaml
 
 from . import SERVER_NAME, SERVER_VERSION, config, memory, retro, secrets, ship_events, tracker, usage
 from . import preflight as preflight_cache  # aliased: the `preflight` tool below shadows the module name
+from . import review_bundle as review_bundle_module  # aliased: the `review_bundle` tool below shadows the module name
 from . import run_state as run_states  # aliased: the `run_state` tool below shadows the module name
 from .atomic import atomic_write
 from .pr import comment as pr_comments
@@ -1178,6 +1180,39 @@ def scratch_dir(
     except config.ConfigError as exc:
         raise ToolError(str(exc)) from None
     return {"path": str(directory)}
+
+
+@tool("review_bundle", writes=False)
+def review_bundle(
+    tree: Annotated[str, Field(description="Absolute path of the review worktree, checked out at `head_sha`.")],
+    base_sha: Annotated[str, Field(description="The review scope's base, REVIEW_BASE_SHA.")],
+    head_sha: Annotated[str, Field(description="The reviewed head, REVIEWED_SHA.")],
+    description: Annotated[str, Field(description="The change's purpose or PR description, for intent.")] = "",
+    task: Annotated[str, Field(description="The ship's task key, to add the findings earlier rounds recorded.")] = "",
+) -> dict[str, Any]:
+    """Build one review scope's bundle once per GATE round, for `sy:gate` and the repository's review skills.
+
+    Writes `metadata.json`, `diff.patch`, `files.txt` and, with `task`, `known.json` into a directory under
+    the repository's scratch root named for the head, and returns that directory. Lock, generated and binary
+    files are listed but left out of the diff.
+    """
+    root = Path(tree)
+    if not root.is_absolute() or not root.is_dir():
+        raise ToolError(f"{tree!r} is not an absolute path to a worktree")
+    state = config.scratch_dir(task) / "ship-state.yaml" if task.strip() else None
+    if state is not None and not state.is_file():
+        raise ToolError(f"no ship state for {task!r} at {state}")
+    try:
+        out = review_bundle_module.build(root, base_sha, head_sha, description, state)
+    except (AssertionError, subprocess.CalledProcessError, config.ConfigError) as exc:
+        raise ToolError(f"review_bundle refused: {exc}") from None
+    loaded = json.loads((out / "metadata.json").read_text(encoding="utf-8"))
+    return {
+        "path": str(out),
+        "files": sum(not f["skip"] for f in loaded["files"]),
+        "skipped": [f["path"] for f in loaded["files"] if f["skip"]],
+        "governing": [g["doc"] for g in loaded["governing"]],
+    }
 
 
 RETRO_REFUSALS = (AssertionError, ValueError, KeyError, OSError)

@@ -19,7 +19,7 @@ Name the workflow this session drives and its resume command, from its `## Recyc
 
 ## 2. Leave in-flight work running
 
-Never stop or wait on this session's background agents and shells, and never ask about them: they keep working while the user is away. Name each one. When the user returns to work still running, there is nothing to clear.
+Never stop or wait on this session's background agents and shells, and never ask about them: they keep working while the user is away. Name each one. Work still running on return needs no clear.
 
 Until the user's next message, before any turn ends or asks for input (`AskUserQuestion`, an approval, an Action needed block), first write the step 4 state, then end with the step 5 line. The user can then `/clear` on return.
 

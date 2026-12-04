@@ -244,8 +244,8 @@ async def test_initialize_list_and_call_roundtrip():
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("alias", ["key", "id"])
-async def test_an_issue_id_sent_as_key_or_id_reaches_the_verb(monkeypatch, alias):
+@pytest.mark.parametrize("alias", ["key", "id", "identifier"])
+async def test_an_issue_id_sent_under_a_guessed_name_reaches_the_verb(monkeypatch, alias):
     """Models reach for `key`/`id` after a compaction; a refusal there costs a whole retry for no safety."""
     recorder = _Recorder()
     monkeypatch.setattr(server.tracker, "adapter", lambda: recorder)

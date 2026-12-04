@@ -35,6 +35,11 @@ from .. import (
 from . import adf
 
 TOKEN_ENV = "ACLI_TOKEN"
+# The sy server reads its environment once, from the Claude Code process that started it.
+TOKEN_HINT = (
+    f"the sy server holds the {TOKEN_ENV} Claude Code started with; one exported or rotated since never "
+    "reaches it, and /mcp reconnect does not refresh it: export it in your shell profile, then restart Claude Code"
+)
 API = "/rest/api/3"
 
 SUMMARY_FIELDS = ("summary", "status", "issuetype", "parent", "labels")
@@ -116,11 +121,11 @@ class JiraAdapter:
     """The canonical tracker verbs, implemented against the Jira Cloud REST API."""
 
     name = "jira"
-    # Characters. Atlassian's JCMA migration KB states the 32767 limit applies to both description and
-    # comments on Cloud (citing JRACLOUD-59124); the jira.text.field.character.limit property behind it
-    # is tunable in Data Center only (JRACLOUD-63007); JRACLOUD-68949 corroborates the
-    # description-field limit. Its unit is still undocumented under ADF.
-    body_limit: int = 32_767
+    # Characters, a margin under the Cloud limit that Atlassian's JCMA migration KB states for both description
+    # and comments (citing JRACLOUD-59124); the jira.text.field.character.limit property behind it is tunable
+    # in Data Center only (JRACLOUD-63007); JRACLOUD-68949 corroborates the description-field limit. Its unit
+    # is undocumented under ADF, and Jira has refused a plan a few hundred Markdown characters under it.
+    body_limit: int = 30_000
 
     def __init__(self) -> None:
         self._account_id: str | None = None
@@ -535,8 +540,9 @@ async def request(
             # byte-for-byte.
             resp = await client.request(method, url, content=data, headers=sent)
             if not resp.is_success:
+                hint = f"; {TOKEN_HINT}" if resp.status_code == 401 else ""
                 raise JiraStatusError(
-                    f"HTTP {resp.status_code} from {method} {url}: {resp.text[:2000]}", resp.status_code
+                    f"HTTP {resp.status_code} from {method} {url}: {resp.text[:2000]}{hint}", resp.status_code
                 )
             if binary:
                 return resp.status_code, resp.content
@@ -945,14 +951,17 @@ def _credentials() -> tuple[str, str]:
     site = _identifier("tracker_config.site")
     token = os.environ.get(TOKEN_ENV)
     if not email:
-        raise TrackerError("tracker_config.email is unset; set it in .shipyard/config.json")
+        raise TrackerError(
+            "tracker_config.email is unset; set it in the repo's gitignored .shipyard/config.local.json, or once "
+            "for every repo in ~/.shipyard/config.json"
+        )
     if not site:
         raise TrackerError(
             "tracker_config.site is unset; set it in .shipyard/config.json, e.g. yourorg.atlassian.net"
         )
     if not token:
         raise TrackerError(
-            f"{TOKEN_ENV} is unset in the environment; it is a secret and never lives in a config file"
+            f"{TOKEN_ENV} is unset in the environment; it is a secret and never lives in a config file. {TOKEN_HINT}"
         )
     base = (site if site.startswith("http") else f"https://{site}").rstrip("/")
     if "@" in base.partition("://")[2].partition("/")[0]:

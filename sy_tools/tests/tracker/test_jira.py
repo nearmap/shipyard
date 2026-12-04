@@ -278,6 +278,18 @@ async def test_a_rejected_call_becomes_a_tracker_error_naming_the_status():
     assert "HTTP 403" in message, message
     assert "You do not have permission" in message, "Jira's own detail is what makes the failure actionable"
     assert FAKE_TOKEN not in message, "a rejection message must not leak the credential it was rejected with"
+    assert "restart Claude Code" not in message, "only a 401 is about the held token"
+
+
+@pytest.mark.anyio
+async def test_a_401_says_the_server_holds_the_token_it_started_with():
+    """A token exported after start never reaches the server, so a 401 must name the restart, not a reconnect."""
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(401, json={"errorMessages": ["Unauthorized"]})
+
+    with pytest.raises(TrackerError, match="restart Claude Code"):
+        await adapter.request("GET", MYSELF, "Basic x", transport=httpx2.MockTransport(handler))
 
 
 @pytest.mark.anyio

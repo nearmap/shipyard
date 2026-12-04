@@ -7,7 +7,7 @@ triggered (Trigger), and the tool-call sequence around it (Trace). It fires on e
 not only the mutating ones, so a Trigger/Trace eval sees Skill and Agent invocations too.
 
 Commands:
-  PYTHONPATH="${CLAUDE_PLUGIN_ROOT}" python -m sy_tools.eval_events hook
+  PYTHONPATH="${CLAUDE_PLUGIN_ROOT}" python -P -m sy_tools.eval_events hook
       Read Claude Code hook JSON from stdin; append an event line if enabled.
 """
 from __future__ import annotations

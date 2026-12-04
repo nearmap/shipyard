@@ -12,8 +12,8 @@ get_config {"key": "<dotted.key>"}
 
 It returns `{"key": ..., "value": ...}` — the `value` is the resolved setting. A key an adapter
 documents as optional has no entry to resolve, so a caller that knows it is optional passes
-`default` as well; without one, an unknown key is an error, which is what a caller who believes the
-key exists wants. There is deliberately no CLI form of this read to fall back on.
+`"optional": true` (and a `default` when empty is the wrong fallback); without either, an unknown key
+is an error, which is what a caller who believes the key exists wants. There is deliberately no CLI form of this read to fall back on.
 
 **Resolving a tool's name.** Every `sy` tool named anywhere in these skills — `get_config`,
 `show_config`, `validate_config`, `agent_model`, `scratch_dir`, `fingerprint_config`, the memory and

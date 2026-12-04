@@ -200,6 +200,28 @@ async def test_initialize_list_and_call_roundtrip():
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize("alias", ["key", "id", "identifier"])
+async def test_an_issue_id_sent_under_a_guessed_name_reaches_the_verb(monkeypatch, alias):
+    """Models reach for `key`/`id` after a compaction; a refusal there costs a whole retry for no safety."""
+    recorder = _Recorder()
+    monkeypatch.setattr(server.tracker, "adapter", lambda: recorder)
+    async with mcp.Client(server.mcp) as client:
+        result = await client.call_tool("get-issue", {alias: "PROJ-1"})
+    assert result.is_error is False, result.content
+    assert recorder.calls[0][1] == ("PROJ-1",), recorder.calls
+
+
+@pytest.mark.anyio
+async def test_attachment_download_creates_the_missing_parent_folders_of_its_output_path(monkeypatch, tmp_path):
+    recorder = _Recorder()
+    monkeypatch.setattr(server.tracker, "adapter", lambda: recorder)
+    target = tmp_path / "missing" / "nested" / "log.txt"
+    await server.attachment_download("PROJ-1", "log.txt", str(target))
+    assert target.parent.is_dir(), "the parent folder must exist before the adapter writes to it"
+    assert recorder.calls == [("attachment_download", ("PROJ-1", "log.txt", target), {})], recorder.calls
+
+
+@pytest.mark.anyio
 @pytest.mark.parametrize(("tool", "args", "verb", "expected_args", "expected_kwargs"), WIRING)
 async def test_each_canonical_tool_reaches_its_verb_with_the_arguments_it_was_given(
     monkeypatch, tool, args, verb, expected_args, expected_kwargs
@@ -1695,6 +1717,25 @@ async def test_usage_summarize_refuses_when_a_required_agent_is_absent(tmp_path,
     assert "slice" in _text(result), _text(result)
 
 
+@pytest.mark.anyio
+async def test_usage_summarize_takes_required_agents_with_or_without_the_plugin_prefix(tmp_path, monkeypatch):
+    monkeypatch.setattr(server.usage, "LEDGER_ROOT", tmp_path / "ledger")
+    main = _synthetic_session(tmp_path)
+    subagents = tmp_path / "t1" / "subagents"
+    subagents.mkdir(parents=True)
+    turn = json.loads(main.read_text(encoding="utf-8").splitlines()[0])
+    turn["message"]["id"] = "m2"
+    (subagents / "gate.jsonl").write_text(
+        json.dumps({**turn, "agentId": "agent-gate", "agentType": "sy:gate"}) + "\n", encoding="utf-8"
+    )
+    async with mcp.Client(server.mcp) as client:
+        present = await client.call_tool("usage_summarize", {"transcript": str(main), "require_agent": ["sy:gate"]})
+        absent = await client.call_tool("usage_summarize", {"transcript": str(main), "require_agent": ["sy:hunt"]})
+    assert present.is_error is False, present.content
+    assert absent.is_error is True, absent.content
+    assert "missing expected agent transcript(s): hunt" in _text(absent), _text(absent)
+
+
 def _handback_session(root: Path) -> Path:
     """Session `h1`: one subagent refused twice, another delivered once. Returns the main transcript."""
     main = root / "h1.jsonl"
@@ -2181,45 +2222,61 @@ def fixed_config(monkeypatch) -> dict[str, Any]:
     return values
 
 
-def test_get_config_reads_a_list_of_keys_in_one_call_and_leaves_the_single_key_return_alone(fixed_config):
-    """The list form is additive: every caller parsing `key`/`value` today has to keep working."""
-    keys = ["ci.poll_timeout", "columns.ready"]
-    assert server.get_config(keys) == {"values": {k: fixed_config[k] for k in keys}}, (
-        "a list must report every key it was given, keyed by name"
+def test_get_config_reads_keys_in_one_call_and_leaves_the_single_key_return_alone(fixed_config):
+    """`keys` is additive: every caller parsing `key`/`value` today has to keep working."""
+    keys = ("ci.poll_timeout", "columns.ready")
+    assert server.get_config(keys=keys) == {"values": {"ci.poll_timeout": 900, "columns.ready": "Fixture Ready"}}, (
+        "`keys` must report every key it was given, keyed by name"
     )
     assert server.get_config("columns.ready") == {"key": "columns.ready", "value": "Fixture Ready"}, (
         "the single-key return shape must be unchanged"
     )
 
 
-def test_get_config_refuses_an_unknown_key_anywhere_in_a_list_and_defaults_every_key_alike(fixed_config):
-    """Per-key behaviour is what the single form already does, applied to each entry rather than the first."""
+def test_get_config_refuses_an_unknown_key_unless_a_default_or_optional_covers_it(fixed_config):
     with pytest.raises(server.ToolError, match=re.escape("ghost.key")):
-        server.get_config(["columns.ready", "ghost.key"])
-    assert server.get_config(["ghost.key", "columns.ready"], default="fallback") == {
+        server.get_config(keys=("columns.ready", "ghost.key"))
+    assert server.get_config(keys=("ghost.key", "columns.ready"), default="fallback") == {
         "values": {"ghost.key": "fallback", "columns.ready": "Fixture Ready"}
-    }, "a default must cover every key in the list, not only the ones the resolver knows first"
+    }, "a default must cover every key in `keys`"
+    with pytest.raises(server.ToolError, match=re.escape("ghost.key")):
+        server.get_config(key="ghost.key", default="")
+    assert server.get_config(key="ghost.key", optional=True) == {"key": "ghost.key", "value": ""}, (
+        "`optional` must return an empty default for an unconfigured key"
+    )
 
 
-@pytest.mark.parametrize("key", [[], ["columns.ready", " "]], ids=["empty list", "blank entry"])
-def test_get_config_refuses_a_list_that_names_no_readable_key(fixed_config, key):
-    with pytest.raises(server.ToolError, match="'key' is required"):
-        server.get_config(key)
+@pytest.mark.parametrize(
+    ("kwargs", "match"),
+    [
+        ({}, "either `key` or `keys`"),
+        ({"key": "columns.ready", "keys": ("worktree.root",)}, "either `key` or `keys`"),
+        ({"keys": ("columns.ready", " ")}, "'keys' is required"),
+    ],
+    ids=["neither", "both", "blank entry"],
+)
+def test_get_config_refuses_a_call_that_names_no_readable_key(fixed_config, kwargs, match):
+    with pytest.raises(server.ToolError, match=match):
+        server.get_config(**kwargs)
 
 
-def test_agent_model_resolves_a_list_of_agents_in_one_call_and_leaves_the_single_name_return_alone(monkeypatch):
+def test_agent_model_resolves_names_in_one_call_with_or_without_the_plugin_prefix(monkeypatch):
     """Dispatching a phase reads several bindings at once; one binding still comes back as the binding itself."""
     bindings = {
         "gate": {"model": "opus", "effort": "high", "clamped": False},
         "ship-build": {"model": "sonnet", "effort": "medium", "clamped": True},
     }
     monkeypatch.setattr(server.config, "agent_binding", lambda name, **_: bindings[name])
-    assert server.agent_model(["ship-build", "gate"]) == {
-        "agents": {"ship-build": bindings["ship-build"], "gate": bindings["gate"]}
-    }, "a list must report one binding per name, keyed by name"
-    assert server.agent_model("gate") == bindings["gate"], "the single-name return shape must be unchanged"
-    with pytest.raises(server.ToolError, match="single `name`"):
-        server.agent_model(["gate"], effort="high")
+    assert server.agent_model(names=("sy:ship-build", "gate")) == {
+        "agents": {"sy:ship-build": bindings["ship-build"], "gate": bindings["gate"]}
+    }, "`names` must report one binding per name as given, resolved without the `sy:` prefix"
+    assert server.agent_model("sy:gate") == bindings["gate"], "the single-name return shape must be unchanged"
+    with pytest.raises(server.ToolError, match="pass `name`, not `names`"):
+        server.agent_model(names=("gate",), effort="high")
+    with pytest.raises(server.ToolError, match="either `name` or `names`"):
+        server.agent_model()
+    with pytest.raises(server.ToolError, match="either `name` or `names`"):
+        server.agent_model("gate", names=("ship-build",))
     calls = []
     monkeypatch.setattr(server.config, "agent_binding", lambda name, **kw: calls.append((name, kw)) or bindings[name])
     server.agent_model("gate", model="opus", effort="max")

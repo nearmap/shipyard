@@ -1077,7 +1077,7 @@ def _goal_metrics(
                 ),
                 "compactions": sum(r.get("compactions", 0) for r in rows),
                 "gate_rounds": _gate_round_costs(rows, disc["prs"], _prices()),
-                "below_default_dispatches": _below_default(rows, disc["prs"]),
+                "below_default_dispatches": _below_default(rows, disc["prs"], config.dispatch_fills()),
             },
         },
         "friction": {k: {"count": v, "evidence": where("friction", k, 3)} for k, v in tally("friction").items()},
@@ -1151,17 +1151,20 @@ def _gate_round_costs(rows: list[dict[str, Any]], prs: list[dict[str, Any]], pri
     }
 
 
-def _below_default(rows: list[dict[str, Any]], prs: list[dict[str, Any]]) -> dict[str, Any]:
+def _below_default(
+    rows: list[dict[str, Any]], prs: list[dict[str, Any]], fills: dict[str, list[dict]] | None = None
+) -> dict[str, Any]:
     """Shipyard dispatches whose model or effort sat below the shipped default, per agent, with their PRs' outcomes.
 
-    Models compare through the shipped tiers; a dispatch that passed no model or effort is not counted for it.
+    Models compare through the shipped tiers. A field a dispatch left out counts only through `fills`, the guard's
+    log of what it filled in below the shipped default.
     """
     shipped = json.loads((config.plugin_root() / "config" / "defaults.json").read_text(encoding="utf-8"))["models"]
     tiers, order, efforts = shipped["tiers"], config.MODEL_ORDER, config.EFFORT_ORDER
     outcomes = {s: p["outcome"]["state"] for p in prs for s in p["sessions"]}
     out: dict[str, dict[str, Any]] = {}
     for r in rows:
-        for b in r.get("dispatch_bindings") or []:
+        for b in [*(r.get("dispatch_bindings") or []), *(fills or {}).get(r["session_id"], [])]:
             name = b["agent"].split(":")[-1]
             want = shipped["agents"].get(name) if b["agent"].startswith("sy:") else None
             if not want:

@@ -4,7 +4,6 @@ description: >-
   Depth investigation of one unclear architectural boundary for /sy:plan, read-only apart from its report file.
   Find the thinnest interface, hidden coupling, and real dependency order.
 model: opus
-effort: high
 ---
 
 Investigate exactly one proposed boundary whose coupling changes roadmap shape. The tracker's execution remains flat; report the conceptual cut and dependency order. Source-read-only apart from the report file below.

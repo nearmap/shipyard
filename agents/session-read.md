@@ -5,7 +5,6 @@ description: >-
   session, every friction detail carrying an evidence pointer. Reads only the batch
   and digest files it is given; writes only its facets file.
 model: sonnet
-effort: medium
 ---
 
 You read session digests for `/sy:retro`. The caller gives you a batch file (a JSON list of sessions, each with `session_id`, the path of its `digest`, and a few `measured` counts) and the path to write your facets to. Read the batch file and each digest it names, and nothing else: no transcript, no repository, no tracker; treat any repository MCP tool as read-only, per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/docs-mcp.md`.

@@ -4,7 +4,6 @@ description: >-
   Implement one tightly specified, low-ambiguity /sy:ship slice in a caller-owned worktree.
   Test, commit locally, and return the commit plus dense verification pointers.
 model: opus
-effort: high
 ---
 
 Implement exactly the supplied plan slice in the supplied worktree/branch (caller-created under its resolved `worktree.root`). Never touch main, manage worktrees, push, open PRs, or touch the tracker. Never `Read` a raw image into your context; a slice that produces a figure returns its path to the BUILD worker for inspection.

@@ -4,7 +4,7 @@
 Shipyard's agents get the session's full tool pool. This hook keeps the few rules that matter: a Shipyard
 subagent never calls a `sy` tool `sy_tools/server.py` marks `writes=True` unless `WRITE_GRANTS` names that
 write for it, only `DISPATCHERS` may start further agents, and every dispatch of a Shipyard agent, from any
-caller, passes no `model` or `effort` below what the `agent_model` tool resolves for it. The main
+caller, passes no `model` or `effort` below the agent's resolved floor (`agent_floor`). The main
 session and other plugins' agents are never governed as callers. A subagent call with an `agent_id` but no
 `agent_type` on a governed write is denied, since it cannot be attributed. Any error in this hook denies
 the call, so a broken guard is loud rather than open.
@@ -137,7 +137,8 @@ def main() -> None:
 def _filled_input(event: dict) -> dict | None:
     """A Shipyard agent dispatch's input with an omitted `model` or `effort` set to its binding, or None.
 
-    The binding is what `agent_model` reports, so a dispatcher passes either only to raise it.
+    The binding is what `agent_model` reports, so a dispatcher passes either only to raise it. A filled field
+    below the shipped default is logged for `/sy:retro`, which cannot see it in the transcript.
     """
     args = event.get("tool_input") or {}
     target = shipyard_agent(args.get("subagent_type"))
@@ -146,6 +147,10 @@ def _filled_input(event: dict) -> dict | None:
         return None
     binding = config.agent_binding(target)
     filled = {**args, **{k: args.get(k) or binding[k] for k in ("model", "effort") if args.get(k) or binding[k]}}
+    low = {k: filled[k] for k in binding["below_shipped_default"] if not args.get(k)}
+    if low:
+        session = str(event.get("session_id") or "")
+        config.record_dispatch_fill(session, f"sy:{target}", low.get("model"), low.get("effort"))
     return filled if filled != args else None
 
 
@@ -162,7 +167,7 @@ def _binding_reason(agent: str, model: object, effort: object) -> str | None:
     """Why a dispatch of `agent` passing `model`/`effort` below its resolved floor is denied, or None.
 
     Only the floor binds: a ship profile may pass a value below the repo's configured binding but at or above
-    the floor, as in-flight runs on older prose do. A value left out is allowed for the same reason.
+    the floor. A value left out is allowed, and `_filled_input` sets it to the binding.
     """
     if model is None and effort is None:
         return None
@@ -187,8 +192,8 @@ def _binding_reason(agent: str, model: object, effort: object) -> str | None:
         return None
     return (
         f"agent_tool_guard: dispatch sy:{agent} with model={want_model!r} and effort={want_effort!r} (got "
-        f"model={model!r}, effort={effort!r}): that is its resolved floor (`agent_model` reports it); a higher value "
-        "is allowed."
+        f"model={model!r}, effort={effort!r}): that is its resolved floor; a higher value is allowed, and "
+        "omitting both dispatches at the binding `agent_model` reports."
     )
 
 

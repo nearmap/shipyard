@@ -1052,9 +1052,8 @@ def check_agent_floors(errors: list[str]) -> None:
 
 
 def check_agent_frontmatter_tiers(errors: list[str]) -> None:
-    """Every agent declares both model and effort in frontmatter, and neither sits below its floor."""
+    """Every agent declares a model in frontmatter, not below its floor; effort resolves from the binding."""
     order = ("haiku", "sonnet", "opus", "fable")
-    efforts = ("low", "medium", "high", "xhigh", "max")
     try:
         floors = json.loads((ROOT / "config/floors.json").read_text(encoding="utf-8"))
         tiers = json.loads((ROOT / "config/defaults.json").read_text(encoding="utf-8"))
@@ -1065,7 +1064,6 @@ def check_agent_frontmatter_tiers(errors: list[str]) -> None:
         text = p.read_text(encoding="utf-8")
         block = text[4:text.index("\n---\n", 4)] if text.startswith("---\n") and "\n---\n" in text else ""
         model = re.search(r"^model:\s*(\S+)", block, re.M)
-        effort = re.search(r"^effort:\s*(\S+)", block, re.M)
         # Floors and defaults below are keyed on `p.stem`, while the runtime `agent_type` and every
         # `agent_model` call key on the frontmatter `name`. Drift between them mis-floors the agent under a
         # different name's floor -- or no floor at all -- and every check here still reads clean.
@@ -1078,18 +1076,7 @@ def check_agent_frontmatter_tiers(errors: list[str]) -> None:
             )
         if not model:
             fail(f"{p.relative_to(ROOT)}: frontmatter declares no model", errors)
-        if not effort:
-            fail(f"{p.relative_to(ROOT)}: frontmatter declares no effort", errors)
         floor = floors.get(p.stem, {})
-        if effort and effort.group(1) not in efforts:
-            fail(f"{p.relative_to(ROOT)}: effort {effort.group(1)!r} is not one of {', '.join(efforts)}", errors)
-        elif effort and floor.get("min_effort") in efforts:
-            if efforts.index(effort.group(1)) < efforts.index(floor["min_effort"]):
-                fail(
-                    f"{p.relative_to(ROOT)}: effort {effort.group(1)!r} is below the declared floor "
-                    f"{floor['min_effort']!r}; frontmatter is the fallback when a dispatch passes no effort",
-                    errors,
-                )
         floor_model = tiers.get(floor.get("min_model"), floor.get("min_model"))
         if model and model.group(1) in order and floor_model in order:
             if order.index(model.group(1)) < order.index(floor_model):

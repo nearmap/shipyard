@@ -173,7 +173,7 @@ def test_harness_tools_are_denied_to_shipyard_agents_only(tool: str) -> None:
 
 
 def test_an_omitted_model_or_effort_is_filled_with_the_binding_and_a_passed_one_kept(monkeypatch, capsys) -> None:
-    binding = {"model": "fable", "effort": "max"}
+    binding = {"model": "fable", "effort": "max", "below_shipped_default": {}}
     monkeypatch.setattr(config, "agent_binding", lambda name: binding if name == "gate" else {})
     monkeypatch.setattr(config, "resolve", lambda: ({"models": {"tiers": {}}}, {}))
     monkeypatch.setattr(config, "agent_floor", lambda name, v: {"min_model": None, "min_effort": "max"})
@@ -187,10 +187,21 @@ def test_an_omitted_model_or_effort_is_filled_with_the_binding_and_a_passed_one_
     out = run(_event("Agent", "sy:ship-gate", "a1", subagent_type="sy:gate", prompt="p", effort="high"))
     assert out is not None and out["permissionDecision"] == "deny", "the effort given is still held to the floor"
     out = run(_event("Agent", "sy:ship-gate", "a1", subagent_type="sy:gate", prompt="p"))
-    assert out == {**out, "permissionDecision": "allow"}, out
+    assert out is not None and out["permissionDecision"] == "allow", out
     assert out["updatedInput"] == {"subagent_type": "sy:gate", "prompt": "p", "model": "fable", "effort": "max"}
     assert run(_event("Agent", subagent_type="sy:gate", model="fable", effort="max")) is None
     assert run(_event("Agent", subagent_type="general-purpose")) is None
+
+
+def test_a_fill_below_the_shipped_default_is_logged_for_retro_and_a_passed_field_is_not(monkeypatch, tmp_path) -> None:
+    monkeypatch.setattr(config, "resolve", lambda: ({"models": {"tiers": {}}, "scratch": {"dir": str(tmp_path)}}, {}))
+    lowered = {"model": "sonnet", "effort": "low", "below_shipped_default": {"model": "opus", "effort": "high"}}
+    monkeypatch.setattr(config, "agent_binding", lambda name: lowered)
+    monkeypatch.setattr(config, "agent_floor", lambda name, v: {"min_model": None, "min_effort": None})
+    event = {**_event("Agent", subagent_type="sy:hunt", model="opus"), "session_id": "s1"}
+    assert agent_tool_guard._filled_input(event) == {"subagent_type": "sy:hunt", "model": "opus", "effort": "low"}
+    assert agent_tool_guard._filled_input(_event("Agent", subagent_type="sy:hunt", model="x", effort="y")) is None
+    assert config.dispatch_fills() == {"s1": [{"agent": "sy:hunt", "model": None, "effort": "low", "count": 1}]}
 
 
 def test_the_configured_delta_effort_lets_a_gate_dispatch_run_below_its_effort_floor(monkeypatch) -> None:

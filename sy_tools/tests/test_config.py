@@ -731,6 +731,18 @@ def test_agent_binding_reports_the_clamped_dispatch_values_and_where_they_came_f
         config.agent_binding("no-such-agent")
 
 
+def test_a_repo_local_layer_cannot_lower_a_floor_the_committed_layer_locks(fixture_repo):
+    committed = {**FIXTURE_LAYER, "models": {"agents": {"sweep": {"model": "opus", "min_model": "opus"}}}}
+    (fixture_repo / ".shipyard" / "config.json").write_text(json.dumps(committed), encoding="utf-8")
+    (fixture_repo / ".shipyard" / "config.local.json").write_text(
+        json.dumps({"models": {"agents": {"sweep": {"model": "haiku", "min_model": "haiku"}}}}), encoding="utf-8"
+    )
+    config.reload()
+    assert config.agent_floor("sweep")["min_model"] == "opus", "the committed lock must hold"
+    assert config.agent_binding("sweep")["model"] == "opus"
+    assert any("min_model is 'haiku' (from repo-local)" in e and "locks it at 'opus'" in e for e in config.validate())
+
+
 def test_an_agent_binding_override_is_clamped_to_the_floor_and_an_unknown_one_is_refused(fixture_repo):
     """A dispatch-time override is a request like any configured value: it may raise a floor, never lower it."""
     floor = json.loads((PLUGIN_ROOT / "config" / "floors.json").read_text(encoding="utf-8"))["gate"]

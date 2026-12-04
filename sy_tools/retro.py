@@ -2,13 +2,13 @@
 
 `gather`, `merge_facets` and `collate` back the `retro_gather`, `retro_facets` and `retro_collate` MCP tools.
 `python -m sy_tools.retro fold-tags --out DIR` folds `sy:comment-tag` results back in. `analyze --out DIR` scores
-`facets.jsonl` and writes `analysis.json`, one section per goal. `own-skills --out DIR` lists the person's own
+`facets-local.jsonl` and writes `analysis.json`, one section per goal. `own-skills --out DIR` lists the person's own
 most-run skills and agents and the files that define them. `report --out DIR` writes `analysis-agents.md` and, when
 the person used Shipyard, `shipyard-feedback.md`. `package --out DIR --name NAME` zips the approved files to share.
 """
 
 import argparse
-from collections import Counter
+from collections import Counter, defaultdict
 from collections.abc import Iterable
 from datetime import UTC, date, datetime, time, timedelta
 from functools import cache
@@ -27,6 +27,7 @@ import jsonschema
 
 from . import config, pr_outcomes, sessions
 from .atomic import atomic_write
+from .usage import context_tokens
 
 COMMENT_BATCH = 50
 DIGEST_CHARS = 40_000
@@ -35,12 +36,19 @@ REFERENCES = Path(__file__).resolve().parents[1] / "skills" / "retro" / "referen
 PRICING = REFERENCES / "pricing.json"
 THEMES_RECIPE = REFERENCES / "themes.md"
 FACETS_CACHE = "facets-cache.jsonl"
+FACET_SCHEMA_VERSION = 2
+LOCAL_FACETS = "facets-local.jsonl"
+SHARED_FACET_KEYS = frozenset(
+    {"session_id", "start", "repo", "work_type", "approach", "planning_layer", "outputs", "outcome", "human_turns"}
+) | {"friction", "summary"}
+SCRUBBED_FACET_KEYS = {"cwd": None, "approach_own_words": "", "friction_detail": ""}
 PLANNING_SKILLS = ("sy:plan", "sy:spec", "sy:doit", "sy:mvp", "sy:spike", "sy:whiteboard")
 KEY_TOOLS = ("Skill", "Agent", "Task", "AskUserQuestion", "ExitPlanMode")
 _PR_URL = re.compile(r"https://[^/\s]+/([^/\s]+/[^/\s]+)/pull/(\d+)")
 _COMMAND = re.compile(r"<command-name>([^<]*)</command-name>(?:.*?<command-args>([^<]*)</command-args>)?", re.S)
 _EVENT = re.compile(r"L\d+ \S+ ([A-Z]+)(?: ([^:\s]+))?:")
 _DEFAULT_BRANCHES = {"main", "master", "HEAD", ""}
+_WINDOW_FOLDER = re.compile(r"\d{4}-\d{2}-\d{2}_\d{4}-\d{2}-\d{2}")
 FEEDBACK_FILE = "shipyard-feedback.md"
 SHARED_FILES = ("discovery.json", "analysis.md", "analysis-agents.md", "facets.jsonl", FEEDBACK_FILE)
 FEEDBACK_CLASSES = (
@@ -70,7 +78,7 @@ _COMMAND_NAME = re.compile(r"<command-name>/?([^<]*)</command-name>")
 BUILTIN_AGENTS = {"general-purpose", "Explore", "Plan", "statusline-setup", "claude-code-guide", "claude", "fork"}
 OWN_SKILLS = 8
 OWN_SKILL_SOURCES = "own-skills-sources.json"
-SESSION_TABLE_VERSION = 6
+SESSION_TABLE_VERSION = 7
 HEADLESS = frozenset({"sdk-cli", "sdk-ts", "sdk-py"})
 REUSED_COMMENTS = "reused-comments.json"
 LINK_URL_KEYS = ("pr_urls_created", "pr_urls_linked")
@@ -114,18 +122,18 @@ def gather(
     With `repos` None it stops after the table and lists the candidate repositories instead. Otherwise it keeps the
     sessions in those repositories and every session tied to none, fetches their PR outcomes, links them, renders one
     digest per session, writes comment batches and facet batches, and drafts `discovery.json`. A session whose facet
-    is in `<out>/../facets-cache.jsonl` for its transcript's current size and mtime is left out of every batch.
+    is in `<out>/../facets-cache.jsonl` for its transcript's current size and mtime, read by the current
+    `FACET_SCHEMA_VERSION`, is left out of every batch.
     `seed`, an older run folder, first adds to that cache each of its facets whose session still ends where its
     `sessions.jsonl` says, so a run whose table predates the current schema is not read again. Headless sessions
-    (`claude -p`, the Agent SDK) have no person in them and are left out, counted in `headless_left_out`.
+    (`claude -p`, the Agent SDK) have no person in them and are left out of `sessions.jsonl` and everything after it,
+    counted in `headless_left_out`.
     """
     assert since <= until, f"since {since} is after until {until}"
     window = _window(since, until, tz)
     out.mkdir(parents=True, exist_ok=True)
     roots = projects or projects_roots()
-    rows = _session_table(roots, window, out)
-    headless = sum(1 for r in rows if r.get("entrypoint") in HEADLESS)
-    rows = [r for r in rows if r.get("entrypoint") not in HEADLESS]
+    rows, headless = _session_table(roots, window, out)
     if repos is None:
         no_repo = sum(1 for r in rows if not _session_repos(r))
         listing = {"out": str(out), "sessions": len(rows), "headless_left_out": headless, "no_repo_sessions": no_repo}
@@ -162,7 +170,8 @@ def gather(
 
 
 def merge_facets(out: Path) -> dict[str, Any]:
-    """Join the new `facets/facets-*.json` and the cached facets into `facets.jsonl`, one line per session, in order.
+    """Join the new `facets/facets-*.json` and the cached facets, one line per session in order, into
+    `facets-local.jsonl`, which is never shared, and its `shared_facet` form `facets.jsonl`, which is.
 
     The two must cover exactly the run's sessions, each once. Each line gains `start`, `cwd` and `repo` from the
     session table, and every new facet is added to the facet cache beside the run folder.
@@ -173,14 +182,45 @@ def merge_facets(out: Path) -> dict[str, Any]:
     _reconcile(list(keys), [f["session_id"] for f in [*new, *cached]], "facets; run sy:session-read over every batch")
     rows = {r["session_id"]: r for r in _read_jsonl(out / "sessions.jsonl")}
     facets = {f["session_id"]: f for f in [*new, *cached]}
-    _write_jsonl(out / "facets.jsonl", [_consumer_facet(facets[s], rows[s]) for s in keys])
+    local = [_consumer_facet(facets[s], rows[s]) for s in keys]
+    _write_jsonl(out / LOCAL_FACETS, local)
+    _write_jsonl(out / "facets.jsonl", [shared_facet(f) for f in local])
     cache_path = out.parent / FACETS_CACHE
     cache = _read_cache(cache_path)
     for f in new:
-        k = keys[f["session_id"]]
-        cache[f["session_id"]] = {"session_id": f["session_id"], "size": k["size"], "mtime": k["mtime"], "facet": f}
+        k = {x: keys[f["session_id"]][x] for x in ("size", "mtime", "facet_version")}
+        cache[f["session_id"]] = {"session_id": f["session_id"], **k, "facet": f}
     atomic_write(cache_path, "".join(json.dumps(e) + "\n" for e in cache.values()))
-    return {"facets_path": str(out / "facets.jsonl"), "sessions": len(keys), "from_cache": len(cached)}
+    return {
+        "facets_path": str(out / "facets.jsonl"),
+        "local_facets_path": str(out / LOCAL_FACETS),
+        "sessions": len(keys),
+        "from_cache": len(cached),
+    }
+
+
+def shared_facet(facet: dict[str, Any]) -> dict[str, Any]:
+    """A facet line as shared: classes, counts, `repo`, `start` and the one-sentence `summary`.
+
+    `cwd`, `approach_own_words` and `friction_detail` keep their keys with empty values; each `shipyard_findings`
+    entry keeps `class` and `skill` and empties `what`, `evidence` and `fix`; every other key is dropped.
+    """
+    out: dict[str, Any] = {}
+    for k, v in facet.items():
+        if k in SHARED_FACET_KEYS:
+            out[k] = v
+        elif k in SCRUBBED_FACET_KEYS:
+            out[k] = SCRUBBED_FACET_KEYS[k]
+        elif k == "shipyard_findings":
+            out[k] = [{"class": x["class"], "skill": x["skill"], "what": "", "evidence": [], "fix": ""} for x in v]
+    return out
+
+
+def scrub_facets(path: Path) -> int:
+    """Rewrite a facets file, such as one already shared, in its `shared_facet` form; return its line count."""
+    lines = [shared_facet(f) for f in _read_jsonl(path)]
+    atomic_write(path, "".join(json.dumps(f) + "\n" for f in lines))
+    return len(lines)
 
 
 def projects_roots() -> list[Path]:
@@ -205,7 +245,8 @@ def projects_roots() -> list[Path]:
 def package(out: Path, name: str) -> Path:
     """Zip the approved files to share, each prefixed with the person's name, into `retro-<name>-<date>.zip`.
 
-    `shipyard-feedback.md` is left out only at Shipyard level `none`, where `report` writes none.
+    `facets.jsonl` goes in its `shared_facet` form. `shipyard-feedback.md` is left out only at Shipyard level `none`,
+    where `report` writes none.
     """
     disc = json.loads((out / "discovery.json").read_text(encoding="utf-8"))
     assert disc["approval"]["status"] == "approved", "approve the run before packaging it"
@@ -217,7 +258,11 @@ def package(out: Path, name: str) -> Path:
             if f == FEEDBACK_FILE and not (out / f).is_file():
                 assert disc["sessions"]["shipyard"]["level"] == "none", f"{f} missing: run report first"
                 continue
-            z.write(out / f, f"{slug}-{f}")
+            if f == "facets.jsonl":
+                shared = [shared_facet(x) for x in _read_jsonl(out / f)]
+                z.writestr(f"{slug}-{f}", "".join(json.dumps(x) + "\n" for x in shared))
+            else:
+                z.write(out / f, f"{slug}-{f}")
     return path
 
 
@@ -225,15 +270,16 @@ def collate(src: Path, out: Path) -> dict[str, Any]:
     """Join every retro under `src` into `collation.json` and `collation.md`, one column per person.
 
     A retro is a `retro-<name>-<date>.zip` from `package`, or a folder holding `[<name>-]discovery.json`; anything
-    under a directory whose name starts with `_` is skipped. The newest window per person wins, by `until` and then
-    by generation time, and the older ones are named as skipped. A retro sent before its owner approved it is
-    collated and marked with its approval status. Only shares and medians cross people; dollar totals
-    stay in each person's own files.
+    under a directory whose name starts with `_` is skipped, and so is an unprefixed `discovery.json` beside a zip,
+    which is that zip's run folder. Each `anonymous` retro is its own person, named by its path. The newest window
+    per person wins, by `until` and then by generation time, and the older ones are named as skipped. A retro sent
+    before its owner approved it is collated and marked with its approval status. Only shares and medians cross
+    people; dollar totals stay in each person's own files.
     """
     found: dict[str, dict[str, Any]] = {}
     skipped: list[dict[str, Any]] = []
     for name, disc, facets in _retros(src):
-        person = {
+        person: dict[str, Any] = {
             **_person(disc, facets),
             "name": name,
             "generated_at": disc["generated_at"],
@@ -390,7 +436,9 @@ def write_digests(rows: list[dict[str, Any]], out: Path, skip: frozenset[str] = 
     return paths
 
 
-def write_comment_batches(prs: list[dict[str, Any]], comments_dir: Path, earlier: list[Path] = ()) -> dict[str, int]:
+def write_comment_batches(
+    prs: list[dict[str, Any]], comments_dir: Path, earlier: Iterable[Path] = ()
+) -> dict[str, int]:
     """Review comments from anyone but the PR author, in batches for `sy:comment-tag`; earlier batches and tags go.
 
     A bot's comment on no file (an overview, a plan or a dependency report) asks the author for nothing and is left
@@ -535,9 +583,9 @@ def session_costs(rows: list[dict[str, Any]], prices: dict[str, Any]) -> dict[st
     id to the entry whose price it took.
     """
     total: Counter = Counter()
-    sides: Counter = Counter()
-    by_skill: Counter = Counter()
-    by_agent: Counter = Counter()
+    sides: defaultdict[str, float] = defaultdict(float)
+    by_skill: defaultdict[str, float] = defaultdict(float)
+    by_agent: defaultdict[str, float] = defaultdict(float)
     tokens: Counter = Counter()
     idle: Counter = Counter()
     seen: dict[str, str | None] = {}
@@ -568,8 +616,8 @@ def session_costs(rows: list[dict[str, Any]], prices: dict[str, Any]) -> dict[st
         "tokens": dict(tokens.most_common()),
         "subagent_share": round(sides["subagents"] / whole, 3),
         "idle_rewrite_usd": {k: round(v, 2) for k, v in idle.items()},
-        "by_skill_usd": {k: round(v, 2) for k, v in by_skill.most_common(15)},
-        "by_agent_type_usd": {k: round(v, 2) for k, v in by_agent.most_common(15)},
+        "by_skill_usd": {k: round(v, 2) for k, v in sorted(by_skill.items(), key=lambda kv: -kv[1])[:15]},
+        "by_agent_type_usd": {k: round(v, 2) for k, v in sorted(by_agent.items(), key=lambda kv: -kv[1])[:15]},
         **_pricing_flags(seen),
         "unpriced_tokens": unpriced_tokens,
         "basis": "list price; a subscription bills differently, so compare shares, not the dollar figure",
@@ -577,14 +625,14 @@ def session_costs(rows: list[dict[str, Any]], prices: dict[str, Any]) -> dict[st
 
 
 def analyze(out: Path) -> dict[str, Any]:
-    """Fold `facets.jsonl` (from `merge_facets`) into `analysis.json` and discovery.json: one section per goal.
+    """Fold `facets-local.jsonl` (from `merge_facets`) into `analysis.json` and discovery.json: one section per goal.
 
     Every metric carries the sessions or PRs it rests on, so the interview can ask why a pattern exists.
     """
     disc_path = out / "discovery.json"
     disc = json.loads(disc_path.read_text(encoding="utf-8"))
-    assert (out / "facets.jsonl").is_file(), f"{out / 'facets.jsonl'} missing: run retro_facets first"
-    facets = {f["session_id"]: f for f in _read_jsonl(out / "facets.jsonl")}
+    assert (out / LOCAL_FACETS).is_file(), f"{out / LOCAL_FACETS} missing: run retro_facets first"
+    facets = {f["session_id"]: f for f in _read_jsonl(out / LOCAL_FACETS)}
     in_scope = {s for p in disc["prs"] for s in p["sessions"]} | set(facets)
     table = out / "sessions.jsonl"
     assert table.is_file(), f"{table} missing: run retro_gather first"
@@ -626,7 +674,7 @@ def report(out: Path) -> dict[str, Any]:
             shipyard_signals(out)
             disc = json.loads((out / "discovery.json").read_text(encoding="utf-8"))
         (out / FEEDBACK_FILE).write_text(_feedback_md(disc), encoding="utf-8")
-    facets = {f["session_id"]: f for f in _read_jsonl(out / "facets.jsonl")}
+    facets = {f["session_id"]: f for f in _read_jsonl(out / LOCAL_FACETS)}
     rows = {r["session_id"]: r for r in _read_jsonl(out / "sessions.jsonl") if r["session_id"] in facets}
     prices = _prices()
     cost = {s: session_costs([r], prices)["usd_estimate"] for s, r in rows.items()}
@@ -867,7 +915,7 @@ def shipyard_signals(out: Path) -> dict[str, Any] | None:
     findings = prev.get("findings")
     if findings is None:
         findings = []
-        for f in _read_jsonl(out / "facets.jsonl") if (out / "facets.jsonl").is_file() else []:
+        for f in _read_jsonl(out / LOCAL_FACETS) if (out / LOCAL_FACETS).is_file() else []:
             for x in f.get("shipyard_findings") or []:
                 assert x.get("class") in FEEDBACK_CLASSES, (
                     f"{f['session_id']}: shipyard finding class {x.get('class')!r}"
@@ -949,7 +997,7 @@ def _goal_metrics(
         or any(k in PLANNING_SKILLS for s in p["sessions"] if s in by_sid for k in _skill_names(by_sid[s]))
     }
     lines = {p["ref"]: _lines(p) for p in merged}
-    unlinked = {p["ref"] for p in merged if not p["sessions"] and p["ref"] not in planned}
+    unlinked = {p["ref"] for p in merged if not any(s in by_sid for s in p["sessions"]) and p["ref"] not in planned}
     unplanned = sorted((r for r in lines if r not in planned | unlinked), key=lambda r: -lines[r])
     starts = [r["started_at"] for r in rows if r.get("started_at")]
     rework = [
@@ -1204,7 +1252,7 @@ def _shipyard_scan(path: Path, sid: str) -> dict[str, Any]:
         if kind == "assistant":
             started = True
             if s["first_context"] is None and isinstance(msg.get("usage"), dict):
-                s["first_context"] = sessions._context(msg["usage"])
+                s["first_context"] = context_tokens(msg["usage"])
             for b in (b for b in blocks if b.get("type") == "tool_use"):
                 names[b.get("id", "")] = str(b.get("name"))
                 if b.get("name") == "AskUserQuestion":
@@ -1274,7 +1322,7 @@ def _predecessor(r: dict[str, Any], rows: list[dict[str, Any]]) -> dict[str, Any
         and x.get("ended_at")
         and x["ended_at"] <= r["started_at"]
     ]
-    return max(before, key=lambda x: x["ended_at"], default=None)
+    return max(before, key=lambda x: x["ended_at"]) if before else None
 
 
 def _notified(text: str) -> set[str]:
@@ -1358,7 +1406,11 @@ def _retros(src: Path) -> list[tuple[str, dict[str, Any], list[dict[str, Any]]]]
     def appledouble(name: str) -> bool:
         return "__MACOSX" in Path(name).parts or Path(name).name.startswith("._")
 
-    for z in sorted(filter(kept, src.rglob("*.zip"))):
+    def named(name: str, source: Path) -> str:
+        return f"anonymous ({source.relative_to(src)})" if name == "anonymous" else name
+
+    zips = sorted(filter(kept, src.rglob("*.zip")))
+    for z in zips:
         with zipfile.ZipFile(z) as zf:
             members = {Path(n).name: n for n in zf.namelist() if not appledouble(n)}
             for base, member in members.items():
@@ -1366,13 +1418,20 @@ def _retros(src: Path) -> list[tuple[str, dict[str, Any], list[dict[str, Any]]]]
                     prefix = base[: -len("discovery.json")]
                     facets = members.get(prefix + "facets.jsonl")
                     rows = zf.read(facets).decode().splitlines() if facets else []
-                    owner = z.parent.name if z.parent != src else z.stem
-                    found.append((prefix.strip("-") or owner, json.loads(zf.read(member)), _json_lines(rows)))
+                    owner = named(prefix.strip("-") or (z.parent.name if z.parent != src else z.stem), z)
+                    found.append((owner, json.loads(zf.read(member)), _json_lines(rows)))
+    packaged = {z.parent for z in zips}
     for d in sorted(d for d in src.rglob("*discovery.json") if kept(d) and not appledouble(d.name)):
         prefix = d.name[: -len("discovery.json")]
+        if not prefix and d.parent in packaged:
+            continue
+        assert prefix or not _WINDOW_FOLDER.fullmatch(d.parent.name), (
+            f"{d} names no person: package the run, or rename its folder to the person's name"
+        )
         facets = d.with_name(prefix + "facets.jsonl")
         rows = facets.read_text(encoding="utf-8").splitlines() if facets.is_file() else []
-        found.append((prefix.strip("-") or d.parent.name, json.loads(d.read_text(encoding="utf-8")), _json_lines(rows)))
+        owner = named(prefix.strip("-") or d.parent.name, d.parent)
+        found.append((owner, json.loads(d.read_text(encoding="utf-8")), _json_lines(rows)))
     return found
 
 
@@ -1692,9 +1751,12 @@ def _split_share(rows: list[dict[str, Any]], shares: Counter, prices: dict[str, 
     return {**{k: round(v) for k, v in tokens.items()}, "usd_estimate": usd_estimate, **flags}
 
 
-def _session_table(roots: list[Path], window: tuple[datetime, datetime], out: Path) -> list[dict[str, Any]]:
-    """The session table for sessions overlapping `[start, end)`, reused only when `sessions.meta.json` shows it was
-    built from these roots and this window."""
+def _session_table(
+    roots: list[Path], window: tuple[datetime, datetime], out: Path
+) -> tuple[list[dict[str, Any]], int]:
+    """The session table for sessions overlapping `[start, end)`, and how many headless sessions it left out.
+
+    It is reused only when `sessions.meta.json` shows it was built from these roots and this window."""
     table, meta = out / "sessions.jsonl", out / "sessions.meta.json"
     start, end = window
     key = {
@@ -1704,18 +1766,20 @@ def _session_table(roots: list[Path], window: tuple[datetime, datetime], out: Pa
         "tz": str(start.tzinfo),
         "projects": sorted(str(p) for p in roots),
     }
-    if table.is_file() and meta.is_file() and json.loads(meta.read_text(encoding="utf-8")) == key:
-        return _read_jsonl(table)
+    built = json.loads(meta.read_text(encoding="utf-8")) if meta.is_file() else {}
+    if table.is_file() and built.get("key") == key:
+        return _read_jsonl(table), built["headless_left_out"]
     if table.is_file():
         print(f"{table} was built from other inputs than {key}; rebuilding it", file=sys.stderr)
     by_id: dict[str, dict[str, Any]] = {}
     for root in roots:
         for r in sessions.collect(root, start, end):
             by_id.setdefault(r["session_id"], {**r, "projects_root": str(root)})
-    rows = sorted(by_id.values(), key=lambda r: r["started_at"])
+    rows = sorted((r for r in by_id.values() if r.get("entrypoint") not in HEADLESS), key=lambda r: r["started_at"])
     _write_jsonl(table, rows)
-    meta.write_text(json.dumps(key) + "\n", encoding="utf-8")
-    return rows
+    headless = len(by_id) - len(rows)
+    meta.write_text(json.dumps({"key": key, "headless_left_out": headless}) + "\n", encoding="utf-8")
+    return rows, headless
 
 
 def _window(since: date, until: date, tz: str) -> tuple[datetime, datetime]:
@@ -1726,7 +1790,7 @@ def _window(since: date, until: date, tz: str) -> tuple[datetime, datetime]:
 
 def _transcript_key(r: dict[str, Any]) -> dict[str, int]:
     st = (Path(r["projects_root"]) / r["project_dir"] / f"{r['session_id']}.jsonl").stat()
-    return {"size": st.st_size, "mtime": st.st_mtime_ns}
+    return {"size": st.st_size, "mtime": st.st_mtime_ns, "facet_version": FACET_SCHEMA_VERSION}
 
 
 def _seed_cache(
@@ -1734,7 +1798,8 @@ def _seed_cache(
 ) -> int:
     """Add `seed`'s facets for sessions that still end where its table says to `cache` and `path`; return how many."""
     ended = {r["session_id"]: r.get("ended_at") for r in _read_jsonl(seed / "sessions.jsonl")}
-    old = {f["session_id"]: f for f in _read_jsonl(seed / "facets.jsonl")}
+    facets = seed / LOCAL_FACETS if (seed / LOCAL_FACETS).is_file() else seed / "facets.jsonl"
+    old = {f["session_id"]: f for f in _read_jsonl(facets)}
     added = 0
     for r in rows:
         s = r["session_id"]
@@ -1755,7 +1820,7 @@ def _earlier_runs(out: Path, seed: Path | None) -> list[Path]:
     return sorted(set(found), key=lambda d: (d / "comments").stat().st_mtime, reverse=True)
 
 
-def _earlier_tags(runs: list[Path]) -> dict[str, tuple[str, dict[str, Any]]]:
+def _earlier_tags(runs: Iterable[Path]) -> dict[str, tuple[str, dict[str, Any]]]:
     """Comment id to `(body, tag)` from each run's tagged batches; the first run to tag an id wins."""
     known: dict[str, tuple[str, dict[str, Any]]] = {}
     for run in runs:
@@ -1772,7 +1837,7 @@ def _earlier_tags(runs: list[Path]) -> dict[str, tuple[str, dict[str, Any]]]:
 
 
 def _same_key(entry: dict[str, Any], key: dict[str, int]) -> bool:
-    return entry["size"] == key["size"] and entry["mtime"] == key["mtime"]
+    return all(entry.get(k) == v for k, v in key.items())
 
 
 def _read_cache(path: Path) -> dict[str, dict[str, Any]]:

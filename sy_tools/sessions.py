@@ -23,7 +23,7 @@ import time
 from typing import Any
 
 from . import gate_stop
-from .usage import Usage, summarize
+from .usage import Usage, context_tokens, summarize
 
 DEFAULT_PROJECTS_ROOT = Path.home() / ".claude" / "projects"
 ACTIVE_GAP = timedelta(minutes=15)
@@ -328,7 +328,7 @@ class _Scan:
         `write_tokens` is per model and cache TTL (`5m`, `1h`); a write the API did not split by TTL counts as `5m`.
         """
         requests = sorted(self.main_requests.values(), key=lambda r: r.at)
-        peak = max((_context(r.usage) for r in requests), default=0)
+        peak = max((context_tokens(r.usage) for r in requests), default=0)
         idle: dict[str, Any] = {k: {"gaps": 0, "write_tokens": {}} for k in IDLE_GAPS}
         for before, after in pairwise(requests):
             for key, gap in IDLE_GAPS.items():
@@ -478,10 +478,6 @@ class _MainRequest:
         item.add_mapping(self.usage)
         item.output_tokens = self.output
         return item.as_dict()
-
-
-def _context(usage: dict[str, Any]) -> int:
-    return sum(_int(usage.get(k)) for k in ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"))
 
 
 def _int(value: Any) -> int:

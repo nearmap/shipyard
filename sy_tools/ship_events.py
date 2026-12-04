@@ -68,10 +68,21 @@ def record_round(
     phase_checkpoint: Any,
     standards_reviewed_sha: str | None,
 ) -> dict[str, Any]:
-    """Fields for one GATE pass: its log entry appended and `gate_rounds_total` bumped in the same write."""
+    """Fields for one GATE pass: its log entry appended and `gate_rounds_total` bumped in the same write.
+
+    When the last round is one `open_round` opened for the same `reviewed_sha` and nothing has finished it,
+    the entry fills that round in instead, so the worker's record and the hook's never count one pass twice.
+    """
     log = _log(state)
     total = int(state.get("gate_rounds_total") or 0)
     illegal = [f"SHIP-S01 round entry missing {k}" for k in ROUND_KEYS if k not in entry]
+    if _opened_for(log, entry.get("reviewed_sha")):
+        illegal += _finding_labels(entry.get("findings"))
+        log[-1] = {**log[-1], **entry, "round": log[-1].get("round"), "recorded": True}
+        fields = {"gate_round_log": log, "phase_checkpoint": phase_checkpoint}
+        if standards_reviewed_sha:
+            fields["standards_reviewed_sha"] = standards_reviewed_sha
+        return _with_log(state, fields, "gate_round", illegal)
     if not isinstance(state.get("gate_round_log") or [], list):
         illegal.append("SHIP-S04 gate_round_log was not a list and is restarted")
     if state.get("phase_active") != "GATE":
@@ -88,6 +99,27 @@ def record_round(
     if standards_reviewed_sha:
         fields["standards_reviewed_sha"] = standards_reviewed_sha
     return _with_log(state, fields, "gate_round", illegal)
+
+
+def open_round(state: dict[str, Any], reviewed_sha: str, verdict: str, verdict_file: str) -> dict[str, Any] | None:
+    """Fields opening a GATE round for a finished `sy:gate` verdict, or None when the run already counts it.
+
+    The hook calls this when the reviewer stops, so a worker that ends its turn early, or a parent that runs the
+    gate itself, still leaves the round in the log; the worker's `record_round` then fills in its findings. A
+    second verdict over the same `reviewed_sha` before that round finishes, such as a split partition or a
+    fallback re-run, joins it.
+    """
+    if state.get("phase_active") != "GATE":
+        return None
+    log = _log(state)
+    if any(isinstance(e, dict) and verdict_file in (e.get("verdict_files") or []) for e in log):
+        return None
+    last = log[-1] if log and isinstance(log[-1], dict) else {}
+    if last.get("reviewed_sha") == reviewed_sha and "human_thread_fix" not in last:
+        log[-1] = {**last, "verdict_files": [*(last.get("verdict_files") or []), verdict_file]}
+        return _with_log(state, {"gate_round_log": log}, "gate_round_verdict", [])
+    entry = {"reviewed_sha": reviewed_sha, "verdict": verdict, "findings": [], "verdict_files": [verdict_file]}
+    return record_round(state, {**entry, "opened_by": "gate_stop"}, state.get("phase_checkpoint"), None)
 
 
 def finish_round(state: dict[str, Any], human_thread_fix: bool, next_round_causes: list[str]) -> dict[str, Any]:
@@ -196,6 +228,15 @@ def _accept_rounds(log: list[dict[str, Any]]) -> Counter[str]:
 def _log(state: dict[str, Any]) -> list[Any]:
     log = state.get("gate_round_log") or []
     return list(log) if isinstance(log, list) else []
+
+
+def _opened_for(log: list[Any], reviewed_sha: Any) -> bool:
+    last = log[-1] if log and isinstance(log[-1], dict) else {}
+    return (
+        last.get("opened_by") == "gate_stop"
+        and last.get("reviewed_sha") == reviewed_sha
+        and not any(k in last for k in ("human_thread_fix", "recorded"))
+    )
 
 
 def _findings(entry: dict[str, Any], keyed: bool = True) -> list[dict[str, Any]]:

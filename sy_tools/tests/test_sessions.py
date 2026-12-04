@@ -102,7 +102,8 @@ def test_a_gate_dispatch_costs_its_whole_agent_tree_against_the_round_it_recorde
         usage("m1", 100, call),
         {"type": "user", "timestamp": "2026-01-05T10:01:00Z", "message": {"role": "user", "content": [result]}},
     )
-    jsonl(sub / "agent-v.jsonl", usage("m2", 50))
+    verdict = {"type": "text", "text": "TL;DR: safe to ship\nREVIEWED_SHA: abc\nVERDICT_FILE: /v.md"}
+    jsonl(sub / "agent-v.jsonl", usage("m2", 50, verdict))
     jsonl(sub / "agent-x.jsonl", usage("m3", 7))
     (sub / "agent-w.meta.json").write_text(json.dumps({"agentType": "sy:ship-gate", "spawnDepth": 1}))
     (sub / "agent-v.meta.json").write_text(json.dumps({"agentType": "sy:gate", "parentAgentId": "w", "spawnDepth": 2}))
@@ -112,6 +113,7 @@ def test_a_gate_dispatch_costs_its_whole_agent_tree_against_the_round_it_recorde
         {"round": 2, "findings": [{k: finding[k] for k in ("disposition", "impact", "source", "kind")}]}
     ]
     assert d["tokens"]["model-big"]["input_tokens"] == 150, "the gate worker and its sy:gate child, not the sweep"
+    assert d["verdicts"] == ["abc"], "the finished sy:gate verdict's REVIEWED_SHA"
     legacy = {"type": "tool_use", "id": "u", "name": "mcp__plugin_sy_sy__ship_state_update"}
     legacy["input"] = {"fields": {"gate_round_log": [{"round": 1}, {"round": 2, "findings": [finding]}]}}
     done = {"type": "tool_result", "tool_use_id": "u", "content": "{}"}

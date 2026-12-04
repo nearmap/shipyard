@@ -70,7 +70,7 @@ _COMMAND_NAME = re.compile(r"<command-name>/?([^<]*)</command-name>")
 BUILTIN_AGENTS = {"general-purpose", "Explore", "Plan", "statusline-setup", "claude-code-guide", "claude", "fork"}
 OWN_SKILLS = 8
 OWN_SKILL_SOURCES = "own-skills-sources.json"
-SESSION_TABLE_VERSION = 5
+SESSION_TABLE_VERSION = 6
 HEADLESS = "sdk-cli"
 REUSED_COMMENTS = "reused-comments.json"
 LINK_URL_KEYS = ("pr_urls_created", "pr_urls_linked")
@@ -1022,14 +1022,19 @@ def _goal_metrics(
 def _gate_round_costs(rows: list[dict[str, Any]], prs: list[dict[str, Any]], prices: dict[str, Any]) -> dict[str, Any]:
     """Cost of each GATE round against the breaking findings it accepted, by round, repository and path.
 
-    A round is the `ship-gate` dispatch that recorded it, costed with every agent it ran, plus any earlier
-    dispatch in the session that recorded none: a worker that ends its turn while its `sy:gate` runs in the
-    background leaves the round to a continuation. `unrecorded` is what no later round claimed. Its repository
-    and path (the PR's `Approach:` marker) come from the PR its session links to, else `unknown`. `source` and
-    `kind` exist only on rounds recorded after they were added; earlier findings count under `unrecorded`.
+    A round is the `ship-gate` dispatch that recorded it or ran a `sy:gate` to a verdict, costed with every agent
+    it ran, plus any earlier dispatch in the session that did neither: a worker that ends its turn while its
+    `sy:gate` runs in the background leaves the round to a continuation. A round whose worker never logged it
+    is numbered after the session's previous round and counted in `unlogged`, its findings unknown; a verdict over
+    a `REVIEWED_SHA` the session already reviewed opens no round. `closing` is
+    the work after a session's last round, such as CI, promotion and thread replies. Its repository and path
+    (the PR's `Approach:` marker) come from the PR its session links to, else `unknown`. `source` and `kind`
+    exist only on rounds recorded after they were added; earlier findings count under `unrecorded`.
     """
     pr_of = {s: p for p in prs for s in p["sessions"]}
-    empty = {"dispatches": 0, "usd": 0.0, "accepted_breaking": 0, "rounds_with_breaking": 0, "evidence": []}
+    empty = {
+        "dispatches": 0, "usd": 0.0, "accepted_breaking": 0, "rounds_with_breaking": 0, "unlogged": 0, "evidence": []
+    }
     by: dict[str, dict[str, dict[str, Any]]] = {"round": {}, "repo": {}, "path": {}}
     sources: Counter[str] = Counter()
     kinds: Counter[str] = Counter()
@@ -1037,15 +1042,19 @@ def _gate_round_costs(rows: list[dict[str, Any]], prs: list[dict[str, Any]], pri
     for r in rows:
         pr = pr_of.get(r["session_id"]) or {}
         repo = pr.get("repo") or _remote_slug(r.get("cwd")) or "unknown"
-        carried, dispatches = 0.0, list(r.get("gate_dispatches") or [])
+        carried, last, reviewed, dispatches = 0.0, 0, set(), list(r.get("gate_dispatches") or [])
         for i, d in enumerate(dispatches):
             numbers = [e["round"] for e in d["rounds"] if isinstance(e.get("round"), int)]
+            new_shas = [v for v in d.get("verdicts") or [] if v not in reviewed]
+            reviewed.update(new_shas)
+            unlogged = not numbers and bool(new_shas)
             usd = sum(sum(_cost(m, c, prices, seen).values()) for m, c in d["tokens"].items())
-            if not numbers and i < len(dispatches) - 1:
+            if not numbers and not unlogged and i < len(dispatches) - 1:
                 carried += usd
                 continue
             usd, carried = usd + carried, 0.0
-            label = "unrecorded" if not numbers else str(numbers[-1]) if numbers[-1] < 4 else "4+"
+            last = numbers[-1] if numbers else last + len(new_shas) if unlogged else last
+            label = "closing" if not numbers and not unlogged else str(last) if last < 4 else "4+"
             accepted = [f for e in d["rounds"] for f in e["findings"] if f.get("disposition") == "accepted"]
             breaking = [f for f in accepted if f.get("impact") == "breaking"]
             sources.update(f.get("source") or "unrecorded" for f in breaking)
@@ -1056,6 +1065,7 @@ def _gate_round_costs(rows: list[dict[str, Any]], prs: list[dict[str, Any]], pri
                 b["usd"] += usd
                 b["accepted_breaking"] += len(breaking)
                 b["rounds_with_breaking"] += bool(breaking)
+                b["unlogged"] += unlogged
                 if len(b["evidence"]) < 3 and r["session_id"] not in b["evidence"]:
                     b["evidence"].append(r["session_id"])
     for axis in by.values():

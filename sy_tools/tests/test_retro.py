@@ -530,6 +530,20 @@ def test_gate_round_cost_groups_by_round_repo_and_path_and_prices_per_accepted_b
     assert out["by_repo"]["o/r"]["evidence"] == ["a"] and out["accepted_by_kind"] == {"spec_gap": 1}
 
 
+def test_a_verdict_no_worker_logged_is_its_own_round_and_work_after_the_last_round_is_closing():
+    prices = {"models": {"m": {"input": 1e6, "output": 0, "cache_read": 0}}}
+    prices["cache_write_multipliers"] = {"5m": 1, "1h": 1}
+
+    def d(tokens: int, verdicts: list[str], rounds: list[dict] | None = None) -> dict:
+        return {"rounds": rounds or [], "verdicts": verdicts, "tokens": {"m": {"input_tokens": tokens}}}
+
+    logged = [{"round": 1, "findings": []}]
+    rows = [{"session_id": "a", "cwd": None, "gate_dispatches": [d(1, [], logged), d(2, []), d(4, ["s2"]), d(8, [])]}]
+    out = retro._gate_round_costs(rows, [], prices)["by_round"]
+    assert out["2"] == {**out["2"], "dispatches": 1, "usd": 6.0, "unlogged": 1}, out
+    assert out["closing"]["usd"] == 8.0 and out["1"]["unlogged"] == 0, out
+
+
 def test_a_dispatch_below_the_shipped_default_is_counted_with_its_pr_outcome():
     rows = [
         {"session_id": "a", "dispatch_bindings": [{"agent": "sy:gate", "model": "opus", "effort": "max", "count": 2}]},

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 import re
 from typing import Any
@@ -9,7 +10,7 @@ from typing import Any
 import pytest
 import yaml
 
-from sy_tools import server, ship_events
+from sy_tools import gate_stop, server, ship_events
 
 
 def _finding(key: str, disposition: str = "accepted", impact: str = "breaking") -> dict[str, Any]:
@@ -160,3 +161,37 @@ def test_a_state_file_from_an_older_build_loads_and_keeps_every_field(seed, tmp_
     assert saved["gate_round_log"][0] == seed["gate_round_log"][0] and saved["gate_round_log"][2]["round"] == 3
     assert list(saved)[: len(seed)] == list(seed), "no field is renamed, dropped or reordered"
     assert out["illegal"] == [] and saved.get("transition_log", []) == seed.get("transition_log", [])
+
+
+def test_a_finished_gate_opens_its_round_once_and_the_worker_entry_fills_it(tmp_path, monkeypatch):
+    root = tmp_path / "scratch"
+    state = root / "AM-1" / "ship-state.yaml"
+    state.parent.mkdir(parents=True)
+    state.write_text(yaml.safe_dump({"phase_active": "GATE", "gate_rounds_total": 0, "gate_round_log": []}))
+    monkeypatch.setattr(gate_stop.config, "get", lambda key: str(root) if key == "scratch.dir" else 3)
+
+    def stop(sha: str, verdict_file: str) -> Path | None:
+        transcript = tmp_path / f"gate-{verdict_file}.jsonl"
+        brief = {"type": "user", "message": {"content": f"Review. Plan: {root}/AM-1/plan-v1.md"}}
+        ret = f"TL;DR: not safe to ship\nREVIEWED_SHA: {sha}\nVERDICT_FILE: /v/{verdict_file}"
+        text = {"type": "text", "text": ret}
+        handback = {"type": "tool_use", "name": "SubagentHandback", "input": {"message": ret}}
+        answer = {"type": "assistant", "message": {"content": [text if verdict_file == "v1" else handback]}}
+        woken = {"type": "assistant", "message": {"content": [{"type": "text", "text": "Poll finished."}]}}
+        transcript.write_text("\n".join(json.dumps(r) for r in (brief, answer, woken)))
+        return gate_stop.record({"agent_type": "sy:gate", "agent_transcript_path": str(transcript)})
+
+    assert stop("abc", "v1") == state
+    assert stop("abc", "v1") is None, "the same verdict is counted once"
+    stop("abc", "v2")
+    server.ship_gate_round(str(state), entry=_round(_finding("a")), phase_checkpoint="c1")
+    log = yaml.safe_load(state.read_text())["gate_round_log"]
+    assert len(log) == 1 and log[0]["round"] == 1, log
+    assert log[0]["verdict_files"] == ["/v/v1", "/v/v2"] and log[0]["findings"][0]["root_cause_key"] == "a"
+    server.ship_gate_round(str(state), entry=_round(_finding("b")), phase_checkpoint="c2")
+    assert yaml.safe_load(state.read_text())["gate_rounds_total"] == 2, "a second worker entry is its own round"
+    server.ship_gate_round(str(state), human_thread_fix=False, next_round_causes=["gate-finding"])
+    stop("def", "v3")
+    after = yaml.safe_load(state.read_text())
+    assert after["gate_rounds_total"] == 3 and after["gate_round_log"][-1]["opened_by"] == "gate_stop"
+    assert not after.get("transition_log"), after.get("transition_log")

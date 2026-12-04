@@ -22,6 +22,7 @@ import sys
 import time
 from typing import Any
 
+from . import gate_stop
 from .usage import Usage, summarize
 
 DEFAULT_PROJECTS_ROOT = Path.home() / ".claude" / "projects"
@@ -389,7 +390,8 @@ def _token_split(main: Path, by_transcript: dict[str, dict[str, dict[str, int]]]
 def _gate_dispatches(
     main: Path, by_transcript: dict[str, dict[str, dict[str, int]]], scan: _Scan
 ) -> list[dict[str, Any]]:
-    """Each `ship-gate` worker dispatch: the rounds it recorded and the tokens of its whole agent tree, per model.
+    """Each `ship-gate` worker dispatch: the rounds it recorded, the distinct `REVIEWED_SHA`s its finished `sy:gate`
+    verdicts covered, and the tokens of its whole agent tree, per model.
 
     One dispatch is one GATE round, and the tree holds the `sy:gate`, triage, hunt and fix agents it ran.
     """
@@ -408,11 +410,17 @@ def _gate_dispatches(
             agent_id = metas[agent_id].get("parentAgentId") or ""
         return None
 
-    out: dict[str, dict[str, Any]] = {a: {"agent_id": a, "started_at": None, "rounds": [], "tokens": {}} for a in roots}
+    out: dict[str, dict[str, Any]] = {
+        a: {"agent_id": a, "started_at": None, "rounds": [], "verdicts": [], "tokens": {}} for a in roots
+    }
     for path, models in by_transcript.items():
         agent_id = Path(path).name.removesuffix(".jsonl").removeprefix("agent-")
         if (root := root_of(agent_id)) is None:
             continue
+        if str(metas.get(agent_id, {}).get("agentType") or "").split(":")[-1] == "gate":
+            fields = dict(gate_stop.FIELD.findall(gate_stop.brief_and_verdict(Path(path))[1]))
+            if "VERDICT_FILE" in fields and fields.get("REVIEWED_SHA") not in out[root]["verdicts"]:
+                out[root]["verdicts"].append(fields.get("REVIEWED_SHA"))
         for model, counts in models.items():
             bucket = out[root]["tokens"].setdefault(model, Counter())
             bucket.update(counts)

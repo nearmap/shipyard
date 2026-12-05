@@ -105,11 +105,11 @@ AGENT_GRANTS: dict[str, frozenset[str]] = {
     }),
     "ship-build": frozenset({
         "Agent", "Bash", "Edit", "Glob", "Grep", "LSP", "Read", "Skill", "Write", "agent_model", "check_env",
-        "get_config", "scratch_dir", "ship_state_update",
+        "get_config", "pr_comment", "scratch_dir", "ship_state_update",
     }),
     "ship-gate": frozenset({
         "Agent", "Bash", "Edit", "Glob", "Grep", "Read", "Skill", "Write", "agent_model", "check_env",
-        "fingerprint_config", "get_config", "scratch_dir", "set-status", "ship_state_update",
+        "fingerprint_config", "get_config", "pr_comment", "scratch_dir", "set-status", "ship_state_update",
     }),
     "ship-start": frozenset({
         "Agent", "Bash", "Edit", "Glob", "Grep", "Read", "Skill", "Write", "agent_model", "assign", "check_env",

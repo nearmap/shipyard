@@ -12,7 +12,7 @@ Resolve once, live through the resolver rather than from this file:
 IMAGE_MODEL, IMAGE_EFFORT = the model and effort `agent_model {"name": "img-inspector"}` reports
 ```
 
-Pass `IMAGE_MODEL` and `IMAGE_EFFORT` as the `sy:img-inspector` Agent invocation's **model override** and `effort` parameter, not merely as prompt text, per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/model-dispatch.md`. It is a quality floor, not a cost dial, and `config/floors.json` enforces that rather than this sentence alone.
+Pass `IMAGE_MODEL` and `IMAGE_EFFORT` as the `sy:img-inspector` Agent invocation's **model override** and `effort` parameter, not merely as prompt text. It is a quality floor, not a cost dial, and `config/floors.json` enforces that rather than this sentence alone.
 
 ## Fan out
 

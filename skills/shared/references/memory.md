@@ -2,7 +2,7 @@
 
 A trap learned in one session should not have to be relearned in the next repo, next month. This reference defines the one durable, user-global memory surface Shipyard maintains — lessons about tools, skills, and workflow mechanics that outlive any single ticket — and the discipline for writing to it and reading it back.
 
-The store is owned by the plugin, not the repo: one Markdown file per lesson plus a greppable `index.md`, managed only through the `sy` MCP server's memory tools, never hand-edited (tool names resolve per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/config-values.md`):
+The store is owned by the plugin, not the repo: one Markdown file per lesson plus a greppable `index.md`, managed only through the `sy` MCP server's memory tools, never hand-edited:
 
 ```
 memory_add {"title": "<one-line lesson>", "scope": "<tool/skill/workflow area>", "tags": "<a,b>", "body": "<what to do differently and why>"}
@@ -27,7 +27,7 @@ Examples of the right altitude: a CLI flag whose semantics are inverted relative
 
 The moment direct observation — not a hunch, not a suspicion — contradicts a stored lesson, refute it: `memory_refute` with the title, the `evidence` that contradicts it, and a `correction` when part of it still holds. Prefer the correction. A lesson that was wrong only under some condition is more use narrowed than erased, and the condition is exactly what the next reader needs; leave `correction` empty only when nothing in the lesson survives, which tombstones it. `evidence` is required either way, because a refutation overrules an earlier session's conclusion and the next reader has to be able to re-check it. The entry is rewritten in place, never deleted, and repeat refutes converge on the same file.
 
-`/sy:plan`, `/sy:spec`, `/sy:doit`, and `/sy:mvp` call it directly, at the point of discovery — they are the parent session. A `/sy:ship` worker cannot: only the parent holds the write, so the worker reports the candidate and the parent applies it, per the worker contract in `${CLAUDE_PLUGIN_ROOT}/skills/ship/SKILL.md`.
+`/sy:plan`, `/sy:spec`, `/sy:doit`, and `/sy:mvp` call it directly, at the point of discovery — they are the parent session. A `/sy:ship` worker cannot: only the parent holds the write, so the worker reports the candidate and the parent applies it.
 
 ## When to read
 

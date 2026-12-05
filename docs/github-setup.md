@@ -72,7 +72,7 @@ Put this in the repo's `.claude/settings.json` `env` block — it is per-repo, s
 
 ## 6. Verify, then smoke-test
 
-Confirm the configuration resolves and the credential reaches the board (read-only). The `validate_config` tool is the first half — every problem, each naming its key and layer (tool names resolve per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/config-values.md`):
+Confirm the configuration resolves and the credential reaches the board (read-only). The `validate_config` tool is the first half — every problem, each naming its key and layer:
 
 ```
 validate_config {}

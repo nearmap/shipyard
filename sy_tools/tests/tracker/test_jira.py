@@ -16,7 +16,7 @@ from typing import Any
 import httpx2
 import pytest
 
-from sy_tools.server import _AGENT_DETAIL_CLOSE, _AGENT_DETAIL_OPEN, _agent_half
+from sy_tools.server import _AGENT_DETAIL_CLOSE, _AGENT_DETAIL_OPEN, ToolError, _agent_half, _validate_body_size
 from sy_tools.tests.test_server import (
     PLAN_AGENT,
     PLAN_AGENT_READ_BACK,
@@ -278,6 +278,32 @@ async def test_a_rejected_call_becomes_a_tracker_error_naming_the_status():
     assert "HTTP 403" in message, message
     assert "You do not have permission" in message, "Jira's own detail is what makes the failure actionable"
     assert FAKE_TOKEN not in message, "a rejection message must not leak the credential it was rejected with"
+    assert "restart Claude Code" not in message, "only a 401 is about the held token"
+
+
+@pytest.mark.anyio
+async def test_a_401_says_the_server_holds_the_token_it_started_with():
+    """A token exported after start never reaches the server, so a 401 must name the restart, not a reconnect."""
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(401, json={"errorMessages": ["Unauthorized"]})
+
+    auth = "Basic " + base64.b64encode(f"{FAKE_EMAIL}:{FAKE_TOKEN}".encode()).decode()
+    with pytest.raises(TrackerError) as failure:
+        await adapter.request("GET", MYSELF, auth, transport=httpx2.MockTransport(handler))
+
+    message = str(failure.value)
+    assert "restart Claude Code" in message, message
+    assert "tracker_config.email" in message, f"a wrong email is the other cause of a 401: {message}"
+    assert FAKE_TOKEN not in message, "the hint must never echo the credential"
+
+
+def test_a_jira_body_of_30000_characters_writes_and_one_more_is_refused_whole():
+    """Jira refused a plan a few hundred characters under its stated 32,767, so the refusal sits at 30,000."""
+    assert adapter.JiraAdapter.body_limit == 30_000, "the limit ADAPTER.md states"
+    _validate_body_size("x" * 30_000, adapter.JiraAdapter.body_limit)
+    with pytest.raises(ToolError, match="this body is 30001 characters and the limit is 30000"):
+        _validate_body_size("x" * 30_001, adapter.JiraAdapter.body_limit)
 
 
 @pytest.mark.anyio
@@ -288,6 +314,8 @@ async def test_missing_inputs_name_what_is_missing(credentials, artifact, monkey
         await adapter.JiraAdapter().attach_artifact("PROJ-1", artifact)
     assert adapter.TOKEN_ENV in str(missing_token.value)
     assert "config" in str(missing_token.value), "the message must say where the secret does not belong"
+    assert "restart Claude Code" in str(missing_token.value), "a token exported after start needs a restart"
+    assert "revoked" not in str(missing_token.value), "an unset token has no revoked or wrong-email cause"
 
     monkeypatch.setenv(adapter.TOKEN_ENV, FAKE_TOKEN)
     monkeypatch.setattr(adapter.config, "get", lambda path, *, default=None: default)
@@ -1437,8 +1465,9 @@ async def test_an_attachment_with_no_content_url_is_refused_rather_than_written_
     [
         (_attachments(_attachment("10501"), _attachment("10502")), ARTIFACT_NAME, "2 attachments"),
         (_attachments(_attachment("10501")), "other.txt", "0 attachments"),
+        (_attachments(_attachment("10501")), "361ac3da-86af-49f7-8d72-edb54f949ee1", "media id, not an attachment id"),
     ],
-    ids=["ambiguous-filename", "absent-filename"],
+    ids=["ambiguous-filename", "absent-filename", "comment-media-id"],
 )
 async def test_a_name_matching_other_than_exactly_one_attachment_is_refused(
     credentials, monkeypatch, field, wanted, count, tmp_path

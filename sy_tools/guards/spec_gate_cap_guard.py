@@ -26,7 +26,7 @@ Commands:
 """
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 import json
 import os
 from pathlib import Path
@@ -165,8 +165,7 @@ def _record_dispatch(path: Path, session_id: str) -> str | None:
     A read-only `$HOME`, a full disk or a permission fault leaves the round uncounted, which is its own
     reportable failure: the dispatch was evaluated and allowed, only the accounting was lost.
     """
-    # `datetime.UTC` is 3.11+ and a hook runs this on bare `python`, 3.9 on some machines.
-    entry = {"session_id": session_id, "at": datetime.now(timezone.utc).isoformat()}  # noqa: UP017
+    entry = {"session_id": session_id, "at": datetime.now(UTC).isoformat()}
     line = json.dumps(entry, separators=(",", ":"), sort_keys=True) + "\n"
     try:
         path.parent.mkdir(parents=True, exist_ok=True)

@@ -105,11 +105,11 @@ AGENT_GRANTS: dict[str, frozenset[str]] = {
     }),
     "ship-build": frozenset({
         "Agent", "Bash", "Edit", "Glob", "Grep", "LSP", "Read", "Skill", "Write", "agent_model", "check_env",
-        "get_config", "scratch_dir", "ship_state_update",
+        "get_config", "pr_comment", "scratch_dir", "ship_state_update",
     }),
     "ship-gate": frozenset({
         "Agent", "Bash", "Edit", "Glob", "Grep", "Read", "Skill", "Write", "agent_model", "check_env",
-        "fingerprint_config", "get_config", "scratch_dir", "set-status", "ship_state_update",
+        "fingerprint_config", "get_config", "pr_comment", "scratch_dir", "set-status", "ship_state_update",
     }),
     "ship-start": frozenset({
         "Agent", "Bash", "Edit", "Glob", "Grep", "Read", "Skill", "Write", "agent_model", "assign", "check_env",
@@ -1447,7 +1447,7 @@ def check_hooks(errors: list[str]) -> None:
     commands = [command for event_commands in commands_by_event.values() for command in event_commands]
     # Checked per named event, not against every command in the file joined together: a module wired under one
     # event alone satisfied a flattened substring test even while pinned to run under several.
-    # Matched as `python -m <module>`, not as a bare module name: the hook modules live inside a package,
+    # Matched as `python -P -m <module>`, not as a bare module name: the hook modules live inside a package,
     # so a plain script path naming one would satisfy a substring test yet not be runnable.
     for module, events in (
         ("sy_tools.guards.review_guard", ("PreToolUse",)),
@@ -1456,15 +1456,19 @@ def check_hooks(errors: list[str]) -> None:
         ("sy_tools.usage", ("Stop", "SubagentStop")),
         ("sy_tools.eval_events", ("PreToolUse", "SubagentStop", "Stop")),
         ("sy_tools.context_watch", ("PostToolUse", "Stop")),
+        ("sy_tools.update_notice", ("SessionStart",)),
     ):
         for event in events:
-            if not any(f"python -m {module}" in command for command in commands_by_event.get(event, [])):
-                fail(f"hooks/hooks.json must wire `python -m {module}` under {event}", errors)
+            if not any(f"python -P -m {module}" in command for command in commands_by_event.get(event, [])):
+                fail(f"hooks/hooks.json must wire `python -P -m {module}` under {event}", errors)
     # The plugin root has to reach `sys.path` for `python -m sy_tools.…` to resolve at all, and a hook runs
     # on bare `python`: `pixi run` would make every hook depend on a resolved environment in the caller's repo.
     for command in commands:
         if 'PYTHONPATH="${CLAUDE_PLUGIN_ROOT}"' not in command:
             fail(f"hooks/hooks.json: {command!r} must put the plugin root on PYTHONPATH", errors)
+        # `-P`: `python -m` puts the cwd ahead of PYTHONPATH, so a session inside a Shipyard checkout loads its sy_tools.
+        if "python -P -m" not in command:
+            fail(f"hooks/hooks.json: {command!r} must run `python -P -m` so the cwd cannot shadow the plugin", errors)
         if "pixi run" in command:
             fail(f"hooks/hooks.json: {command!r} must not route a hook through `pixi run`", errors)
 

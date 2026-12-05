@@ -22,6 +22,21 @@ Shipyard's own rules are the parts in `docs/standards/`, one file per rule: how 
 
 **A release candidate.** Pin the marketplace to a branch, tag, or commit SHA as [docs/installation.md](docs/installation.md#persistent-across-sessions) describes.
 
+**Smoke a branch headlessly.** From the checkout root, run:
+
+```bash
+claude plugin eval --case 'smoke-*' --runs 1 --ablation none --no-publish --allow-real-servers \
+  --allow-tools mcp__plugin_sy_sy__get-issue .
+```
+
+The `smoke-issue-alias` case starts the real `sy` server and checks that `get-issue` takes `key` for `issue`. The eval sandbox replaces `HOME` and passes no tracker credentials, so it never reaches a tracker.
+
+**The weekly fixed eval.** `hunt-planted-defect` checks that `sy:hunt` finds the one defect planted in a frozen two-commit diff. Run it with:
+
+```bash
+claude plugin eval --case hunt-planted-defect --scaffold --ablation none --no-publish .
+```
+
 Test every new install or marketplace command in a throwaway config before you document it: `CLAUDE_CONFIG_DIR=$(mktemp -d) claude plugin ...` never touches your real `~/.claude`.
 
 ## Declined ideas

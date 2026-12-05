@@ -9,7 +9,7 @@ scans the main transcript plus the documented nested subagent transcript tree.
 `usage_summarize` and `worker_handbacks` tools; `summarize`'s output is compact
 JSON suitable for a standalone tracker comment. The one command is the hook:
 
-  PYTHONPATH="${CLAUDE_PLUGIN_ROOT}" python -m sy_tools.usage hook
+  PYTHONPATH="${CLAUDE_PLUGIN_ROOT}" python -P -m sy_tools.usage hook
       Read Claude Code hook JSON from stdin and record agent-id/type/transcript mapping.
 """
 from __future__ import annotations

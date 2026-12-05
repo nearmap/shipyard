@@ -1451,3 +1451,19 @@ def test_a_docs_mcp_reference_that_lost_its_fallback_is_refused(tmp_path, monkey
     reference = _DOCS_MCP_REFERENCE.replace(dropped, "elsewhere")
     errors = _docs_mcp_check(tmp_path, monkeypatch, _DOCS_MCP_CITATION, reference=reference)
     assert any("fallback" in error for error in errors), f"dropping {dropped!r} must be refused: {errors}"
+
+
+def test_a_hook_command_without_python_dash_p_is_refused(tmp_path, monkeypatch):
+    monkeypatch.setattr(validate, "ROOT", tmp_path)
+    (tmp_path / "hooks").mkdir()
+    real = (REAL_ROOT / "hooks" / "hooks.json").read_text(encoding="utf-8")
+    hooks = tmp_path / "hooks" / "hooks.json"
+    hooks.write_text(real, encoding="utf-8")
+    errors: list[str] = []
+    validate.check_hooks(errors)
+    assert errors == [], errors
+
+    hooks.write_text(real.replace("python -P -m sy_tools.update_notice", "python -m sy_tools.update_notice"), "utf-8")
+    validate.check_hooks(errors)
+    assert any("must run `python -P -m`" in error and "update_notice" in error for error in errors), errors
+    assert any("must wire `python -P -m sy_tools.update_notice` under SessionStart" in e for e in errors), errors

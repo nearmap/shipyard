@@ -10,3 +10,4 @@ dev-notes/
 .shipyard/*
 !.shipyard/config.json
 !.shipyard/severity-overlay.yaml
+evals/results/

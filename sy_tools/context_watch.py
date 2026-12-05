@@ -13,12 +13,12 @@ cache. Above `RECYCLE_TOKENS` that re-write is the largest avoidable cost of a l
   reported here too.
 
 Commands:
-  PYTHONPATH="${CLAUDE_PLUGIN_ROOT}" python -m sy_tools.context_watch hook
+  PYTHONPATH="${CLAUDE_PLUGIN_ROOT}" python -P -m sy_tools.context_watch hook
       Read Claude Code hook JSON from stdin; print hook JSON on stdout when there is something to say.
 """
 from __future__ import annotations
 
-# Runs on whatever bare `python` is on `PATH` (3.9 on some machines): stdlib-only, like `usage.py`.
+# Runs on whatever bare `python` is on `PATH`: stdlib-only, like `usage.py`.
 from dataclasses import dataclass
 import json
 import os

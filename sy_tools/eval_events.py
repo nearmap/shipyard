@@ -7,15 +7,15 @@ triggered (Trigger), and the tool-call sequence around it (Trace). It fires on e
 not only the mutating ones, so a Trigger/Trace eval sees Skill and Agent invocations too.
 
 Commands:
-  PYTHONPATH="${CLAUDE_PLUGIN_ROOT}" python -m sy_tools.eval_events hook
+  PYTHONPATH="${CLAUDE_PLUGIN_ROOT}" python -P -m sy_tools.eval_events hook
       Read Claude Code hook JSON from stdin; append an event line if enabled.
 """
 from __future__ import annotations
 
-# A hook runs this on whatever bare `python` is on `PATH` (3.9 on some machines), so the import graph
-# stays stdlib-only, must import on 3.9, and reaches nothing the MCP server needs. `sy_tools/usage.py`
+# A hook runs this on whatever bare `python` is on `PATH`, so the import graph
+# stays stdlib-only and reaches nothing the MCP server needs. `sy_tools/usage.py`
 # is the sibling under the same constraint.
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 import json
 import os
 from pathlib import Path
@@ -63,9 +63,7 @@ def build_event(payload: dict) -> dict | None:
         return None
     event: dict = {
         "schema": SCHEMA,
-        # `datetime.UTC` is 3.11+ and a hook runs this on bare `python` — 3.9 on some machines, where
-        # a crash is the one failure mode a disabled-by-default log must not have.
-        "ts": datetime.now(timezone.utc).isoformat(timespec="seconds"),  # noqa: UP017
+        "ts": datetime.now(UTC).isoformat(timespec="seconds"),
         "session_id": session_id,
         "hook_event": payload.get("hook_event_name"),
         "agent_type": normalize_agent_type(payload.get("agent_type") or payload.get("agentType")),

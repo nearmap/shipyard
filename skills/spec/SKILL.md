@@ -157,7 +157,7 @@ End the `/sy:ship` part with `/sy:ship <task>` and a one-line ship profile that 
 
 Model tier is a quality floor, not a cost lever. Each phase's floor is declared in `config/floors.json` — `ship-start` cheap, `ship-build` standard, `sy:gate` frontier (the `GATE` model names the reviewer's tier rather than the lightweight GATE controller's; only a config layer's `min_model` lowers a floor, never a plan) — and a plan may state a higher model for a phase when its own judgment calls for it. A stated model below a phase's floor is clamped up to the floor, never honored downward, by the resolver rather than by anyone remembering to. See `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/model-dispatch.md`. Tune cost through **effort**, which the resolver clamps to the same floors: lower START effort, or raise BUILD effort, only with evidence the work calls for it, and never lower review effort.
 
-The ship profile never lowers review or build: `sy:gate` stays at its floor (shipped: frontier, max), BUILD remains at least opus (the profile may raise it, never lower it).
+The ship profile never lowers review or build: `sy:gate` and BUILD stay at or above their floors in `config/floors.json` (the profile may raise them, never lower them).
 
 ### Step 1 — ask for sign-off on the judgment, not the mechanics
 

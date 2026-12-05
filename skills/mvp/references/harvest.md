@@ -13,7 +13,7 @@ Push the MVP branch and take its head as the reference SHA. No tag: the branch i
 ## 2. Inputs
 
 - Changed paths: `git diff --name-status $(git merge-base origin/main <sha>) <sha>`, `<sha>` being the reference SHA.
-- Shortcuts: the trailer log (`SKILL.md` § Rebuild first) over the same range.
+- Shortcuts: the Shortcut lines (`SKILL.md` § Rebuild first) over the same range.
 - The ledger's live rules.
 - The parent epic's open children (`find-issues {"parent": "<epic>"}`), which may already own rows.
 

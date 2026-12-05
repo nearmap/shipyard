@@ -38,7 +38,7 @@ Draft both halves `/sy:spec` §7 defines, with every field it requires: `/sy:shi
 - `pre-gate checkpoint` is `none` unless the user asks for one.
 - For UI work, ask through `AskUserQuestion` before the sign-off how the change will be checked in a real browser: the flows to exercise, who opens it, and whether the agent runs a browser smoke test itself. Write the answer as an acceptance criterion.
 - When `skills.reviewer` resolves non-null (`${CLAUDE_PLUGIN_ROOT}/skills/shared/references/config-values.md`), write `reviewer orientation` yourself and show it in the sign-off summary. Do not ask a separate question.
-- The ship profile line follows `/sy:spec` §7. `sy:gate` stays at its frontier floor, and BUILD at least opus.
+- The ship profile line follows `/sy:spec` §7: it never lowers `sy:gate` or BUILD below their floors in `config/floors.json`.
 
 For a new goal, also draft the Task: type (Bug for a defect fix, Task otherwise), parent Epic, and a body of a few sentences, per `/sy:spec` §2. Ask for the Epic through `AskUserQuestion` only when research cannot infer it.
 

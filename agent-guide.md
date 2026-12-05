@@ -7,7 +7,7 @@ Shipyard is a Claude Code plugin that runs a `plan → spec → ship` delivery l
 ## Concept model
 
 - **Tracker**: the pluggable backend — Jira or GitHub Projects — selected by the `tracker` config key. Core skills never speak tracker-native vocabulary; only `skills/tracker/<name>/` does.
-- **Five lifecycle columns**: `backlog → ready → in-progress → in-review → done`, mapped to whatever the user's board actually calls them via the `columns.*` config keys. `blocked` is not a column — it's a tracker-native dependency relationship.
+- **Five lifecycle columns**: `backlog → ready → in-progress → in-review → done`, mapped to whatever the user's board actually calls them via the `columns.*` config keys. An optional `ready-to-spec` column sits between `backlog` and `ready`; while `columns.ready_to_spec` is unset, `backlog` stands in for it. `blocked` is not a column — it's a tracker-native dependency relationship.
 - **Plan**: a living roadmap on one Epic, produced by `/sy:plan`. At most a configured cap (`plan.max_active_tasks`) child tasks are active at once.
 - **Spec**: a versioned execution plan per task, whose highest version is the plan, produced by `/sy:spec <task>` and approved by the user before anything is built. It's stamped with the commit it was planned against. Not every spec ends in a plan — when research shows the premise is already delivered, invalidated, or superseded, spec shelves the task with evidence instead.
 - **Doit**: `/sy:doit` writes a short spec for one small, low-risk task, takes one sign-off, posts it as the Task's plan, and runs `/sy:ship` unchanged in the same session. It runs a narrowed debate, skips spec-gate, and routes to `/sy:spec` when a risk lens activates, research needs a sweep or trace, an owner decision is open, or the work does not fit one PR.
@@ -48,7 +48,7 @@ Configuration is per-repo, in `.shipyard/config.json`. Environment variables are
 
 Required for every repo:
 
-- `columns.backlog`, `columns.ready`, `columns.in_progress`, `columns.in_review`, `columns.done` — the five lifecycle columns, matched case-insensitively to the user's actual board.
+- `columns.backlog`, `columns.ready`, `columns.in_progress`, `columns.in_review`, `columns.done` — the five lifecycle columns, matched case-insensitively to the user's actual board; `columns.ready_to_spec` names the optional sixth, which falls back to `columns.backlog` while unset.
 - `tracker` — `jira` (default) or `github`.
 
 Then, tracker-specific, under `tracker_config`:

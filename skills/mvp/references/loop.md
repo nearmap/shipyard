@@ -38,6 +38,6 @@ Before saying the MVP is ready, or starting HARVEST, list every scope item with 
 
 ## Commits
 
-Commit often, so a shortcut is recorded on the commit that takes it rather than reconstructed later. Anything the build depends on outside git — generators, data builders, throwaway scripts — is committed as soon as it is used; a reference that cannot be rebuilt from its SHA is no reference.
+Commit often, so a shortcut is recorded on the commit that takes it rather than reconstructed later. A `Shortcut:` line counts wherever it sits in the message, so a commit made only to restate one is never needed. Anything the build depends on outside git — generators, data builders, throwaway scripts — is committed as soon as it is used; a reference that cannot be rebuilt from its SHA is no reference.
 
 The user says the MVP is done → run § Ready to close, then route to HARVEST.

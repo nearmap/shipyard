@@ -25,11 +25,13 @@ On every invocation, and after any compaction or resume, before other work:
 3. When the ledger records a harvest SHA, `get-issue` with `latest_comment_heading: "# MVP coverage manifest"`; with none found and `comments_truncated` set, stop loudly.
 4. With no run-state, rebuild it from the ledger, the MVP ticket's child bugs, the brief's scope, the shortcuts and the branch, and write it.
 
-Read the shortcuts taken so far in the MVP worktree:
+Read the shortcuts taken so far in the MVP worktree. This reads `Shortcut:` lines anywhere in a commit message, not only in its final trailer block:
 
 ```
-git log --format='%h %(trailers:key=Shortcut,valueonly)' origin/main..HEAD
+for c in $(git log --reverse --grep='^Shortcut:' --format=%h origin/main..HEAD); do git log -1 --format=%B "$c" | sed -n "s/^Shortcut: */$c /p"; done
 ```
+
+A line restating an earlier commit's shortcut, often reworded, is the same shortcut: list it once with both commits.
 
 A reference read earlier in this session is only a summary after compaction; re-read the current state's reference before acting on it.
 

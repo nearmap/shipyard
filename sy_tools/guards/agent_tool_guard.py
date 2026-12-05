@@ -31,8 +31,8 @@ SY_PREFIXES = ("mcp__plugin_sy_sy__", "mcp__sy__")
 SERVER = Path(__file__).resolve().parents[1] / "server.py"
 WRITE_GRANTS = {
     "ship-start": frozenset({"set-status", "assign", "ship_state_update"}),
-    "ship-build": frozenset({"ship_state_update"}),
-    "ship-gate": frozenset({"set-status", "ship_state_update", "ship_gate_round"}),
+    "ship-build": frozenset({"ship_state_update", "pr_comment"}),
+    "ship-gate": frozenset({"set-status", "ship_state_update", "ship_gate_round", "pr_comment"}),
 }
 DISPATCH_TOOLS = frozenset({"Agent", "Task"})
 DISPATCHERS = frozenset({"debate", "gate", "ship-build", "ship-gate", "ship-start"})

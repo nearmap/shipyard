@@ -16,6 +16,8 @@ from sy_tools.guards.agent_tool_guard import decision, writes
 SET_STATUS = "mcp__plugin_sy_sy__set-status"
 # Each agent's `disallowedTools` line at the last commit that carried them, `git show d98b090:agents/<name>.md`.
 OLD_DENIALS = json.loads((Path(__file__).parents[1] / "fixtures" / "agent_denials_d98b090.json").read_text())
+# Denials d98b090 carried by mistake and since granted: ship workers post their own PR evidence and thread replies.
+REGRANTED = {"ship-build": {"pr_comment"}, "ship-gate": {"pr_comment"}}
 
 
 def _event(tool: str, agent_type: str | None = None, agent_id: str | None = None, **tool_input: str) -> dict:
@@ -40,6 +42,8 @@ def bindings(monkeypatch) -> None:
         _event("Agent"),
         _event(SET_STATUS, "sy:ship-gate", "a1"),
         _event("mcp__sy__set-status", "ship-gate", "a1"),
+        _event("mcp__plugin_sy_sy__pr_comment", "sy:ship-build", "a1"),
+        _event("mcp__sy__pr_comment", "sy:ship-gate", "a1"),
         _event("Agent", "sy:gate", "a1"),
         _event(SET_STATUS, "patent:trace", "a1"),
         _event("Agent", "patent:trace", "a1"),
@@ -58,6 +62,8 @@ def bindings(monkeypatch) -> None:
         "main dispatch",
         "ship-gate set-status",
         "project-install prefix and bare name",
+        "ship-build pr_comment",
+        "ship-gate pr_comment",
         "gate dispatch",
         "other plugin write",
         "other plugin dispatch",
@@ -129,7 +135,8 @@ async def test_every_registered_tool_is_marked_and_the_guard_reads_the_same_writ
 @pytest.mark.parametrize("namespace", ["sy:", ""])
 def test_every_write_and_dispatch_an_agent_was_denied_is_still_denied(agent: str, namespace: str) -> None:
     old = OLD_DENIALS[agent]
-    calls = [f"{p}{t}" for t in old["sy"] if t in writes() for p in agent_tool_guard.SY_PREFIXES] + old["dispatch"]
+    denied = [t for t in old["sy"] if t in writes() and t not in REGRANTED.get(agent, set())]
+    calls = [f"{p}{t}" for t in denied for p in agent_tool_guard.SY_PREFIXES] + old["dispatch"]
     allowed = [c for c in calls if decision(_event(c, namespace + agent, "a1")) is None]
     assert not allowed, f"{namespace}{agent} was denied {allowed} by its old disallowedTools line"
 

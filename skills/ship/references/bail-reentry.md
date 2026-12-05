@@ -4,7 +4,7 @@ What `/sy:ship` records when a run bails to `/sy:spec`, what you see when it sto
 
 ## The bail record
 
-On every `bail-to-spec` — a worker's return, a `reason: max_gate_rounds` or `reason: plan_contract_choice` answer that picks re-spec, a pre-gate checkpoint reply that asks for a fresh `/sy:spec` revision, a closed blocker PR, or an escalation threshold reached — the parent builds one record:
+On every `bail-to-spec` — a worker's return, a `reason: max_gate_rounds`, `plan_contract_choice`, `plan_contract` or `breaking_recurrence` answer that picks re-spec, a pre-gate checkpoint reply that asks for a fresh `/sy:spec` revision, a closed blocker PR, or an escalation threshold reached — the parent builds one record:
 
 ```yaml
 bail:
@@ -26,7 +26,7 @@ bail:
 
 The worker's `BAIL-TO-SPEC` return supplies `kind`, `reason`, `invalidates`, `anchors` and the paths; the parent supplies the rest from state.
 
-The parent posts the record first, then writes it. It posts one `post-comment` on the Task: `human` is `# Bail to spec — <id>` with the reason and what the revision must decide, in two or three sentences; `agent_detail` is the record as a fenced YAML block. Then one `ship_state_update` writes `bail` as the whole mapping, `bail_resolved_by: null`, `reentry_pending: null`, and `phase_active: null`. A later bail in the same run replaces both fields the same way. A bail from a fresh START, before `ship-state.yaml` exists, posts the comment only.
+The parent posts the record first, then writes it. It posts one `post-comment` on the Task: `human` is `# Bail to spec — <id>` with the reason and what the revision must decide, in two or three sentences; `agent_detail` is the record as a fenced YAML block. Then one `ship_state_update` writes `bail` as the whole mapping, never only into `phase_checkpoint` (SHIP-S07), with `bail_resolved_by: null` and `reentry_pending: null`; `phase_active` is already clear, since `ship_phase` `return` ran first. A later bail in the same run replaces both fields the same way. A bail from a fresh START, before `ship-state.yaml` exists, posts the comment only.
 
 ## The stop message
 
@@ -56,7 +56,7 @@ Run `/sy:spec <task>` — it reads bail <id> off the Task, so nothing needs past
   - `standards_reviewed_sha: null`, because the revised plan's `standards exceptions` can change what an earlier pass cleared;
   - `gate_rounds_budget_base`: the current `gate_rounds_total`, so the revised plan starts with a full round budget while `gate_rounds_total` stays monotonic;
   - `plan_supersede_events`: the existing list with `{from, to, bail: <id>}` appended;
-  - for a `blocker-closed` bail, all five `stacked_on_*` fields set to `null`, so the run no longer stacks on the closed PR.
+  - for a `blocker-closed` bail, `stacked_on_pr: null`, so the run no longer stacks on the closed PR.
 
   Then dispatch START with `RE-ENTRY: <bail id>` in its prompt (`${CLAUDE_PLUGIN_ROOT}/skills/ship/references/start-resume.md` § Re-entry). On its `done`, dispatch BUILD: a null `phase_checkpoint` after a re-entry always classifies to BUILD, never GATE.
 - **Pin changed, `bail` unresolved, and the new plan does not name it.** Re-post the Task comment if the Task carries none for `bail.id`, then stop with `## Action needed`: plan v<N> does not resolve bail `<id>`, so re-run `/sy:spec <task>`, which revises against any bail no plan has resolved yet.

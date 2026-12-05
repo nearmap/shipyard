@@ -1209,6 +1209,18 @@ def test_a_hook_command_without_python_dash_p_is_refused(tmp_path, monkeypatch):
     assert any("must wire `python -P -m sy_tools.update_notice` under SessionStart" in e for e in errors), errors
 
 
+def test_hooks_without_the_gate_stop_subagent_stop_entry_are_refused(tmp_path, monkeypatch):
+    monkeypatch.setattr(validate, "ROOT", tmp_path)
+    (tmp_path / "hooks").mkdir()
+    parsed = json.loads((REAL_ROOT / "hooks" / "hooks.json").read_text(encoding="utf-8"))
+    for matcher in parsed["hooks"]["SubagentStop"]:
+        matcher["hooks"] = [h for h in matcher["hooks"] if "sy_tools.gate_stop" not in h["command"]]
+    (tmp_path / "hooks" / "hooks.json").write_text(json.dumps(parsed), encoding="utf-8")
+    errors: list[str] = []
+    validate.check_hooks(errors)
+    assert errors == ["hooks/hooks.json must wire `python -P -m sy_tools.gate_stop` under SubagentStop"], errors
+
+
 def test_an_agent_tool_guard_hook_that_does_not_block_on_failure_is_refused(tmp_path, monkeypatch):
     monkeypatch.setattr(validate, "ROOT", tmp_path)
     (tmp_path / "hooks").mkdir()

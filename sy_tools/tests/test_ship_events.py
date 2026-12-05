@@ -1,0 +1,377 @@
+"""GATE round and phase verbs: what they write, what they derive, and what they log as illegal."""
+
+from __future__ import annotations
+
+import io
+import json
+from pathlib import Path
+import re
+import subprocess
+import sys
+import threading
+from typing import Any
+
+import pytest
+import yaml
+
+from sy_tools import gate_stop, server, ship_events
+from sy_tools.state_lock import locked
+
+
+def _finding(key: str, disposition: str = "accepted", impact: str = "breaking") -> dict[str, Any]:
+    return {
+        "root_cause_key": key,
+        "source": "gate",
+        "kind": "build_defect",
+        "disposition": disposition,
+        "severity": "MED",
+        "impact": impact,
+    }
+
+
+def _round(*findings: dict[str, Any]) -> dict[str, Any]:
+    return {"reviewed_sha": "abc", "verdict": "CHANGES", "findings": list(findings)}
+
+
+@pytest.fixture
+def state(tmp_path: Path, monkeypatch) -> Path:
+    path = tmp_path / "ship-state.yaml"
+    path.write_text(yaml.safe_dump({"phase_active": "GATE", "gate_rounds_total": 0, "gate_round_log": []}))
+    monkeypatch.setattr(server.config, "get", lambda key: 3 if key == "ship.escalation.max_gate_rounds" else None)
+    return path
+
+
+def test_rounds_append_with_their_total_and_only_substantive_ones_spend_budget(state):
+    p = str(state)
+    server.ship_gate_round(p, entry=_round(_finding("a")), phase_checkpoint="c1")
+    server.ship_gate_round(p, human_thread_fix=False, next_round_causes=["gate-finding"])
+    server.ship_gate_round(p, entry=_round(_finding("low", impact="non-breaking")), phase_checkpoint="c2")
+    out = server.ship_gate_round(p, human_thread_fix=False, next_round_causes=["gate-finding"])
+    saved = yaml.safe_load(state.read_text())
+    assert [e["round"] for e in saved["gate_round_log"]] == [1, 2] and saved["gate_rounds_total"] == 2
+    assert saved["phase_checkpoint"] == "c2"
+    assert out["budget"] == {"used": 1, "cap": 3, "left": 2, "base": 0}, "a LOW-only round spends no budget"
+    assert out["next_pass_terminal"] is True, "the pass after an all-LOW round is terminal"
+    assert out["illegal"] == []
+    nb = {**_round(_finding("med", impact="non-breaking")), "terminal_pass": True}
+    server.ship_gate_round(p, entry=nb, phase_checkpoint="c3")
+    out = server.ship_gate_round(p, human_thread_fix=False, next_round_causes=["gate-finding"])
+    assert out["next_pass_terminal"] and not out["terminal_may_fix"], "one check of a terminal pass's fixes"
+    server.ship_gate_round(p, entry=nb, phase_checkpoint="c4")
+    out = server.ship_gate_round(p, human_thread_fix=False, next_round_causes=[])
+    assert not out["next_pass_terminal"], "never a third terminal pass in a row"
+    before = state.read_text()
+    assert server.ship_gate_round(p)["budget"] == out["budget"] and state.read_text() == before, "a read writes nothing"
+
+
+def test_an_unfinished_round_still_spends_budget_and_a_raise_moves_the_floor():
+    log = [{"round": 1, **_round(_finding("low", impact="non-breaking"))}, {"round": 2, **_round()}]
+    derived = ship_events.derive({"gate_round_log": log, "gate_rounds_budget_base": 1}, cap=3)
+    assert derived["budget"]["used"] == 1, "round 1 is under the base; round 2 is unfinished, so it counts"
+
+
+def test_a_breaking_recurrence_needs_two_earlier_accepting_rounds():
+    log = [
+        {"round": 1, "human_thread_fix": False, **_round(_finding("k"), _finding("r", "rejected"))},
+        {"round": 2, "human_thread_fix": False, **_round(_finding("k", "deferred"), _finding("r", "rejected"))},
+        {"round": 3, **_round(_finding("k", "rejected"), _finding("r"), _finding("k2"))},
+    ]
+    derived = ship_events.derive({"gate_round_log": log}, cap=5)
+    assert derived["breaking_recurrences"] == ["k"], "r was only ever rejected before; k2 is new"
+    assert derived["prior_accepts"] == {"k": 2, "r": 1, "k2": 1}
+
+
+def test_an_illegal_transition_is_logged_and_still_applied(state):
+    p = str(state)
+    out = server.ship_phase("dispatch", "BUILD", p)
+    assert out["phase_active"] == "BUILD" and out["illegal"] == [
+        "SHIP-P02 dispatch BUILD while GATE was never returned"
+    ]
+    out = server.ship_phase("return", "gate", p)
+    assert out["phase_active"] is None and out["illegal"] == ["SHIP-P03 return GATE while phase_active is 'BUILD'"]
+    server.ship_state_update(p, fields={"phase_checkpoint": {"slices": "keep me"}})
+    out = server.ship_gate_round(p, entry=_round())
+    saved = yaml.safe_load(state.read_text())
+    assert saved["gate_rounds_total"] == 1, "the round lands despite the log"
+    assert saved["phase_checkpoint"] == {"slices": "keep me"}, "an entry without a checkpoint keeps the saved one"
+    assert out["illegal"] == ["SHIP-S02 GATE round recorded while phase_active is None"], out["illegal"]
+    assert len(yaml.safe_load(state.read_text())["transition_log"]) == 3, "one entry per illegal event"
+
+
+def test_derive_survives_hand_written_logs():
+    log = ["free text", {"round": "2-3", "findings": ["note", {"disposition": "accepted"}]}]
+    out = ship_events.derive({"gate_round_log": log, "gate_rounds_total": 2}, 5)
+    assert out["budget"]["used"] == 1 and out["breaking_recurrences"] == [], out
+    assert ship_events.derive({"gate_round_log": "__APPEND__"}, 5)["budget"]["used"] == 0
+
+
+ROOT = Path(__file__).resolve().parents[2]
+PROSE = {f: f.read_text() for d in ("skills", "agents") for f in (ROOT / d).rglob("*.md")}
+
+
+def test_every_cited_rule_id_is_registered():
+    cited = {m for text in PROSE.values() for m in re.findall(r"SHIP-[A-Z]\d\d", text)}
+    assert cited and cited <= set(ship_events.RULES), cited - set(ship_events.RULES)
+
+
+@pytest.mark.parametrize("rule", sorted(ship_events.PROSE_ONLY))
+def test_each_prose_only_rule_is_cited_and_its_text_is_a_clause_of_the_citing_prose(rule):
+    citing = [" ".join(text.split()) for text in PROSE.values() if rule in text]
+    assert citing, f"{rule} is prose-only, so a skill or agent must cite it"
+    wanted = " ".join(ship_events.RULES[rule].split())
+    assert any(wanted in text for text in citing), f"{rule}'s text {wanted!r} is in no file that cites it"
+
+
+FINISHED = {"gate_round_log": [{"round": 1, "human_thread_fix": False}], "gate_rounds_total": 1}
+REFUSED = {"SHIP-S01", "SHIP-S09"}
+"""Rules whose breach is refused, writing nothing, rather than logged and applied."""
+OBSERVED = {
+    "SHIP-S02": lambda: ship_events.record_round({}, _round(), None, None),
+    "SHIP-S03": lambda: ship_events.record_round(
+        {"phase_active": "GATE", "gate_rounds_total": 2}, _round(), None, None
+    ),
+    "SHIP-S04": lambda: ship_events.record_round({"phase_active": "GATE", "gate_round_log": "x"}, _round(), None, None),
+    "SHIP-S05": lambda: ship_events.finish_round(FINISHED, False, []),
+    "SHIP-S08": lambda: ship_events.add_findings(FINISHED, [_finding("late")]),
+    "SHIP-S10": lambda: ship_events.add_findings(
+        {"gate_round_log": [{"round": 1}]}, [{**_finding("x"), "source": "linter", "kind": None}]
+    ),
+    "SHIP-P01": lambda: ship_events.phase({}, "dispatch", "SHIP"),
+    "SHIP-P02": lambda: ship_events.phase({"phase_active": "BUILD"}, "dispatch", "GATE"),
+    "SHIP-P03": lambda: ship_events.phase({}, "return", "GATE"),
+}
+
+
+@pytest.mark.parametrize("rule", sorted(OBSERVED))
+def test_each_observable_rule_is_emitted_by_its_own_violation(rule):
+    emitted = {i.split()[0] for e in OBSERVED[rule]()["transition_log"] for i in e["illegal"]}
+    assert emitted == {rule}, emitted
+
+
+def test_every_rule_is_either_observed_or_marked_prose_only():
+    assert set(OBSERVED) | ship_events.PROSE_ONLY | REFUSED == set(ship_events.RULES)
+    assert not set(OBSERVED) & ship_events.PROSE_ONLY
+
+
+def test_a_round_entry_missing_a_round_key_is_refused_whole(state):
+    before = state.read_text()
+    with pytest.raises(server.ToolError, match="SHIP-S01 round entry missing verdict, findings"):
+        server.ship_gate_round(str(state), entry={"reviewed_sha": "abc"}, phase_checkpoint="c")
+    assert state.read_text() == before, "a refused entry writes nothing, not even its checkpoint"
+
+
+def test_the_tool_owns_the_round_number_and_logs_a_generic_write_to_an_event_field(state):
+    p = str(state)
+    server.ship_gate_round(p, entry={**_round(), "round": 99, "legacy_note": "kept"}, phase_checkpoint="c")
+    server.ship_gate_round(p, findings=[_finding("late")])
+    entry = yaml.safe_load(state.read_text())["gate_round_log"][0]
+    assert entry["round"] == 1 and entry["legacy_note"] == "kept", "the tool numbers; extra keys survive"
+    assert entry["findings"] == [_finding("late")]
+    before = state.read_text()
+    with pytest.raises(server.ToolError, match="SHIP-S09 phase_active is written only by ship_phase"):
+        server.ship_state_update(p, fields={"phase_active": None, "bail": None})
+    assert state.read_text() == before, "a refused write writes nothing, not even its other fields"
+    server.ship_state_update(p, fields={"phase_active": "GATE", "bail": None})
+    assert "bail" in yaml.safe_load(state.read_text()), "restamping an event field unchanged is accepted"
+
+
+def test_a_pending_question_is_kept_for_a_resume_only_when_it_can_be_re_asked(state):
+    p = str(state)
+    asked = {"question": "Raise the round budget?", "options": ["Raise", "Re-spec"]}
+    server.ship_state_update(p, fields={"pending_question": asked})
+    assert yaml.safe_load(state.read_text())["pending_question"] == asked
+    before = state.read_text()
+    with pytest.raises(server.ToolError, match="pending_question must be null"):
+        server.ship_state_update(p, fields={"pending_question": {"question": "Raise?", "options": []}})
+    assert state.read_text() == before, "a question a resume cannot re-ask is refused whole"
+    server.ship_state_update(p, fields={"pending_question": None})
+    assert yaml.safe_load(state.read_text())["pending_question"] is None, "an answer clears it"
+
+
+def test_a_round_of_only_low_and_nit_findings_makes_the_next_pass_terminal_whatever_their_impact():
+    low = [{**_finding("doc"), "severity": "LOW"}, {**_finding("nit"), "severity": "NIT"}]
+    log: list[dict[str, Any]] = [{"round": 1, "human_thread_fix": False, **_round(*low)}]
+    assert ship_events.derive({"gate_round_log": log}, cap=3)["next_pass_terminal"]
+    log[0]["findings"].append(_finding("med"))
+    assert not ship_events.derive({"gate_round_log": log}, cap=3)["next_pass_terminal"], "a breaking MED is not"
+
+
+LEGACY = yaml.safe_load((Path(__file__).parent / "fixtures" / "ship_state" / "mid-gate-d98b090.yaml").read_text())
+OBSERVED_LOG = [{"at": "2026-11-29T06:06:17+00:00", "event": "return START", "illegal": ["SHIP-P03 return START"]}]
+
+
+LEGACY_STACKED = {**LEGACY, "stacked_on_pr": 12, "stacked_on_synced_sha": "5" * 40, "stacked_on_landed_sha": "6" * 40}
+
+
+@pytest.mark.parametrize(
+    "seed",
+    [LEGACY, LEGACY_STACKED, {**LEGACY, "transition_log": OBSERVED_LOG}],
+    ids=["d98b090", "d98b090-stacked", "831495b"],
+)
+def test_a_state_file_from_an_older_build_loads_and_keeps_every_field(seed, tmp_path, monkeypatch):
+    monkeypatch.setattr(server.config, "get", lambda key: 3)
+    path = tmp_path / "ship-state.yaml"
+    path.write_text(yaml.safe_dump(seed, sort_keys=False))
+    p = str(path)
+    before = path.read_text()
+    assert server.ship_gate_round(p)["rounds_total"] == 2 and path.read_text() == before, "a read writes nothing"
+    server.ship_state_update(p, fields={"head_sha": "4" * 40})
+    assert yaml.safe_load(path.read_text()) == {**seed, "head_sha": "4" * 40}, "a merge touches only its field"
+    server.ship_gate_round(p, human_thread_fix=False, next_round_causes=["gate-finding"])
+    out = server.ship_gate_round(p, entry=_round(_finding("late")), phase_checkpoint="c3")
+    saved = yaml.safe_load(path.read_text())
+    assert saved["gate_round_log"][0] == seed["gate_round_log"][0] and saved["gate_round_log"][2]["round"] == 3
+    assert list(saved)[: len(seed)] == list(seed), "no field is renamed, dropped or reordered"
+    assert out["illegal"] == [] and saved.get("transition_log", []) == seed.get("transition_log", [])
+
+
+def test_a_finished_gate_opens_its_round_once_and_the_worker_entry_fills_it(tmp_path, monkeypatch):
+    root = tmp_path / "scratch"
+    state = root / "TASK-1" / "ship-state.yaml"
+    state.parent.mkdir(parents=True)
+    state.write_text(yaml.safe_dump({"phase_active": "GATE", "gate_rounds_total": 0, "gate_round_log": []}))
+    monkeypatch.setattr(gate_stop.config, "get", lambda key: str(root) if key == "scratch.dir" else 3)
+
+    def stop(sha: str, verdict_file: str) -> Path | None:
+        transcript = tmp_path / f"gate-{verdict_file}.jsonl"
+        brief = {"type": "user", "message": {"content": f"Review. Plan: {root}/TASK-1/plan-v1.md"}}
+        ret = f"TL;DR: not safe to ship\nREVIEWED_SHA: {sha}\nVERDICT_FILE: /v/{verdict_file}"
+        text = {"type": "text", "text": ret}
+        handback = {"type": "tool_use", "name": "SubagentHandback", "input": {"message": ret}}
+        answer = {"type": "assistant", "message": {"content": [text if verdict_file == "v1" else handback]}}
+        woken = {"type": "assistant", "message": {"content": [{"type": "text", "text": "Poll finished."}]}}
+        transcript.write_text("\n".join(json.dumps(r) for r in (brief, answer, woken)))
+        return gate_stop.record({"agent_type": "sy:gate", "agent_transcript_path": str(transcript)})
+
+    assert stop("abc", "v1") == state
+    assert stop("abc", "v1") is None, "the same verdict is counted once"
+    stop("abc", "v2")
+    server.ship_gate_round(str(state), entry=_round(_finding("a")), phase_checkpoint="c1")
+    log = yaml.safe_load(state.read_text())["gate_round_log"]
+    assert len(log) == 1 and log[0]["round"] == 1, log
+    assert log[0]["verdict_files"] == ["/v/v1", "/v/v2"] and log[0]["findings"][0]["root_cause_key"] == "a"
+    server.ship_gate_round(str(state), entry=_round(_finding("b")), phase_checkpoint="c2")
+    server.ship_gate_round(str(state), entry=_round(_finding("b")), phase_checkpoint="c3")
+    assert yaml.safe_load(state.read_text())["gate_rounds_total"] == 2, "a different entry is a round; a re-send is not"
+    server.ship_gate_round(str(state), human_thread_fix=False, next_round_causes=["gate-finding"])
+    stop("def", "v3")
+    after = yaml.safe_load(state.read_text())
+    assert after["gate_rounds_total"] == 3 and after["gate_round_log"][-1]["opened_by"] == "gate_stop"
+    assert not after.get("transition_log"), after.get("transition_log")
+
+
+@pytest.mark.parametrize(
+    ("tldr", "extra", "opens"),
+    [
+        ("not safe to ship", "- agents/x.md:3 quotes `SPLIT_REQUIRED` in its prose", True),
+        ("not safe to ship — review incomplete", "SPLIT_REQUIRED\n- partition: sy_tools/", False),
+    ],
+    ids=["quoted", "split"],
+)
+def test_only_a_split_return_keeps_the_hook_from_opening_a_round(tldr, extra, opens, tmp_path, monkeypatch):
+    root = tmp_path / "scratch"
+    state = root / "TASK-1" / "ship-state.yaml"
+    state.parent.mkdir(parents=True)
+    state.write_text(yaml.safe_dump({"phase_active": "GATE", "gate_rounds_total": 0, "gate_round_log": []}))
+    monkeypatch.setattr(gate_stop.config, "get", lambda key: str(root))
+    ret = f"{extra}\nTL;DR: {tldr}\nREVIEWED_SHA: abc\nVERDICT_FILE: /v/v1"
+    rows = [
+        {"type": "user", "message": {"content": f"Review. Plan: {root}/TASK-1/plan-v1.md"}},
+        {"type": "assistant", "message": {"content": [{"type": "text", "text": ret}]}},
+    ]
+    transcript = tmp_path / "gate.jsonl"
+    transcript.write_text("\n".join(json.dumps(r) for r in rows))
+    written = gate_stop.record({"agent_type": "sy:gate", "agent_transcript_path": str(transcript)})
+    assert (written == state) is opens, written
+
+
+def test_a_re_sent_round_entry_never_adds_a_round(tmp_path, monkeypatch):
+    root = tmp_path / "scratch"
+    state = root / "TASK-1" / "ship-state.yaml"
+    state.parent.mkdir(parents=True)
+    state.write_text(yaml.safe_dump({"phase_active": "GATE", "gate_rounds_total": 0, "gate_round_log": []}))
+    monkeypatch.setattr(server.config, "get", lambda key: 3)
+    log = yaml.safe_load(state.read_text())
+    opened = ship_events.open_round(log, "abc", "not safe", "/v/v1")
+    assert opened is not None
+    state.write_text(yaml.safe_dump({**log, **opened}))
+    before = state.read_text()
+    with pytest.raises(server.ToolError, match="SHIP-S01 round entry missing verdict"):
+        server.ship_gate_round(str(state), entry={"reviewed_sha": "abc", "findings": []})
+    assert state.read_text() == before, "a refused entry writes nothing"
+    server.ship_gate_round(str(state), entry=_round(_finding("a")), phase_checkpoint="c1")
+    saved = yaml.safe_load(state.read_text())
+    assert saved["gate_rounds_total"] == 1 and saved["gate_round_log"][0]["findings"] == [_finding("a")]
+    out = server.ship_gate_round(str(state), entry=_round(_finding("a")), phase_checkpoint="c2")
+    saved = yaml.safe_load(state.read_text())
+    assert saved["gate_rounds_total"] == 1 and len(saved["gate_round_log"]) == 1, saved["gate_round_log"]
+    assert saved["phase_checkpoint"] == "c1" and out["rounds_total"] == 1, "a re-send writes nothing"
+
+
+def test_a_new_sha_a_different_entry_or_a_finished_round_each_append(state):
+    p = str(state)
+    server.ship_gate_round(p, entry=_round(_finding("a")))
+    server.ship_gate_round(p, entry={**_round(_finding("b")), "reviewed_sha": "def"})
+    assert yaml.safe_load(state.read_text())["gate_rounds_total"] == 2, "X then Y are two rounds"
+    server.ship_gate_round(p, entry={**_round(_finding("c")), "reviewed_sha": "def"})
+    log = yaml.safe_load(state.read_text())["gate_round_log"]
+    assert len(log) == 3 and log[1]["findings"] == [_finding("b")], "a different entry at Y keeps Y's findings"
+    server.ship_gate_round(p, human_thread_fix=False, next_round_causes=["gate-finding"])
+    server.ship_gate_round(p, entry={**_round(_finding("c")), "reviewed_sha": "def"})
+    assert yaml.safe_load(state.read_text())["gate_rounds_total"] == 4, "Y after a finished Y is a new round"
+
+
+def test_a_tool_write_waits_for_the_lock_and_re_reads_the_file_after_it(state):
+    p = str(state)
+    done = threading.Event()
+    writer = threading.Thread(target=lambda: (server.ship_state_update(p, fields={"head_sha": "h"}), done.set()))
+    with locked(state):
+        writer.start()
+        assert not done.wait(0.5), "a tool write must wait while another writer holds the lock"
+        state.write_text(yaml.safe_dump({**yaml.safe_load(state.read_text()), "bail": "held"}))
+    writer.join(5)
+    saved = yaml.safe_load(state.read_text())
+    assert saved["head_sha"] == "h" and saved["bail"] == "held", "the write must re-read the file under the lock"
+
+
+def _gate_event(tmp_path: Path, transcript: str | None) -> str:
+    return json.dumps({"agent_type": "sy:gate", "agent_transcript_path": transcript or str(tmp_path / "missing")})
+
+
+@pytest.mark.parametrize("case", ["bad argv", "malformed stdin", "missing transcript", "unparseable state"])
+def test_the_gate_stop_hook_exits_0_or_1_and_writes_nothing_on_bad_input(case, tmp_path, monkeypatch):
+    root = tmp_path / "scratch"
+    state = root / "TASK-1" / "ship-state.yaml"
+    state.parent.mkdir(parents=True)
+    state.write_text("phase_active: [GATE\n" if case == "unparseable state" else "phase_active: GATE\n")
+    monkeypatch.setattr(gate_stop.config, "get", lambda key: str(root))
+    transcript = tmp_path / "gate.jsonl"
+    ret = "TL;DR: safe to ship\nREVIEWED_SHA: abc\nVERDICT_FILE: /v/v1"
+    rows = [
+        {"type": "user", "message": {"content": f"Review. Plan: {root}/TASK-1/plan-v1.md"}},
+        {"type": "assistant", "message": {"content": [{"type": "text", "text": ret}]}},
+    ]
+    transcript.write_text("\n".join(json.dumps(r) for r in rows))
+    stdin = {
+        "bad argv": "{}",
+        "malformed stdin": "{not json",
+        "missing transcript": _gate_event(tmp_path, None),
+        "unparseable state": _gate_event(tmp_path, str(transcript)),
+    }[case]
+    monkeypatch.setattr(sys, "argv", ["gate_stop"] if case == "bad argv" else ["gate_stop", "hook"])
+    monkeypatch.setattr(sys, "stdin", io.StringIO(stdin))
+    before = state.read_text()
+    assert gate_stop.main() == 1, case
+    assert state.read_text() == before, case
+
+
+def test_a_non_gate_stop_needs_no_pyyaml(tmp_path):
+    run = (
+        "import runpy, sys; sys.path.insert(0, sys.argv[1]); sys.modules['yaml'] = None; "
+        "sys.argv = ['gate_stop', 'hook']; runpy.run_module('sy_tools.gate_stop', run_name='__main__')"
+    )
+    event = json.dumps({"agent_type": "sy:hunt", "agent_transcript_path": str(tmp_path / "t.jsonl")})
+    done = subprocess.run(
+        [sys.executable, "-I", "-P", "-c", run, str(ROOT)], input=event, capture_output=True, text=True
+    )
+    assert done.returncode == 0 and not done.stderr, done.stderr

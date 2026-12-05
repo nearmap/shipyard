@@ -33,7 +33,7 @@ Every entry value is a non-empty string, and either list may be empty (`[]`). Qu
 Every overlay obeys these, and the agents enforce them when they grade:
 
 - (a) Fail-soft handling, and a check that can silently not run, stay HIGH whatever the overlay says.
-- (b) A pin at MED or above makes the finding `breaking`, so it is never deferred by the terminal pass.
+- (b) A pin at MED or above makes the finding `breaking`, so it never rides along or is deferred by the terminal pass.
 - (c) A pin may lower a finding to LOW or NIT, except under rule (a).
 - (d) When a finding matches both a `scale_mapping` entry and a pin, the pin wins.
 - (e) When it matches two pins, the higher grade wins.
@@ -62,7 +62,7 @@ pinned_patterns:
 notes: "Labels are the ones the repository's `code-review` skill emits; revisit the pins after each incident review."
 ```
 
-One finding traced through it: `code-review` labels a missing docstring on `_parse_row` as `must-fix`. The mapping entry alone would grade it MED, but the LOW pin matches too and the pin wins (rule d), so `sy:gate` reports it under LOW. Nothing about it is fail-soft or a silenced check, so rule (a) does not apply and the lowering stands (rule c). Triage sets IMPACT `non-breaking`: it changes no behaviour and misleads no reader. A LOW, `non-breaking` accepted finding is deferrable, so on a terminal pass it is posted to the pull request as a deferred finding rather than fixed. Had the same label landed on an unbounded retry loop instead, the MED pin would make it `breaking` (rule b) and it would be fixed. Had `sy:gate` raised the same docstring finding itself, citing a `code-review` rule whose own entry is labelled `must-fix`, rule (f) grades it the same way: MED from the mapping, then LOW because the pin still wins (rule d).
+One finding traced through it: `code-review` labels a missing docstring on `_parse_row` as `must-fix`. The mapping entry alone would grade it MED, but the LOW pin matches too and the pin wins (rule d), so `sy:gate` reports it under LOW. Nothing about it is fail-soft or a silenced check, so rule (a) does not apply and the lowering stands (rule c). Triage sets IMPACT `non-breaking`: it changes no behaviour and misleads no reader. A LOW, `non-breaking` accepted finding is deferrable, so it opens no round of its own: it rides along in a round that fixes something substantive, and on a terminal pass it is posted to the pull request as a deferred finding rather than fixed. Had the same label landed on an unbounded retry loop instead, the MED pin would make it `breaking` (rule b) and it would be fixed. Had `sy:gate` raised the same docstring finding itself, citing a `code-review` rule whose own entry is labelled `must-fix`, rule (f) grades it the same way: MED from the mapping, then LOW because the pin still wins (rule d).
 
 ## What START checks
 

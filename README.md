@@ -70,7 +70,7 @@ Three disciplines shape the workflow: challenge the decision, independently insp
 
 ### Ship
 
-`/sy:ship <task>` builds the approved plan to a reviewable PR. It branches from fresh `origin/main` into its own worktree (a task blocked by one open PR branches from that PR instead, is gated stacked on it, and merges after it), implements the plan in order, discharges each verification obligation with its named evidence, gets CI green, pauses for your look first when the plan declared a pre-gate checkpoint, and runs the immutable gate described below. When head, CI-green, and reviewed commits converge, it posts the evidence, moves the task to `in-review`, and stops. You merge; then what shipped feeds the next planning round.
+`/sy:ship <task>` builds the approved plan to a reviewable PR. It branches from fresh `origin/main` into its own worktree (a task blocked by one open PR branches from that PR instead, is gated stacked on it, and lands with it in one atomic `gh stack merge`, or after it), implements the plan in order, discharges each verification obligation with its named evidence, gets CI green, pauses for your look first when the plan declared a pre-gate checkpoint, and runs the immutable gate described below. When head, CI-green, and reviewed commits converge, it posts the evidence, moves the task to `in-review`, and stops. You merge; then what shipped feeds the next planning round.
 
 ![The /sy:ship dispatcher owns state and user decisions; disposable START, BUILD, and GATE workers prepare a reviewable PR](docs/img/ship-states.png)
 
@@ -140,7 +140,7 @@ claude plugin install sy@shipyard --scope project   # shared with this repo via 
 ```text
 shipyard/
   .claude-plugin/plugin.json      # name: sy, plus the version `claude plugin update` gates on
-  hooks/hooks.json                # review guard, spec-gate round cap, usage accounting, eval-event log, context watch (plugin-level)
+  hooks/hooks.json                # review guard, spec-gate round cap, usage accounting, gate-round backstop (gate_stop, SubagentStop), eval-event log, context watch (plugin-level)
   sy_tools/                       # the sy MCP server: the tool surface, config resolution, guards, tracker adapters
   scripts/                        # what a bash/hook path still needs: validate.py, ci_poll.sh
   agents/                         # sweep seam trace slice hunt gate gate-triage spec-gate img-inspector explain-author debate debater repo-{standards,review} ship-{start,build,gate}

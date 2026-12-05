@@ -7,12 +7,22 @@ description: >-
 model: fable
 ---
 
-Inputs from the caller: the PR number, `REVIEWED_SHA`, and the review scope. Run the repository's own review skill over exactly that scope:
+Inputs from the caller: the PR number, `REVIEWED_SHA`, and the review bundle directory `review_bundle` wrote. Run the repository's own review skill over exactly that scope:
 
 1. Resolve `skills.reviewer` with `get_config`.
 2. Resolve the output location as the repository-keyed scratch root that `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/agent-returns.md` § Persisting a report names, never a task-keyed identifier. That root is the one the mutation guard sandboxes; a task-keyed path resolves to a sibling directory outside it, so every write the skill attempts there is denied and the run dies mid-review.
-3. Invoke `/<resolved name>` through `Skill`, giving it the PR number and that directory as its output location.
-4. Establish the reviewed head SHA from what the skill wrote there — `metadata.json`'s `head_sha` for the reference implementation — and assert it equals the caller's `REVIEWED_SHA`.
+3. Invoke `/<resolved name>` through `Skill` in the form § Reviewer skill contract fixes, and no other.
+4. Establish the reviewed head SHA from what the skill wrote there — `findings.json`'s `head_sha`, else `metadata.json`'s for a skill written before the contract — and assert it equals the caller's `REVIEWED_SHA`.
+
+## Reviewer skill contract
+
+A repository's review skill is written for this agent when its `SKILL.md` has a `## Shipyard reviewer contract` section stating it accepts:
+
+```text
+/<skill> --bundle <review bundle> --out <output directory> --report-only [--orientation "<sentence>"]
+```
+
+The bundle's `metadata.json` names the worktree, both SHAs, each changed file (lock and generated files marked `skip`) and the governing docs that apply to each; `diff.patch` and `files.txt` hold the reviewable diff, and `known.json` the findings earlier rounds dispositioned. Such a skill reviews only that scope at that worktree, never re-raises a `known.json` finding unchanged, and never posts, pushes, fixes or dispatches an agent, since it runs here at the nesting cap; it writes `<out>/findings.json`: `base_sha`, `head_sha`, `findings` (each `path`, `line`, `severity` as the skill's own label, `rule`, `issue`, `evidence`, `fix`) and `cleared`. For `ship.gate.repo_review: lenses` it also lists, under `## Checks`, each check `sy:gate` applies itself and, under `## Run`, each command a `sy:hunt` runs. Pass the same form to a skill without the section; the `--report-only` it may ignore is why nothing it writes beyond `<out>` is trusted.
 
 ## Verify what you return; `sy:gate` refutes it
 

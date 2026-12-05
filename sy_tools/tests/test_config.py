@@ -1189,6 +1189,23 @@ def test_reload_picks_up_an_edit_and_reports_the_change(fixture_repo):
     assert config.reload()["changed"] is False, "a reload with no edit must report no change"
 
 
+def test_an_unreadable_build_input_is_a_config_error_not_a_raw_exception(fixture_repo, tmp_path, monkeypatch):
+    plugin = tmp_path / "plugin"
+    (plugin / "config").mkdir(parents=True)
+    (plugin / "agents").mkdir()
+    (plugin / "agents" / "gate.md").write_text("---\nname: gate\nno closing fence\n", encoding="utf-8")
+    config.resolve()
+    monkeypatch.setenv("CLAUDE_PLUGIN_ROOT", str(plugin))
+    try:
+        with pytest.raises(config.ConfigError, match="build inputs"):
+            config.fingerprint()
+        (plugin / "agents" / "gate.md").write_bytes(b"---\n\xff\n---\n")
+        with pytest.raises(config.ConfigError, match="build inputs"):
+            config.fingerprint()
+    finally:
+        monkeypatch.setenv("CLAUDE_PLUGIN_ROOT", str(PLUGIN_ROOT))
+
+
 def test_the_fingerprint_moves_with_config_build_inputs_and_not_with_other_plugin_files(
     fixture_repo, tmp_path, monkeypatch,
 ):

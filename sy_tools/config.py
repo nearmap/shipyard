@@ -1042,9 +1042,13 @@ def _load_json(path: Path) -> dict:
 def _build_inputs() -> str:
     """The plugin files that change resolved behaviour without being resolved values, by content."""
     root = plugin_root()
-    parts = [f"{f.name}:{f.read_text(encoding='utf-8')}" for f in sorted((root / "config").glob("*.json"))]
-    for agent in sorted((root / "agents").glob("*.md")):
-        lines = agent.read_text(encoding="utf-8").splitlines()
-        head = lines[1:lines.index("---", 1)] if lines[:1] == ["---"] else []
-        parts += [f"{agent.stem}:{line}" for line in head if line.startswith(("model:", "effort:"))]
+    parts: list[str] = []
+    try:
+        parts = [f"{f.name}:{f.read_text(encoding='utf-8')}" for f in sorted((root / "config").glob("*.json"))]
+        for agent in sorted((root / "agents").glob("*.md")):
+            lines = agent.read_text(encoding="utf-8").splitlines()
+            head = lines[1:lines.index("---", 1)] if lines[:1] == ["---"] else []
+            parts += [f"{agent.stem}:{line}" for line in head if line.startswith(("model:", "effort:"))]
+    except (OSError, UnicodeDecodeError, ValueError) as exc:
+        raise ConfigError(f"plugin build inputs could not be read: {exc}") from None
     return hashlib.sha256("\n".join(parts).encode()).hexdigest()

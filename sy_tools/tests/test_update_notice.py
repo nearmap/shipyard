@@ -60,6 +60,7 @@ def test_an_old_project_install_is_told_the_project_scope_command_once_a_day(tmp
     assert (code, err) == (0, ""), err
     assert "1.45.0" in out and "1.46.2" in out, out
     assert f"cd {project} && claude plugin update sy@shipyard --scope project -y" in out, out
+    assert "must change its pin first" in out, out
     again = _run(monkeypatch, capsys, tmp_path, root, installed, project / "sub", tags)
     assert again[3] == [] and "1.46.2" in again[1], "a second start within a day must read the cache, not the network"
 
@@ -74,6 +75,20 @@ def test_a_current_user_install_and_a_dev_checkout_print_nothing(tmp_path, monke
     (checkout / ".claude-plugin" / "plugin.json").write_text('{"version": "1.0.0"}', encoding="utf-8")
     code, out, err, calls = _run(monkeypatch, capsys, tmp_path, checkout, installed, tmp_path, ["sy--v9.0.0"])
     assert (code, out, err, calls) == (0, "", "", []), "a --plugin-dir checkout is no install to update"
+
+
+@pytest.mark.parametrize(
+    "body", ["{not json", "[]", '{"latest": "1.0.0"}', '{"checked_at": "never", "latest": "1.0.0"}']
+)
+def test_a_malformed_cache_file_is_a_miss_and_is_rewritten(tmp_path, monkeypatch, capsys, body):
+    root, installed = _install(tmp_path, "1.45.0", None)
+    (tmp_path / "update-check.json").write_text(body, encoding="utf-8")
+
+    code, out, err, calls = _run(monkeypatch, capsys, tmp_path, root, installed, tmp_path, ["sy--v1.46.2"])
+
+    assert (code, err) == (0, ""), err
+    assert "1.46.2" in out and len(calls) == 1, "a malformed cache must fall through to one fresh read"
+    assert json.loads((tmp_path / "update-check.json").read_text(encoding="utf-8"))["latest"] == "1.46.2"
 
 
 def test_an_unreachable_remote_is_reported_and_not_retried_the_same_day(tmp_path, monkeypatch, capsys):

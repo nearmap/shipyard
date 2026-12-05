@@ -52,7 +52,8 @@ def main() -> int:
         where = f"cd {shlex.quote(entry['projectPath'])} && " if scope in PROJECT_SCOPES else ""
         notice = (
             f"sy: Shipyard {manifest['version']} is installed and {latest} is released. Update with "
-            f"`{where}claude plugin update {key} --scope {scope} -y`; it takes effect in the next session."
+            f"`{where}claude plugin update {key} --scope {scope} -y`; it takes effect in the next session. "
+            "A marketplace pinned to a ref must change its pin first (docs/installation.md)."
         )
         print(json.dumps({"systemMessage": notice}))
     return 0
@@ -88,9 +89,12 @@ def _latest(repository: str) -> str | None:
     cache = _cache_path()
     now = datetime.now(UTC)
     if cache.is_file():
-        cached = json.loads(cache.read_text(encoding="utf-8"))
-        if now - datetime.fromisoformat(cached["checked_at"]) < CHECK_EVERY:
-            return cached["latest"]
+        try:
+            cached = json.loads(cache.read_text(encoding="utf-8"))
+            if now - datetime.fromisoformat(cached["checked_at"]) < CHECK_EVERY:
+                return cached["latest"]
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            pass  # a malformed cache is a miss; the fresh read below rewrites it
     record = {"checked_at": now.isoformat(timespec="seconds"), "latest": None}
     try:
         versions = [".".join(m.groups()) for m in map(TAG.fullmatch, _remote_tags(repository)) if m]

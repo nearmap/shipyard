@@ -26,10 +26,10 @@ Shipyard's own rules are the parts in `docs/standards/`, one file per rule: how 
 
 ```bash
 claude plugin eval --case 'smoke-*' --runs 1 --ablation none --no-publish --allow-real-servers \
-  --allow-tools mcp__plugin_sy_sy__get-issue .
+  --allow-tools mcp__plugin_sy_sy__set-status mcp__plugin_sy_sy__get-issue .
 ```
 
-The `smoke-issue-alias` case starts the real `sy` server and checks that `get-issue` takes `key` for `issue`. The eval sandbox replaces `HOME` and passes no tracker credentials, so it never reaches a tracker.
+The `evals/smoke-*` cases start the real `sy` server and check that the agent tool guard refuses a leaf agent's tracker write and dispatch, and that `get-issue` takes `key` for `issue`. The eval sandbox replaces `HOME` and passes no tracker credentials, so no case reaches a tracker.
 
 **The weekly fixed eval.** `hunt-planted-defect` checks that `sy:hunt` finds the one defect planted in a frozen two-commit diff. Run it with:
 

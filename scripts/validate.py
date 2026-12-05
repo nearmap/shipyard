@@ -1376,8 +1376,8 @@ def check_invariants(errors: list[str]) -> None:
         fail("review pin and merge revalidation must record TARGET_SHA", errors)
     if "design contract" not in gate or "verification obligation" not in gate:
         fail("gate must verify the design contract and verification obligations", errors)
-    if 'agent_model {"name": "img-inspector"}' not in img_ref:
-        fail("image-inspection reference must resolve the inspector model via the agent_model tool", errors)
+    if "without `model` or `effort`: the agent tool guard fills" not in img_ref:
+        fail("image-inspection must dispatch the inspector without model or effort, for the guard to fill", errors)
     if "img-inspector" not in gate:
         fail("gate must protect the image-inspection invariant (no image Reads; delegate to sy:img-inspector)", errors)
     if "img-inspector" not in impl:
@@ -1771,10 +1771,8 @@ def check_invariants(errors: list[str]) -> None:
         fail("ship state must stamp config_fingerprint at START and compare it before review", errors)
 
     dispatch_ref = read("skills/shared/references/model-dispatch.md")
-    if "does not inherit a model override" not in dispatch_ref:
-        fail("model-dispatch must state that a nested Agent call does not inherit a model override", errors)
-    if "`effort` parameter" not in dispatch_ref or "inherit an effort override" not in dispatch_ref:
-        fail("model-dispatch must state that effort is passed as the Agent `effort` parameter and is not inherited", errors)
+    if "fills each one left out" not in dispatch_ref or "at every depth" not in dispatch_ref:
+        fail("model-dispatch must state that the guard fills an omitted model and effort at every depth", errors)
     if 'agent_model {"name": "<agent-name>"}' not in dispatch_ref:
         fail("model-dispatch must resolve the model through the agent_model tool", errors)
     for name, text in (

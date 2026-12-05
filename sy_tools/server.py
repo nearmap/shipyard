@@ -41,6 +41,7 @@ import yaml
 from . import SERVER_NAME, SERVER_VERSION, config, memory, secrets, ship_events, tracker, usage
 from . import preflight as preflight_cache  # aliased: the `preflight` tool below shadows the module name
 from . import review_bundle as review_bundle_module  # aliased: the `review_bundle` tool below shadows the module name
+from . import run_state as run_states  # aliased: the `run_state` tool below shadows the module name
 from .atomic import atomic_write
 from .pr import comment as pr_comments
 from .ship_metrics import SCHEMA_ID, ShipMetricsV1
@@ -1276,6 +1277,36 @@ def ship_state_update(
             raise ToolError(str(exc)) from None
         atomic_write(state, yaml.safe_dump(after, sort_keys=False))
     return {"path": str(state), "fields": list(fields)}
+
+
+@tool("run_state", writes=True)
+def run_state(
+    ticket: Annotated[str, Field(description="The run's ticket key, e.g. PROJ-123.")],
+    fields: Annotated[
+        dict[str, Any] | None,
+        BeforeValidator(_json_object),
+        Field(
+            description="Fields to merge: workflow, resume_command, goal, done [{item, evidence}], "
+            "decisions [{decision, why}], open_threads, next, dont_reread, tracker_record. Omit to read. "
+            "A first write needs workflow, resume_command and next. "
+            "Write each rule or decision the user gives to `decisions` when it is given; it only appends. "
+            "Every other named field, a list included, replaces the stored value whole."
+        ),
+    ] = None,
+) -> dict[str, Any]:
+    """Read, or merge fields into, a workflow run's `run-state.json` resume file in its scratch directory.
+
+    Not for `/sy:ship`, whose run-state is `ship-state.yaml`.
+    """
+    _required(ticket=ticket)
+    try:
+        directory = config.scratch_dir(ticket)
+        path = directory / run_states.FILENAME
+        if not fields:
+            return {"path": str(path), "state": run_states.load(path) if path.is_file() else None}
+        return {"path": str(path), "state": run_states.write(directory, ticket, fields)}
+    except (ValueError, config.ConfigError) as exc:
+        raise ToolError(str(exc)) from None
 
 
 @tool("ship_gate_round", writes=True)

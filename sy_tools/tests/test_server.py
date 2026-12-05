@@ -51,6 +51,7 @@ TOOL_NAMES = {
     "preflight",
     "reload_config",
     "review_bundle",
+    "run_state",
     "scratch_dir",
     "set-status",
     "ship_gate_round",

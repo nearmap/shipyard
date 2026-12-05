@@ -1,0 +1,301 @@
+"""Event verbs over a `/sy:ship` run's state: one GATE round, and one phase dispatch or return.
+
+Each verb takes the loaded state mapping, returns the fields to write, and logs any transition the
+contract forbids into `transition_log` rather than refusing it, so a state file stays readable by a
+build that predates these verbs. The derived facts a GATE worker used to work out from prose (budget,
+recurrences, terminal pass) come back from `derive`.
+"""
+
+from __future__ import annotations
+
+from collections import Counter
+from datetime import UTC, datetime
+from typing import Any
+
+PHASES = ("START", "BUILD", "GATE")
+ACCEPTS = frozenset({"accepted", "deferred"})
+NEXT_ROUND_CAUSES = frozenset({"gate-finding", "ci-fix", "automated-reviewer", "human-thread", "drift", "rebase"})
+ROUND_KEYS = ("reviewed_sha", "verdict", "findings")
+SOURCES = frozenset({"gate", "repo-review", "automated-reviewer", "human"})
+KINDS = frozenset({"spec_gap", "build_defect", "taste"})
+LOW_GRADES = frozenset({"LOW", "NIT"})
+RULES = {
+    "SHIP-S01": "A GATE round entry carries reviewed_sha, verdict and findings.",
+    "SHIP-S02": "A GATE round is recorded only while phase_active is GATE.",
+    "SHIP-S03": "gate_rounds_total equals the number of logged rounds.",
+    "SHIP-S04": "gate_round_log is an append-only list of mappings; no write shrinks or rewrites it.",
+    "SHIP-S05": "A logged round is finished once, with next_round_causes from the fixed vocabulary.",
+    "SHIP-S06": "Every state write after the seed goes through a state tool, never a hand edit.",
+    "SHIP-S07": "A bail is recorded in the bail field, never only in phase_checkpoint.",
+    "SHIP-S08": "Late findings join the last logged round only before it is finished.",
+    "SHIP-S09": "An event-owned field is written only by its event verb, never by ship_state_update.",
+    "SHIP-S10": "Each finding names its source and kind from the fixed vocabularies.",
+    "SHIP-P01": "phase_active holds START, BUILD, GATE or null.",
+    "SHIP-P02": "A phase is dispatched only once the previous dispatch has returned.",
+    "SHIP-P03": "A return clears the phase that was dispatched.",
+    "SHIP-P04": "Only the parent writes phase_active.",
+    "SHIP-G01": "Only substantive rounds spend the GATE round budget; at none left, a non-terminal pass returns "
+    "needs-decision max_gate_rounds.",
+    "SHIP-G02": "A breaking finding whose root cause two earlier rounds accepted returns needs-decision "
+    "breaking_recurrence.",
+    "SHIP-G03": "A plan-contract finding returns needs-decision plan_contract.",
+    "SHIP-G04": "GATE bails to spec on its own only for a CLOSED blocker PR.",
+    "SHIP-G05": "A round's state lands before any fix dispatch or promote.",
+    "SHIP-G06": "An unstacked ship merges its target in only on a conflict, a required up-to-date check, or the "
+    "user's ask.",
+}
+PROSE_ONLY = frozenset(
+    {"SHIP-S06", "SHIP-S07", "SHIP-P04", "SHIP-G01", "SHIP-G02", "SHIP-G03", "SHIP-G04", "SHIP-G05", "SHIP-G06"}
+)
+"""Rules no verb can observe from the state it is handed; the skills cite them and the workers keep them."""
+
+
+class EventOwnedWrite(ValueError):
+    """A `ship_state_update` write that would change a field only an event verb writes."""
+
+
+class MalformedField(ValueError):
+    """Input a resume or the round count could not use, refused whole: a `ship_state_update` write whose
+    `pending_question` a resume could not re-ask, or a GATE round entry missing one of `ROUND_KEYS`."""
+
+
+EVENT_OWNED = {
+    "gate_round_log": "ship_gate_round",
+    "gate_rounds_total": "ship_gate_round",
+    "phase_active": "ship_phase",
+    "transition_log": "ship_gate_round or ship_phase",
+}
+"""Fields only an event verb writes, and the verb that does; `ship_state_update` refuses a change to one."""
+
+
+def record_round(
+    state: dict[str, Any],
+    entry: dict[str, Any],
+    phase_checkpoint: Any,
+    standards_reviewed_sha: str | None,
+) -> dict[str, Any]:
+    """Fields for one GATE pass: its log entry appended and `gate_rounds_total` bumped in the same write.
+
+    When the last round is one `open_round` opened for the same `reviewed_sha` and nothing has finished it,
+    the entry fills that round in instead, so the worker's record and the hook's never count one pass twice.
+    A re-send of the last recorded, unfinished round, equal on every `ROUND_KEYS` value, returns no fields.
+    An entry missing one of `ROUND_KEYS` raises `MalformedField`. A None `phase_checkpoint` or
+    `standards_reviewed_sha` leaves the saved value as it is.
+    """
+    missing = [k for k in ROUND_KEYS if k not in entry]
+    if missing:
+        raise MalformedField(f"SHIP-S01 round entry missing {', '.join(missing)}. Nothing was written.")
+    log = _log(state)
+    if _resent(log, entry):
+        return {}
+    total = int(state.get("gate_rounds_total") or 0)
+    illegal: list[str] = []
+    given = {"phase_checkpoint": phase_checkpoint, "standards_reviewed_sha": standards_reviewed_sha}
+    kept = {k: v for k, v in given.items() if v is not None}
+    if _opened_for(log, entry.get("reviewed_sha")):
+        illegal += _finding_labels(entry.get("findings"))
+        log[-1] = {**log[-1], **entry, "round": log[-1].get("round"), "recorded": True}
+        return _with_log(state, {"gate_round_log": log, **kept}, "gate_round", illegal)
+    if not isinstance(state.get("gate_round_log") or [], list):
+        illegal.append("SHIP-S04 gate_round_log was not a list and is restarted")
+    if state.get("phase_active") != "GATE":
+        illegal.append(f"SHIP-S02 GATE round recorded while phase_active is {state.get('phase_active')!r}")
+    if total != len(log):
+        illegal.append(f"SHIP-S03 gate_rounds_total {total} disagreed with {len(log)} logged rounds before this one")
+    illegal += _finding_labels(entry.get("findings"))
+    round_no = max(total, len(log)) + 1
+    fields = {
+        "gate_round_log": [*log, {"terminal_pass": False, **entry, "round": round_no}],
+        "gate_rounds_total": round_no,
+    }
+    return _with_log(state, {**fields, **kept}, "gate_round", illegal)
+
+
+def open_round(state: dict[str, Any], reviewed_sha: str, verdict: str, verdict_file: str) -> dict[str, Any] | None:
+    """Fields opening a GATE round for a finished `sy:gate` verdict, or None when the run already counts it.
+
+    The hook calls this when the reviewer stops, so a worker that ends its turn early, or a parent that runs the
+    gate itself, still leaves the round in the log; the worker's `record_round` then fills in its findings. A
+    second verdict over the same `reviewed_sha` before that round finishes, such as a split partition or a
+    fallback re-run, joins it.
+    """
+    if state.get("phase_active") != "GATE":
+        return None
+    log = _log(state)
+    if any(isinstance(e, dict) and verdict_file in (e.get("verdict_files") or []) for e in log):
+        return None
+    last = log[-1] if log and isinstance(log[-1], dict) else {}
+    if last.get("reviewed_sha") == reviewed_sha and "human_thread_fix" not in last:
+        log[-1] = {**last, "verdict_files": [*(last.get("verdict_files") or []), verdict_file]}
+        return _with_log(state, {"gate_round_log": log}, "gate_round_verdict", [])
+    entry = {"reviewed_sha": reviewed_sha, "verdict": verdict, "findings": [], "verdict_files": [verdict_file]}
+    return record_round(state, {**entry, "opened_by": "gate_stop"}, None, None)
+
+
+def finish_round(state: dict[str, Any], human_thread_fix: bool, next_round_causes: list[str]) -> dict[str, Any]:
+    """Fields closing the last logged round: whether it pushed a human-thread fix and why another pass follows."""
+    log = _log(state)
+    illegal = [f"SHIP-S05 unknown next_round_cause {c!r}" for c in next_round_causes if c not in NEXT_ROUND_CAUSES]
+    if not log or not isinstance(log[-1], dict):
+        return _with_log(state, {}, "gate_round_finish", ["SHIP-S05 finish with no round logged", *illegal])
+    if "human_thread_fix" in log[-1]:
+        illegal.append(f"SHIP-S05 round {log[-1].get('round')} finished twice")
+    log[-1] = {**log[-1], "human_thread_fix": human_thread_fix, "next_round_causes": next_round_causes}
+    return _with_log(state, {"gate_round_log": log}, "gate_round_finish", illegal)
+
+
+def generic_write(state: dict[str, Any], fields: dict[str, Any]) -> dict[str, Any]:
+    """`fields` as `ship_state_update` writes them; a change to an event-owned field raises `EventOwnedWrite`.
+
+    A write that leaves such a field as it is, such as a retry or a seed restamp, is accepted. A
+    `pending_question` that is neither null nor a question with options raises `MalformedField`.
+    """
+    changed = [f for f in fields if f in EVENT_OWNED and state.get(f) != fields[f]]
+    if changed:
+        raise EventOwnedWrite(
+            "; ".join(f"SHIP-S09 {f} is written only by {EVENT_OWNED[f]}, not ship_state_update" for f in changed)
+            + ". Nothing was written."
+        )
+    question = fields.get("pending_question")
+    if question is not None and not (
+        isinstance(question, dict)
+        and isinstance(question.get("question"), str)
+        and question["question"].strip()
+        and isinstance(question.get("options"), list)
+        and question["options"]
+    ):
+        raise MalformedField(
+            "pending_question must be null or a mapping with a non-empty 'question' string and a non-empty "
+            "'options' list, so a resume can re-ask it. Nothing was written."
+        )
+    return dict(fields)
+
+
+def add_findings(state: dict[str, Any], findings: list[dict[str, Any]]) -> dict[str, Any]:
+    """Fields appending a late triage's findings to the last logged round, which must not be finished yet."""
+    log = _log(state)
+    if not log or not isinstance(log[-1], dict):
+        return _with_log(state, {}, "gate_round_findings", ["SHIP-S08 findings added with no round logged"])
+    illegal = _finding_labels(findings)
+    if "human_thread_fix" in log[-1]:
+        illegal.append(f"SHIP-S08 findings added to round {log[-1].get('round')} after it finished")
+    log[-1] = {**log[-1], "findings": [*(log[-1].get("findings") or []), *findings]}
+    return _with_log(state, {"gate_round_log": log}, "gate_round_findings", illegal)
+
+
+def phase(state: dict[str, Any], action: str, name: str) -> dict[str, Any]:
+    """Fields for stamping `phase_active` before a worker dispatch, or clearing it when its return is processed."""
+    current = state.get("phase_active")
+    illegal = [] if name in PHASES else [f"SHIP-P01 phase {name!r} outside {PHASES}"]
+    if action == "dispatch":
+        if current is not None:
+            illegal.append(f"SHIP-P02 dispatch {name} while {current} was never returned")
+        return _with_log(state, {"phase_active": name}, f"dispatch {name}", illegal)
+    if current != name:
+        illegal.append(f"SHIP-P03 return {name} while phase_active is {current!r}")
+    return _with_log(state, {"phase_active": None}, f"return {name}", illegal)
+
+
+def derive(state: dict[str, Any], cap: int) -> dict[str, Any]:
+    """What the next GATE decision reads: budget, recurring root causes, and whether the next pass is terminal.
+
+    Only substantive rounds count against the cap: one that accepted a breaking finding or pushed a
+    human-thread fix. A round not yet finished counts, so an interrupted round never frees budget. The pass after
+    a round that accepted only non-breaking or LOW/NIT findings is terminal; a terminal pass that fixed some is
+    followed by one more, which fixes none (`terminal_may_fix`).
+    """
+    log = [e for e in _log(state) if isinstance(e, dict)]
+    base = int(state.get("gate_rounds_budget_base") or 0)
+    used = sum(1 for n, e in enumerate(log, 1) if n > base and _substantive(e))
+    last = log[-1] if log else {}
+    prev = log[-2] if len(log) > 1 else {}
+    earlier = _accept_rounds(log[:-1])
+    breaking_recurrences = sorted(
+        {
+            f["root_cause_key"]
+            for f in _findings(last)
+            if f.get("impact", "breaking") == "breaking" and earlier[f["root_cause_key"]] >= 2
+        }
+    )
+    return {
+        "rounds_total": int(state.get("gate_rounds_total") or 0),
+        "budget": {"used": used, "cap": cap, "left": max(cap - used, 0), "base": base},
+        "prior_accepts": dict(_accept_rounds(log).most_common()),
+        "breaking_recurrences": breaking_recurrences,
+        "next_pass_terminal": _all_low(last) and not (last.get("terminal_pass") and prev.get("terminal_pass")),
+        "terminal_may_fix": not last.get("terminal_pass"),
+    }
+
+
+def _substantive(entry: dict[str, Any]) -> bool:
+    if entry.get("human_thread_fix", True):
+        return True
+    findings = _findings(entry, keyed=False)
+    return any(f.get("disposition") == "accepted" and f.get("impact", "breaking") == "breaking" for f in findings)
+
+
+def _all_low(entry: dict[str, Any]) -> bool:
+    accepted = [f for f in _findings(entry, keyed=False) if f.get("disposition") in ACCEPTS]
+    return bool(
+        accepted
+        and not entry.get("human_thread_fix", True)
+        and all(f.get("impact", "breaking") == "non-breaking" or f.get("severity") in LOW_GRADES for f in accepted)
+    )
+
+
+def _accept_rounds(log: list[dict[str, Any]]) -> Counter[str]:
+    """How many rounds recorded each root cause with an accept disposition."""
+    counts: Counter[str] = Counter()
+    for e in log:
+        counts.update({f["root_cause_key"] for f in _findings(e) if f.get("disposition") in ACCEPTS})
+    return counts
+
+
+def _log(state: dict[str, Any]) -> list[Any]:
+    log = state.get("gate_round_log") or []
+    return list(log) if isinstance(log, list) else []
+
+
+def _opened_for(log: list[Any], reviewed_sha: Any) -> bool:
+    last = log[-1] if log and isinstance(log[-1], dict) else {}
+    return (
+        last.get("opened_by") == "gate_stop"
+        and last.get("reviewed_sha") == reviewed_sha
+        and not any(k in last for k in ("human_thread_fix", "recorded"))
+    )
+
+
+def _resent(log: list[Any], entry: dict[str, Any]) -> bool:
+    """Whether `entry` repeats the last round, already recorded and not finished, on every `ROUND_KEYS` value."""
+    last = log[-1] if log and isinstance(log[-1], dict) else {}
+    recorded = last.get("recorded") or last.get("opened_by") != "gate_stop"
+    return bool(last) and recorded and "human_thread_fix" not in last and all(
+        last.get(k) == entry[k] for k in ROUND_KEYS
+    )
+
+
+def _findings(entry: dict[str, Any], keyed: bool = True) -> list[dict[str, Any]]:
+    """An entry's findings, by default only the keyed ones a recurrence can match; older hand-written logs vary."""
+    return [f for f in entry.get("findings") or [] if isinstance(f, dict) and (f.get("root_cause_key") or not keyed)]
+
+
+def _with_log(state: dict[str, Any], fields: dict[str, Any], event: str, illegal: list[str]) -> dict[str, Any]:
+    if not illegal:
+        return fields
+    at = datetime.now(UTC).isoformat(timespec="seconds")
+    entry = {"at": at, "event": event, "illegal": illegal}
+    return {**fields, "transition_log": [*(state.get("transition_log") or []), entry]}
+
+
+def _finding_labels(findings: object) -> list[str]:
+    """SHIP-S10 entries for findings whose `source` or `kind` is missing or outside its vocabulary."""
+    out = []
+    for i, f in enumerate(findings if isinstance(findings, list) else []):
+        if not isinstance(f, dict):
+            continue
+        for field, vocab in (("source", SOURCES), ("kind", KINDS)):
+            if f.get(field) not in vocab:
+                out.append(
+                    f"SHIP-S10 finding {f.get('root_cause_key') or i} {field} {f.get(field)!r} not in {sorted(vocab)}"
+                )
+    return out

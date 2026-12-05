@@ -56,6 +56,10 @@
           },
           {
             "type": "command",
+            "command": "PYTHONPATH=\"${CLAUDE_PLUGIN_ROOT}\" python -P -m sy_tools.gate_stop hook"
+          },
+          {
+            "type": "command",
             "command": "PYTHONPATH=\"${CLAUDE_PLUGIN_ROOT}\" python -P -m sy_tools.eval_events hook"
           }
         ]

@@ -35,7 +35,7 @@ SERVER = Path(__file__).resolve().parents[1] / "server.py"
 WRITE_GRANTS = {
     "ship-start": frozenset({"set-status", "assign", "ship_state_update"}),
     "ship-build": frozenset({"ship_state_update", "pr_comment"}),
-    "ship-gate": frozenset({"set-status", "ship_state_update", "pr_comment"}),
+    "ship-gate": frozenset({"set-status", "ship_state_update", "ship_gate_round", "pr_comment"}),
 }
 DISPATCH_TOOLS = frozenset({"Agent", "Task"})
 DISPATCHERS = frozenset({"debate", "gate", "ship-build", "ship-gate", "ship-start"})
@@ -184,7 +184,13 @@ def _binding_reason(agent: str, model: object, effort: object) -> str | None:
         or _at_least(model, want_model, config.MODEL_ORDER)
         or (want_model == tiers.get("frontier") and model == tiers.get("frontier_fallback"))
     )
-    effort_ok = effort is None or want_effort is None or _at_least(effort, want_effort, config.EFFORT_ORDER)
+    delta = values.get("ship", {}).get("gate", {}).get("delta_effort") if agent == "gate" else None
+    effort_ok = (
+        effort is None
+        or want_effort is None
+        or _at_least(effort, want_effort, config.EFFORT_ORDER)
+        or (delta is not None and _at_least(effort, delta, config.EFFORT_ORDER))
+    )
     if model_ok and effort_ok:
         return None
     return (

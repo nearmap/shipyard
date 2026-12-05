@@ -4,7 +4,7 @@ Every workflow keeps the same small file; `/sy:ship`'s is its `ship-state.yaml`,
 The tracker keeps the team-facing record, so losing this file costs a slower resume and never a decision.
 
 Commands:
-  PYTHONPATH="${CLAUDE_PLUGIN_ROOT}" python -m sy_tools.run_state hook
+  PYTHONPATH="${CLAUDE_PLUGIN_ROOT}" python -P -m sy_tools.run_state hook
       SessionStart: print the resume block of the run this branch's ticket drives, or nothing when there is none.
 """
 from __future__ import annotations

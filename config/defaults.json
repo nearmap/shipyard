@@ -21,6 +21,7 @@
   },
   "columns": {
     "backlog": null,
+    "ready_to_spec": null,
     "ready": null,
     "in_progress": null,
     "in_review": null,

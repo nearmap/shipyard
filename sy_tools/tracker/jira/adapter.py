@@ -272,8 +272,9 @@ class JiraAdapter:
     async def set_status(self, issue: str, status: str) -> dict:
         """Move `issue` to the column this repo uses for a canonical status, verified by reading back.
 
-        When nothing reachable matches, this fails listing the reachable targets rather than retrying
-        blind or accepting the current status: a workflow gap has to be seen, not absorbed.
+        An issue already in the target column is left there and reported as moved, since many workflows
+        have no self-transition. Otherwise, when nothing reachable matches, this fails listing the reachable
+        targets rather than retrying blind: a workflow gap has to be seen, not absorbed.
         """
         target = native_status(status)
         base, auth = _credentials()
@@ -287,6 +288,9 @@ class JiraAdapter:
         reachable = {_field(t.get("to"), "name") or "?": _field(t, "id") for t in available if isinstance(t, dict)}
         matched = next((tid for name, tid in reachable.items() if name.strip().lower() == wanted), None)
         if not matched:
+            current = _field((await _read_fields(base, auth, issue, ("status",))).get("status"), "name")
+            if (current or "").strip().lower() == wanted:
+                return {"id": issue, "status": status, "native": current}
             raise TrackerError(
                 f"no transition from {issue}'s current status reaches {target!r}; "
                 f"reachable targets: {', '.join(sorted(reachable))}"

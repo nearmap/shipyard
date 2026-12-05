@@ -16,6 +16,7 @@ from .. import config
 
 STATUS_CONFIG_KEYS = {
     "backlog": "columns.backlog",
+    "ready-to-spec": "columns.ready_to_spec",
     "ready": "columns.ready",
     "in-progress": "columns.in_progress",
     "in-review": "columns.in_review",
@@ -24,8 +25,12 @@ STATUS_CONFIG_KEYS = {
 """Each canonical lifecycle status and the required config key naming this repo's column for it.
 
 `skills/tracker/CONTRACT.md` is opinionated about the five columns, not their names: the name is a
-required per-repo setting, and every adapter reads these same keys.
+required per-repo setting, and every adapter reads these same keys. The one exception is
+`OPTIONAL_STATUSES`.
 """
+
+OPTIONAL_STATUSES = {"ready-to-spec": "backlog"}
+"""Each status a board may leave out, and the status whose column stands in for it while its key is unset."""
 
 TYPE_NAMES = {"epic": "Epic", "task": "Task", "bug": "Bug"}
 """Each canonical issue type and the native name every current adapter happens to use for it.
@@ -218,7 +223,7 @@ def _configured_columns() -> tuple[dict[str, str], list[str]]:
         value = str(config.get(key) or "").strip()
         if value:
             resolved[canonical] = value
-        else:
+        elif canonical not in OPTIONAL_STATUSES:
             missing.append(key)
     return resolved, missing
 
@@ -269,10 +274,15 @@ def canonical_type(native: str | None) -> str | None:
 
 
 def native_status(canonical: str) -> str:
-    """The column name this repo uses for one canonical status. Rejects an unknown token."""
+    """The column name this repo uses for one canonical status. Rejects an unknown token.
+
+    An optional status whose column is unset resolves to the column of the status that stands in for it.
+    """
     names = column_names()
+    if canonical in OPTIONAL_STATUSES and canonical not in names:
+        canonical = OPTIONAL_STATUSES[canonical]
     if canonical not in names:
-        raise TrackerError(f"unknown canonical status {canonical!r}; expected one of {sorted(names)}")
+        raise TrackerError(f"unknown canonical status {canonical!r}; expected one of {sorted(STATUS_CONFIG_KEYS)}")
     return names[canonical]
 
 
@@ -298,6 +308,7 @@ def adapter() -> TrackerAdapter:
 
 
 __all__ = [
+    "OPTIONAL_STATUSES",
     "STATUS_CONFIG_KEYS",
     "TIMEOUT_SECONDS",
     "TYPE_NAMES",

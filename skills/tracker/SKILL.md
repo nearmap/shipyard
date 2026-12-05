@@ -79,12 +79,12 @@ Core speaks only the contract: canonical verbs (`preflight`, `create-issue`, `cr
 
 ## Loop mapping
 
-- `/sy:plan` ↔ epic roadmap + direct executable children created in `backlog`, max the resolved `plan.max_active_tasks` cap active (resolve per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/config-values.md`).
-- `/sy:spec` ↔ task/bug + a new highest-version plan comment; the approved plan moves the task to `ready`.
+- `/sy:plan` ↔ epic roadmap + direct executable children created in `ready-to-spec`, or `backlog` while an open blocker holds them, max the resolved `plan.max_active_tasks` cap active (resolve per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/config-values.md`).
+- `/sy:spec` ↔ task/bug `ready-to-spec` and assigned when spec starts, + a new highest-version plan comment; the approved plan moves the task to `ready`.
 - `/sy:ship` ↔ `in-progress` on build, `in-review` at a reviewable gated PR, `done` after merge;
   retrospective and standalone logs live on the task.
 - `/sy:spike` ↔ task under the selected experiment epic; `in-progress` during, `done` at verdict.
-- `/sy:mvp` ↔ task `in-progress` from KICKOFF; derived tasks created in `backlog` at harvest; `done` as decomposed at `/sy:shutdown`, per the canonical decomposition above, or `done` with a posted reason when abandoned with no manifest. The one exception to its step 6: between harvest and shutdown the MVP task stays `in-progress` only for its environment hold, building nothing.
+- `/sy:mvp` ↔ task `in-progress` from KICKOFF; derived tasks created at harvest as `/sy:plan` creates them; `done` as decomposed at `/sy:shutdown`, per the canonical decomposition above, or `done` with a posted reason when abandoned with no manifest. The one exception to its step 6: between harvest and shutdown the MVP task stays `in-progress` only for its environment hold, building nothing.
 - dependencies ↔ `add-dependency` plus the closure semantics above.
 
 ## References: load only when needed

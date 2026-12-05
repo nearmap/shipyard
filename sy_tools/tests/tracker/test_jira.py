@@ -1190,12 +1190,24 @@ async def test_set_status_matches_the_transition_target_not_the_transition_name(
 
 @pytest.mark.anyio
 async def test_set_status_fails_loudly_listing_what_is_reachable(credentials, monkeypatch):
-    calls = _transport(monkeypatch, TRANSITIONS)
+    calls = _transport(monkeypatch, TRANSITIONS, STATUS_READ)
     with pytest.raises(TrackerError) as failure:
         await adapter.JiraAdapter().set_status("PROJ-7", "done")
     assert "Closed" in str(failure.value), "the failure must name the column that was asked for"
     assert "In Review" in str(failure.value), f"the reachable targets are the actionable part: {failure.value}"
-    assert len(calls) == 1, "an unreachable target must not be attempted blind"
+    assert [c["method"] for c in calls] == ["GET", "GET"], "an unreachable target must not be attempted blind"
+
+
+@pytest.mark.anyio
+async def test_set_status_already_in_the_target_column_is_a_no_op(credentials, monkeypatch):
+    """With its column unset, ready-to-spec is the backlog column a new issue already sits in, and many
+    workflows have no self-transition to it."""
+    calls = _transport(monkeypatch, TRANSITIONS, {"fields": {"status": {"name": "Created"}}})
+
+    result = await adapter.JiraAdapter().set_status("PROJ-7", "ready-to-spec")
+
+    assert "POST" not in [c["method"] for c in calls], f"no transition should be sent: {calls}"
+    assert result == {"id": "PROJ-7", "status": "ready-to-spec", "native": "Created"}
 
 
 @pytest.mark.anyio

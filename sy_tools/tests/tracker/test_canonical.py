@@ -10,6 +10,7 @@ from sy_tools import tracker
 
 COLUMNS = {
     "columns.backlog": "Created",
+    "columns.ready_to_spec": "Ready to Spec",
     "columns.ready": "Ready for Build",
     "columns.in_progress": "In Progress",
     "columns.in_review": "In Review",
@@ -23,8 +24,8 @@ def columns(monkeypatch) -> None:
     monkeypatch.setattr(tracker.config, "get", lambda key, *, default=None: COLUMNS.get(key, default))
 
 
-def test_the_five_lifecycle_columns_are_the_whole_vocabulary():
-    assert set(tracker.STATUS_CONFIG_KEYS) == {"backlog", "ready", "in-progress", "in-review", "done"}
+def test_the_lifecycle_columns_are_the_whole_vocabulary():
+    assert set(tracker.STATUS_CONFIG_KEYS) == {"backlog", "ready-to-spec", "ready", "in-progress", "in-review", "done"}
     assert set(tracker.TYPE_NAMES) == {"epic", "task", "bug"}
 
 
@@ -54,6 +55,14 @@ def test_an_unset_column_name_fails_loudly_rather_than_defaulting(monkeypatch):
     monkeypatch.setattr(tracker.config, "get", lambda key, *, default=None: partial.get(key, default))
     with pytest.raises(tracker.TrackerError, match=r"columns\.in_review"):
         tracker.column_names()
+
+
+def test_an_unset_ready_to_spec_column_moves_to_backlog(monkeypatch):
+    """A board without the column still takes the move, and its backlog issues still read as `backlog`."""
+    partial = {k: v for k, v in COLUMNS.items() if k != "columns.ready_to_spec"}
+    monkeypatch.setattr(tracker.config, "get", lambda key, *, default=None: partial.get(key, default))
+    assert tracker.native_status("ready-to-spec") == "Created"
+    assert tracker.canonical_status("Created") == "backlog"
 
 
 @pytest.mark.parametrize(

@@ -1220,7 +1220,7 @@ def test_the_fingerprint_moves_with_config_build_inputs_and_not_with_other_plugi
 
 
 def test_an_unset_tracker_reports_only_errors_install_sh_reads_as_tracker_only(fixture_repo, monkeypatch):
-    """`install.sh` exits as tracker-only when every error matches its text predicate; these texts are that contract.
+    """`install.sh` exits as tracker-only when every `validate()` error is one of `tracker_errors()`.
 
     An unset tracker key and an unset adapter secret must both match it, and a non-tracker error, a bad
     model, must not, or install would report a broken model binding as a tracker still to configure.
@@ -1235,7 +1235,7 @@ def test_an_unset_tracker_reports_only_errors_install_sh_reads_as_tracker_only(f
     errors = config.validate()
     assert any(e.endswith(" is required and unset.") for e in errors), errors
     assert any("required by the" in e for e in errors), errors
-    assert all(_install_sh_tracker_only(e) for e in errors), errors
+    assert set(errors) <= set(config.tracker_errors()), errors
 
     layer.write_text(
         json.dumps({**FIXTURE_LAYER, "tracker": adapter, "models": {"agents": {"sweep": {"model": "gpt"}}}}),
@@ -1244,12 +1244,7 @@ def test_an_unset_tracker_reports_only_errors_install_sh_reads_as_tracker_only(f
     config.reload()
     non_tracker = [e for e in config.validate() if "models.agents.sweep.model" in e]
     assert non_tracker, "a bad model must be reported"
-    assert not any(_install_sh_tracker_only(e) for e in non_tracker), non_tracker
-
-
-def _install_sh_tracker_only(error: str) -> bool:
-    """`install.sh`'s predicate for an error that only a tracker still to configure explains."""
-    return error.endswith(" is required and unset.") or "required by the" in error
+    assert not set(non_tracker) & set(config.tracker_errors()), non_tracker
 
 
 def _an_adapter_declaring_a_secret() -> tuple[str, dict]:

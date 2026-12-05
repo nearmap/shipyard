@@ -44,9 +44,9 @@ TRACKER_READY=1
 set +e
 _resolver '
 import sys
-from sy_tools.config import validate
+from sy_tools.config import tracker_errors, validate
 errors = validate()
-tracker_only = all(e.endswith(" is required and unset.") or "required by the" in e for e in errors)
+tracker_only = set(errors) <= set(tracker_errors())
 sys.stderr.write("".join(f"  {e}\n" for e in errors))
 sys.exit(0 if not errors else 2 if tracker_only else 1)
 '

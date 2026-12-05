@@ -651,6 +651,18 @@ def validate() -> list[str]:
     return errors
 
 
+def tracker_errors() -> list[str]:
+    """The errors `validate()` reports that only a tracker still to configure explains.
+
+    `validate()`'s errors are all tracker-only exactly when they are a subset of these. A configuration
+    that cannot be resolved has none: its resolution error is never tracker-only.
+    """
+    try:
+        return _tracker_violations(_flatten(resolve()[0]))
+    except ConfigError:
+        return []
+
+
 def _outranking_env_conflicts() -> list[str]:
     """A variable Claude Code lets outrank this resolver: an error, never an override.
 
@@ -745,6 +757,14 @@ def _post_resolution_violations(values: dict, provenance: dict[str, str]) -> lis
             f"tracker {tracker!r} (from {provenance.get('tracker')}) has no adapter under skills/tracker/. "
             f"Known trackers: {', '.join(_known_trackers()) or 'none'}."
         )
+    errors.extend(_tracker_violations(flat))
+    errors.extend(_validate_models(values, provenance))
+    return errors
+
+
+def _tracker_violations(flat: dict[str, object]) -> list[str]:
+    """The unset required keys and missing adapter secrets: the errors a tracker still to configure explains."""
+    errors: list[str] = []
     for path_key in (*REQUIRED_PATHS, *adapter_map().get("required", [])):
         # Whitespace-only is unset, because that is how the value's own consumers read it. Testing
         # `in (None, "")` reported `columns.ready: "   "` as configured — schema-valid, no `minLength` —
@@ -755,10 +775,9 @@ def _post_resolution_violations(values: dict, provenance: dict[str, str]) -> lis
     for name in adapter_map().get("secret_env", []):
         if not os.environ.get(name):
             errors.append(
-                f"{name} is required by the {tracker!r} tracker and not set in the environment. "
+                f"{name} is required by the {flat.get('tracker')!r} tracker and not set in the environment. "
                 "Export it — never put it in a config file."
             )
-    errors.extend(_validate_models(values, provenance))
     return errors
 
 

@@ -1,18 +1,17 @@
 # Recycling a large main-thread context
 
-Shipyard's `context_watch` hook adds a `sy: main-thread context is about <N>k tokens` line when the main thread crosses 250k, and again at each 150k step above that, once per session. That line is the only size signal: never estimate the size yourself. This applies to `/sy:ship`, `/sy:spec`, `/sy:spike` and `/sy:mvp`.
+Shipyard's `context_watch` hook adds a `sy: main-thread context is about <N>k tokens` line when the main thread crosses 250k, and again at each 150k step above that, once per session. That line is the only size signal: never estimate the size yourself. This applies to every workflow with a `## Recycle` section, which names its boundary, checkpoint and resume command. The checkpoint is the run-state (`run_state`; for `/sy:ship`, `ship-state.yaml`), which a SessionStart hook prints after compaction or resume on that run's ticket branch.
+
+## Every decision survives a resume
+
+A resume reads only the newest tracker record under a heading, so each such record is a full snapshot: the previous record's rules and decisions carried forward, with this change applied.
 
 ## At 250k: checkpoint before you wait
 
-After that line has appeared, write the skill's checkpoint at the boundary its row names, then add one Optional suggestion (`user-interaction.md`) before the turn's Question or `## Action needed` block, which stays last: `/clear`, then `<resume command>`, resumes from `<checkpoint>`.
+After that line has appeared, write the workflow's checkpoint at the boundary its Recycle section names, then add one Optional suggestion before the turn's `AskUserQuestion` (or its `## Action needed` block and the `AskUserQuestion` that follows it), which stays last: `/clear`, then `<resume command>`, resumes from `<checkpoint>`. Follow any 400k stop the Recycle section adds.
 
-| Skill | Boundary | Checkpoint | Resume command |
-|---|---|---|---|
-| `/sy:ship` | a wait the run already has: the pre-gate checkpoint, merge authorization, a `blocked` return, the `max_gate_rounds` question, or the end of the run. Never at another `needs-decision` question, whose options live only in the worker's return, and never mid-handover | `ship-state.yaml`, already current | `/sy:ship <key>` |
-| `/sy:spec` | §7 Step 1's sign-off question, the only point where the debate and spec-gate passes have both run | `plan-draft.md` in the directory `scratch_dir {"identifier": "<key>"}` reports: both halves of the drafted plan, the pre-pass sign-off half, and the dispositioned findings. Once the file exists, rewrite it at every return to Step 1 | `/sy:spec <key>` |
-| `/sy:spike` | between experiments, before a Question | a `# Spike checkpoint` comment: the question, the baseline's status, each experiment run with its result and artifact path, and the next step | `/sy:spike <key>` |
-| `/sy:mvp` | between loop steps, before a Question | a `# MVP ledger` entry | `/sy:mvp <key>` |
+## When you ask to clear or hand over
 
-## At 400k: recycle spike and mvp
+The run-state is the handover: never write a separate handover file. If a worker is in flight, ask via `AskUserQuestion`: "Wait for <phase> to return, then clear (Recommended)" or "Clear now (in-flight work is left uncommitted and adopted on resume)". `/clear` ends background workers, so a resume adopts their uncommitted or unpushed work into the continuation brief and never discards it. With nothing in flight, say `/clear`, then the resume command.
 
-In `/sy:spike` and `/sy:mvp`, once the line reports 400k or more, start no new experiment or loop step. Write the checkpoint, then end the turn with one `## Action needed` block: run `/clear`, then the resume command.
+Before you step away, at any size, run `/sy:afk`.

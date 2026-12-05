@@ -174,6 +174,8 @@ REQUIRED = {
     "sy_tools/guards/review_guard.py",
     "sy_tools/guards/spec_gate_cap_guard.py",
     "sy_tools/guards/pr_session_guard.py",
+    "sy_tools/guards/agent_tool_guard.py",
+    "sy_tools/guards/actor.py",
     "sy_tools/pr/comment.py",
     "skills/tracker/SKILL.md",
     "skills/tracker/CONTRACT.md",
@@ -1154,6 +1156,7 @@ def check_hooks(errors: list[str]) -> None:
         ("sy_tools.guards.review_guard", ("PreToolUse",)),
         ("sy_tools.guards.spec_gate_cap_guard", ("PreToolUse",)),
         ("sy_tools.guards.pr_session_guard", ("PreToolUse",)),
+        ("sy_tools.guards.agent_tool_guard", ("PreToolUse",)),
         ("sy_tools.usage", ("Stop", "SubagentStop")),
         ("sy_tools.eval_events", ("PreToolUse", "SubagentStop", "Stop")),
         ("sy_tools.context_watch", ("PostToolUse", "Stop")),
@@ -1162,6 +1165,12 @@ def check_hooks(errors: list[str]) -> None:
         for event in events:
             if not any(f"python -P -m {module}" in command for command in commands_by_event.get(event, [])):
                 fail(f"hooks/hooks.json must wire `python -P -m {module}` under {event}", errors)
+    # Without `onFailure: block` a guard that cannot start (an import error, no python) lets every call through.
+    guard = "python -P -m sy_tools.guards.agent_tool_guard"
+    for matcher in parsed.get("hooks", {}).get("PreToolUse", []):
+        for hook in matcher.get("hooks", []):
+            if guard in hook.get("command", "") and hook.get("onFailure") != "block":
+                fail(f'hooks/hooks.json: the `{guard}` hook must set "onFailure": "block"', errors)
     # The plugin root has to reach `sys.path` for `python -m sy_tools.…` to resolve at all, and a hook runs
     # on bare `python`: `pixi run` would make every hook depend on a resolved environment in the caller's repo.
     for command in commands:

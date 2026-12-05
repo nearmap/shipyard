@@ -1207,3 +1207,15 @@ def test_a_hook_command_without_python_dash_p_is_refused(tmp_path, monkeypatch):
     validate.check_hooks(errors)
     assert any("must run `python -P -m`" in error and "update_notice" in error for error in errors), errors
     assert any("must wire `python -P -m sy_tools.update_notice` under SessionStart" in e for e in errors), errors
+
+
+def test_an_agent_tool_guard_hook_that_does_not_block_on_failure_is_refused(tmp_path, monkeypatch):
+    monkeypatch.setattr(validate, "ROOT", tmp_path)
+    (tmp_path / "hooks").mkdir()
+    real = (REAL_ROOT / "hooks" / "hooks.json").read_text(encoding="utf-8")
+    assert '"onFailure": "block"' in real, "the shipped agent_tool_guard hook must block on failure"
+    (tmp_path / "hooks" / "hooks.json").write_text(real.replace('"onFailure": "block"', '"onFailure": "allow"'))
+    errors: list[str] = []
+    validate.check_hooks(errors)
+    assert errors == ['hooks/hooks.json: the `python -P -m sy_tools.guards.agent_tool_guard` hook must set '
+                      '"onFailure": "block"'], errors

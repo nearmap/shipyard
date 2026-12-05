@@ -29,6 +29,8 @@ Processed retros: TASK-123, TASK-124
 Current active leaves: TASK-125, TASK-126
 ```
 
+When a checkpoint changes a phase status, a decision or a planned path and the repository keeps a roadmap doc, add that doc's update to the first active leaf's scope, so it lands with that Task's PR.
+
 ## Handoff
 
 Give `/sy:spec <task>` for each active leaf, in chain order for each stack, and identify parallel-safe work. Stop. Re-enter with `/sy:plan <epic>` after meaningful shipping evidence.

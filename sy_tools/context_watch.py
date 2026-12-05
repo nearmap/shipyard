@@ -18,7 +18,7 @@ Commands:
 """
 from __future__ import annotations
 
-# Runs on whatever bare `python` is on `PATH` (3.9 on some machines): stdlib-only, like `usage.py`.
+# Runs on whatever bare `python` is on `PATH`: stdlib-only, like `usage.py`.
 from dataclasses import dataclass
 import json
 import os

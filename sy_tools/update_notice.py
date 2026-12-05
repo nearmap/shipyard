@@ -9,7 +9,7 @@ Commands:
 from __future__ import annotations
 
 # Runs as a hook on whatever bare `python` is on `PATH`: stdlib plus `sy_tools.config` only.
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 import json
 import os
 from pathlib import Path
@@ -86,7 +86,7 @@ def _installed() -> Path:
 def _latest(repository: str) -> str | None:
     """The newest released version, from the day's cache or one `git ls-remote` of the release tags."""
     cache = _cache_path()
-    now = datetime.now(timezone.utc)  # noqa: UP017 - `datetime.UTC` is 3.11+ and this runs on bare `python`
+    now = datetime.now(UTC)
     if cache.is_file():
         cached = json.loads(cache.read_text(encoding="utf-8"))
         if now - datetime.fromisoformat(cached["checked_at"]) < CHECK_EVERY:

@@ -1018,6 +1018,7 @@ def validate_config() -> dict[str, Any]:
     try:
         report["tracker"] = config.get("tracker")
         report["fingerprint"] = config.fingerprint()
+        report["below_shipped_default"] = config.weakened()
     except config.ConfigError as exc:
         if str(exc) not in errors:
             errors.append(str(exc))
@@ -1111,9 +1112,9 @@ def agent_model(
 
     Exactly one of `name` and `names` is given; names are taken with or without the `sy:` prefix. The
     reported `model` and `effort` are what the `Agent` invocation passes as its `model` and `effort`
-    parameters, never the configured or overridden value read raw: a per-agent floor is a quality floor
-    rather than a cost dial, so an override may raise one and never lower it, and the report says whether
-    either value was clamped.
+    parameters, never the configured or overridden value read raw: an override is clamped up to the floor,
+    which only a config layer's `min_model` or `min_effort` moves, and the report says whether either value
+    was clamped and, under `below_shipped_default`, what sits below the shipped default.
     """
     if bool(name.strip()) == bool(names):
         raise ToolError("give either `name` or `names`, not both and not neither")

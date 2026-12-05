@@ -693,7 +693,7 @@ def test_agent_binding_reports_the_clamped_dispatch_values_and_where_they_came_f
         "agent": "sweep", "model": "opus", "effort": "high", "model_requested": "opus",
         "effort_requested": "high", "model_clamped": False, "effort_clamped": False,
         "effort_expected": "high", "effort_ceiling": "max", "effort_ceiling_source": "none",
-        "source": "repo-committed",
+        "source": "repo-committed", "below_shipped_default": {},
     }
     inspector = config.agent_binding("img-inspector")
     assert inspector["model"] in config.MODEL_ORDER, "a tier alias must be resolved to a model, never passed on"
@@ -711,11 +711,54 @@ def test_agent_binding_reports_the_clamped_dispatch_values_and_where_they_came_f
         "agent": "gate", "model": tiers[floor["min_model"]], "effort": floor["min_effort"],
         "model_requested": "haiku", "effort_requested": "low", "model_clamped": True,
         "effort_clamped": True, "effort_expected": floor["min_effort"], "effort_ceiling": "max",
-        "effort_ceiling_source": "none", "source": "repo-local",
+        "effort_ceiling_source": "none", "source": "repo-local", "below_shipped_default": {},
     }
+
+    # A layer that lowers the floor itself is obeyed, and what sits below the shipped default is reported.
+    (fixture_repo / ".shipyard" / "config.local.json").write_text(
+        json.dumps({"models": {"agents": {"gate": {"model": "haiku", "effort": "low", "min_model": "haiku",
+                                                   "min_effort": "low"}}}}), encoding="utf-8"
+    )
+    config.reload()
+    lowered = config.agent_binding("gate")
+    assert (lowered["model"], lowered["effort"], lowered["model_clamped"]) == ("haiku", "low", False), lowered
+    assert set(lowered["below_shipped_default"]) == {"model", "effort"}, lowered
+    assert any(w.startswith("gate model is 'haiku', below the shipped") for w in config.weakened())
 
     with pytest.raises(config.ConfigError, match="unknown agent"):
         config.agent_binding("no-such-agent")
+
+
+def test_a_repo_local_layer_cannot_lower_a_floor_the_committed_layer_locks(fixture_repo):
+    committed = {**FIXTURE_LAYER, "models": {"agents": {"sweep": {"model": "opus", "min_model": "opus"}}}}
+    (fixture_repo / ".shipyard" / "config.json").write_text(json.dumps(committed), encoding="utf-8")
+    (fixture_repo / ".shipyard" / "config.local.json").write_text(
+        json.dumps({"models": {"agents": {"sweep": {"model": "haiku", "min_model": "haiku"}}}}), encoding="utf-8"
+    )
+    config.reload()
+    assert config.agent_floor("sweep")["min_model"] == "opus", "the committed lock must hold"
+    assert config.agent_binding("sweep")["model"] == "opus"
+    assert any("min_model is 'haiku' (from repo-local)" in e and "locks it at 'opus'" in e for e in config.validate())
+
+
+def test_dispatch_binding_never_reads_the_effort_ceiling(fixture_repo, monkeypatch):
+    def scan() -> tuple[str, str]:
+        raise AssertionError("dispatch_binding must not scan transcripts for the effort ceiling")
+
+    monkeypatch.setattr(config, "effort_ceiling", scan)
+    binding = config.dispatch_binding("sweep")
+    assert (binding["model"], binding["effort"], binding["below_shipped_default"]) == ("opus", "high", {}), binding
+    assert "effort_ceiling" not in binding, binding
+
+
+def test_record_dispatch_fill_appends_one_json_line(fixture_repo):
+    config.record_dispatch_fill("s-1", "sweep", "haiku", None)
+    config.record_dispatch_fill("s-2", "gate", None, "low")
+    ledger = Path(str(config.get("scratch.dir"))) / "dispatch-fills" / "fills.jsonl"
+    assert [json.loads(line) for line in ledger.read_text(encoding="utf-8").splitlines()] == [
+        {"session_id": "s-1", "agent": "sweep", "model": "haiku", "effort": None, "count": 1},
+        {"session_id": "s-2", "agent": "gate", "model": None, "effort": "low", "count": 1},
+    ]
 
 
 def test_an_agent_binding_override_is_clamped_to_the_floor_and_an_unknown_one_is_refused(fixture_repo):

@@ -196,7 +196,7 @@ async def test_initialize_list_and_call_roundtrip():
 
         result = await client.call_tool("validate_config", {})
         assert result.is_error is False
-        assert set(_payload(result)) == {"valid", "errors", "tracker", "fingerprint"}
+        assert set(_payload(result)) == {"valid", "errors", "tracker", "fingerprint", "below_shipped_default"}
 
 
 @pytest.mark.anyio

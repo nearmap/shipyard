@@ -70,9 +70,9 @@ Core speaks only the contract: canonical verbs (`preflight`, `create-issue`, `cr
 - `# Ship retrospective` — human-readable shipped-vs-plan lessons.
 - `# Claude Code usage` — standalone JSON usage log (`post-log`).
 - `# Claude Code ship metrics` — standalone JSON outcome log (`post-log`).
-- `# Spike checkpoint` — a spike's resume point when its context was recycled; the newest one is current.
+- `# Spike checkpoint` — a spike's load-bearing decisions with their reasons; the newest one is current.
 - `# MVP brief` — the MVP's objective and scope, written at KICKOFF.
-- `# MVP ledger` — append-only MVP state; the newest entry is the full live state.
+- `# MVP ledger` — append-only MVP record of rules, decisions, deploys, hold and harvest; the newest entry is current.
 - `# MVP coverage manifest` — every changed path and shortcut mapped to an owning task or a recorded drop.
 - `# MVP reference` — on each harvested task: port by hand from the MVP branch at its reference SHA.
 - Epic decision logs ending in a `Plan checkpoint` footer.

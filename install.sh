@@ -6,6 +6,8 @@ set -euo pipefail
 PLUGIN_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 command -v python >/dev/null 2>&1 || { echo "ERROR: python not found on PATH" >&2; exit 1; }
+python -c 'import sys; sys.exit(sys.version_info < (3, 12))' || \
+  { echo "ERROR: 'python' on PATH is $(python -V 2>&1); Shipyard needs Python 3.12 or newer (docs/installation.md)." >&2; exit 1; }
 
 # Single reader for every setting; nothing here re-derives a default. In-process because a bash script
 # cannot make an MCP call, and on bare `python` because this must run before `pixi run` is known to work.

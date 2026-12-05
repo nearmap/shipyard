@@ -179,7 +179,13 @@ async def create_issue(
 
 
 @tool("get-issue", writes=False)
-async def get_issue(issue: IssueId) -> dict[str, Any]:
+async def get_issue(
+    issue: IssueId,
+    latest_comment_heading: Annotated[
+        str,
+        Field(description="Return only the newest comment whose body starts with this heading, with counts."),
+    ] = "",
+) -> dict[str, Any]:
     """Read one issue: body, status, type, relations, labels, and its comments.
 
     Canonical verb `get-issue`. Status and type come back as canonical tokens, so a caller can branch on
@@ -190,6 +196,8 @@ async def get_issue(issue: IssueId) -> dict[str, Any]:
     short one, and an adapter that omits a flag reads as untruncated.
     """
     _required(issue=issue)
+    if latest_comment_heading.strip():
+        return await tracker.adapter().get_issue(issue, latest_comment_heading=latest_comment_heading.strip())
     return await tracker.adapter().get_issue(issue)
 
 

@@ -574,6 +574,25 @@ async def test_get_issue_reads_canonical_fields_markdown_and_only_the_blockers(c
 
 
 @pytest.mark.anyio
+async def test_get_issue_with_a_heading_returns_only_the_newest_comment_under_it(credentials, monkeypatch):
+    """Jira returns the thread newest first, so the first match is the newest one."""
+    bodies = ["# MVP ledger\n\nnew", "a note", "# MVP ledger\n\nold"]
+    thread = {
+        "comments": [
+            {"id": str(i), "author": {"displayName": "Bot"}, "created": "", "body": adf.markdown_to_adf(b)}
+            for i, b in enumerate(bodies)
+        ],
+        "startAt": 0, "total": 3,
+    }
+    _transport(monkeypatch, ISSUE, thread)
+
+    read = await adapter.JiraAdapter().get_issue("PROJ-7", latest_comment_heading="# MVP ledger")
+
+    assert [c["id"] for c in read["comments"]] == ["0"], read["comments"]
+    assert (read["comments_total"], read["comments_matching"]) == (3, 2), read
+
+
+@pytest.mark.anyio
 async def test_get_issue_survives_an_issue_with_no_body_no_children_and_no_comments(credentials, monkeypatch):
     """Jira returns `description: null` for an empty body; that is an empty string, not a failure."""
     bare = {"fields": {

@@ -47,6 +47,12 @@ adapter transport passes this to its own timeout and turns the expiry into a `Tr
 """
 
 
+def latest_comment(newest_first: list[dict], heading: str) -> dict:
+    """The comment keys of a `get-issue` read narrowed to the newest comment whose body starts with `heading`."""
+    matching = [c for c in newest_first if c["body"].lstrip().startswith(heading)]
+    return {"comments": matching[:1], "comments_total": len(newest_first), "comments_matching": len(matching)}
+
+
 class TrackerError(ToolError):
     """A tracker operation failed. Raised instead of exiting: the process serves other calls.
 
@@ -79,8 +85,12 @@ class TrackerAdapter(Protocol):
         """Create an issue of canonical `issue_type` with `title` and Markdown `body`, under `parent` if given."""
         ...
 
-    async def get_issue(self, issue: str) -> dict:
-        """Read one issue: title, Markdown body, canonical status and type, relations, labels, comments."""
+    async def get_issue(self, issue: str, latest_comment_heading: str | None = None) -> dict:
+        """Read one issue: title, Markdown body, canonical status and type, relations, labels, comments.
+
+        With `latest_comment_heading`, `comments` holds only the newest comment whose body starts with it,
+        plus the counts `latest_comment` adds.
+        """
         ...
 
     async def update_issue(self, issue: str, body: str) -> dict:

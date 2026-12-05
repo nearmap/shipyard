@@ -822,6 +822,22 @@ async def test_get_issue_reports_board_values_relations_labels_and_comments(monk
 
 
 @pytest.mark.anyio
+async def test_get_issue_with_a_heading_returns_only_the_newest_comment_under_it(monkeypatch, board):
+    """`gh` returns the thread oldest first, so the newest match is the last one."""
+    view = _issue_view()
+    view["comments"] = [
+        {"id": f"IC_{i}", "author": {"login": "octocat"}, "createdAt": "", "body": body}
+        for i, body in enumerate(["# MVP ledger\n\nold", "a note", "# MVP ledger\n\nnew", "# Other"])
+    ]
+    _install(monkeypatch, _json(view), _json(_items(status="In review", issue_type="Epic")))
+
+    read = await adapter.GithubAdapter().get_issue("7", latest_comment_heading="# MVP ledger")
+
+    assert [c["id"] for c in read["comments"]] == ["IC_2"], read["comments"]
+    assert (read["comments_total"], read["comments_matching"]) == (4, 2), read
+
+
+@pytest.mark.anyio
 async def test_an_issue_id_gh_would_read_as_a_flag_is_refused_before_any_call(monkeypatch, board, tmp_path):
     """An id crosses the tool boundary opaque and lands in `gh`'s argv, where a leading dash is a flag.
 

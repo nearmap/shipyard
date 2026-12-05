@@ -125,29 +125,26 @@ Tiers exist so that raising the frontier tier is one edit rather than one per ag
 
 An agent's `model` is either a tier name or a concrete alias (`haiku`, `sonnet`, `opus`, `fable`). Shipped defaults are in `config/defaults.json`. Resolution happens at dispatch: the resolved model and effort are passed as the `Agent` invocation's `model` and `effort` parameters, so they take effect on the next dispatch with no restart.
 
-### Floors are enforced, not advised
+### Floors have strong defaults, and lowering one is visible
 
-`config/floors.json` declares a `min_model` and `min_effort` per agent that **no config layer can lower**. It is plugin-shipped precisely so it is not locally negotiable. Cost-scaling may raise a floor; never lower it.
-
-A config that tries is refused by name, with the reason:
+`config/floors.json` ships a `min_model` and `min_effort` per agent. Every dispatch is clamped up to the agent's floor, and the agent tool guard denies one passed below it. A binding below its floor is refused by name:
 
 ```
-models.agents.gate.model is 'sonnet' (from repo-local) but gate has a floor of 'fable':
-the independent reviewer is the one thing cost-scaling may never touch; a weaker reviewer
-silently weakens every verdict. Cost-scaling may raise a floor, never lower it.
+models.agents.gate.model is 'sonnet' (from repo-local) but gate has a floor of 'fable'.
+Lower the floor itself with models.agents.gate.min_model to dispatch below it.
 ```
 
-`python scripts/validate.py` fails too, so a shipped default below a shipped floor cannot land. This is the mechanical replacement for what used to be a sentence repeated across six files and checked by nothing.
+Any config layer may set `models.agents.<name>.min_model` and `min_effort`, which replace the shipped floor, lower included, so a repo can trial a cheaper reviewer. Nothing below what Shipyard ships is silent: `agent_model` returns it in `below_shipped_default`, and `validate_config` lists it with the layer that set it. A committed `min_model` or `min_effort` cannot be lowered by a repo-local layer: the committed value holds, and `validate_config` reports the refusal.
 
-Most agents have permissive floors, so economising is expected — `{"models": {"agents": {"hunt": {"model": "cheap"}}}}` is fine. The reviewer is the exception.
+`python scripts/validate.py` fails when a shipped default sits below a shipped floor. Most agents have permissive floors, so `{"models": {"agents": {"hunt": {"model": "cheap"}}}}` is fine.
 
 ### Effort is set per dispatch
 
 The `Agent` tool takes an `effort` parameter (Claude Code 2.1.292 and later), so effort resolves and dispatches exactly like model: `agent_model` reports the agent's `models.agents.<name>.effort`, clamped up to its `min_effort` floor, and the dispatch passes that value. A caller with its own source of truth — a ship profile's effort — passes it as `agent_model`'s `effort` argument and gets the same clamp. So:
 
 - changing `models.agents.<name>.effort` and reloading changes the next dispatch, never a running agent;
-- frontmatter `effort:` is only the fallback when a dispatch passes none, and it must not sit below the floor;
-- precedence is `CLAUDE_CODE_EFFORT_LEVEL`, then the per-dispatch parameter, then frontmatter, then the session's effort, and the `maxEffortLevel` setting caps all of them — which is why `validate_config` fails when `CLAUDE_CODE_EFFORT_LEVEL` is set;
+- an omitted effort is filled from the binding; frontmatter names only `model:`;
+- precedence is `CLAUDE_CODE_EFFORT_LEVEL`, then the per-dispatch parameter, then the session's effort, and the `maxEffortLevel` setting caps all of them — which is why `validate_config` fails when `CLAUDE_CODE_EFFORT_LEVEL` is set;
 - the effort an agent actually ran at is the `efforts` list on its `by_agent` row of the `usage_summarize` roll-up.
 
 ### The effort ceiling
@@ -241,11 +238,11 @@ The preflight cache invalidates itself: its fingerprint folds in the resolved co
 
 ## Language servers are not a Shipyard setting
 
-Claude Code, not Shipyard, runs language servers: a repository declares them in its own `lspServers` block — a plugin manifest, a plugin-root `.lsp.json`, or `.claude/settings.json` — and Claude Code exposes whatever it started to an agent as one built-in tool named `LSP`. There is deliberately no key for this here and none to add: Shipyard starts no processes, so a server list in this file could never take effect, and it would compete with the repository's real declaration. What Shipyard owns is which of its agents may call that tool — its grant in `scripts/validate.py`'s `AGENT_GRANTS`, rendered as each agent's `disallowedTools:` line and governed by `skills/shared/references/lsp.md` — and where a repository declares no server the tool is simply absent from the agents granted it, which is not a fault to configure around.
+Claude Code, not Shipyard, runs language servers: a repository declares them in its own `lspServers` block — a plugin manifest, a plugin-root `.lsp.json`, or `.claude/settings.json` — and Claude Code exposes whatever it started to an agent as one built-in tool named `LSP`. There is no key for this: Shipyard starts no processes, so a server list here could never take effect and would compete with the repository's own. Every agent can call that tool, and `skills/shared/references/lsp.md` governs how. With no server declared, the tool is absent; that is not a fault.
 
 ## MCP servers are not a Shipyard setting
 
-A repository's MCP servers — a docs server, say — come from its own Claude Code setup (`.mcp.json`, `.claude/settings.json`, or a plugin it enables), and there is no Shipyard key for them. Every agent inherits them along with every other MCP server in the session, user-scope servers and connectors included: each agent's frontmatter is a `disallowedTools:` deny-list of the built-in and `sy` tools `AGENT_GRANTS` does not grant it, never a `tools:` allowlist, so another server's tools pass through. How agents use them — search a docs server first, fall back when it is absent, and never call one that writes — is `skills/shared/references/docs-mcp.md`.
+A repository's MCP servers — a docs server, say — come from its own Claude Code setup (`.mcp.json`, `.claude/settings.json`, or a plugin it enables), and there is no Shipyard key for them. Every agent inherits them along with every other tool in the session, user-scope servers and connectors included, because no agent declares a `tools:` allowlist or a `disallowedTools:` deny-list. One `PreToolUse` hook, `sy_tools/guards/agent_tool_guard.py`, keeps the rules that matter: a Shipyard subagent writes the tracker, the memory store or ship state only where the hook grants it that write, only the orchestrating agents dispatch further agents, and no Shipyard subagent calls a harness control such as `SendMessage` or `CronCreate`. How agents use a repository's servers — search a docs server first, fall back when it is absent, and never call one that writes — is `skills/shared/references/docs-mcp.md`.
 
 ## Trigger/trace event log
 

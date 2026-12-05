@@ -24,11 +24,12 @@ reset, but `python -m sy_tools.server` then cannot import `sy_tools` at all in a
 from __future__ import annotations
 
 from collections import Counter
+from collections.abc import Callable
 import json
 import os
 from pathlib import Path
 import re
-from typing import Annotated, Any
+from typing import Annotated, Any, TypeVar
 
 from anyio import to_thread
 from mcp.server import MCPServer
@@ -43,6 +44,20 @@ from .pr import comment as pr_comments
 from .ship_metrics import SCHEMA_ID, ShipMetricsV1
 
 mcp = MCPServer(name=SERVER_NAME, version=SERVER_VERSION)
+TOOL_WRITES: dict[str, bool] = {}
+"""Every registered tool, and whether it writes the tracker, the PR, the memory store or ship state.
+
+`sy_tools/guards/agent_tool_guard.py` reads the `tool(...)` marks below from this file's source to derive
+which calls it governs, so a tool registered any other way is refused there."""
+
+
+_Tool = TypeVar("_Tool", bound=Callable[..., Any])
+
+
+def tool(name: str, *, writes: bool) -> Callable[[_Tool], _Tool]:
+    """Register one MCP tool under `name`, marked as a write or a read for the agent tool guard."""
+    TOOL_WRITES[name] = writes
+    return mcp.tool(name=name)
 
 
 class ToolError(MCPToolError):
@@ -124,7 +139,7 @@ def _known_secrets() -> tuple[dict[str, str], list[str], list[str]]:
     return known, sorted(absent), sorted(too_short)
 
 
-@mcp.tool(name="create-issue")
+@tool("create-issue", writes=True)
 async def create_issue(
     issue_type: Annotated[str, Field(description="Kind of issue to create: `epic`, `task` or `bug`.")],
     title: Annotated[str, Field(description="The issue's one-line title, as plain text.")],
@@ -155,7 +170,7 @@ async def create_issue(
     return {**created, "scrub": scrub}
 
 
-@mcp.tool(name="get-issue")
+@tool("get-issue", writes=False)
 async def get_issue(issue: IssueId) -> dict[str, Any]:
     """Read one issue: body, status, type, relations, labels, and its comments.
 
@@ -170,7 +185,7 @@ async def get_issue(issue: IssueId) -> dict[str, Any]:
     return await tracker.adapter().get_issue(issue)
 
 
-@mcp.tool(name="update-issue")
+@tool("update-issue", writes=True)
 async def update_issue(
     issue: IssueId,
     body: Annotated[
@@ -194,7 +209,7 @@ async def update_issue(
     return {**updated, "scrub": scrub}
 
 
-@mcp.tool(name="find-issues")
+@tool("find-issues", writes=False)
 async def find_issues(
     status: Annotated[
         str | None,
@@ -225,7 +240,7 @@ async def find_issues(
     )
 
 
-@mcp.tool(name="set-status")
+@tool("set-status", writes=True)
 async def set_status(
     issue: IssueId,
     status: Annotated[
@@ -242,7 +257,7 @@ async def set_status(
     return await tracker.adapter().set_status(issue, status)
 
 
-@mcp.tool(name="assign")
+@tool("assign", writes=True)
 async def assign(
     issue: IssueId,
     assignee: Annotated[
@@ -258,7 +273,7 @@ async def assign(
     return await tracker.adapter().assign(issue, assignee)
 
 
-@mcp.tool(name="link-parent")
+@tool("link-parent", writes=True)
 async def link_parent(
     issue: IssueId,
     parent: Annotated[str, Field(description="Opaque id of the issue to become the parent.")],
@@ -272,7 +287,7 @@ async def link_parent(
     return await tracker.adapter().link_parent(issue, parent)
 
 
-@mcp.tool(name="add-dependency")
+@tool("add-dependency", writes=True)
 async def add_dependency(
     issue: IssueId,
     blocked_by: Annotated[str, Field(description="Opaque id of the issue that must land first.")],
@@ -287,7 +302,7 @@ async def add_dependency(
     return await tracker.adapter().add_dependency(issue, blocked_by)
 
 
-@mcp.tool(name="add-label")
+@tool("add-label", writes=True)
 async def add_label(
     issue: IssueId,
     label: Annotated[str, Field(description="The single label to add, exactly as it should read.")],
@@ -308,7 +323,7 @@ async def add_label(
     return {**added, "scrub": scrub}
 
 
-@mcp.tool(name="post-comment")
+@tool("post-comment", writes=True)
 async def post_comment(
     issue: IssueId,
     human: Annotated[
@@ -364,7 +379,7 @@ async def post_comment(
     return {**posted, "scrub": scrub}
 
 
-@mcp.tool(name="post-log")
+@tool("post-log", writes=True)
 async def post_log(
     issue: IssueId,
     title: Annotated[
@@ -400,7 +415,7 @@ async def post_log(
     return {**posted, "scrub": scrub}
 
 
-@mcp.tool(name="pr_comment")
+@tool("pr_comment", writes=True)
 async def pr_comment(
     pr_url: Annotated[
         str,
@@ -511,7 +526,7 @@ def _agent_half(body: str) -> str:
     )
 
 
-@mcp.tool(name="plan_file")
+@tool("plan_file", writes=False)
 async def plan_file(issue: IssueId) -> dict[str, Any]:
     """Write the highest-version execution plan's agent-facing half to a file, and report where it landed.
 
@@ -843,7 +858,7 @@ def _validate_machine_log(body: str) -> None:
     )
 
 
-@mcp.tool(name="preflight")
+@tool("preflight", writes=False)
 async def preflight(
     force: Annotated[
         bool,
@@ -880,7 +895,7 @@ async def preflight(
     return {**confirmed, "tracker": name, "cached": False, "ttl_hours": ttl_hours}
 
 
-@mcp.tool(name="attach-artifact")
+@tool("attach-artifact", writes=True)
 async def attach_artifact(
     issue: IssueId,
     path: Annotated[str, Field(description="Path to the artifact to attach.")],
@@ -911,7 +926,7 @@ def _checked_artifact(path: str) -> Path:
     return artifact
 
 
-@mcp.tool(name="type-convert")
+@tool("type-convert", writes=True)
 async def type_convert(
     issue: IssueId,
     issue_type: Annotated[str, Field(description="Kind to convert the issue to: `epic`, `task` or `bug`.")],
@@ -926,7 +941,7 @@ async def type_convert(
     return await tracker.adapter().type_convert(issue, issue_type)
 
 
-@mcp.tool(name="attachment-download")
+@tool("attachment-download", writes=False)
 async def attachment_download(
     issue: IssueId,
     filename_or_id: Annotated[
@@ -948,7 +963,7 @@ async def attachment_download(
     return await tracker.adapter().attachment_download(issue, filename_or_id, target)
 
 
-@mcp.tool(name="attachment-update")
+@tool("attachment-update", writes=True)
 async def attachment_update(
     issue: IssueId,
     path: Annotated[str, Field(description="Path to the replacement artifact. Its filename picks the target.")],
@@ -966,7 +981,7 @@ async def attachment_update(
     return {"issue": issue, "evidence": evidence}
 
 
-@mcp.tool(name="reload_config")
+@tool("reload_config", writes=False)
 def reload_config() -> dict[str, Any]:
     """Re-read the Shipyard configuration layer chain from disk and replace the server's hot copy.
 
@@ -975,7 +990,7 @@ def reload_config() -> dict[str, Any]:
     return config.reload()
 
 
-@mcp.tool(name="check_env")
+@tool("check_env", writes=False)
 def check_env(
     name: Annotated[
         str,
@@ -995,7 +1010,7 @@ def check_env(
     return {"name": name, "present": config.env_present(name)}
 
 
-@mcp.tool(name="validate_config")
+@tool("validate_config", writes=False)
 def validate_config() -> dict[str, Any]:
     """Report every reason the resolved configuration would be rejected.
 
@@ -1018,6 +1033,7 @@ def validate_config() -> dict[str, Any]:
     try:
         report["tracker"] = config.get("tracker")
         report["fingerprint"] = config.fingerprint()
+        report["below_shipped_default"] = config.weakened()
     except config.ConfigError as exc:
         if str(exc) not in errors:
             errors.append(str(exc))
@@ -1025,7 +1041,7 @@ def validate_config() -> dict[str, Any]:
     return report
 
 
-@mcp.tool(name="get_config")
+@tool("get_config", writes=False)
 def get_config(
     key: Annotated[
         str,
@@ -1067,7 +1083,7 @@ def get_config(
     return {"values": values} if keys else {"key": key, "value": values[key]}
 
 
-@mcp.tool(name="show_config")
+@tool("show_config", writes=False)
 def show_config() -> dict[str, Any]:
     """Report every resolved configuration value together with the layer each one came from.
 
@@ -1082,7 +1098,7 @@ def show_config() -> dict[str, Any]:
         raise ToolError(str(exc)) from None
 
 
-@mcp.tool(name="agent_model")
+@tool("agent_model", writes=False)
 def agent_model(
     name: Annotated[
         str,
@@ -1111,9 +1127,9 @@ def agent_model(
 
     Exactly one of `name` and `names` is given; names are taken with or without the `sy:` prefix. The
     reported `model` and `effort` are what the `Agent` invocation passes as its `model` and `effort`
-    parameters, never the configured or overridden value read raw: a per-agent floor is a quality floor
-    rather than a cost dial, so an override may raise one and never lower it, and the report says whether
-    either value was clamped.
+    parameters, never the configured or overridden value read raw: an override is clamped up to the floor,
+    which only a config layer's `min_model` or `min_effort` moves, and the report says whether either value
+    was clamped and, under `below_shipped_default`, what sits below the shipped default.
     """
     if bool(name.strip()) == bool(names):
         raise ToolError("give either `name` or `names`, not both and not neither")
@@ -1128,7 +1144,7 @@ def agent_model(
         raise ToolError(str(exc)) from None
 
 
-@mcp.tool(name="scratch_dir")
+@tool("scratch_dir", writes=False)
 def scratch_dir(
     identifier: Annotated[
         str,
@@ -1156,7 +1172,7 @@ def scratch_dir(
     return {"path": str(directory)}
 
 
-@mcp.tool(name="ship_state_update")
+@tool("ship_state_update", writes=True)
 def ship_state_update(
     path: Annotated[
         str,
@@ -1195,7 +1211,7 @@ def ship_state_update(
     return {"path": path, "fields": list(fields)}
 
 
-@mcp.tool(name="fingerprint_config")
+@tool("fingerprint_config", writes=False)
 def fingerprint_config() -> dict[str, Any]:
     """A stable digest of every resolved configuration value and the build inputs that steer them, disclosing neither.
 
@@ -1241,7 +1257,7 @@ def _transcript_source(session_id: str, transcript: str) -> Path:
 
 # The transcript tools stay synchronous: local disk reads bounded by the calling session's own
 # transcript tree, with no network in them, so a thread offload would buy only interleaving.
-@mcp.tool(name="usage_summarize")
+@tool("usage_summarize", writes=False)
 def usage_summarize(
     session_id: SessionId = "",
     transcript: TranscriptPath = "",
@@ -1287,7 +1303,7 @@ def usage_summarize(
     return result
 
 
-@mcp.tool(name="worker_handbacks")
+@tool("worker_handbacks", writes=False)
 def worker_handbacks(session_id: SessionId = "", transcript: TranscriptPath = "") -> dict[str, Any]:
     """Report every worker hand-back this session refused as a duplicate, with the agent it was lost from.
 
@@ -1324,7 +1340,7 @@ tool result, so they are surfaced as `ToolError`; anything else (an unwritable r
 failure and propagates."""
 
 
-@mcp.tool(name="memory_add")
+@tool("memory_add", writes=True)
 def memory_add(
     title: Annotated[
         str,
@@ -1362,7 +1378,7 @@ def memory_add(
         raise ToolError(str(exc)) from None
 
 
-@mcp.tool(name="memory_refute")
+@tool("memory_refute", writes=True)
 def memory_refute(
     title: Annotated[
         str,
@@ -1403,7 +1419,7 @@ def memory_refute(
         raise ToolError(str(exc)) from None
 
 
-@mcp.tool(name="memory_search")
+@tool("memory_search", writes=False)
 def memory_search(
     query: Annotated[
         str,
@@ -1426,7 +1442,7 @@ def memory_search(
         raise ToolError(str(exc)) from None
 
 
-@mcp.tool(name="memory_list")
+@tool("memory_list", writes=False)
 def memory_list() -> dict[str, Any]:
     """Report the whole memory index: every stored lesson with its scope, tags, date, and refutation status.
 

@@ -1,0 +1,202 @@
+#!/usr/bin/env python3
+"""PreToolUse guard: keep tracker, memory and ship-state writes, and agent dispatch, with the agents that own them.
+
+Shipyard's agents get the session's full tool pool. This hook keeps the few rules that matter: a Shipyard
+subagent never calls a `sy` tool `sy_tools/server.py` marks `writes=True` unless `WRITE_GRANTS` names that
+write for it, only `DISPATCHERS` may start further agents, and every dispatch of a Shipyard agent, from any
+caller, passes no `model` or `effort` below the agent's resolved floor (`agent_floor`). The main
+session and other plugins' agents are never governed as callers. A subagent call with an `agent_id` but no
+`agent_type` on a governed write is denied, since it cannot be attributed. Any error in this hook denies
+the call, so a broken guard is loud rather than open.
+
+Threat model: a backstop that keeps honest agents inside their roles, not a security boundary. Accepted limits:
+a dispatcher's `general-purpose` delegate has no Shipyard agent_type, so it is not traced to its dispatcher;
+in a setup where plugin hooks do not run, nothing here applies; and a dispatch whose floor is the `frontier`
+tier may pass the `frontier_fallback` model.
+
+Commands:
+  (no args)   read Claude Code hook JSON from stdin; deny a governed call the calling agent does not own, and
+              fill an omitted `model` or `effort` on a Shipyard agent dispatch with its binding
+"""
+
+from __future__ import annotations
+
+import ast
+from functools import cache
+import json
+from pathlib import Path
+import sys
+
+from sy_tools import config
+from sy_tools.guards.actor import event_agent, shipyard_agent
+
+SY_PREFIXES = ("mcp__plugin_sy_sy__", "mcp__sy__")
+SERVER = Path(__file__).resolve().parents[1] / "server.py"
+WRITE_GRANTS = {
+    "ship-start": frozenset({"set-status", "assign", "ship_state_update"}),
+    "ship-build": frozenset({"ship_state_update", "pr_comment"}),
+    "ship-gate": frozenset({"set-status", "ship_state_update", "pr_comment"}),
+}
+DISPATCH_TOOLS = frozenset({"Agent", "Task"})
+DISPATCHERS = frozenset({"debate", "gate", "ship-build", "ship-gate", "ship-start"})
+# Every agent's deny-listed harness controls when the per-agent `disallowedTools` lines were removed.
+HARNESS_TOOLS = frozenset(
+    {
+        "SendMessage",
+        "TaskStop",
+        "CronCreate",
+        "CronDelete",
+        "CronList",
+        "RemoteTrigger",
+        "PushNotification",
+        "EnterWorktree",
+        "ExitWorktree",
+        "ListAgents",
+        "Monitor",
+    }
+)
+
+
+def decision(event: dict) -> str | None:
+    """The deny reason for one tool call, or None to allow it."""
+    tool = str(event.get("tool_name") or "")
+    if tool in DISPATCH_TOOLS:
+        return _dispatch_reason(event)
+    if tool in HARNESS_TOOLS:
+        agent = event_agent(event)
+        return (
+            None
+            if agent is None
+            else f"agent_tool_guard: sy:{agent} may not call `{tool}`; the parent session owns it."
+        )
+    write = next((tool[len(p) :] for p in SY_PREFIXES if tool.startswith(p)), None)
+    if write is None or write not in writes():
+        return None
+    agent = event_agent(event)
+    if agent is None:
+        if not (event.get("agent_type") or event.get("agentType")) and event.get("agent_id"):
+            return (
+                f"agent_tool_guard: `{write}` from a subagent with no agent_type; the parent session owns that write."
+            )
+        return None
+    if write in WRITE_GRANTS.get(agent, frozenset()):
+        return None
+    return f"agent_tool_guard: sy:{agent} may not call `{write}`; the parent session owns that write."
+
+
+@cache
+def writes() -> frozenset[str]:
+    """Every tool `sy_tools/server.py` registers with `writes=True`, read from its `@tool(...)` marks."""
+    marks: dict[str, bool] = {}
+    for node in ast.walk(ast.parse(SERVER.read_text(encoding="utf-8"))):
+        for dec in getattr(node, "decorator_list", []):
+            target = dec.func if isinstance(dec, ast.Call) else dec
+            if isinstance(target, ast.Attribute) and target.attr == "tool":
+                raise RuntimeError(f"{SERVER} registers a tool through `.tool` directly; use `@tool(name, writes=)`")
+            if isinstance(dec, ast.Call) and isinstance(target, ast.Name) and target.id == "tool":
+                name = ast.literal_eval(dec.args[0])
+                marks[name] = next(ast.literal_eval(k.value) for k in dec.keywords if k.arg == "writes")
+    if not marks:
+        raise RuntimeError(f"no `@tool(name, writes=)` marks found in {SERVER}")
+    return frozenset(name for name, is_write in marks.items() if is_write)
+
+
+def main() -> None:
+    try:
+        event = json.load(sys.stdin)
+        if not isinstance(event, dict):
+            raise TypeError(f"the hook event is a JSON {type(event).__name__}, not an object")
+        reason = decision(event)
+        filled = None if reason is not None else _filled_input(event)
+    # Deliberately broad: under the hook contract an uncaught error lets the call through.
+    except Exception as exc:
+        reason, filled = f"agent_tool_guard failed, so the call is denied: {type(exc).__name__}: {exc}", None
+    if filled is not None:
+        print(
+            json.dumps(
+                {
+                    "hookSpecificOutput": {
+                        "hookEventName": "PreToolUse",
+                        "permissionDecision": "allow",
+                        "updatedInput": filled,
+                    }
+                }
+            )
+        )
+    if reason is not None:
+        print(
+            json.dumps(
+                {
+                    "hookSpecificOutput": {
+                        "hookEventName": "PreToolUse",
+                        "permissionDecision": "deny",
+                        "permissionDecisionReason": reason,
+                    }
+                }
+            )
+        )
+
+
+def _filled_input(event: dict) -> dict | None:
+    """A Shipyard agent dispatch's input with an omitted `model` or `effort` set to its binding, or None.
+
+    The binding is what `agent_model` reports, so a dispatcher passes either only to raise it. A filled field
+    below the shipped default is recorded in the fill ledger, since the transcript keeps the dispatch as written.
+    """
+    args = event.get("tool_input") or {}
+    target = shipyard_agent(args.get("subagent_type"))
+    omitted = args.get("model") is None or args.get("effort") is None
+    if str(event.get("tool_name")) not in DISPATCH_TOOLS or target is None or not omitted:
+        return None
+    binding = config.dispatch_binding(target)
+    filled = {**args, **{k: args.get(k) or binding[k] for k in ("model", "effort") if args.get(k) or binding[k]}}
+    low = {k: filled[k] for k in binding["below_shipped_default"] if not args.get(k)}
+    if low:
+        session = str(event.get("session_id") or "")
+        config.record_dispatch_fill(session, f"sy:{target}", low.get("model"), low.get("effort"))
+    return filled if filled != args else None
+
+
+def _dispatch_reason(event: dict) -> str | None:
+    caller = event_agent(event)
+    if caller is not None and caller not in DISPATCHERS:
+        return f"agent_tool_guard: sy:{caller} dispatches no agents; the parent session owns that dispatch."
+    args = event.get("tool_input") or {}
+    target = shipyard_agent(args.get("subagent_type"))
+    return None if target is None else _binding_reason(target, args.get("model"), args.get("effort"))
+
+
+def _binding_reason(agent: str, model: object, effort: object) -> str | None:
+    """Why a dispatch of `agent` passing `model`/`effort` below its resolved floor is denied, or None.
+
+    Only the floor binds: a ship profile may pass a value below the repo's configured binding but at or above
+    the floor. A value left out is allowed, and `_filled_input` sets it to the binding.
+    """
+    if model is None and effort is None:
+        return None
+    values = config.resolve()[0]
+    floor = config.agent_floor(agent, values)
+    tiers = values.get("models", {}).get("tiers", {})
+    want_model, want_effort = floor["min_model"], floor["min_effort"]
+    model_ok = (
+        model is None
+        or want_model is None
+        or _at_least(model, want_model, config.MODEL_ORDER)
+        or (want_model == tiers.get("frontier") and model == tiers.get("frontier_fallback"))
+    )
+    effort_ok = effort is None or want_effort is None or _at_least(effort, want_effort, config.EFFORT_ORDER)
+    if model_ok and effort_ok:
+        return None
+    return (
+        f"agent_tool_guard: dispatch sy:{agent} with model={want_model!r} and effort={want_effort!r} (got "
+        f"model={model!r}, effort={effort!r}): that is its resolved floor; a higher value is allowed, and "
+        "omitting both dispatches at the binding `agent_model` reports."
+    )
+
+
+def _at_least(value: object, floor: object, order: tuple[str, ...]) -> bool:
+    return value in order and floor in order and order.index(value) >= order.index(floor)
+
+
+if __name__ == "__main__":
+    main()

@@ -119,5 +119,3 @@ Only when the user asks. The brief copies the board's Record column and links th
 ## Resume
 
 `/sy:whiteboard <slug>` reads `notes.md`, gives a three-line recap (aim, leading option, strongest open objection), runs intake per `references/intake.md` for sources not yet in the Sources table, then runs `references/board.md` § Every turn.
-
-Every subagent dispatch resolves its model and effort from config and passes them as the `Agent` invocation's actual `model` and `effort` parameters, per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/model-dispatch.md`; a nested dispatch inherits nothing and must resolve again.

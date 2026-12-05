@@ -7,7 +7,9 @@ Read durable cross-session memory first — `memory_list` (or `memory_search` on
 A complete brief has every one of these sections:
 
 - goal and deadline;
+- scope: each thing the MVP must build, one item per line;
 - deploy target, deploy command, and version check — the command that reports which SHA is live. "Localhost only" is a valid answer and needs no command;
+- smoke command — what proves the deployed thing behaves, cheap enough to run on every deploy; "none" is valid only with a reason;
 - deploy side effects — who or what else sees the target change;
 - shortcuts accepted;
 - rules the build must keep — each asked and recorded as a positive must, never as a refused negation ("No X", "Don't Y"); these become ledger rules;
@@ -26,6 +28,6 @@ Name the mutations at the approval point — the brief comment or the new Task, 
 1. `set-status` the parent epic `in-progress` if it is not already;
 2. `set-status` the ticket `in-progress` and `assign` it to yourself;
 3. create the branch `<ticket>/<slug>`, or reuse an existing `<ticket>/` branch and its worktree, under the resolved `worktree.root` (`get_config {"key": "worktree.root"}`, per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/config-values.md`);
-4. post the first `# MVP ledger` entry (`references/loop.md`): `change: rule`, the invariants in `SKILL.md` as the default contract, plus every rule from the brief verbatim.
+4. post the first `# MVP ledger` entry (`references/loop.md`): `change: rule`, the invariants in `SKILL.md` as the default contract, plus every rule from the brief verbatim; then write the first run-state with each brief scope item in `open_threads`.
 
 Then route to LOOP.

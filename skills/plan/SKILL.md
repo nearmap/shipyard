@@ -51,6 +51,12 @@ CAPTURE   roadmap decisions settled     → references/checkpoint-handoff.md
 
 Load only the reference for the current state. Do not preload mutually exclusive procedures.
 
+## Recycle
+
+- Boundary: between SHAPING and CAPTURE, before a Question. Before the Epic exists, key the run-state by a short slug of the objective; CAPTURE posts its `decisions` in the new Epic's first decision-log comment.
+- Checkpoint: the run-state (`run_state`: `workflow: plan`, the Resume line as `resume_command`, and `next` on every write): the objective as `goal`, its `decisions`, and the evidence already read in `dont_reread`.
+- Resume: `/sy:plan <epic>`, or `/sy:plan <slug>` before the Epic exists; either reads that run-state first.
+
 ## Completion bar
 
 The Epic body must show North Star, conceptual horizon ladder, completed branches, current active set (≤ the resolved `plan.max_active_tasks` cap) with keys/kickoffs, queued conceptual work, critical path, blockers, stacks, and parallel-safe set. Every planning run that changes the tracker adds one decision-log delta ending in a `Plan checkpoint` footer. A roadmap entry or checkpoint that shipped evidence later overrules is corrected on its own surface, not left stale — the retroactive-honesty invariant in `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/write-integrity.md`.

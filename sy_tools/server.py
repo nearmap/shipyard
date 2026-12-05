@@ -41,6 +41,7 @@ import yaml
 from . import SERVER_NAME, SERVER_VERSION, config, memory, secrets, ship_events, tracker, usage
 from . import preflight as preflight_cache  # aliased: the `preflight` tool below shadows the module name
 from . import review_bundle as review_bundle_module  # aliased: the `review_bundle` tool below shadows the module name
+from . import run_state as run_states  # aliased: the `run_state` tool below shadows the module name
 from .atomic import atomic_write
 from .pr import comment as pr_comments
 from .ship_metrics import SCHEMA_ID, ShipMetricsV1
@@ -179,7 +180,13 @@ async def create_issue(
 
 
 @tool("get-issue", writes=False)
-async def get_issue(issue: IssueId) -> dict[str, Any]:
+async def get_issue(
+    issue: IssueId,
+    latest_comment_heading: Annotated[
+        str,
+        Field(description="Return only the newest comment whose body starts with this heading, with counts."),
+    ] = "",
+) -> dict[str, Any]:
     """Read one issue: body, status, type, relations, labels, and its comments.
 
     Canonical verb `get-issue`. Status and type come back as canonical tokens, so a caller can branch on
@@ -190,6 +197,8 @@ async def get_issue(issue: IssueId) -> dict[str, Any]:
     short one, and an adapter that omits a flag reads as untruncated.
     """
     _required(issue=issue)
+    if latest_comment_heading.strip():
+        return await tracker.adapter().get_issue(issue, latest_comment_heading=latest_comment_heading.strip())
     return await tracker.adapter().get_issue(issue)
 
 
@@ -221,7 +230,10 @@ async def update_issue(
 async def find_issues(
     status: Annotated[
         str | None,
-        Field(description="Keep only issues at this stage: `backlog`, `ready`, `in-progress`, `in-review`, `done`."),
+        Field(
+            description="Keep only issues at this stage: `backlog`, `ready-to-spec`, `ready`, `in-progress`, "
+            "`in-review`, `done`."
+        ),
     ] = None,
     issue_type: Annotated[
         str | None, Field(description="Keep only issues of this kind: `epic`, `task` or `bug`.")
@@ -253,7 +265,10 @@ async def set_status(
     issue: IssueId,
     status: Annotated[
         str,
-        Field(description="Stage to move the issue to: `backlog`, `ready`, `in-progress`, `in-review` or `done`."),
+        Field(
+            description="Stage to move the issue to: `backlog`, `ready-to-spec`, `ready`, `in-progress`, "
+            "`in-review` or `done`."
+        ),
     ],
 ) -> dict[str, Any]:
     """Move an issue to a canonical lifecycle status.
@@ -1262,6 +1277,36 @@ def ship_state_update(
             raise ToolError(str(exc)) from None
         atomic_write(state, yaml.safe_dump(after, sort_keys=False))
     return {"path": str(state), "fields": list(fields)}
+
+
+@tool("run_state", writes=True)
+def run_state(
+    ticket: Annotated[str, Field(description="The run's ticket key, e.g. PROJ-123.")],
+    fields: Annotated[
+        dict[str, Any] | None,
+        BeforeValidator(_json_object),
+        Field(
+            description="Fields to merge: workflow, resume_command, goal, done [{item, evidence}], "
+            "decisions [{decision, why}], open_threads, next, dont_reread, tracker_record. Omit to read. "
+            "A first write needs workflow, resume_command and next. "
+            "Write each rule or decision the user gives to `decisions` when it is given; it only appends. "
+            "Every other named field, a list included, replaces the stored value whole."
+        ),
+    ] = None,
+) -> dict[str, Any]:
+    """Read, or merge fields into, a workflow run's `run-state.json` resume file in its scratch directory.
+
+    Not for `/sy:ship`, whose run-state is `ship-state.yaml`.
+    """
+    _required(ticket=ticket)
+    try:
+        directory = config.scratch_dir(ticket)
+        path = directory / run_states.FILENAME
+        if not fields:
+            return {"path": str(path), "state": run_states.load(path) if path.is_file() else None}
+        return {"path": str(path), "state": run_states.write(directory, ticket, fields)}
+    except (ValueError, config.ConfigError) as exc:
+        raise ToolError(str(exc)) from None
 
 
 @tool("ship_gate_round", writes=True)

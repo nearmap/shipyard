@@ -70,21 +70,23 @@ Core speaks only the contract: canonical verbs (`preflight`, `create-issue`, `cr
 - `# Ship retrospective` — human-readable shipped-vs-plan lessons.
 - `# Claude Code usage` — standalone JSON usage log (`post-log`).
 - `# Claude Code ship metrics` — standalone JSON outcome log (`post-log`).
-- `# Spike checkpoint` — a spike's resume point when its context was recycled; the newest one is current.
+- `# Spike checkpoint` — a spike's load-bearing decisions with their reasons; the newest one is current.
 - `# MVP brief` — the MVP's objective and scope, written at KICKOFF.
-- `# MVP ledger` — append-only MVP state; the newest entry is the full live state.
+- `# MVP ledger` — append-only MVP record of rules, decisions, deploys, hold and harvest; the newest entry is current.
 - `# MVP coverage manifest` — every changed path and shortcut mapped to an owning task or a recorded drop.
 - `# MVP reference` — on each harvested task: port by hand from the MVP branch at its reference SHA.
 - Epic decision logs ending in a `Plan checkpoint` footer.
 
+Every handover heading block carries an `Approach:` line naming the path the work took, by its approach ID: `spec`, `doit` and `mvp` today, and any other ID as written. The plan sets it (`# Execution Plan vN`); `# MVP reference` carries `mvp`; `# Ship retrospective` and the PR description copy the plan's value. A plan without the line reads as `unknown`, never as a guess.
+
 ## Loop mapping
 
-- `/sy:plan` ↔ epic roadmap + direct executable children created in `backlog`, max the resolved `plan.max_active_tasks` cap active (resolve per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/config-values.md`).
-- `/sy:spec` ↔ task/bug + a new highest-version plan comment; the approved plan moves the task to `ready`.
+- `/sy:plan` ↔ epic roadmap + direct executable children created in `ready-to-spec`, or `backlog` while an open blocker holds them, max the resolved `plan.max_active_tasks` cap active (resolve per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/config-values.md`).
+- `/sy:spec` ↔ task/bug `ready-to-spec` and assigned when spec starts, + a new highest-version plan comment; the approved plan moves the task to `ready`.
 - `/sy:ship` ↔ `in-progress` on build, `in-review` at a reviewable gated PR, `done` after merge;
   retrospective and standalone logs live on the task.
 - `/sy:spike` ↔ task under the selected experiment epic; `in-progress` during, `done` at verdict.
-- `/sy:mvp` ↔ task `in-progress` from KICKOFF; derived tasks created in `backlog` at harvest; `done` as decomposed at `/sy:shutdown`, per the canonical decomposition above, or `done` with a posted reason when abandoned with no manifest. The one exception to its step 6: between harvest and shutdown the MVP task stays `in-progress` only for its environment hold, building nothing.
+- `/sy:mvp` ↔ task `in-progress` from KICKOFF; derived tasks created at harvest as `/sy:plan` creates them; `done` as decomposed at `/sy:shutdown`, per the canonical decomposition above, or `done` with a posted reason when abandoned with no manifest. The one exception to its step 6: between harvest and shutdown the MVP task stays `in-progress` only for its environment hold, building nothing.
 - dependencies ↔ `add-dependency` plus the closure semantics above.
 
 ## References: load only when needed

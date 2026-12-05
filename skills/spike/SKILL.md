@@ -16,7 +16,7 @@ $ARGUMENTS
 
 Before anything else, run the tracker preflight (`${CLAUDE_PLUGIN_ROOT}/skills/shared/references/preflight.md`); a failure stops here with its single `## Action needed` block, before any baseline work starts.
 
-Create/load the spike Task via the `tracker` skill: discover candidate hackday Epics in the configured project (owned by the `tracker` skill), let the user choose the parent via `AskUserQuestion` (`${CLAUDE_PLUGIN_ROOT}/skills/shared/references/user-interaction.md`), create the Task, set it `in-progress`, and self-assign. For an existing Task that has a `# Spike checkpoint` comment, resume from the next step of its newest one. Keep tracker command mechanics in the `tracker` skill (`/sy:tracker`), not here.
+Create/load the spike Task via the `tracker` skill: discover candidate hackday Epics in the configured project (owned by the `tracker` skill), let the user choose the parent via `AskUserQuestion` (`${CLAUDE_PLUGIN_ROOT}/skills/shared/references/user-interaction.md`), create the Task, set it `in-progress`, and self-assign. To resume an existing Task, read its run-state (`run_state {"ticket": "<key>"}`), then `get-issue` with `latest_comment_heading: "# Spike checkpoint"`, in full only when that finds none, and resume from the next step. Keep tracker command mechanics in the `tracker` skill (`/sy:tracker`), not here.
 
 ## Routing
 
@@ -100,4 +100,10 @@ Its `agent_detail` part is what a later session reruns or cites from:
 
 If the idea clears the bar, write a `/sy:plan` brief that states the opportunity, evidence, success bar, constraints, failure modes, and the next unanswered project-level questions. Link it from the verdict.
 
-Set the spike Task's status to `done` via the `tracker` skill only after the verdict is durable. End with the Task key/link, artifact path, verdict, and `/sy:plan <brief>` kickoff when applicable.
+Once the verdict is durable, ask the person in one batched `AskUserQuestion` call whether to close the spike Task, and whether the decision is replace-now or adopt-later; a spike they want to iterate stays open. Record their answer on the verdict, and set the Task's status to `done` via the `tracker` skill only when they chose to close it. End with the Task key/link, artifact path, verdict, and `/sy:plan <brief>` kickoff when applicable.
+
+## Recycle
+
+- Boundary: between experiments, before a Question. From 400k, start no new experiment: write the checkpoint, give one `## Action needed` block (run `/clear`, then the resume command) and close the turn with the `AskUserQuestion` that follows it.
+- Checkpoint: the run-state (`run_state`: `workflow: spike`, the Resume line as `resume_command`, and `next` on every write), written after every experiment: the question as `goal`, and the baseline's status and each experiment's result and artifact path in `done`. Post a `# Spike checkpoint` comment only when a load-bearing choice changed: every decision so far, each with its reason (`${CLAUDE_PLUGIN_ROOT}/skills/shared/references/context-recycle.md` § Every decision survives a resume).
+- Resume: `/sy:spike <key>`.

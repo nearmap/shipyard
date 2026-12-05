@@ -20,17 +20,18 @@ Every body and comment the toolbox produces is **Markdown**. The adapter renders
 
 ## Statuses (the kanban columns)
 
-Shipyard is opinionated about the **five** lifecycle columns and their workflow mapping — not their names. Core uses only these canonical tokens; each adapter maps a token to the tracker's actual column via a **required per-repo env var**. Matching is case-insensitive.
+Shipyard is opinionated about the **six** lifecycle columns and their workflow mapping — not their names. Core uses only these canonical tokens; each adapter maps a token to the tracker's actual column via a **required per-repo env var**. Matching is case-insensitive.
 
 | Canonical | Column config key | Set when | Meaning |
 |---|---|---|---|
-| `backlog` | `columns.backlog` | `/sy:plan` creates the item | queued, not yet specced |
+| `backlog` | `columns.backlog` | `/sy:plan` or a harvest creates a blocked item | queued, not yet specced |
+| `ready-to-spec` | `columns.ready_to_spec` (optional) | `/sy:plan` or a harvest creates an unblocked item; `/sy:spec` or `/sy:doit` starts one | next up, or in spec |
 | `ready` | `columns.ready` | `/sy:spec` plan approved | specced, ready to build |
 | `in-progress` | `columns.in_progress` | `/sy:ship` builds | active build |
 | `in-review` | `columns.in_review` | gate on a reviewable PR | reviewable gated PR exists |
 | `done` | `columns.done` | merge | terminal (inspect closure reason — see below) |
 
-The column names are **required** and resolved from the repo's `.shipyard/config.json`, so different repos on one machine can use different board labels while every adapter reads the same keys — the same config drives whichever tracker the repo uses.
+The column names are **required** and resolved from the repo's `.shipyard/config.json`, so different repos on one machine can use different board labels while every adapter reads the same keys — the same config drives whichever tracker the repo uses. Only `columns.ready_to_spec` may be unset; that status then uses the `backlog` column.
 
 **`blocked` is not a status.** A blocking relationship is expressed with `add-dependency`; the tracker surfaces it natively (Jira link / GitHub blocked indicator).
 
@@ -45,7 +46,7 @@ The complete set of tracker operations. An adapter must implement every verb.
 | `preflight` | Confirm the tracker's credential and account are usable, naming nothing secret. Run once, first. |
 | `create-issue` | Create an issue with `type`, `title`, Markdown `body`. Returns an opaque issue ID. |
 | `create-child` | Create an issue of `type` parented to a given issue. Returns an opaque ID. |
-| `get-issue` | Fetch title, body, canonical status, type, parent, children, labels, dependencies, comments. |
+| `get-issue` | Fetch title, body, canonical status, type, parent, children, labels, dependencies, comments. With `latest_comment_heading`, `comments` holds only the newest comment whose body starts with that heading, plus `comments_total` and `comments_matching`. |
 | `update-issue` | Replace an issue's Markdown body. |
 | `find-issues` | Query by status / type / parent / free text within the configured project. |
 | `set-status` | Move an issue to a canonical status. |

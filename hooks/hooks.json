@@ -95,6 +95,15 @@
     ],
     "SessionStart": [
       {
+        "matcher": "compact|resume",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "PYTHONPATH=\"${CLAUDE_PLUGIN_ROOT}\" python -P -m sy_tools.run_state hook"
+          }
+        ]
+      },
+      {
         "matcher": "startup",
         "hooks": [
           {

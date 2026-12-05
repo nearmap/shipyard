@@ -1014,12 +1014,14 @@ def validate_config() -> dict[str, Any]:
     except config.ConfigError as exc:
         if str(exc) not in errors:
             errors.append(str(exc))
-    report: dict[str, Any] = {"valid": not errors, "errors": errors}
+    report: dict[str, Any] = {"errors": errors}
     try:
         report["tracker"] = config.get("tracker")
         report["fingerprint"] = config.fingerprint()
-    except config.ConfigError:
-        pass  # the errors list carries the reason, and reporting a broken config is this tool's contract
+    except config.ConfigError as exc:
+        if str(exc) not in errors:
+            errors.append(str(exc))
+    report["valid"] = not errors
     return report
 
 

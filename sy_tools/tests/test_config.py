@@ -1199,6 +1199,9 @@ def test_an_unreadable_build_input_is_a_config_error_not_a_raw_exception(fixture
     try:
         with pytest.raises(config.ConfigError, match="build inputs"):
             config.fingerprint()
+        report = server.validate_config()
+        assert report["valid"] is False and "fingerprint" not in report, report
+        assert any("build inputs" in e for e in report["errors"]), report
         (plugin / "agents" / "gate.md").write_bytes(b"---\n\xff\n---\n")
         with pytest.raises(config.ConfigError, match="build inputs"):
             config.fingerprint()

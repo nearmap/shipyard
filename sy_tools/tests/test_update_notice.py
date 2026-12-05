@@ -78,11 +78,16 @@ def test_a_current_user_install_and_a_dev_checkout_print_nothing(tmp_path, monke
 
 
 @pytest.mark.parametrize(
-    "body", ["{not json", "[]", '{"latest": "1.0.0"}', '{"checked_at": "never", "latest": "1.0.0"}']
+    "body",
+    [
+        "{not json", "[]", '{"latest": "1.0.0"}', '{"checked_at": "never", "latest": "1.0.0"}',
+        '{"checked_at": "NOW", "latest": 5}', '{"checked_at": "NOW", "latest": "abc"}',
+    ],
 )
 def test_a_malformed_cache_file_is_a_miss_and_is_rewritten(tmp_path, monkeypatch, capsys, body):
     root, installed = _install(tmp_path, "1.45.0", None)
-    (tmp_path / "update-check.json").write_text(body, encoding="utf-8")
+    now = update_notice.datetime.now(update_notice.UTC).isoformat(timespec="seconds")
+    (tmp_path / "update-check.json").write_text(body.replace("NOW", now), encoding="utf-8")
 
     code, out, err, calls = _run(monkeypatch, capsys, tmp_path, root, installed, tmp_path, ["sy--v1.46.2"])
 

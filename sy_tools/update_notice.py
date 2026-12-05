@@ -91,8 +91,10 @@ def _latest(repository: str) -> str | None:
     if cache.is_file():
         try:
             cached = json.loads(cache.read_text(encoding="utf-8"))
-            if now - datetime.fromisoformat(cached["checked_at"]) < CHECK_EVERY:
-                return cached["latest"]
+            fresh = now - datetime.fromisoformat(cached["checked_at"]) < CHECK_EVERY
+            latest = cached["latest"]
+            if fresh and (latest is None or re.fullmatch(r"\d+\.\d+\.\d+", latest)):
+                return latest
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
             pass  # a malformed cache is a miss; the fresh read below rewrites it
     record = {"checked_at": now.isoformat(timespec="seconds"), "latest": None}

@@ -25,24 +25,30 @@ RULES = {
     "SHIP-S03": "gate_rounds_total equals the number of logged rounds.",
     "SHIP-S04": "gate_round_log is an append-only list of mappings; no write shrinks or rewrites it.",
     "SHIP-S05": "A logged round is finished once, with next_round_causes from the fixed vocabulary.",
-    "SHIP-S06": "Every state write after the seed goes through a state tool, never a hand edit.",
-    "SHIP-S07": "A bail is recorded in the bail field, never only in phase_checkpoint.",
+    "SHIP-S06": "Every write to the state file after this seed goes through `ship_state_update` or a state "
+    "verb",
+    "SHIP-S07": "one `ship_state_update` writes `bail` as the whole mapping, never only into "
+    "`phase_checkpoint`",
     "SHIP-S08": "Late findings join the last logged round only before it is finished.",
     "SHIP-S09": "An event-owned field is written only by its event verb, never by ship_state_update.",
     "SHIP-S10": "Each finding names its source and kind from the fixed vocabularies.",
     "SHIP-P01": "phase_active holds START, BUILD, GATE or null.",
     "SHIP-P02": "A phase is dispatched only once the previous dispatch has returned.",
     "SHIP-P03": "A return clears the phase that was dispatched.",
-    "SHIP-P04": "Only the parent writes phase_active.",
-    "SHIP-G01": "Only substantive rounds spend the GATE round budget; at none left, a non-terminal pass returns "
-    "needs-decision max_gate_rounds.",
-    "SHIP-G02": "A breaking finding whose root cause two earlier rounds accepted returns needs-decision "
-    "breaking_recurrence.",
-    "SHIP-G03": "A plan-contract finding returns needs-decision plan_contract.",
-    "SHIP-G04": "GATE bails to spec on its own only for a CLOSED blocker PR.",
-    "SHIP-G05": "A round's state lands before any fix dispatch or promote.",
-    "SHIP-G06": "An unstacked ship merges its target in only on a conflict, a required up-to-date check, or the "
-    "user's ask.",
+    "SHIP-P04": "`phase_active` is the parent's own, never a worker's",
+    "SHIP-G01": "At `budget.left` `0` the pass does not start: return `needs-decision` tagged "
+    "`reason: max_gate_rounds`",
+    "SHIP-G02": "A non-empty `breaking_recurrences` in the round's recording `ship_gate_round` return — a breaking "
+    "finding whose key two earlier rounds accepted, whatever triage's disposition — returns `needs-decision` "
+    "tagged `reason: breaking_recurrence`",
+    "SHIP-G03": "a finding exposing a plan-contract problem, or one the delegate returned tagged "
+    "`ESCALATE: plan-contract`, returns `needs-decision` tagged `reason: plan_contract` rather than converging "
+    "over it",
+    "SHIP-G04": "While `stacked_on_pr` is set, at each new review scope and at least once per fix round, read the "
+    "blocker PR's `state`: `CLOSED` → `bail-to-spec`",
+    "SHIP-G05": "As soon as `sy:gate`'s verdict and `sy:gate-triage`'s dispositions are in hand, before any fix "
+    "dispatch or promote, the pass records itself with one `ship_gate_round` call carrying `entry`",
+    "SHIP-G06": "Merge it into the build branch only when the PR's merge state reports `CONFLICTING` or `BEHIND`",
 }
 PROSE_ONLY = frozenset(
     {"SHIP-S06", "SHIP-S07", "SHIP-P04", "SHIP-G01", "SHIP-G02", "SHIP-G03", "SHIP-G04", "SHIP-G05", "SHIP-G06"}

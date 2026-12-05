@@ -1,23 +1,18 @@
-"""`scripts/validate.py`'s own unit-testable rules: the agent deny-lists, and frontmatter extraction.
+"""`scripts/validate.py`'s own unit-testable rules.
 
 Nothing else in the suite imports `scripts/`; it is a standalone CLI, not a package, and it is loaded
-once here for every case below. `ROOT` is monkeypatched onto a throwaway `agents/` directory rather
-than the real one, so the deny-list cases can be synthetic and the real agents stay untouched.
+once here for every case below. `ROOT` is monkeypatched onto a throwaway tree rather than the real one,
+so the cases can be synthetic and the real plugin stays untouched.
 """
 from __future__ import annotations
 
-from collections.abc import Callable
 import importlib.util
 import inspect
 import json
 from pathlib import Path
-import re
 
-import mcp
 import pytest
 import yaml
-
-from sy_tools import server
 
 # Loaded via importlib rather than a sys.path insert, so this module never mutates import
 # resolution for the rest of the pytest session.
@@ -31,124 +26,7 @@ _spec.loader.exec_module(validate)
 REAL_ROOT = Path(__file__).resolve().parents[2]
 
 
-_DENY_SERVER_TOOLS = ("assign", "check_env", "get-issue", "memory_add", "memory_list", "set-status")
-_POST_COMMENT = '@mcp.tool(name="post-comment")\nasync def g() -> None: ...\n'
-_DENY_GRANTS = {
-    "probe": frozenset({"Read", "Grep", "check_env"}),
-    "ship-start": frozenset({"Read", "Write", "assign", "check_env", "memory_list", "set-status"}),
-}
-
-
-def _deny_check(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    *,
-    grants: dict[str, frozenset[str]] | None = None,
-    edit: Callable[[str], str] = lambda frontmatter: frontmatter,
-    server_suffix: str = "",
-) -> list[str]:
-    """Write each agent's canonical deny line, pass the probe's frontmatter through `edit`, and return the errors.
-
-    `server_suffix` lands in the server fixture after the lines are rendered: a registration the server gained since.
-    """
-    grants = _DENY_GRANTS if grants is None else grants
-    monkeypatch.setattr(validate, "ROOT", tmp_path)
-    monkeypatch.setattr(validate, "AGENT_GRANTS", grants)
-    monkeypatch.setattr(validate, "EXPECTED_AGENTS", set(grants))
-    (tmp_path / "agents").mkdir()
-    for stem, granted in grants.items():
-        frontmatter = f"name: {stem}\ndisallowedTools: {validate._deny_line(granted, frozenset(_DENY_SERVER_TOOLS))}\n"
-        if stem == "probe":
-            frontmatter = edit(frontmatter)
-        brief = f"---\n{frontmatter}model: sonnet\n---\nbody\n"
-        (tmp_path / "agents" / f"{stem}.md").write_text(brief, encoding="utf-8")
-    (tmp_path / "sy_tools").mkdir()
-    (tmp_path / "sy_tools" / "server.py").write_text(
-        "".join(f'@mcp.tool(name="{tool}")\nasync def f() -> None: ...\n\n' for tool in _DENY_SERVER_TOOLS)
-        + server_suffix,
-        encoding="utf-8",
-    )
-    errors: list[str] = []
-    validate.check_agent_denylists(errors)
-    return errors
-
-
-def test_canonical_deny_lines_pass(tmp_path, monkeypatch):
-    errors = _deny_check(tmp_path, monkeypatch)
-    assert not errors, f"deny lines rendered from AGENT_GRANTS must pass: {errors}"
-
-
-@pytest.mark.parametrize("edit, expected", [
-    (lambda fm: fm.replace(", mcp__sy__memory_add", ""), "missing ['mcp__sy__memory_add']"),
-    (lambda fm: fm.replace("mcp__sy__memory_add", "mcp__sy__memory_ad"), "missing ['mcp__sy__memory_add']"),
-    (lambda fm: fm.replace("disallowedTools: ", "disallowedTools: Grep, "), "unexpected ['Grep']"),
-    (lambda fm: fm + "tools: Read, Grep\n", "declares `tools:`"),
-    (lambda fm: fm.partition("disallowedTools")[0], "found 0"),
-    (lambda fm: fm + "  suffix\n", "continuation"),
-    (lambda fm: fm + "\n  suffix\n", "continuation"),
-], ids=["missing deny", "misspelled deny", "deny stripping a grant", "tools field", "no deny line",
-        "folded continuation", "blank-line folded continuation"])
-def test_a_deny_line_drifted_from_its_grants_is_refused(tmp_path, monkeypatch, edit, expected):
-    """Claude Code ignores a deny name that matches nothing, so a typo is an over-grant the line must not hide."""
-    errors = _deny_check(tmp_path, monkeypatch, edit=edit)
-    assert any(expected in error for error in errors), f"expected {expected!r}: {errors}"
-
-
-@pytest.mark.parametrize("stem, grant_edit, expected", [
-    ("probe", lambda g: g | {"Raed"}, "['Raed']"),
-    ("probe", lambda g: g - {"check_env"}, "grants no 'check_env'"),
-    ("ship-start", lambda g: g | {"memory_add"}, "['memory_add']"),
-    ("ship-start", lambda g: g - {"assign"}, "missing ['assign']"),
-    ("ship-start", lambda g: g | {"get-issue"}, "extra ['get-issue']"),
-], ids=["outside the universe", "no check_env", "ship worker memory write", "ship worker short a verb",
-        "ship worker extra verb"])
-def test_a_grant_breaking_an_invariant_is_refused(tmp_path, monkeypatch, stem, grant_edit, expected):
-    grants = {**_DENY_GRANTS, stem: grant_edit(_DENY_GRANTS[stem])}
-    errors = _deny_check(tmp_path, monkeypatch, grants=grants)
-    assert any(expected in error and stem in error for error in errors), f"expected {expected!r}: {errors}"
-
-
-def test_a_server_tool_denied_nowhere_is_refused(tmp_path, monkeypatch):
-    """A new `sy` tool reaches every agent until each deny line names it."""
-    errors = _deny_check(tmp_path, monkeypatch, server_suffix=_POST_COMMENT)
-    assert any("mcp__plugin_sy_sy__post-comment" in error for error in errors), \
-        f"a server tool no deny line names must be refused: {errors}"
-
-
-def test_an_indented_server_tool_is_still_governed(tmp_path, monkeypatch):
-    suffix = "if True:\n" + "".join(f"    {line}\n" for line in _POST_COMMENT.splitlines())
-    errors = _deny_check(tmp_path, monkeypatch, server_suffix=suffix)
-    assert any("mcp__plugin_sy_sy__post-comment" in error for error in errors), \
-        f"a decorator nested under a block still registers a tool: {errors}"
-
-
-def test_an_unnamed_server_tool_is_refused(tmp_path, monkeypatch):
-    errors = _deny_check(tmp_path, monkeypatch, server_suffix="@mcp.tool()\nasync def g() -> None: ...\n")
-    assert any("no `@mcp.tool(name=...)`" in error for error in errors), \
-        f"a registration without `name=` must void the read: {errors}"
-
-
-@pytest.fixture
-def anyio_backend() -> str:
-    return "asyncio"
-
-
-@pytest.mark.anyio
-async def test_the_server_read_matches_the_live_registry():
-    """The deny lines are rendered from a source read of server.py, so it must agree with what the server serves."""
-    async with mcp.Client(server.mcp) as client:
-        live = {tool.name for tool in (await client.list_tools()).tools}
-    read = validate._sy_server_tools()
-    assert read == live, f"source read {sorted(read)} vs live {sorted(live)}"
-
-
-def test_the_deny_line_orders_builtins_then_both_sy_prefixes(monkeypatch):
-    monkeypatch.setattr(validate, "GOVERNED_BUILTINS", frozenset({"Read", "Grep", "Bash"}))
-    line = validate._deny_line(frozenset({"Read", "check_env"}), frozenset({"check_env", "set-status"}))
-    assert line == "Bash, Grep, mcp__plugin_sy_sy__set-status, mcp__sy__set-status", line
-
-
-def test_every_real_agent_frontmatter_parses_as_yaml_with_the_deny_line_intact():
+def test_every_real_agent_frontmatter_parses_as_yaml():
     agents = sorted((REAL_ROOT / "agents").glob("*.md"))
     assert agents
     for path in agents:
@@ -156,16 +34,11 @@ def test_every_real_agent_frontmatter_parses_as_yaml_with_the_deny_line_intact()
         assert "---" not in block, f"{path.name}: an interior '---' ends Claude Code's block, dropping later keys"
         parsed = yaml.safe_load(block)
         assert isinstance(parsed, dict), f"{path.name}: frontmatter is not a YAML mapping"
-        raw = re.findall(r"^disallowedTools:[ \t]*(.*)$", block, re.M)
-        assert parsed.get("disallowedTools") == raw[0], f"{path.name}: YAML value differs from the raw deny line"
-        assert "tools" not in parsed, f"{path.name}: carries a tools allowlist"
 
 
-def test_the_grant_checks_are_registered_in_main():
+def test_the_docs_mcp_check_is_registered_in_main():
     """A check nothing calls protects nothing, and `main()` is its only caller."""
-    source = inspect.getsource(validate.main)
-    for check in ("check_agent_denylists(errors)", "check_docs_mcp_citations(errors)"):
-        assert check in source, f"{check} must be registered in main()"
+    assert "check_docs_mcp_citations(errors)" in inspect.getsource(validate.main)
 
 
 _EMBEDDED_RULE = (
@@ -735,15 +608,6 @@ _LOOP_PINS = validate.GATE_LOOP_PINS
 _LOOP_SECTIONS = validate.GATE_LOOP_SECTIONS
 
 
-# Every sandbox-write mode holds the same grants; `repo-standards` is guarded but granted no sandbox, so no write.
-_SANDBOX_GRANTS = frozenset({"Read", "Grep", "Glob", "Write", "scratch_dir", "check_env"})
-_LOOP_GRANTS = {
-    "gate": _SANDBOX_GRANTS,
-    "gate-triage": _SANDBOX_GRANTS,
-    "repo-standards": frozenset({"Read", "Grep", "check_env"}),
-}
-
-
 def _loop_skill() -> str:
     """`skills/ship/SKILL.md` as `check_gate_loop` reads it: a complete worker contract, a BUILD-only pre-gate."""
     return (
@@ -851,8 +715,6 @@ def _loop_floors() -> str:
 def _loop_check(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    grants: dict[str, frozenset[str]] | None = None,
-    /,
     *,
     skill: str | None = None,
     gate_ref: str | None = None,
@@ -865,8 +727,7 @@ def _loop_check(
     floors: str | None = None,
     standards: str | None = None,
 ) -> list[str]:
-    """Build the tree `check_gate_loop` reads and return its errors; `grants` overrides the `AGENT_GRANTS` entries
-    it names, and each keyword replaces one file.
+    """Build the tree `check_gate_loop` reads and return its errors; each keyword replaces one file.
 
     Every mode the guard names carries a brief, `repo-standards` included: a guarded mode with no brief is
     itself a failure now, so the default tree cannot omit one.
@@ -888,7 +749,6 @@ def _loop_check(
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(text, encoding="utf-8")
     monkeypatch.setattr(validate, "ROOT", tmp_path)
-    monkeypatch.setattr(validate, "AGENT_GRANTS", {**_LOOP_GRANTS, **(grants or {})})
     errors: list[str] = []
     validate.check_gate_loop(errors)
     return errors
@@ -992,19 +852,6 @@ def test_a_triage_brief_that_never_names_the_root_cause_key_is_refused(tmp_path,
     errors = _loop_check(tmp_path, monkeypatch, triage=triage)
     assert any("cannot match across rounds" in e for e in errors), \
         f"a triage brief with no stable key must be refused: {errors}"
-
-
-def test_a_triage_brief_granting_a_tracker_verb_is_refused(tmp_path, monkeypatch):
-    errors = _loop_check(tmp_path, monkeypatch, {"gate-triage": _SANDBOX_GRANTS | {"set-status"}})
-    assert any("a record no caller authored" in e for e in errors), \
-        f"a delegate granted a tracker verb must be refused: {errors}"
-
-
-def test_a_sandbox_write_mode_granted_nothing_is_refused(tmp_path, monkeypatch):
-    """`_grants` reads a mode with no `AGENT_GRANTS` entry as this empty grant, which is loud rather than vacuous."""
-    errors = _loop_check(tmp_path, monkeypatch, {"gate-triage": frozenset()})
-    assert any("gate-triage" in e and "grants it no `Write`" in e for e in errors), \
-        f"a sandbox-write mode with no grant entry must be refused: {errors}"
 
 
 def test_a_section_appended_after_the_fix_cycle_is_refused(tmp_path, monkeypatch):
@@ -1199,7 +1046,6 @@ def test_a_build_procedure_with_no_slice_manifest_paragraph_is_refused(tmp_path,
 
 
 def test_a_guarded_mode_with_no_brief_at_all_is_refused(tmp_path, monkeypatch):
-    """Skipping it passed every grant check on a fabricated or typo'd mode name."""
     guard = _loop_guard().replace("'repo-standards',", "'repo-standards', 'bogus-mode',").replace(
         "SANDBOX_WRITE_MODES = {'gate', 'gate-triage'}",
         "SANDBOX_WRITE_MODES = {'gate', 'gate-triage', 'bogus-mode'}",
@@ -1215,7 +1061,7 @@ def test_a_sandbox_grant_for_a_mode_no_dispatch_resolves_is_refused(tmp_path, mo
         "SANDBOX_WRITE_MODES = {'gate', 'gate-triage'}",
         "SANDBOX_WRITE_MODES = {'gate', 'gate-triage', 'repo-standards'}",
     )
-    errors = _loop_check(tmp_path, monkeypatch, {"repo-standards": _SANDBOX_GRANTS}, guard=guard)
+    errors = _loop_check(tmp_path, monkeypatch, guard=guard)
     assert any("the grant is dead" in e for e in errors), \
         f"a sandbox grant for an undispatched mode must be refused: {errors}"
 
@@ -1235,24 +1081,6 @@ def test_a_reviewer_return_contract_heading_that_is_gone_is_refused(tmp_path, mo
     errors = _loop_check(tmp_path, monkeypatch, gate=gate)
     assert any("persisted-verdict pin is scoped to it" in e for e in errors), \
         f"a reviewer with no return contract heading must be refused: {errors}"
-
-
-def test_a_sandbox_write_mode_whose_brief_holds_no_write_grant_is_refused(tmp_path, monkeypatch):
-    errors = _loop_check(tmp_path, monkeypatch, {"gate-triage": _SANDBOX_GRANTS - {"Write"}})
-    assert any("grants it no `Write`" in e for e in errors), \
-        f"a sandbox-write mode with no write grant must be refused: {errors}"
-
-
-def test_a_sandbox_write_mode_granted_no_scratch_dir_is_refused(tmp_path, monkeypatch):
-    errors = _loop_check(tmp_path, monkeypatch, {"gate-triage": _SANDBOX_GRANTS - {"scratch_dir"}})
-    assert any("resolve the root it is allowed to write" in e for e in errors), \
-        f"a sandbox-write mode with no scratch_dir must be refused: {errors}"
-
-
-def test_a_guarded_but_ungranted_mode_whose_brief_holds_a_write_is_refused(tmp_path, monkeypatch):
-    errors = _loop_check(tmp_path, monkeypatch, {"repo-standards": _LOOP_GRANTS["repo-standards"] | {"Write"}})
-    assert any("guards this mode" in e and "without granting it the sandbox" in e for e in errors), \
-        f"a guarded, ungranted mode holding a write must be refused: {errors}"
 
 
 def test_a_guard_source_with_no_parseable_mode_set_is_refused(tmp_path, monkeypatch):
@@ -1318,94 +1146,6 @@ def test_a_brief_that_cites_the_path_and_restates_a_rule_anyway_is_refused(tmp_p
     assert any("must not restate" in e and _LOOP_PINS[pin] in e for e in errors), (
         f"a cited brief restating {pin} must still be refused: {errors}"
     )
-
-
-# The rule the grants lean on, under the heading the pin is scoped to, plus the `## ` heading that bounds it.
-_LSP_RULE = (
-    "The tool is absent where a repository declares no server, and dead where its command is off the session "
-    "PATH; fall back to `Grep`/`Read` and say which navigation you could not do type-aware.\n"
-)
-_LSP_TERMINATOR = "## Prefer it where types beat text\n\nUse it for symbol questions.\n"
-_LSP_REFERENCE = (
-    f"# Language-server navigation\n\n{validate.LSP_AVAILABILITY_HEADING}\n\n{_LSP_RULE}\n{_LSP_TERMINATOR}"
-)
-
-
-def _lsp_check(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    granted: frozenset[str],
-    brief: str,
-    reference: str = _LSP_REFERENCE,
-) -> list[str]:
-    """Build the agent-plus-reference tree `check_lsp_grants` reads and return its errors."""
-    (tmp_path / "agents").mkdir()
-    (tmp_path / "skills" / "shared" / "references").mkdir(parents=True)
-    (tmp_path / validate.LSP_REFERENCE).write_text(reference, encoding="utf-8")
-    (tmp_path / "agents" / "probe.md").write_text(f"---\nname: probe\nmodel: sonnet\n---\n{brief}", encoding="utf-8")
-    monkeypatch.setattr(validate, "ROOT", tmp_path)
-    monkeypatch.setattr(validate, "AGENT_GRANTS", {"probe": granted})
-    errors: list[str] = []
-    validate.check_lsp_grants(errors)
-    return errors
-
-
-_LSP_CITATION = "Prefer it per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/lsp.md`.\n"
-_LSP_GRANTED = frozenset({"Read", "Grep", "LSP"})
-_LSP_UNGRANTED = frozenset({"Read", "Grep"})
-
-
-def test_a_grant_beside_its_citation_passes(tmp_path, monkeypatch):
-    errors = _lsp_check(tmp_path, monkeypatch, _LSP_GRANTED, _LSP_CITATION)
-    assert not errors, f"a granted, cited LSP tool must pass: {errors}"
-
-
-def test_an_agent_naming_neither_the_grant_nor_the_citation_passes(tmp_path, monkeypatch):
-    errors = _lsp_check(tmp_path, monkeypatch, _LSP_UNGRANTED, "body\n")
-    assert not errors, f"an agent with no business navigating symbols must not be forced into the grant: {errors}"
-
-
-def test_a_grant_without_the_citation_is_refused(tmp_path, monkeypatch):
-    errors = _lsp_check(tmp_path, monkeypatch, _LSP_GRANTED, "body\n")
-    assert any("never cites" in error for error in errors), f"an unguided grant must be refused: {errors}"
-
-
-def test_a_citation_without_the_grant_is_refused(tmp_path, monkeypatch):
-    errors = _lsp_check(tmp_path, monkeypatch, _LSP_UNGRANTED, _LSP_CITATION)
-    assert any("grants no 'LSP'" in error for error in errors), \
-        f"guidance for a tool the agent can never call must be refused: {errors}"
-
-
-@pytest.mark.parametrize("dropped", ["absent", "PATH", "`Grep`", "`Read`"])
-def test_a_reference_that_lost_the_unavailable_case_is_refused(tmp_path, monkeypatch, dropped):
-    """A hollowed reference is what turns a missing language server into a fault an agent tries to fix."""
-    reference = _LSP_REFERENCE.replace(dropped, "elsewhere")
-    errors = _lsp_check(tmp_path, monkeypatch, _LSP_GRANTED, _LSP_CITATION, reference=reference)
-    assert any("fallback" in error for error in errors), f"dropping {dropped!r} must be refused: {errors}"
-
-
-def test_a_reference_whose_rule_moved_out_of_its_section_is_refused(tmp_path, monkeypatch):
-    """Every pinned word survives elsewhere in the file while the section stating the rule is empty."""
-    reference = (
-        f"# Language-server navigation\n\n{_LSP_RULE}\n{validate.LSP_AVAILABILITY_HEADING}\n\n"
-        f"Use the tool.\n\n{_LSP_TERMINATOR}"
-    )
-    errors = _lsp_check(tmp_path, monkeypatch, _LSP_GRANTED, _LSP_CITATION, reference=reference)
-    assert any("fallback" in error for error in errors), \
-        f"a hollowed section whose words survive outside it must still be refused: {errors}"
-
-
-def test_a_reference_missing_the_availability_heading_is_refused(tmp_path, monkeypatch):
-    """The pin has nowhere to look once the heading is renamed, which is a loud failure, not a pass."""
-    reference = _LSP_REFERENCE.replace(validate.LSP_AVAILABILITY_HEADING, "## Something else")
-    errors = _lsp_check(tmp_path, monkeypatch, _LSP_GRANTED, _LSP_CITATION, reference=reference)
-    assert any("heading" in error for error in errors), f"a renamed heading must be refused: {errors}"
-
-
-def test_the_lsp_grant_check_is_registered_in_main():
-    """A check nothing calls protects nothing, and `main()` is its only caller."""
-    assert "check_lsp_grants(errors)" in inspect.getsource(validate.main), \
-        "the LSP-grant check must be registered in main()"
 
 
 _DOCS_MCP_REFERENCE = (

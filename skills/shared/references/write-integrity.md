@@ -10,7 +10,7 @@ A record already posted to an external surface — a retrospective, a metrics or
 
 This never means rewriting history to look cleaner: the original and its correction both remain legible, so the record shows the reversal rather than a polished version hiding it.
 
-On the tracker the correction is additive by construction rather than by discipline: a posted comment is not edited, so a superseded record is corrected by the record that supersedes it naming what it replaces, and the superseded one stays posted in full. For a plan or decomposition comment that correcting record is a new highest version — nothing is marked superseded in place, and no reader consults such a mark (`${CLAUDE_PLUGIN_ROOT}/skills/tracker/CONTRACT.md`). Emptying an overruled plan down to a two-line stub is the polished version this rule already forbids, not a correction of it.
+On the tracker the correction is additive by construction rather than by discipline: a posted comment is not edited, so a superseded record is corrected by the record that supersedes it naming what it replaces, and the superseded one stays posted in full. For a plan or decomposition comment that correcting record is a new highest version — nothing is marked superseded in place, and no reader consults such a mark (the tracker contract). Emptying an overruled plan down to a two-line stub is the polished version this rule already forbids, not a correction of it.
 
 ## Denied-write boundary
 

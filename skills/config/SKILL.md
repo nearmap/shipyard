@@ -9,7 +9,7 @@ argument-hint: "[show | validate | reload | set <key> <value> [--scope user|repo
 disable-model-invocation: true
 ---
 
-Everything non-secret about how Shipyard behaves in this repo lives in a layered config file that the `sy` MCP server's resolver (`sy_tools/config.py`) is the only reader of, reached through that server's config tools and nothing else. This skill is the human front end to them. It never reads a credential: secrets stay in the environment, and the resolver refuses a credential-shaped key in either direction. Resolve each tool's exposed name from the tools actually available to you rather than typing a literal identifier, per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/config-values.md`.
+Everything non-secret about how Shipyard behaves in this repo lives in a layered config file that the `sy` MCP server's resolver (`sy_tools/config.py`) is the only reader of, reached through that server's config tools and nothing else. This skill is the human front end to them. It never reads a credential: secrets stay in the environment, and the resolver refuses a credential-shaped key in either direction.
 
 $ARGUMENTS
 

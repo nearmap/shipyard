@@ -1,12 +1,12 @@
 # Preflight: verify the tracker is usable before any other work
 
-`/sy:plan`, `/sy:spec`, `/sy:ship`, `/sy:doit`, `/sy:spike`, `/sy:mvp`, and `/sy:shutdown` all read or write the tracker, so each runs this check as its very first action — before a research turn, an interview question, or a tracker read; `/sy:shutdown` runs it only when a ticket is named or inferred. `/sy:whiteboard` only reads a ticket during intake, never writes, and runs no preflight; a failed read is reported and the source excluded. `/sy:pr`, `/sy:explain`, and `/sy:help` never call the tracker skill and are out of scope here, the same exclusion `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/user-interaction.md` already makes for `/sy:ci` and `/sy:standards`. `/sy:init-repo` is the setup wizard this check exists to make unnecessary once run; its last step is this same check, live, to confirm the config it just wrote actually works.
+`/sy:plan`, `/sy:spec`, `/sy:ship`, `/sy:doit`, `/sy:spike`, `/sy:mvp`, and `/sy:shutdown` all read or write the tracker, so each runs this check as its very first action — before a research turn, an interview question, or a tracker read; `/sy:shutdown` runs it only when a ticket is named or inferred. `/sy:whiteboard` only reads a ticket during intake, never writes, and runs no preflight; a failed read is reported and the source excluded. `/sy:pr`, `/sy:ci`, `/sy:explain`, `/sy:help`, and `/sy:config` never call the tracker skill and are out of scope here. `/sy:init-repo` is the setup wizard this check exists to make unnecessary once run; its last step is this same check, live, to confirm the config it just wrote actually works.
 
 A repo's committed `.shipyard/config.json` carries the shared, non-secret config for every collaborator who clones it — which tracker, the board/project identifiers, the five column names. It can never carry two things that are genuinely per-person: a one-time login the adapter needs outside Shipyard's own config, and a personal credential, which stays in the environment and never enters a config file at all. A run that discovers either gap for the first time deep inside a write — a metrics comment at ship handoff, say — has already spent the whole run's context on work that cannot land. This check exists to fail at the front door instead.
 
 ## Check order
 
-Delegate the mechanics to the tracker skill (`${CLAUDE_PLUGIN_ROOT}/skills/tracker/SKILL.md`), which already owns adapter selection and fails fast in this order:
+Delegate the mechanics to the `tracker` skill, which already owns adapter selection and fails fast in this order:
 
 1. `tracker` resolves to a known adapter.
 2. The five required column names are set — free, no network.
@@ -25,7 +25,7 @@ The fingerprint, cache and TTL mechanics are tracker-agnostic and live inside th
 
 ## On failure: name it once, then stop
 
-A failed check — presence or liveness — never surfaces as a raw tool error partway through a run. It closes the turn with exactly one `## Action needed` block (`${CLAUDE_PLUGIN_ROOT}/skills/shared/references/user-interaction.md`), stating:
+A failed check — presence or liveness — never surfaces as a raw tool error partway through a run. It closes the turn with exactly one `## Action needed` block, stating:
 
 - exactly which variable, file, or command is missing — the adapter's own error text, verbatim, since it already names the specific gap;
 - the one-line fix — set the key in `.shipyard/config.json`, export the adapter's credential, run its one-time login command, or run `/sy:init-repo`;

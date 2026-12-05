@@ -4,7 +4,7 @@ This phase is a convergence loop owned by a lightweight controller, and one disp
 
 ## Resolve gate model
 
-Resolve once, live through the resolver (tool names resolve per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/config-values.md`):
+Resolve once, live through the resolver:
 
 ```
 REVIEW_MODEL, REVIEW_EFFORT = the model and effort `agent_model {"name": "gate"}` reports

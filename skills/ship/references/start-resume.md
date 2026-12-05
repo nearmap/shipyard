@@ -21,7 +21,7 @@ Suggest, as a single optional aside (not an `## Action needed` block, per `${CLA
 
 ## Resolve start model
 
-Parent-owned, resolved once before START is dispatched (this worker never picks its own model or effort), from the plan's ship profile through the resolver, live (tool names resolve per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/config-values.md`):
+Parent-owned, resolved once before START is dispatched (this worker never picks its own model or effort), from the plan's ship profile through the resolver, live:
 
 ```
 START_MODEL, START_EFFORT                   = the model and effort `agent_model {"name": "ship-start", "model": <the plan's stated START model>, "effort": <the profile's effort; omit when the profile states none>}` reports

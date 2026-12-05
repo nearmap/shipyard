@@ -4,7 +4,7 @@ Every subagent's model and effort are configurable per repo, and this is the one
 
 ## The rule
 
-Resolve the model for the agent you are about to dispatch, by its own name, through the `sy` MCP server's `agent_model` tool (tool names resolve per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/config-values.md`):
+Resolve the model for the agent you are about to dispatch, by its own name, through the `sy` MCP server's `agent_model` tool:
 
 ```
 agent_model {"name": "<agent-name>"}

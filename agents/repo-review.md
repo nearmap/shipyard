@@ -11,7 +11,7 @@ effort: max
 
 Inputs from the caller: the PR number, `REVIEWED_SHA`, and the review scope. Run the repository's own review skill over exactly that scope:
 
-1. Resolve `skills.reviewer` with `get_config` (tool names resolve per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/config-values.md`).
+1. Resolve `skills.reviewer` with `get_config`.
 2. Resolve the output location as the repository-keyed scratch root that `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/agent-returns.md` § Persisting a report names, never a task-keyed identifier. That root is the one the mutation guard sandboxes; a task-keyed path resolves to a sibling directory outside it, so every write the skill attempts there is denied and the run dies mid-review.
 3. Invoke `/<resolved name>` through `Skill`, giving it the PR number and that directory as its output location.
 4. Establish the reviewed head SHA from what the skill wrote there — `metadata.json`'s `head_sha` for the reference implementation — and assert it equals the caller's `REVIEWED_SHA`.

@@ -1,6 +1,6 @@
 # Intake
 
-Gather what is already known before asking. Tool names resolve per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/config-values.md`.
+Gather what is already known before asking.
 
 ## Sources, in order
 

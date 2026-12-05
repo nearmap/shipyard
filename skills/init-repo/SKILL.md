@@ -16,7 +16,7 @@ $ARGUMENTS
 
 ## 1. Read what already exists
 
-Read the resolved configuration and the layer each value came from, with the `show_config` tool (tool names resolve per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/config-values.md`):
+Read the resolved configuration and the layer each value came from, with the `show_config` tool:
 
 ```
 show_config {}

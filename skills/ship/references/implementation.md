@@ -16,7 +16,7 @@ A seeded memory anchor this phase's own direct observation contradicts is handle
 
 ## Resolve build model
 
-Parent-owned, resolved once before BUILD is dispatched (this worker never picks its own model or effort), from the plan's ship profile through the resolver, live (tool names resolve per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/config-values.md`):
+Parent-owned, resolved once before BUILD is dispatched (this worker never picks its own model or effort), from the plan's ship profile through the resolver, live:
 
 ```
 BUILD_MODEL, BUILD_EFFORT                   = the model and effort `agent_model {"name": "ship-build", "model": <the plan's stated BUILD model>, "effort": <the profile's effort; omit when the profile states none>}` reports

@@ -462,6 +462,7 @@ def agent_floor(name: str, values: dict | None = None) -> dict:
     binding = values.get("models", {}).get("agents", {}).get(name, {})
     return {
         "min_model": _resolve_tier(binding.get("min_model", shipped.get("min_model")), tiers),
+        "min_model_declared": binding.get("min_model", shipped.get("min_model")),
         "min_effort": binding.get("min_effort", shipped.get("min_effort")),
         "shipped": {
             "min_model": _resolve_tier(shipped.get("min_model"), _shipped_tiers()),

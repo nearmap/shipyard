@@ -223,7 +223,8 @@ def test_an_omitted_model_or_effort_is_filled_with_the_binding_and_a_passed_one_
     binding = {"model": "fable", "effort": "max", "below_shipped_default": {}}
     monkeypatch.setattr(config, "dispatch_binding", lambda name: binding if name == "gate" else {})
     monkeypatch.setattr(config, "resolve", lambda: ({"models": {"tiers": {}}}, {}))
-    monkeypatch.setattr(config, "agent_floor", lambda name, v: {"min_model": None, "min_effort": "max"})
+    floor = {"min_model": None, "min_model_declared": None, "min_effort": "max"}
+    monkeypatch.setattr(config, "agent_floor", lambda name, v: floor)
 
     def run(event: dict) -> dict | None:
         monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(event)))
@@ -246,7 +247,8 @@ def test_a_fill_below_the_shipped_default_is_logged_and_a_passed_field_is_not(mo
     monkeypatch.setattr(config, "resolve", lambda: ({"models": {"tiers": {}}}, {}))
     lowered = {"model": "sonnet", "effort": "low", "below_shipped_default": {"model": "opus", "effort": "high"}}
     monkeypatch.setattr(config, "dispatch_binding", lambda name: lowered)
-    monkeypatch.setattr(config, "agent_floor", lambda name, v: {"min_model": None, "min_effort": None})
+    floor = {"min_model": None, "min_model_declared": None, "min_effort": None}
+    monkeypatch.setattr(config, "agent_floor", lambda name, v: floor)
     event = {**_event("Agent", subagent_type="sy:hunt", model="opus"), "session_id": "s1"}
     assert agent_tool_guard._filled_input(event) == {"subagent_type": "sy:hunt", "model": "opus", "effort": "low"}
     assert agent_tool_guard._filled_input(_event("Agent", subagent_type="sy:hunt", model="x", effort="y")) is None

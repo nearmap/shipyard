@@ -790,6 +790,16 @@ def test_below_shipped_default_measures_against_the_shipped_tiers(fixture_repo, 
     assert len(gate) == 1 and gate[0].endswith(f"(set in {layer})"), config.weakened()
 
 
+def test_weakened_ignores_the_provenance_of_a_tier_named_after_a_model(fixture_repo):
+    (fixture_repo / "home" / ".shipyard").mkdir(parents=True)
+    (fixture_repo / "home" / ".shipyard" / "config.json").write_text(
+        json.dumps({"models": {"tiers": {"sonnet": "haiku"}}}), "utf-8"
+    )
+    _write_layers(fixture_repo, {}, {"agents": {"gate": {"model": "sonnet", "min_model": "sonnet"}}})
+    gate = [w for w in config.weakened() if w.startswith("gate model is 'sonnet'")]
+    assert len(gate) == 1 and gate[0].endswith("(set in repo-local)"), config.weakened()
+
+
 @pytest.mark.parametrize("models", [{"tiers": "fable"}, {"agents": {"trace": "opus"}}], ids=["tiers", "agent"])
 def test_a_non_object_models_entry_is_a_validation_error_not_a_crash(fixture_repo, models):
     layer = fixture_repo / ".shipyard" / "config.json"

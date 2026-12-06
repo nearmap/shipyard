@@ -480,7 +480,9 @@ def weakened() -> list[str]:
         for field, shipped in b["below_shipped_default"].items():
             key = f"models.agents.{name}"
             layer = provenance.get(f"{key}.{field}") or provenance.get(f"{key}.min_{field}")
-            tier_layer = provenance.get(f"models.tiers.{values['models']['agents'][name].get(field)}")
+            raw = values["models"]["agents"][name].get(field)
+            is_tier = isinstance(raw, str) and raw not in MODEL_ORDER
+            tier_layer = provenance.get(f"models.tiers.{raw}") if is_tier else None
             if field == "model" and tier_layer not in (None, "shipped-default"):
                 layer = tier_layer
             out.append(f"{name} {field} is {b[field]!r}, below the shipped {shipped!r} (set in {layer or 'unknown'})")

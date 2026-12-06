@@ -8,7 +8,7 @@ On Claude Code 2.1.316 an `mcp__*` entry in a subagent's `tools:` grants nothing
 
 Per-agent deny-lists worked, but Claude Code prints each agent's list into the `Agent` tool description of every session. Across 17 agents that cost context on every first turn, and the lists were tedious to keep in step with the `sy` server.
 
-The rules that matter now live in one `PreToolUse` hook, `sy_tools/guards/agent_tool_guard.py`. It denies a Shipyard subagent any tracker, memory or ship-state write the hook does not grant it, and denies agent dispatch to every agent but the orchestrators. The main session and other plugins' agents are not governed. `skills/shared/references/docs-mcp.md` governs how agents use the MCP tools they inherit.
+The rules that matter now live in one `PreToolUse` hook, `sy_tools/guards/agent_tool_guard.py`. What it governs is in `docs/configuration.md`, "MCP servers are not a Shipyard setting". `skills/shared/references/docs-mcp.md` governs how agents use the MCP tools they inherit.
 
 ## Prior requests
 

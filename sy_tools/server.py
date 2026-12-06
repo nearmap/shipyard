@@ -49,7 +49,8 @@ from .state_lock import locked
 
 mcp = MCPServer(name=SERVER_NAME, version=SERVER_VERSION)
 TOOL_WRITES: dict[str, bool] = {}
-"""Every registered tool, and whether it writes the tracker, the PR, the memory store or ship state.
+"""Every registered tool, and whether it writes the tracker, the PR, the memory store, ship state, or a local path
+the caller names.
 
 `sy_tools/guards/agent_tool_guard.py` reads the `tool(...)` marks below from this file's source to derive
 which calls it governs, so a tool registered any other way is refused there."""
@@ -964,7 +965,7 @@ async def type_convert(
     return await tracker.adapter().type_convert(issue, issue_type)
 
 
-@tool("attachment-download", writes=False)
+@tool("attachment-download", writes=True)
 async def attachment_download(
     issue: IssueId,
     filename_or_id: Annotated[
@@ -1479,7 +1480,7 @@ def _transcript_source(session_id: str, transcript: str) -> Path:
 
 # The transcript tools stay synchronous: local disk reads bounded by the calling session's own
 # transcript tree, with no network in them, so a thread offload would buy only interleaving.
-@tool("usage_summarize", writes=False)
+@tool("usage_summarize", writes=True)
 def usage_summarize(
     session_id: SessionId = "",
     transcript: TranscriptPath = "",

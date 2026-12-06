@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import json
 from pathlib import Path
+import re
 
 import mcp
 import pytest
@@ -37,6 +38,8 @@ WRITES = {
     "run_state",
     "memory_add",
     "memory_refute",
+    "attachment-download",
+    "usage_summarize",
 }
 
 
@@ -65,8 +68,8 @@ def bindings(monkeypatch) -> None:
         _event("mcp__plugin_sy_sy__pr_comment", "sy:ship-build", "a1"),
         _event("mcp__sy__pr_comment", "sy:ship-gate", "a1"),
         _event("Agent", "sy:gate", "a1"),
-        _event(SET_STATUS, "patent:trace", "a1"),
-        _event("Agent", "patent:trace", "a1"),
+        _event(SET_STATUS, "other:trace", "a1"),
+        _event("Agent", "other:trace", "a1"),
         _event("mcp__plugin_sy_sy__get-issue", "sy:trace", "a1"),
         _event("Bash", "sy:trace", "a1"),
         _event("Agent", subagent_type="sy:gate", model="fable", effort="max"),
@@ -108,6 +111,7 @@ def test_allowed(event: dict, bindings) -> None:
         _event("mcp__plugin_sy_sy__post-comment", "sy:trace", "a1"),
         _event("mcp__sy__memory_add", "sy:ship-gate", "a1"),
         _event("mcp__plugin_sy_sy__assign", "sy:ship-gate", "a1"),
+        _event("mcp__plugin_sy_sy__attachment-download", "sy:trace", "a1"),
         _event("Agent", "sy:trace", "a1"),
         _event("Task", "repo-review", "a1"),
         _event(SET_STATUS, None, "a1"),
@@ -116,6 +120,7 @@ def test_allowed(event: dict, bindings) -> None:
         "leaf write",
         "worker memory write",
         "worker ungranted verb",
+        "leaf local-file write",
         "leaf dispatch",
         "bare-name leaf Task",
         "unattributed subagent write",
@@ -151,8 +156,8 @@ async def test_every_registered_tool_is_marked_and_the_guard_reads_the_same_writ
     assert writes() == {n for n, w in server.TOOL_WRITES.items() if w}
 
 
-def test_the_write_set_is_exactly_the_nineteen_writes() -> None:
-    assert len(WRITES) == 19
+def test_the_write_set_is_exactly_the_twenty_one_writes() -> None:
+    assert len(WRITES) == 21
     assert writes() == WRITES, writes() ^ WRITES
     assert {n for n, w in server.TOOL_WRITES.items() if w} == WRITES
 
@@ -203,7 +208,18 @@ def test_a_profile_below_the_binding_but_at_the_floor_is_allowed(bindings) -> No
 def test_harness_tools_are_denied_to_shipyard_agents_only(tool: str, agent: str) -> None:
     assert "parent session owns" in (decision(_event(tool, f"sy:{agent}", "a1")) or "")
     assert decision(_event(tool)) is None
-    assert decision(_event(tool, "patent:trace", "a1")) is None
+    assert decision(_event(tool, "other:trace", "a1")) is None
+
+
+def test_the_hook_matcher_hits_every_governed_tool_and_no_other() -> None:
+    hooks = json.loads((AGENTS_DIR.parent / "hooks" / "hooks.json").read_text(encoding="utf-8"))["hooks"]["PreToolUse"]
+    matcher = next(h["matcher"] for h in hooks if "agent_tool_guard" in h["hooks"][0]["command"])
+    governed = agent_tool_guard.HARNESS_TOOLS | agent_tool_guard.DISPATCH_TOOLS | {"PowerShell"}
+    governed |= {f"{p}get-issue" for p in agent_tool_guard.SY_PREFIXES}
+    missed = [t for t in governed if not re.search(matcher, t)]
+    assert not missed, f"matcher misses {missed}"
+    hit = [t for t in ("TaskCreate", "TaskUpdate") if re.search(matcher, t)]
+    assert not hit, f"matcher hits {hit}"
 
 
 def test_an_omitted_model_or_effort_is_filled_with_the_binding_and_a_passed_one_kept(monkeypatch, capsys) -> None:

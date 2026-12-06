@@ -200,6 +200,7 @@ def test_an_advisor_call_counts_the_requests_own_context_not_the_sum_of_its_iter
 
 def test_an_unreadable_subagent_dir_raises_rather_than_dropping_its_usage(monkeypatch):
     def denied_walk(top, onerror=None, **kwargs):
+        assert onerror is not None
         onerror(PermissionError(13, "Permission denied", str(top)))
         return iter(())
 

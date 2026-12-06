@@ -174,7 +174,10 @@ class _Scan:
     pr_mentioned: set[str] = field(default_factory=set)
     pr_linked: set[str] = field(default_factory=set)
     warnings: int = 0
-    gate_entries: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
+    gate_entries: dict[str, dict[Any, dict[str, Any]]] = field(default_factory=dict)
+    seen_records: set[str] = field(default_factory=set)
+    seen_tool_uses: set[str] = field(default_factory=set)
+    seen_results: set[str] = field(default_factory=set)
     bindings: Counter[tuple[str, str, str]] = field(default_factory=Counter)
     started: dict[str, str] = field(default_factory=dict)
     _path: str = ""
@@ -184,6 +187,10 @@ class _Scan:
         tool_uses: _ToolUses = {}
         self._path = str(path.resolve())
         for record in self._records(path):
+            if uuid := record.get("uuid"):
+                if uuid in self.seen_records:
+                    continue
+                self.seen_records.add(uuid)
             self.started.setdefault(self._path, record["timestamp"])
             if is_main:
                 self.timestamps.append(parse_ts(record["timestamp"]))
@@ -229,6 +236,9 @@ class _Scan:
                 continue
             name, tool_input = block["name"], block.get("input") or {}
             tool_uses[block["id"]] = (name, tool_input)
+            if block["id"] in self.seen_tool_uses:
+                continue
+            self.seen_tool_uses.add(block["id"])
             if is_main:
                 self.tool_skill[block["id"]] = self.skill
             self.pr_mentioned.update(url for s in _strings(tool_input) for url in PR_URL.findall(s))
@@ -278,6 +288,9 @@ class _Scan:
             self.first_prompt = self.first_prompt or human[:300]
 
     def _tool_result(self, block: dict[str, Any], tool_uses: _ToolUses, *, is_main: bool) -> None:
+        if block["tool_use_id"] in self.seen_results:
+            return
+        self.seen_results.add(block["tool_use_id"])
         name, tool_input = tool_uses.get(block["tool_use_id"], ("unknown", {}))
         text = _result_text(block.get("content"))
         urls = set(PR_URL.findall(text))
@@ -294,9 +307,13 @@ class _Scan:
         elif name == "AskUserQuestion" and is_main:
             self.ask_answers += 1
         elif name.endswith("ship_gate_round") and tool_input.get("entry"):
-            self.gate_entries.setdefault(self._path, []).append(_gate_entry(tool_input["entry"], text))
+            self._put_round(_gate_entry(tool_input["entry"], text))
+        elif name.endswith("ship_gate_round") and tool_input.get("findings"):
+            number = _round_number(text)
+            rounds = self.gate_entries.setdefault(self._path, {})
+            rounds.setdefault(number, {"round": number, "findings": []})["findings"] += _labels(tool_input["findings"])
         elif name.endswith("ship_state_update") and (legacy := _legacy_round(tool_input)):
-            self.gate_entries.setdefault(self._path, []).append(legacy)
+            self._put_round(legacy)
         if name != "Bash":
             return
         command = str(tool_input.get("command", ""))
@@ -307,6 +324,11 @@ class _Scan:
             # `git commit -q && git log --oneline -1` prints no bracket; its first line-leading SHA is the commit.
             leading = LEADING_SHA.search(text)
             self.commits.update(shas or ([leading.group(1)] if leading else []))
+
+    def _put_round(self, entry: dict[str, Any]) -> None:
+        # A resent entry or a repeated legacy snapshot carries the same number, so it replaces rather than adds.
+        rounds = self.gate_entries.setdefault(self._path, {})
+        rounds[entry["round"] if entry["round"] is not None else ("unnumbered", len(rounds))] = entry
 
     def _tally(self, what: str, skill: str | None = None) -> None:
         self.by_skill.setdefault(skill or self.skill, Counter())[what] += 1
@@ -407,14 +429,15 @@ def _gate_dispatches(
         if (root := root_of(agent_id)) is None:
             continue
         if str(metas.get(agent_id, {}).get("agentType") or "").split(":")[-1] == "gate":
-            fields = dict(gate_stop.FIELD.findall(gate_stop.brief_and_verdict(Path(path))[1]))
-            if "VERDICT_FILE" in fields and fields.get("REVIEWED_SHA") not in out[root]["verdicts"]:
-                out[root]["verdicts"].append(fields.get("REVIEWED_SHA"))
+            fields = gate_stop.finished_verdict(gate_stop.brief_and_verdict(Path(path))[1])
+            if fields and fields["REVIEWED_SHA"] not in out[root]["verdicts"]:
+                out[root]["verdicts"].append(fields["REVIEWED_SHA"])
         for model, counts in models.items():
             bucket = out[root]["tokens"].setdefault(model, Counter())
             bucket.update(counts)
         if agent_id == root:
-            out[root]["rounds"] = scan.gate_entries.get(path, [])
+            rounds = scan.gate_entries.get(path, {}).values()
+            out[root]["rounds"] = sorted(rounds, key=lambda r: (r["round"] is None, r["round"] or 0))
             out[root]["started_at"] = scan.started.get(path)
     ordered = sorted(out.values(), key=lambda d: (d["started_at"] or "", d["agent_id"]))
     return [{**d, "tokens": {m: dict(c) for m, c in d["tokens"].items()}} for d in ordered]
@@ -442,16 +465,20 @@ def _gate_entry(entry: Any, result: str) -> dict[str, Any]:
             entry = json.loads(entry)
         except json.JSONDecodeError:
             entry = {}
-    try:
-        number = json.loads(result).get("rounds_total")
-    except (json.JSONDecodeError, AttributeError):
-        number = None
     findings = entry.get("findings") if isinstance(entry, dict) else None
+    return {"round": _round_number(result), "findings": _labels(findings)}
+
+
+def _round_number(result: str) -> int | None:
+    try:
+        return json.loads(result).get("rounds_total")
+    except (json.JSONDecodeError, AttributeError):
+        return None
+
+
+def _labels(findings: Any) -> list[dict[str, Any]]:
     keep = ("disposition", "impact", "source", "kind")
-    return {
-        "round": number,
-        "findings": [{k: f.get(k) for k in keep} for f in findings or [] if isinstance(f, dict)],
-    }
+    return [{k: f.get(k) for k in keep} for f in findings if isinstance(f, dict)] if isinstance(findings, list) else []
 
 
 @dataclass

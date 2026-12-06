@@ -10,6 +10,7 @@ import json
 from pathlib import Path
 import subprocess
 from typing import Any
+from urllib.parse import urlparse
 
 import pytest
 
@@ -176,6 +177,32 @@ def test_a_repo_qualified_reference_matches_the_whole_repo_name_in_any_case():
     assert outcomes.follow_ups(row, prs) == ([], [9]), "another repo whose name ends in acme/widget is not a match"
 
 
+def test_a_revert_names_the_reverted_pr_right_after_the_word():
+    row = {
+        "repo": "acme/widget",
+        "number": 7,
+        "url": "https://git.example.test/acme/widget/pull/7",
+        "title": "T",
+        "merge_commit_sha": None,
+        "merged_at": "2026-10-01T00:00:00Z",
+    }
+    bodies = {8: "Follow-up to #7; reverts #12", 9: "Reverts acme/widget#7", 10: "Revert: pull request #7"}
+    prs = [{"number": n, "title": "x", "body": b, "createdAt": "2026-10-02T00:00:00Z"} for n, b in bodies.items()]
+    assert outcomes.follow_ups(row, prs) == ([9, 10], [8]), "#8 reverts #12, not #7, which it only follows up"
+
+
+def test_run_graphql_sends_the_host_to_gh(monkeypatch):
+    sent = []
+
+    def run(args: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        sent.append(args)
+        return subprocess.CompletedProcess(args, 0, stdout='{"data": {}}', stderr="")
+
+    monkeypatch.setattr(outcomes.subprocess, "run", run)
+    outcomes.run_graphql("query { viewer { login } }", {}, host="example.test")
+    assert sent[0][:4] == ["gh", "api", "--hostname", "example.test"], sent
+
+
 @pytest.mark.live
 def test_live_fetch_and_failed_checks_query_against_the_newest_merged_pr():
     """First pages only: the newest merged PR's creation day, by its author, plus one failed-checks query."""
@@ -185,10 +212,10 @@ def test_live_fetch_and_failed_checks_query_against_the_newest_merged_pr():
     )
     [newest] = json.loads(listed.stdout)
     owner, name = newest["url"].split("/")[3:5]
-    repo, login = f"{owner}/{name}", newest["author"]["login"]
+    repo, login, host = f"{owner}/{name}", newest["author"]["login"], urlparse(newest["url"]).hostname
     day = datetime.fromisoformat(newest["createdAt"].replace("Z", "+00:00")).astimezone(UTC).date()
     until = datetime.combine(day + timedelta(days=1), time.min, tzinfo=UTC)
-    rows = outcomes.fetch(repo, since=day, author=login, until=until)
+    rows = outcomes.fetch(repo, since=day, author=login, until=until, host=host)
     assert rows, f"no PR by the newest merged PR's author on {day} in {repo}"
     keys = set(next(iter(_rows().values())))
     assert {"reverted_by", "followed_up_by"} <= keys
@@ -198,7 +225,7 @@ def test_live_fetch_and_failed_checks_query_against_the_newest_merged_pr():
     # A green PR never sends the failed-checks query, so send it once for one commit of the same search.
     q = f"repo:{repo} is:pr created:{day.isoformat()}..{(until - timedelta(seconds=1)).isoformat()} " \
         f"sort:created-asc author:{login}"
-    page = outcomes.run_graphql(outcomes.PR_QUERY, {"q": q, "first": 1, "after": None})
+    page = outcomes.run_graphql(outcomes.PR_QUERY, {"q": q, "first": 1, "after": None}, host=host)
     commit_id = page["search"]["nodes"][0]["commits"]["nodes"][0]["commit"]["id"]
-    [node] = outcomes.run_graphql(outcomes.FAILED_CHECKS_QUERY, {"ids": [commit_id]})["nodes"]
+    [node] = outcomes.run_graphql(outcomes.FAILED_CHECKS_QUERY, {"ids": [commit_id]}, host=host)["nodes"]
     assert "checkSuites" in node and "status" in node, node

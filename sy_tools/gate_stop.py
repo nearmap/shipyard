@@ -29,9 +29,8 @@ def record(event: dict[str, Any]) -> Path | None:
     import yaml  # inline: hooks run on bare `python`, so only a gate's stop may need PyYAML
 
     brief, last = brief_and_verdict(Path(event["agent_transcript_path"]))
-    fields = dict(FIELD.findall(last))
-    split = SPLIT.search(last) or fields.get("TL;DR", "").endswith("review incomplete")
-    if not {"REVIEWED_SHA", "VERDICT_FILE"} <= fields.keys() or split:
+    fields = finished_verdict(last)
+    if fields is None:
         return None
     state = _state_file(brief)
     if state is None:
@@ -63,6 +62,19 @@ def main() -> int:
         print(f"sy gate_stop could not record the GATE round: {type(exc).__name__}: {exc}", file=sys.stderr)
         return 1
     return 0
+
+
+def finished_verdict(last: str) -> dict[str, str] | None:
+    """The `TL;DR`, `REVIEWED_SHA` and `VERDICT_FILE` fields of a finished gate return, else None.
+
+    A return missing `REVIEWED_SHA` or `VERDICT_FILE`, a `SPLIT_REQUIRED` return, or a `review incomplete` TL;DR
+    is not finished.
+    """
+    fields = dict(FIELD.findall(last))
+    split = SPLIT.search(last) or fields.get("TL;DR", "").endswith("review incomplete")
+    if not {"REVIEWED_SHA", "VERDICT_FILE"} <= fields.keys() or split:
+        return None
+    return fields
 
 
 def brief_and_verdict(transcript: Path) -> tuple[str, str]:

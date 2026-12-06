@@ -4,9 +4,8 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 import json
-import os
 from pathlib import Path
-import shutil
+from typing import Any
 
 import pytest
 
@@ -72,26 +71,7 @@ def test_row_folds_subagents_and_extracts_links_and_interventions():
 
 
 def test_a_gate_dispatch_costs_its_whole_agent_tree_against_the_round_it_recorded(tmp_path):
-    def jsonl(path: Path, *records: dict) -> None:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text("".join(json.dumps(r) + "\n" for r in records))
-
-    def usage(msg: str, n: int, *content: dict) -> dict:
-        model = {
-            "id": msg,
-            "model": "model-big",
-            "usage": {"input_tokens": n, "output_tokens": 1},
-            "content": list(content),
-        }
-        return {"type": "assistant", "timestamp": "2026-01-05T10:00:00Z", "message": model}
-
-    finding = {
-        "root_cause_key": "k",
-        "disposition": "accepted",
-        "impact": "breaking",
-        "source": "gate",
-        "kind": "spec_gap",
-    }
+    jsonl, usage, finding = _jsonl, _usage, FINDING
     call = {
         "type": "tool_use",
         "id": "g",
@@ -131,6 +111,68 @@ def test_a_gate_dispatch_costs_its_whole_agent_tree_against_the_round_it_recorde
     assert [e["round"] for e in d["rounds"]] == [2], "an older build's round is the newest entry it appended"
 
 
+def test_a_round_captured_twice_is_one_round_and_late_findings_join_it(tmp_path):
+    late = {**FINDING, "source": "automated-reviewer", "kind": "build_defect"}
+    entry = {"name": "mcp__plugin_sy_sy__ship_gate_round", "input": {"entry": json.dumps({"findings": [FINDING]})}}
+    calls = [entry, entry, {"name": "mcp__plugin_sy_sy__ship_gate_round", "input": {"findings": [late]}}]
+    main = _gate_tree(tmp_path, _calls_and_results(calls, json.dumps({"rounds_total": 1})))
+    [d] = sessions.session_row(main)["gate_dispatches"]
+    labels = ("disposition", "impact", "source", "kind")
+    assert d["rounds"] == [{"round": 1, "findings": [{k: f[k] for k in labels} for f in (FINDING, late)]}], (
+        "a resent entry returns the same rounds_total; findings= extends the round it names"
+    )
+
+    snapshot = {"name": "mcp__plugin_sy_sy__ship_state_update"}
+    snapshot["input"] = {"fields": {"gate_round_log": [{"round": 1, "findings": [FINDING]}]}}
+    main = _gate_tree(tmp_path, _calls_and_results([snapshot, snapshot], "{}"))
+    [d] = sessions.session_row(main)["gate_dispatches"]
+    assert [r["round"] for r in d["rounds"]] == [1], "two identical legacy snapshots are one round"
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["SPLIT_REQUIRED: two areas\nREVIEWED_SHA: abc\nVERDICT_FILE: /v.md", "TL;DR: safe to ship\nVERDICT_FILE: /v.md"],
+)
+def test_an_unfinished_gate_return_is_no_verdict(tmp_path, text):
+    main = _gate_tree(tmp_path, [], text)
+    [d] = sessions.session_row(main)["gate_dispatches"]
+    assert d["verdicts"] == [], "a split, or a return without REVIEWED_SHA, finished no verdict"
+
+
+def test_replayed_transcript_records_count_once(tmp_path):
+    def user(uuid: str, content: Any) -> dict:
+        return {"type": "user", "uuid": uuid, "timestamp": "2026-01-05T10:01:00Z", "message": {"content": content}}
+
+    agent = {"type": "tool_use", "id": "t1", "name": "Agent", "input": {"subagent_type": "sy:hunt"}}
+    ask = {"type": "tool_use", "id": "t2", "name": "AskUserQuestion", "input": {"questions": []}}
+    results = [
+        {"type": "tool_result", "tool_use_id": "t1", "is_error": True, "content": "boom"},
+        {"type": "tool_result", "tool_use_id": "t2", "content": "yes"},
+    ]
+    reply = _usage("m1", 1, agent, ask)
+    main = tmp_path / "s.jsonl"
+    _jsonl(
+        main,
+        user("u1", "hi"),
+        {**reply, "uuid": "a1"},
+        {**reply, "uuid": "a2"},
+        user("r1", results),
+        user("r2", results),
+        user("u1", "hi"),
+    )
+    row = sessions.session_row(main)
+    assert row["agents"]["dispatched"] == {"sy:hunt": 1}
+    assert row["tool_errors"] == {"Agent": 1}
+    assert row["interventions"] == {
+        "user_turns": 1,
+        "interrupts": 0,
+        "ask_user_question": 1,
+        "ask_answers": 1,
+        "permission_denials": 0,
+    }
+    assert row["by_skill"] == {"none": {"user_turns": 1, "asks": 1, "tool_errors": 1}}
+
+
 def test_an_advisor_call_counts_the_requests_own_context_not_the_sum_of_its_iterations(tmp_path):
     """Top-level usage sums the two `message` iterations (201k); the context is the last one's 101k."""
 
@@ -156,13 +198,64 @@ def test_an_advisor_call_counts_the_requests_own_context_not_the_sum_of_its_iter
     assert sessions.session_row(path)["cache"]["peak_context"] == 101_000
 
 
-@pytest.mark.skipif(os.geteuid() == 0, reason="root reads a mode-000 directory")
-def test_an_unreadable_subagent_dir_raises_rather_than_dropping_its_usage(tmp_path):
-    shutil.copytree(FIXTURES, tmp_path / "projects")
-    subagents = tmp_path / "projects" / "-work-widgets" / "s1" / "subagents"
-    subagents.chmod(0)
-    try:
-        with pytest.raises(PermissionError):
-            sessions.session_row(tmp_path / "projects" / "-work-widgets" / "s1.jsonl")
-    finally:
-        subagents.chmod(0o755)
+def test_an_unreadable_subagent_dir_raises_rather_than_dropping_its_usage(monkeypatch):
+    def denied_walk(top, onerror=None, **kwargs):
+        onerror(PermissionError(13, "Permission denied", str(top)))
+        return iter(())
+
+    monkeypatch.setattr(sessions.os, "walk", denied_walk)
+    with pytest.raises(PermissionError):
+        sessions.session_row(FIXTURES / "-work-widgets" / "s1.jsonl")
+
+
+def test_an_unreadable_project_dir_raises_rather_than_dropping_its_sessions(monkeypatch):
+    iterdir = Path.iterdir
+
+    def denied_iterdir(self: Path):
+        if self.name == "-work-widgets":
+            raise PermissionError(13, "Permission denied", str(self))
+        return iterdir(self)
+
+    monkeypatch.setattr(sessions.Path, "iterdir", denied_iterdir)
+    with pytest.raises(PermissionError):
+        sessions.collect(FIXTURES)
+
+
+FINDING = {"root_cause_key": "k", "disposition": "accepted", "impact": "breaking", "source": "gate", "kind": "spec_gap"}
+
+
+def _jsonl(path: Path, *records: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("".join(json.dumps(r) + "\n" for r in records))
+
+
+def _usage(msg: str, n: int, *content: dict) -> dict:
+    model = {
+        "id": msg,
+        "model": "model-big",
+        "usage": {"input_tokens": n, "output_tokens": 1},
+        "content": list(content),
+    }
+    return {"type": "assistant", "timestamp": "2026-01-05T10:00:00Z", "message": model}
+
+
+def _calls_and_results(calls: list[dict], result: str) -> list[dict]:
+    """Each tool call in its own request, followed by its successful result."""
+    records = []
+    for i, call in enumerate(calls):
+        records.append(_usage(f"m{i}", 1, {"type": "tool_use", "id": f"c{i}", **call}))
+        content = [{"type": "tool_result", "tool_use_id": f"c{i}", "content": result}]
+        records.append({"type": "user", "timestamp": "2026-01-05T10:01:00Z", "message": {"content": content}})
+    return records
+
+
+def _gate_tree(root: Path, worker: list[dict], verdict: str = "") -> Path:
+    """A main transcript whose ship-gate worker wrote `worker` and whose sy:gate child returned `verdict`."""
+    main = root / "s.jsonl"
+    _jsonl(main, _usage("main", 1))
+    sub = root / "s" / "subagents"
+    _jsonl(sub / "agent-w.jsonl", *worker)
+    _jsonl(sub / "agent-v.jsonl", _usage("v", 1, {"type": "text", "text": verdict}))
+    (sub / "agent-w.meta.json").write_text(json.dumps({"agentType": "sy:ship-gate", "spawnDepth": 1}))
+    (sub / "agent-v.meta.json").write_text(json.dumps({"agentType": "sy:gate", "parentAgentId": "w", "spawnDepth": 2}))
+    return main

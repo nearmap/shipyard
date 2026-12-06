@@ -9,6 +9,7 @@ from __future__ import annotations
 from collections import Counter
 from collections.abc import Callable, Iterable
 from datetime import date, datetime, timedelta
+import functools
 import json
 import re
 import subprocess
@@ -90,15 +91,17 @@ def fetch(
     author: str = "@me",
     runner: Runner | None = None,
     until: datetime | None = None,
+    host: str | None = None,
 ) -> list[dict[str, Any]]:
     """Every PR in `repo` (`owner/name`) by `author` created on or after `since` and before `until`, as outcome rows.
 
     Reverts are also looked for among PRs by anyone (one extra search); follow-ups only among `author`'s own PRs.
     Both are found only among PRs created inside the same `since`/`until` window, so with `until` set a revert or
     follow-up created later is missed. A failed `gh` call raises with its stderr, and a search the code host caps
-    short of its result count raises rather than returning a partial list.
+    short of its result count raises rather than returning a partial list. Without `runner`, queries go to `host`,
+    or by default to `gh`'s own host, which honours `GH_HOST`.
     """
-    run = runner or run_graphql
+    run = runner or functools.partial(run_graphql, host=host)
     created = f">={since.isoformat()}"
     if until is not None:
         created = f"{since.isoformat()}..{(until - timedelta(seconds=1)).isoformat()}"
@@ -204,7 +207,7 @@ def follow_ups(row: dict[str, Any], candidates: Iterable[dict[str, Any]]) -> tup
     """`(reverted_by, followed_up_by)`: PR numbers among `candidates` created after `row` merged.
 
     A revert's title starts `Revert "<title>"` with the whole title quoted, or its body says
-    `This reverts commit <merge sha>`, or it names `#<number>` beside the word revert. A follow-up references
+    `This reverts commit <merge sha>`, or it names `#<number>` right after the word revert. A follow-up references
     `#<number>` or the PR URL within 30 days of merge.
     """
     if not row["merged_at"]:
@@ -212,6 +215,9 @@ def follow_ups(row: dict[str, Any], candidates: Iterable[dict[str, Any]]) -> tup
     merged = _ts(row["merged_at"])
     ref = re.compile(
         rf"(?:(?<![\w/])|(?<![\w.-]){re.escape(row['repo'])})#{row['number']}\b|{re.escape(row['url'])}(?!\d)", re.I
+    )
+    revert_ref = re.compile(
+        rf"\brevert(?:s|ed|ing)?\b[^\S\n]*:?[^\S\n]*(?:(?:pr|pull request)[^\S\n]+)?(?:{ref.pattern})", re.I
     )
     reverted, followed = [], []
     for c in sorted(candidates, key=lambda c: c["number"]):
@@ -223,7 +229,7 @@ def follow_ups(row: dict[str, Any], candidates: Iterable[dict[str, Any]]) -> tup
         if (
             c["title"].startswith(f'Revert "{row["title"]}"')
             or (sha and f"This reverts commit {sha}" in text)
-            or (ref.search(text) and re.search(r"\brevert", text, re.I))
+            or revert_ref.search(text)
         ):
             reverted.append(c["number"])
         elif created - merged <= FOLLOW_UP_WINDOW and ref.search(text):
@@ -231,9 +237,12 @@ def follow_ups(row: dict[str, Any], candidates: Iterable[dict[str, Any]]) -> tup
     return reverted, followed
 
 
-def run_graphql(query: str, variables: dict[str, Any]) -> dict[str, Any]:
-    """Run one query through `gh api graphql` and return its `data`; raise with stderr on any failure."""
-    args = ["gh", "api", "graphql", "-f", f"query={query}"]
+def run_graphql(query: str, variables: dict[str, Any], host: str | None = None) -> dict[str, Any]:
+    """Run one query through `gh api graphql` and return its `data`; raise with stderr on any failure.
+
+    `host` defaults to `gh`'s own, which honours `GH_HOST`.
+    """
+    args = ["gh", "api", *(["--hostname", host] if host else []), "graphql", "-f", f"query={query}"]
     for key, value in variables.items():
         if isinstance(value, list):
             args += [a for v in value for a in ("-f", f"{key}[]={v}")]

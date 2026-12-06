@@ -445,7 +445,7 @@ def dispatch_binding(name: str, model: str | None = None, effort: str | None = N
         "model_clamped": model_clamped,
         "effort_clamped": effort_clamped,
         "source": "override" if overridden else provenance.get(f"models.agents.{name}.model", "shipped-default"),
-        "below_shipped_default": _below_shipped(name, resolved_model, resolved_effort, tiers),
+        "below_shipped_default": _below_shipped(name, resolved_model, resolved_effort),
     }
 
 
@@ -464,7 +464,7 @@ def agent_floor(name: str, values: dict | None = None) -> dict:
         "min_model": _resolve_tier(binding.get("min_model", shipped.get("min_model")), tiers),
         "min_effort": binding.get("min_effort", shipped.get("min_effort")),
         "shipped": {
-            "min_model": _resolve_tier(shipped.get("min_model"), tiers),
+            "min_model": _resolve_tier(shipped.get("min_model"), _shipped_tiers()),
             "min_effort": shipped.get("min_effort"),
         },
         "why": shipped.get("why"),
@@ -480,6 +480,9 @@ def weakened() -> list[str]:
         for field, shipped in b["below_shipped_default"].items():
             key = f"models.agents.{name}"
             layer = provenance.get(f"{key}.{field}") or provenance.get(f"{key}.min_{field}")
+            tier_layer = provenance.get(f"models.tiers.{values['models']['agents'][name].get(field)}")
+            if field == "model" and tier_layer not in (None, "shipped-default"):
+                layer = tier_layer
             out.append(f"{name} {field} is {b[field]!r}, below the shipped {shipped!r} (set in {layer or 'unknown'})")
     return out
 
@@ -906,29 +909,53 @@ def _resolve_uncached() -> _Resolved:
             provenance[key] = label
         values = _deep_merge(values, layer)
     values.pop("$schema", None)
+    _check_model_shapes(loaded)
     _apply_derived_defaults(values, provenance, root)
-    refused = _hold_committed_floors(values, provenance, loaded.get("repo-committed", {}))
+    lock_tiers = _shipped_tiers()
+    for label in ("user-global", "repo-committed"):
+        lock_tiers |= loaded.get(label, {}).get("models", {}).get("tiers", {})
+    refused = _hold_committed_floors(values, provenance, loaded.get("repo-committed", {}), lock_tiers)
     return _Resolved(values=values, provenance=provenance, root=root, refused_locks=refused)
 
 
-def _hold_committed_floors(values: dict, provenance: dict[str, str], committed: dict) -> list[str]:
-    """Restore each committed `min_model`/`min_effort` a repo-local layer lowered, one refusal per restore."""
+def _hold_committed_floors(values: dict, provenance: dict[str, str], committed: dict, lock_tiers: dict) -> list[str]:
+    """Restore each committed `min_model`/`min_effort` the repo-local layer lowered, one refusal per restore.
+
+    A `min_model` lock resolves through `lock_tiers`, the tiers without the repo-local layer, so a local tier
+    remap lowers it as surely as a local `min_model` does. `min_effort` compares raw: effort has no tiers.
+    """
     tiers = values.get("models", {}).get("tiers", {})
     refused = []
     for name, locked in sorted(committed.get("models", {}).get("agents", {}).items()):
-        for field, order in (("min_model", MODEL_ORDER), ("min_effort", EFFORT_ORDER)):
-            key, lock = f"models.agents.{name}.{field}", locked.get(field)
-            if lock is None or provenance.get(key) != "repo-local":
+        binding = values["models"]["agents"][name]
+        model_lock = _resolve_tier(locked.get("min_model"), lock_tiers)
+        for field, order, held, effective in (
+            ("min_model", MODEL_ORDER, model_lock, _resolve_tier(binding.get("min_model"), tiers)),
+            ("min_effort", EFFORT_ORDER, locked.get("min_effort"), binding.get("min_effort")),
+        ):
+            if held not in order or (effective in order and order.index(effective) >= order.index(held)):
                 continue
-            binding = values["models"]["agents"][name]
-            local, floor = _resolve_tier(binding[field], tiers), _resolve_tier(lock, tiers)
-            if floor in order and (local not in order or order.index(local) < order.index(floor)):
-                refused.append(
-                    f"{key} is {binding[field]!r} (from repo-local) but the committed config locks it at {lock!r}; "
-                    "the committed floor holds. Remove the repo-local value, or lower the committed one."
-                )
-                binding[field], provenance[key] = lock, "repo-committed"
+            key = f"models.agents.{name}.{field}"
+            refused.append(
+                f"{key} is {binding[field]!r} (from {provenance.get(key)}) and resolves to {effective!r}, but the "
+                f"committed config locks it at {locked[field]!r}, which resolves to {held!r}; the committed floor "
+                "holds. Remove the repo-local value or tier, or lower the committed one."
+            )
+            binding[field], provenance[key] = held, "repo-committed"
     return refused
+
+
+def _check_model_shapes(loaded: dict[str, dict]) -> None:
+    for label, layer in loaded.items():
+        models = layer.get("models", {})
+        if not isinstance(models, dict):
+            raise ConfigError(f"{label}: models must be an object")
+        for key in ("tiers", "agents"):
+            if not isinstance(models.get(key, {}), dict):
+                raise ConfigError(f"{label}: models.{key} must be an object")
+        for name, binding in models.get("agents", {}).items():
+            if not isinstance(binding, dict):
+                raise ConfigError(f"{label}: models.agents.{name} must be an object")
 
 
 def _apply_derived_defaults(values: dict, provenance: dict[str, str], root: Path) -> None:
@@ -952,7 +979,9 @@ def _validate_models(values: dict, provenance: dict[str, str]) -> list[str]:
     models = values.get("models", {})
     tiers = models.get("tiers", {})
     for tier, alias in sorted(tiers.items()):
-        if alias not in MODEL_ORDER:
+        if tier in MODEL_ORDER:
+            errors.append(f"models.tiers.{tier} is named after a model; a model alias always means that model.")
+        elif alias not in MODEL_ORDER:
             errors.append(f"models.tiers.{tier} is {alias!r}, which is not a known model.")
     for name, binding in sorted(models.get("agents", {}).items()):
         source = provenance.get(f"models.agents.{name}.model", "shipped-default")
@@ -971,7 +1000,11 @@ def _validate_models(values: dict, provenance: dict[str, str]) -> list[str]:
             )
         effort = binding.get("effort")
         min_effort = floor.get("min_effort")
-        if effort and min_effort and EFFORT_ORDER.index(effort) < EFFORT_ORDER.index(min_effort):
+        if (
+            effort in EFFORT_ORDER
+            and min_effort in EFFORT_ORDER
+            and EFFORT_ORDER.index(effort) < EFFORT_ORDER.index(min_effort)
+        ):
             errors.append(f"models.agents.{name}.effort is {effort!r} but {name} has a floor of {min_effort!r}.")
         if effort and alias not in EFFORT_CAPABLE:
             errors.append(
@@ -1080,15 +1113,19 @@ def _fill_ledger() -> Path:
 
 
 def _resolve_tier(value: object, tiers: dict) -> object:
-    return tiers.get(value, value) if isinstance(value, str) else value
+    return tiers.get(value, value) if isinstance(value, str) and value not in MODEL_ORDER else value
 
 
-def _below_shipped(name: str, model: object, effort: object, tiers: dict) -> dict[str, str]:
+def _shipped_tiers() -> dict:
+    return _load_json(plugin_root() / "config" / "defaults.json").get("models", {}).get("tiers", {})
+
+
+def _below_shipped(name: str, model: object, effort: object) -> dict[str, str]:
     """The shipped default model or effort for `name` that the resolved `model` or `effort` sits below."""
     shipped = _load_json(plugin_root() / "config" / "defaults.json").get("models", {}).get("agents", {}).get(name, {})
     out = {}
     for field, value, want, order in (
-        ("model", model, _resolve_tier(shipped.get("model"), tiers), MODEL_ORDER),
+        ("model", model, _resolve_tier(shipped.get("model"), _shipped_tiers()), MODEL_ORDER),
         ("effort", effort, shipped.get("effort"), EFFORT_ORDER),
     ):
         if value in order and want in order and order.index(value) < order.index(want):

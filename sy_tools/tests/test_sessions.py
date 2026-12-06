@@ -1,0 +1,151 @@
+"""`sessions.collect` over the hand-written session tree in `fixtures/sessions/`; expected values are read off it."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+import json
+from pathlib import Path
+
+from sy_tools import sessions
+
+FIXTURES = Path(__file__).parent / "fixtures" / "sessions"
+
+
+def test_row_folds_subagents_and_extracts_links_and_interventions():
+    rows = sessions.collect(FIXTURES, since=datetime(2026, 1, 1, tzinfo=UTC))
+    assert [r["session_id"] for r in rows] == ["s1"], "s0 ended before `since` and must be skipped"
+    row = rows[0]
+    assert (row["started_at"], row["ended_at"], row["active_minutes"]) == (
+        "2026-01-05T10:00:00Z",
+        "2026-01-05T11:01:00Z",
+        11.0,
+    ), "the 50-minute idle gap before the last turn is not active time"
+    assert row["links"] == {
+        "branches": ["ABC-12/widgets", "DEF-3/side"],
+        "commits": ["1a2b3c4", "9f8e7d6"],
+        "pr_urls_created": ["https://git.example.com/example/widgets/pull/7"],
+        "pr_urls_mentioned": ["https://git.example.com/example/widgets/pull/5"],
+        "pr_urls_linked": ["https://git.example.com/example/widgets/pull/7"],
+        "issue_keys": ["ABC-12", "DEF-3"],
+    }
+    assert row["interventions"] == {
+        "user_turns": 2,
+        "interrupts": 1,
+        "ask_user_question": 1,
+        "ask_answers": 1,
+        "permission_denials": 1,
+    }, "the blob's echoed AskUserQuestion, command wrappers, meta, peer and compact records are not human turns"
+    assert row["compactions"] == 1
+    assert row["warnings"] == 1
+    assert row["skills"] == {"slash": {"sy:ship": 1}, "tool": {"sy:standards": 1}, "tool_nested": {}}
+    assert row["by_skill"] == {
+        "none": {"user_turns": 1},
+        "sy:ship": {"asks": 1, "tool_errors": 1, "permission_denials": 1},
+        "sy:standards": {"interrupts": 1, "user_turns": 1},
+    }, "a later Skill call takes over; a tool error stays with the skill current when its call was issued"
+    assert row["tool_error_classes"] == {"user_denied": 1, "not_found": 1}
+    assert row["agents"] == {
+        "dispatched": {"sy:hunt": 1},
+        "spawned": {"sy:debater": 1, "sy:hunt": 1},
+        "max_spawn_depth": 2,
+    }
+    assert row["tool_errors"] == {"Edit": 1, "Read": 1}
+    assert row["usage"]["totals"]["input_tokens"] == 312
+    assert {m: t["output_tokens"] for m, t in row["usage"]["by_model"].items()} == {"model-big": 103, "model-small": 7}
+    tokens = row["tokens"]
+    assert tokens["main"]["model-big"]["cache_write_1h_input_tokens"] == 900
+    assert tokens["subagents"]["model-small"]["input_tokens"] == 11
+    assert tokens["by_skill"]["sy:ship"]["model-small"]["input_tokens"] == 11, (
+        "the nested debater's tokens reach sy:ship through its parent's dispatch"
+    )
+    assert set(tokens["by_agent_type"]) == {"sy:hunt", "sy:debater"}
+    assert row["cache"] == {
+        "peak_context": 901,
+        "gt_5m": {"gaps": 1, "write_tokens": {"model-big": {"5m": 0, "1h": 900}}},
+        "gt_1h": {"gaps": 0, "write_tokens": {}},
+    }, "the reply after the 55-minute gap rewrote the cache"
+
+
+def test_a_gate_dispatch_costs_its_whole_agent_tree_against_the_round_it_recorded(tmp_path):
+    def jsonl(path: Path, *records: dict) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("".join(json.dumps(r) + "\n" for r in records))
+
+    def usage(msg: str, n: int, *content: dict) -> dict:
+        model = {
+            "id": msg,
+            "model": "model-big",
+            "usage": {"input_tokens": n, "output_tokens": 1},
+            "content": list(content),
+        }
+        return {"type": "assistant", "timestamp": "2026-01-05T10:00:00Z", "message": model}
+
+    finding = {
+        "root_cause_key": "k",
+        "disposition": "accepted",
+        "impact": "breaking",
+        "source": "gate",
+        "kind": "spec_gap",
+    }
+    call = {
+        "type": "tool_use",
+        "id": "g",
+        "name": "mcp__plugin_sy_sy__ship_gate_round",
+        "input": {"entry": json.dumps({"findings": [finding]})},
+    }
+    result = {"type": "tool_result", "tool_use_id": "g", "content": json.dumps({"rounds_total": 2})}
+    main = tmp_path / "s.jsonl"
+    jsonl(main, usage("m0", 1))
+    sub = tmp_path / "s" / "subagents"
+    jsonl(
+        sub / "agent-w.jsonl",
+        usage("m1", 100, call),
+        {"type": "user", "timestamp": "2026-01-05T10:01:00Z", "message": {"role": "user", "content": [result]}},
+    )
+    verdict = {"type": "text", "text": "TL;DR: safe to ship\nREVIEWED_SHA: abc\nVERDICT_FILE: /v.md"}
+    jsonl(sub / "agent-v.jsonl", usage("m2", 50, verdict))
+    jsonl(sub / "agent-x.jsonl", usage("m3", 7))
+    (sub / "agent-w.meta.json").write_text(json.dumps({"agentType": "sy:ship-gate", "spawnDepth": 1}))
+    (sub / "agent-v.meta.json").write_text(json.dumps({"agentType": "sy:gate", "parentAgentId": "w", "spawnDepth": 2}))
+    (sub / "agent-x.meta.json").write_text(json.dumps({"agentType": "sy:sweep", "spawnDepth": 1}))
+    [d] = sessions.session_row(main)["gate_dispatches"]
+    assert d["rounds"] == [
+        {"round": 2, "findings": [{k: finding[k] for k in ("disposition", "impact", "source", "kind")}]}
+    ]
+    assert d["tokens"]["model-big"]["input_tokens"] == 150, "the gate worker and its sy:gate child, not the sweep"
+    assert d["verdicts"] == ["abc"], "the finished sy:gate verdict's REVIEWED_SHA"
+    legacy = {"type": "tool_use", "id": "u", "name": "mcp__plugin_sy_sy__ship_state_update"}
+    legacy["input"] = {"fields": {"gate_round_log": [{"round": 1}, {"round": 2, "findings": [finding]}]}}
+    done = {"type": "tool_result", "tool_use_id": "u", "content": "{}"}
+    jsonl(
+        sub / "agent-w.jsonl",
+        usage("m1", 100, legacy),
+        {"type": "user", "timestamp": "2026-01-05T10:01:00Z", "message": {"role": "user", "content": [done]}},
+    )
+    [d] = sessions.session_row(main)["gate_dispatches"]
+    assert [e["round"] for e in d["rounds"]] == [2], "an older build's round is the newest entry it appended"
+
+
+def test_an_advisor_call_counts_the_requests_own_context_not_the_sum_of_its_iterations(tmp_path):
+    """Top-level usage sums the two `message` iterations (201k); the context is the last one's 101k."""
+
+    def it(kind: str, read: int) -> dict:
+        return {"type": kind, "input_tokens": 10, "cache_read_input_tokens": read, "cache_creation_input_tokens": 990}
+
+    iterations = [it("message", 99_000), it("advisor_message", 99_000), it("message", 100_000)]
+    usage = {"input_tokens": 20, "cache_read_input_tokens": 199_000, "cache_creation_input_tokens": 1980}
+    user = {"type": "user", "timestamp": "2026-11-20T01:00:00Z", "message": {"role": "user", "content": "hi"}}
+    reply = {
+        "type": "assistant",
+        "timestamp": "2026-11-20T01:00:05Z",
+        "requestId": "r1",
+        "message": {
+            "id": "m1",
+            "model": "claude-opus-5-5",
+            "content": [{"type": "text", "text": "ok"}],
+            "usage": {**usage, "iterations": iterations},
+        },
+    }
+    path = tmp_path / "s.jsonl"
+    path.write_text("".join(json.dumps(r) + "\n" for r in (user, reply)), encoding="utf-8")
+    assert sessions.session_row(path)["cache"]["peak_context"] == 101_000

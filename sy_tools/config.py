@@ -69,6 +69,7 @@ class _Resolved:
     values: dict
     provenance: dict[str, str]
     root: Path
+    refused_locks: list[str]
 
 
 _STATE: _Resolved | None = None
@@ -394,24 +395,41 @@ def agent_binding(name: str, model: str | None = None, effort: str | None = None
     capped at `effort_ceiling()`, the value an observed effort is checked against. An unknown override,
     or an effort on a model that is not effort-capable, is a `ConfigError` rather than a value passed on.
     """
+    binding = dispatch_binding(name, model, effort)
+    ceiling, ceiling_source = effort_ceiling()
+    expected_effort = binding["effort"]
+    if expected_effort in EFFORT_ORDER and EFFORT_ORDER.index(str(expected_effort)) > EFFORT_ORDER.index(ceiling):
+        expected_effort = ceiling
+    return {
+        **binding,
+        "effort_expected": expected_effort,
+        "effort_ceiling": ceiling,
+        "effort_ceiling_source": ceiling_source,
+    }
+
+
+def dispatch_binding(name: str, model: str | None = None, effort: str | None = None) -> dict:
+    """The model and effort one agent is dispatched with: `agent_binding` without the runtime's effort ceiling.
+
+    Resolves the configured binding, applies `model`/`effort` overrides, clamps both up to `agent_floor`,
+    and reports in `below_shipped_default` each value that sits below the shipped default. It never reads
+    transcripts, so a per-dispatch caller pays no ceiling scan. Raises `ConfigError` on an unknown agent,
+    an unknown override, or an overridden effort on a model that is not effort-capable.
+    """
     values, provenance = resolve()
     agents = values.get("models", {}).get("agents", {})
     if name not in agents:
         raise ConfigError(f"unknown agent {name!r}. Known agents: {', '.join(sorted(agents))}")
     tiers = values.get("models", {}).get("tiers", {})
-    floors = _load_json(plugin_root() / "config" / "floors.json").get(name, {})
+    floors = agent_floor(name, values)
     requested_model = _resolve_tier(agents[name].get("model") if model is None else model, tiers)
     requested_effort = agents[name].get("effort") if effort is None else effort
     if model is not None and requested_model not in MODEL_ORDER:
         raise ConfigError(f"model override {model!r} for {name} is not a known model or tier.")
     if effort is not None and effort not in EFFORT_ORDER:
         raise ConfigError(f"effort override {effort!r} for {name} is not one of {', '.join(EFFORT_ORDER)}.")
-    resolved_model, model_clamped = _clamp(requested_model, _resolve_tier(floors.get("min_model"), tiers), MODEL_ORDER)
-    resolved_effort, effort_clamped = _clamp(requested_effort, floors.get("min_effort"), EFFORT_ORDER)
-    ceiling, ceiling_source = effort_ceiling()
-    expected_effort = resolved_effort
-    if resolved_effort in EFFORT_ORDER and EFFORT_ORDER.index(str(resolved_effort)) > EFFORT_ORDER.index(ceiling):
-        expected_effort = ceiling
+    resolved_model, model_clamped = _clamp(requested_model, floors["min_model"], MODEL_ORDER)
+    resolved_effort, effort_clamped = _clamp(requested_effort, floors["min_effort"], EFFORT_ORDER)
     overridden = model is not None or effort is not None
     if overridden and resolved_effort and resolved_model not in EFFORT_CAPABLE:
         raise ConfigError(
@@ -426,11 +444,60 @@ def agent_binding(name: str, model: str | None = None, effort: str | None = None
         "effort_requested": requested_effort,
         "model_clamped": model_clamped,
         "effort_clamped": effort_clamped,
-        "effort_expected": expected_effort,
-        "effort_ceiling": ceiling,
-        "effort_ceiling_source": ceiling_source,
         "source": "override" if overridden else provenance.get(f"models.agents.{name}.model", "shipped-default"),
+        "below_shipped_default": _below_shipped(name, resolved_model, resolved_effort),
     }
+
+
+def agent_floor(name: str, values: dict | None = None) -> dict:
+    """The lowest model and effort `name` may dispatch at, and where each came from.
+
+    `models.agents.<name>.min_model` and `min_effort` in any config layer replace the shipped floor in
+    `config/floors.json`, lower included: the shipped values are defaults, and a lower one is reported by
+    `below_shipped_default` rather than refused.
+    """
+    values = resolve()[0] if values is None else values
+    tiers = values.get("models", {}).get("tiers", {})
+    shipped = _load_json(plugin_root() / "config" / "floors.json").get(name, {})
+    binding = values.get("models", {}).get("agents", {}).get(name, {})
+    return {
+        "min_model": _resolve_tier(binding.get("min_model", shipped.get("min_model")), tiers),
+        "min_model_declared": binding.get("min_model", shipped.get("min_model")),
+        "min_effort": binding.get("min_effort", shipped.get("min_effort")),
+        "shipped": {
+            "min_model": _resolve_tier(shipped.get("min_model"), _shipped_tiers()),
+            "min_effort": shipped.get("min_effort"),
+        },
+        "why": shipped.get("why"),
+    }
+
+
+def weakened() -> list[str]:
+    """One line per agent whose resolved binding sits below what Shipyard ships, naming the layer that lowered it."""
+    values, provenance = resolve()
+    out = []
+    for name in sorted(values.get("models", {}).get("agents", {})):
+        b = dispatch_binding(name)
+        for field, shipped in b["below_shipped_default"].items():
+            key = f"models.agents.{name}"
+            layer = provenance.get(f"{key}.{field}") or provenance.get(f"{key}.min_{field}")
+            raw = values["models"]["agents"][name].get(field)
+            is_tier = isinstance(raw, str) and raw not in MODEL_ORDER
+            tier_layer = provenance.get(f"models.tiers.{raw}") if is_tier else None
+            if field == "model" and tier_layer not in (None, "shipped-default"):
+                layer = tier_layer
+            out.append(f"{name} {field} is {b[field]!r}, below the shipped {shipped!r} (set in {layer or 'unknown'})")
+    return out
+
+
+def record_dispatch_fill(session_id: str, agent: str, model: str | None, effort: str | None) -> None:
+    """Log one dispatch whose omitted `model`/`effort` the agent tool guard filled below the shipped default.
+
+    The transcript keeps the dispatch as the caller wrote it, so the filled fields are read from this log.
+    """
+    entry = {"session_id": session_id, "agent": agent, "model": model, "effort": effort, "count": 1}
+    with _fill_ledger().open("a", encoding="utf-8") as ledger:
+        ledger.write(json.dumps(entry) + "\n")
 
 
 def effort_ceiling() -> tuple[str, str]:
@@ -495,10 +562,9 @@ def scratch_dir(identifier: str) -> Path:
 def repo_scratch_dir(start: Path | None = None) -> Path:
     """This repository's own scratch directory, resolved identically from any worktree of it.
 
-    `start` names the directory to resolve from — a hook passes the event's own cwd, so guard and
-    guarded resolve from one cwd concept; the default is the resolved repository root, which is what a
-    direct in-session caller means. Refuses when the resolved directory contains, or is, any worktree
-    of this repository.
+    `start` names the directory to resolve from; the default is the resolved repository root, which the
+    `scratch_dir` tool and the review guard both use, so guard and guarded agree. Refuses when the resolved
+    directory contains, or is, any worktree of this repository.
     """
     origin = Path(start) if start is not None else repo_root()
     common = _git_common_dir(origin)
@@ -639,6 +705,8 @@ def validate() -> list[str]:
         values, provenance = resolve()
     except ConfigError as exc:
         return [str(exc), *errors]
+    assert _STATE is not None
+    errors.extend(_STATE.refused_locks)
 
     # Everything past resolution reports its own read failure as an error too, warm or cold: the server
     # resolves once per process, so a layer edited into invalid JSON afterwards raised out of the one
@@ -833,16 +901,62 @@ def _resolve_uncached() -> _Resolved:
     root = repo_root()
     values = _load_json(plugin_root() / "config" / "defaults.json")
     provenance = {key: "shipped-default" for key in _flatten(values)}
+    loaded: dict[str, dict] = {}
     for label, path in layers(root):
         if not path.is_file():
             continue
-        layer = _load_json(path)
+        layer = loaded[label] = _load_json(path)
         for key in _flatten(layer):
             provenance[key] = label
         values = _deep_merge(values, layer)
     values.pop("$schema", None)
+    _check_model_shapes(loaded)
     _apply_derived_defaults(values, provenance, root)
-    return _Resolved(values=values, provenance=provenance, root=root)
+    lock_tiers = _shipped_tiers()
+    for label in ("user-global", "repo-committed"):
+        lock_tiers |= loaded.get(label, {}).get("models", {}).get("tiers", {})
+    refused = _hold_committed_floors(values, provenance, loaded.get("repo-committed", {}), lock_tiers)
+    return _Resolved(values=values, provenance=provenance, root=root, refused_locks=refused)
+
+
+def _hold_committed_floors(values: dict, provenance: dict[str, str], committed: dict, lock_tiers: dict) -> list[str]:
+    """Restore each committed `min_model`/`min_effort` the repo-local layer lowered, one refusal per restore.
+
+    A `min_model` lock resolves through `lock_tiers`, the tiers without the repo-local layer, so a local tier
+    remap lowers it as surely as a local `min_model` does. `min_effort` compares raw: effort has no tiers.
+    """
+    tiers = values.get("models", {}).get("tiers", {})
+    refused = []
+    for name, locked in sorted(committed.get("models", {}).get("agents", {}).items()):
+        binding = values["models"]["agents"][name]
+        model_lock = _resolve_tier(locked.get("min_model"), lock_tiers)
+        for field, order, held, effective in (
+            ("min_model", MODEL_ORDER, model_lock, _resolve_tier(binding.get("min_model"), tiers)),
+            ("min_effort", EFFORT_ORDER, locked.get("min_effort"), binding.get("min_effort")),
+        ):
+            if held not in order or (effective in order and order.index(effective) >= order.index(held)):
+                continue
+            key = f"models.agents.{name}.{field}"
+            refused.append(
+                f"{key} is {binding[field]!r} (from {provenance.get(key)}) and resolves to {effective!r}, but the "
+                f"committed config locks it at {locked[field]!r}, which resolves to {held!r}; the committed floor "
+                "holds. Remove the repo-local value or tier, or lower the committed one."
+            )
+            binding[field], provenance[key] = held, "repo-committed"
+    return refused
+
+
+def _check_model_shapes(loaded: dict[str, dict]) -> None:
+    for label, layer in loaded.items():
+        models = layer.get("models", {})
+        if not isinstance(models, dict):
+            raise ConfigError(f"{label}: models must be an object")
+        for key in ("tiers", "agents"):
+            if not isinstance(models.get(key, {}), dict):
+                raise ConfigError(f"{label}: models.{key} must be an object")
+        for name, binding in models.get("agents", {}).items():
+            if not isinstance(binding, dict):
+                raise ConfigError(f"{label}: models.agents.{name} must be an object")
 
 
 def _apply_derived_defaults(values: dict, provenance: dict[str, str], root: Path) -> None:
@@ -866,25 +980,39 @@ def _validate_models(values: dict, provenance: dict[str, str]) -> list[str]:
     models = values.get("models", {})
     tiers = models.get("tiers", {})
     for tier, alias in sorted(tiers.items()):
-        if alias not in MODEL_ORDER:
+        if tier in MODEL_ORDER:
+            errors.append(f"models.tiers.{tier} is named after a model; a model alias always means that model.")
+        elif alias not in MODEL_ORDER:
             errors.append(f"models.tiers.{tier} is {alias!r}, which is not a known model.")
-    floors = _load_json(plugin_root() / "config" / "floors.json")
     for name, binding in sorted(models.get("agents", {}).items()):
         source = provenance.get(f"models.agents.{name}.model", "shipped-default")
         alias = _resolve_tier(binding.get("model"), tiers)
         if alias not in MODEL_ORDER:
             errors.append(f"models.agents.{name}.model is {binding.get('model')!r} (from {source}), not a known model.")
             continue
-        floor = floors.get(name, {})
-        min_model = _resolve_tier(floor.get("min_model"), tiers)
+        floor = agent_floor(name, values)
+        min_model = floor["min_model"]
+        if binding.get("min_model") is not None and min_model not in MODEL_ORDER:
+            errors.append(f"models.agents.{name}.min_model is {binding['min_model']!r}, not a known model or tier.")
         if min_model in MODEL_ORDER and MODEL_ORDER.index(str(alias)) < MODEL_ORDER.index(str(min_model)):
             errors.append(
                 f"models.agents.{name}.model is {alias!r} (from {source}) but {name} has a floor of "
-                f"{min_model!r}. Cost-scaling may raise a floor, never lower it."
+                f"{min_model!r}. Lower the floor itself with models.agents.{name}.min_model to dispatch below it."
+            )
+        fallback = _resolve_tier("frontier_fallback", tiers)
+        floor_model = fallback if floor["min_model_declared"] == "frontier" else min_model
+        if _below(fallback, floor_model, MODEL_ORDER):
+            errors.append(
+                f"models.tiers.frontier_fallback is {fallback!r}, below the {floor_model!r} floor of {name}. "
+                f"Raise frontier_fallback to {floor_model!r} or higher, or lower models.agents.{name}.min_model."
             )
         effort = binding.get("effort")
         min_effort = floor.get("min_effort")
-        if effort and min_effort and EFFORT_ORDER.index(effort) < EFFORT_ORDER.index(min_effort):
+        if (
+            effort in EFFORT_ORDER
+            and min_effort in EFFORT_ORDER
+            and EFFORT_ORDER.index(effort) < EFFORT_ORDER.index(min_effort)
+        ):
             errors.append(f"models.agents.{name}.effort is {effort!r} but {name} has a floor of {min_effort!r}.")
         if effort and alias not in EFFORT_CAPABLE:
             errors.append(
@@ -988,8 +1116,33 @@ def _looks_like_secret(name: str) -> bool:
     return looks_like_secret_name(name, extra=extra)
 
 
+def _fill_ledger() -> Path:
+    return scratch_dir("dispatch-fills") / "fills.jsonl"
+
+
+def _below(value: object, floor: object, order: tuple[str, ...]) -> bool:
+    return value in order and floor in order and order.index(value) < order.index(floor)
+
+
 def _resolve_tier(value: object, tiers: dict) -> object:
-    return tiers.get(value, value) if isinstance(value, str) else value
+    return tiers.get(value, value) if isinstance(value, str) and value not in MODEL_ORDER else value
+
+
+def _shipped_tiers() -> dict:
+    return _load_json(plugin_root() / "config" / "defaults.json").get("models", {}).get("tiers", {})
+
+
+def _below_shipped(name: str, model: object, effort: object) -> dict[str, str]:
+    """The shipped default model or effort for `name` that the resolved `model` or `effort` sits below."""
+    shipped = _load_json(plugin_root() / "config" / "defaults.json").get("models", {}).get("agents", {}).get(name, {})
+    out = {}
+    for field, value, want, order in (
+        ("model", model, _resolve_tier(shipped.get("model"), _shipped_tiers()), MODEL_ORDER),
+        ("effort", effort, shipped.get("effort"), EFFORT_ORDER),
+    ):
+        if value in order and want in order and order.index(value) < order.index(want):
+            out[field] = str(want)
+    return out
 
 
 def _clamp(value: object, floor: object, order: tuple[str, ...]) -> tuple[object, bool]:

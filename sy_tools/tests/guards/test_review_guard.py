@@ -1,18 +1,36 @@
 """`review_guard`'s own assertion corpus, run under pytest as well as from its `self-test` argv."""
 from __future__ import annotations
 
+import json
 from pathlib import Path
+import subprocess
 
+import mcp
+from mcp.types import TextContent
 import pytest
 
-from sy_tools import config
-from sy_tools.guards import review_guard
+from sy_tools import config, server
+from sy_tools.guards import agent_tool_guard, review_guard
+from sy_tools.guards.actor import AGENTS_DIR
 
 
 def test_the_guards_own_self_test_passes():
     """Every review-mode case, plus the sandbox-set invariant and the unresolvable-root denial."""
     # Private by name only: this corpus *is* the functionality under test.
     review_guard._self_test()
+
+
+def test_every_agent_is_classified_exactly_once():
+    """An agent added without a review, sandbox-write or build role is unguarded by accident, not by design."""
+    stems = {p.stem for p in AGENTS_DIR.glob('*.md')}
+    read_only = review_guard.REVIEW_MODES - review_guard.SANDBOX_WRITE_MODES
+    roles = (read_only, review_guard.SANDBOX_WRITE_MODES, review_guard.BUILD_AGENTS)
+    assert review_guard.SANDBOX_WRITE_MODES <= review_guard.REVIEW_MODES
+    assert not review_guard.REVIEW_MODES & review_guard.BUILD_AGENTS
+    assert sum(len(role) for role in roles) == len(set().union(*roles)), 'an agent holds two roles'
+    assert set().union(*roles) == stems, set().union(*roles) ^ stems
+    named = agent_tool_guard.DISPATCHERS | set(agent_tool_guard.WRITE_GRANTS)
+    assert named <= stems, named - stems
 
 
 def test_repo_review_writes_into_the_root_the_resolver_itself_reports():
@@ -31,6 +49,33 @@ def test_repo_review_writes_into_the_root_the_resolver_itself_reports():
     assert review_guard.decision('repo-review', 'Write', sibling, cwd=cwd) is not None
 
 
+@pytest.mark.anyio
+async def test_the_sandbox_is_the_scratch_dir_tools_root_even_when_the_event_cwd_is_another_repo(tmp_path, monkeypatch):
+    """Guard and `scratch_dir` tool once keyed on different checkouts and denied every write the tool invited."""
+    target, other = tmp_path / 'target-repo', tmp_path / 'other-repo'
+    for repo in (target, other):
+        repo.mkdir()
+        subprocess.run(['git', 'init', '-q'], cwd=repo, check=True)
+    monkeypatch.setenv('HOME', str(tmp_path / 'home'))
+    monkeypatch.setenv('CLAUDE_PROJECT_DIR', str(target))
+    monkeypatch.chdir(other)
+    config.reload()
+    try:
+        async with mcp.Client(server.mcp) as client:
+            result = await client.call_tool('scratch_dir', {'repo': True})
+        content = result.content[0]
+        assert isinstance(content, TextContent), content
+        tool_root = Path(json.loads(content.text)['path'])
+        assert tool_root.name == 'target-repo', tool_root
+        cwd = str(other)
+        assert review_guard.decision('gate', 'Write', {'file_path': str(tool_root / 'v.md')}, cwd=cwd) is None
+        cwd_keyed = tool_root.parent / 'other-repo' / 'v.md'
+        assert review_guard.decision('gate', 'Write', {'file_path': str(cwd_keyed)}, cwd=cwd) is not None
+    finally:
+        monkeypatch.undo()
+        config.reload()
+
+
 @pytest.mark.parametrize('mode', sorted(review_guard.SANDBOX_WRITE_MODES))
 def test_every_sandbox_write_mode_is_contained_by_the_resolved_root(mode):
     """Parametrized over the live set, so a mode granted `Write` later inherits containment automatically."""
@@ -40,6 +85,15 @@ def test_every_sandbox_write_mode_is_contained_by_the_resolved_root(mode):
     assert review_guard.decision(mode, 'Write', {'file_path': '/tmp/out.txt'}, cwd=cwd) is not None
     escape = {'file_path': str(root / '..' / 'elsewhere' / 'a.py')}
     assert review_guard.decision(mode, 'Write', escape, cwd=cwd) is not None
+
+
+@pytest.mark.parametrize('mode', sorted(review_guard.SANDBOX_WRITE_MODES))
+def test_no_sandbox_write_brief_resolves_a_scratch_dir_the_guard_denies(mode):
+    """A brief that resolves `scratch_dir` by identifier writes into a sibling of the sandbox root."""
+    brief = (Path(__file__).parents[3] / 'agents' / f'{mode}.md').read_text()
+    assert '{"identifier"' not in brief and 'scratch_dir(<' not in brief, (
+        f'agents/{mode}.md resolves a scratch_dir outside the repository root its guard allows'
+    )
 
 
 def test_repo_standards_is_refused_a_write_even_inside_the_sandbox_root():

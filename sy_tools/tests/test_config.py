@@ -693,7 +693,7 @@ def test_agent_binding_reports_the_clamped_dispatch_values_and_where_they_came_f
         "agent": "sweep", "model": "opus", "effort": "high", "model_requested": "opus",
         "effort_requested": "high", "model_clamped": False, "effort_clamped": False,
         "effort_expected": "high", "effort_ceiling": "max", "effort_ceiling_source": "none",
-        "source": "repo-committed",
+        "source": "repo-committed", "below_shipped_default": {},
     }
     inspector = config.agent_binding("img-inspector")
     assert inspector["model"] in config.MODEL_ORDER, "a tier alias must be resolved to a model, never passed on"
@@ -711,11 +711,142 @@ def test_agent_binding_reports_the_clamped_dispatch_values_and_where_they_came_f
         "agent": "gate", "model": tiers[floor["min_model"]], "effort": floor["min_effort"],
         "model_requested": "haiku", "effort_requested": "low", "model_clamped": True,
         "effort_clamped": True, "effort_expected": floor["min_effort"], "effort_ceiling": "max",
-        "effort_ceiling_source": "none", "source": "repo-local",
+        "effort_ceiling_source": "none", "source": "repo-local", "below_shipped_default": {},
     }
+
+    (fixture_repo / ".shipyard" / "config.local.json").write_text(
+        json.dumps({"models": {"agents": {"gate": {"model": "haiku", "effort": "low", "min_model": "haiku",
+                                                   "min_effort": "low"}}}}), encoding="utf-8"
+    )
+    config.reload()
+    lowered = config.agent_binding("gate")
+    assert (lowered["model"], lowered["effort"], lowered["model_clamped"]) == ("haiku", "low", False), lowered
+    assert set(lowered["below_shipped_default"]) == {"model", "effort"}, lowered
+    assert any(w.startswith("gate model is 'haiku', below the shipped") for w in config.weakened())
 
     with pytest.raises(config.ConfigError, match="unknown agent"):
         config.agent_binding("no-such-agent")
+
+
+def test_a_repo_local_layer_cannot_lower_a_floor_the_committed_layer_locks(fixture_repo):
+    committed = {**FIXTURE_LAYER, "models": {"agents": {"sweep": {"model": "opus", "min_model": "opus"}}}}
+    (fixture_repo / ".shipyard" / "config.json").write_text(json.dumps(committed), encoding="utf-8")
+    (fixture_repo / ".shipyard" / "config.local.json").write_text(
+        json.dumps({"models": {"agents": {"sweep": {"model": "haiku", "min_model": "haiku"}}}}), encoding="utf-8"
+    )
+    config.reload()
+    assert config.agent_floor("sweep")["min_model"] == "opus", "the committed lock must hold"
+    assert config.agent_binding("sweep")["model"] == "opus"
+    assert any("min_model is 'haiku' (from repo-local)" in e and "locks it at 'opus'" in e for e in config.validate())
+
+
+def _write_layers(repo: Path, committed_models: dict, local_models: dict) -> list[str]:
+    committed = {**FIXTURE_LAYER, "models": committed_models}
+    (repo / ".shipyard" / "config.json").write_text(json.dumps(committed), encoding="utf-8")
+    (repo / ".shipyard" / "config.local.json").write_text(json.dumps({"models": local_models}), encoding="utf-8")
+    config.reload()
+    return [e for e in config.validate() if "the committed floor holds" in e]
+
+
+@pytest.mark.parametrize(
+    "local_sweep",
+    [{}, {"min_model": "sonnet"}],
+    ids=["tier-remap-only", "tier-remap-and-local-floor"],
+)
+def test_a_repo_local_tier_remap_cannot_lower_a_committed_model_floor(fixture_repo, local_sweep):
+    committed = {"agents": {"sweep": {"model": "opus", "min_model": "standard"}}}
+    local = {"tiers": {"standard": "sonnet"}, "agents": {"sweep": local_sweep}}
+    refusals = _write_layers(fixture_repo, committed, local)
+    assert len(refusals) == 1 and "min_model" in refusals[0], refusals
+    assert config.agent_floor("sweep")["min_model"] == "opus", "the shipped standard tier is opus"
+    assert config.dispatch_binding("sweep", model="sonnet")["model"] == "opus"
+    assert not any(w.startswith("sweep ") for w in config.weakened()), config.weakened()
+
+
+def test_a_committed_effort_floor_compares_raw_even_when_a_tier_shares_its_name(fixture_repo):
+    committed = {"tiers": {"high": "fable"}, "agents": {"sweep": {"model": "opus", "min_effort": "high"}}}
+    refusals = _write_layers(fixture_repo, committed, {"agents": {"sweep": {"min_effort": "low"}}})
+    assert len(refusals) == 1 and "min_effort" in refusals[0], refusals
+    assert config.agent_floor("sweep")["min_effort"] == "high"
+
+
+def test_a_repo_local_tier_named_after_a_model_cannot_shadow_a_committed_lock(fixture_repo):
+    _write_layers(fixture_repo, {"agents": {"trace": {"min_model": "opus"}}}, {"tiers": {"opus": "haiku"}})
+    assert config.agent_floor("trace")["min_model"] == "opus"
+    assert config.dispatch_binding("trace", model="haiku")["model"] == "opus"
+    assert any(e.startswith("models.tiers.opus is named after a model") for e in config.validate()), config.validate()
+
+
+@pytest.mark.parametrize(
+    ("committed", "tiers", "refused"),
+    [
+        ("opus", {"frontier_fallback": "sonnet"}, True),
+        ("frontier", {"frontier_fallback": "haiku"}, True),
+        ("frontier", {}, False),
+    ],
+)
+def test_a_frontier_fallback_below_a_non_frontier_floor_is_refused_at_validation(
+    fixture_repo, committed, tiers, refused
+):
+    _write_layers(fixture_repo, {"agents": {"trace": {"min_model": committed}}}, {"tiers": tiers})
+    errors = [e for e in config.validate() if e.startswith("models.tiers.frontier_fallback is")]
+    assert bool(errors) is refused, errors
+    assert all("floor of" in e and "Raise frontier_fallback" in e for e in errors), errors
+
+
+@pytest.mark.parametrize("layer", ["repo-committed", "user-global"])
+def test_below_shipped_default_measures_against_the_shipped_tiers(fixture_repo, layer):
+    remap = {"tiers": {"frontier": "sonnet"}}
+    if layer == "user-global":
+        (fixture_repo / "home" / ".shipyard").mkdir(parents=True)
+        (fixture_repo / "home" / ".shipyard" / "config.json").write_text(json.dumps({"models": remap}), "utf-8")
+        remap = {}
+    _write_layers(fixture_repo, remap, {})
+    assert config.dispatch_binding("gate")["below_shipped_default"]["model"] == "fable"
+    gate = [w for w in config.weakened() if w.startswith("gate model is 'sonnet'")]
+    assert len(gate) == 1 and gate[0].endswith(f"(set in {layer})"), config.weakened()
+
+
+def test_weakened_ignores_the_provenance_of_a_tier_named_after_a_model(fixture_repo):
+    (fixture_repo / "home" / ".shipyard").mkdir(parents=True)
+    (fixture_repo / "home" / ".shipyard" / "config.json").write_text(
+        json.dumps({"models": {"tiers": {"sonnet": "haiku"}}}), "utf-8"
+    )
+    _write_layers(fixture_repo, {}, {"agents": {"gate": {"model": "sonnet", "min_model": "sonnet"}}})
+    gate = [w for w in config.weakened() if w.startswith("gate model is 'sonnet'")]
+    assert len(gate) == 1 and gate[0].endswith("(set in repo-local)"), config.weakened()
+
+
+@pytest.mark.parametrize("models", [{"tiers": "fable"}, {"agents": {"trace": "opus"}}], ids=["tiers", "agent"])
+def test_a_non_object_models_entry_is_a_validation_error_not_a_crash(fixture_repo, models):
+    layer = fixture_repo / ".shipyard" / "config.json"
+    layer.write_text(json.dumps({**FIXTURE_LAYER, "models": models}), encoding="utf-8")
+    config.reset_cache()
+    try:
+        errors = config.validate()
+    finally:
+        layer.write_text(json.dumps(FIXTURE_LAYER), encoding="utf-8")  # the fixture re-resolves on teardown
+    assert any(e.startswith("repo-committed: models.") and "must be an object" in e for e in errors), errors
+
+
+def test_dispatch_binding_never_reads_the_effort_ceiling(fixture_repo, monkeypatch):
+    def scan() -> tuple[str, str]:
+        raise AssertionError("dispatch_binding must not scan transcripts for the effort ceiling")
+
+    monkeypatch.setattr(config, "effort_ceiling", scan)
+    binding = config.dispatch_binding("sweep")
+    assert (binding["model"], binding["effort"], binding["below_shipped_default"]) == ("opus", "high", {}), binding
+    assert "effort_ceiling" not in binding, binding
+
+
+def test_record_dispatch_fill_appends_one_json_line(fixture_repo):
+    config.record_dispatch_fill("s-1", "sweep", "haiku", None)
+    config.record_dispatch_fill("s-2", "gate", None, "low")
+    ledger = Path(str(config.get("scratch.dir"))) / "dispatch-fills" / "fills.jsonl"
+    assert [json.loads(line) for line in ledger.read_text(encoding="utf-8").splitlines()] == [
+        {"session_id": "s-1", "agent": "sweep", "model": "haiku", "effort": None, "count": 1},
+        {"session_id": "s-2", "agent": "gate", "model": None, "effort": "low", "count": 1},
+    ]
 
 
 def test_an_agent_binding_override_is_clamped_to_the_floor_and_an_unknown_one_is_refused(fixture_repo):
@@ -777,6 +908,14 @@ def test_validate_reports_an_outranking_effort_level(fixture_repo, monkeypatch):
     assert any(e.startswith("CLAUDE_CODE_EFFORT_LEVEL is set.") for e in config.validate())
     monkeypatch.delenv("CLAUDE_CODE_EFFORT_LEVEL")
     assert not any("CLAUDE_CODE_EFFORT_LEVEL" in e for e in config.validate())
+
+
+def test_validate_reports_an_unknown_effort_floor_instead_of_raising(fixture_repo):
+    (fixture_repo / ".shipyard" / "config.local.json").write_text(
+        json.dumps({"models": {"agents": {"gate": {"min_effort": "typo"}}}}), encoding="utf-8"
+    )
+    config.reload()
+    assert any("min_effort" in e and "'typo'" in e for e in config.validate())
 
 
 def test_no_agent_resolves_below_its_shipped_floor(fixture_repo):

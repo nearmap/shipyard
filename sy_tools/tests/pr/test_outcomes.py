@@ -38,7 +38,9 @@ def _fake_runner(calls: list[dict[str, Any]]) -> outcomes.Runner:
     def run(query: str, variables: dict[str, Any]) -> dict[str, Any]:
         calls.append(variables)
         if query is outcomes.REVERT_QUERY:
-            return _load("reverts.json")
+            data = _load("reverts.json")
+            data["search"]["issueCount"] = len(data["search"]["nodes"])
+            return data
         if query is outcomes.FAILED_CHECKS_QUERY:
             return {"nodes": [_failed_checks(i, contexts[i]) for i in variables["ids"]]}
         return page("prs_page2.json" if variables["after"] == "cursor-1" else "prs_page1.json")
@@ -91,7 +93,9 @@ def test_comment_author_kinds():
 def test_reverts_and_follow_ups():
     rows = _rows()
     assert rows[7]["reverted_by"] == [8, 11], "title revert and merge-SHA revert; not #70, not pre-merge #14"
-    assert rows[7]["followed_up_by"] == [9], "#10 references the URL but falls outside the 30-day window"
+    assert rows[7]["followed_up_by"] == [], "#9 cites #7 but is not the author's PR, so it is no follow-up"
+    others = _load("reverts.json")["search"]["nodes"]
+    assert outcomes.follow_ups(rows[7], others) == ([8, 11], [9]), "#10 cites the URL outside the 30-day window"
     assert (rows[12]["reverted_by"], rows[12]["followed_up_by"], rows[12]["hours_to_merge"]) == ([], [], None)
 
 
@@ -147,6 +151,29 @@ def test_a_title_revert_quotes_the_whole_title():
 
     assert outcomes.follow_ups(row, [pr(2, 'Revert "T and more"')]) == ([], []), "a longer title is another PR"
     assert outcomes.follow_ups(row, [pr(3, 'Revert "T"')]) == ([3], [])
+
+
+def test_a_search_capped_short_of_its_result_count_raises():
+    def run(query: str, variables: dict[str, Any]) -> dict[str, Any]:
+        node = {"number": 1}
+        return {"search": {"issueCount": 3, "pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": [node]}}
+
+    with pytest.raises(RuntimeError, match="returned 1 of 3 results"):
+        outcomes.fetch("acme/widget", date(2026, 9, 1), "dev-one", run)
+
+
+def test_a_repo_qualified_reference_matches_the_whole_repo_name_in_any_case():
+    row = {
+        "repo": "acme/widget",
+        "number": 7,
+        "url": "https://git.example.test/acme/widget/pull/7",
+        "title": "T",
+        "merge_commit_sha": None,
+        "merged_at": "2026-10-01T00:00:00Z",
+    }
+    bodies = {8: "See bigacme/widget#7", 9: "See Acme/Widget#7", 10: "See foo.acme/widget#7"}
+    prs = [{"number": n, "title": "x", "body": b, "createdAt": "2026-10-02T00:00:00Z"} for n, b in bodies.items()]
+    assert outcomes.follow_ups(row, prs) == ([], [9]), "another repo whose name ends in acme/widget is not a match"
 
 
 @pytest.mark.live

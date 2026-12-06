@@ -4,7 +4,11 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 import json
+import os
 from pathlib import Path
+import shutil
+
+import pytest
 
 from sy_tools import sessions
 
@@ -51,6 +55,7 @@ def test_row_folds_subagents_and_extracts_links_and_interventions():
     }
     assert row["tool_errors"] == {"Edit": 1, "Read": 1}
     assert row["usage"]["totals"]["input_tokens"] == 312
+    assert row["usage"]["warnings"] == ["malformed_json:s1.jsonl:6"], "the usage summary's own warnings ride along"
     assert {m: t["output_tokens"] for m, t in row["usage"]["by_model"].items()} == {"model-big": 103, "model-small": 7}
     tokens = row["tokens"]
     assert tokens["main"]["model-big"]["cache_write_1h_input_tokens"] == 900
@@ -149,3 +154,15 @@ def test_an_advisor_call_counts_the_requests_own_context_not_the_sum_of_its_iter
     path = tmp_path / "s.jsonl"
     path.write_text("".join(json.dumps(r) + "\n" for r in (user, reply)), encoding="utf-8")
     assert sessions.session_row(path)["cache"]["peak_context"] == 101_000
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads a mode-000 directory")
+def test_an_unreadable_subagent_dir_raises_rather_than_dropping_its_usage(tmp_path):
+    shutil.copytree(FIXTURES, tmp_path / "projects")
+    subagents = tmp_path / "projects" / "-work-widgets" / "s1" / "subagents"
+    subagents.chmod(0)
+    try:
+        with pytest.raises(PermissionError):
+            sessions.session_row(tmp_path / "projects" / "-work-widgets" / "s1.jsonl")
+    finally:
+        subagents.chmod(0o755)

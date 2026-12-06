@@ -15,7 +15,7 @@ import json
 import os
 from pathlib import Path
 import re
-from typing import Any
+from typing import Any, NoReturn
 
 from . import gate_stop
 from .usage import Usage, context_tokens, summarize
@@ -56,7 +56,7 @@ def collect(projects_root: Path, since: datetime | None = None, until: datetime 
     mtime is checked before it is read.
     """
     rows = []
-    for main in sorted(projects_root.glob("*/*.jsonl")):
+    for main in _main_transcripts(projects_root):
         if since is not None and datetime.fromtimestamp(main.stat().st_mtime, UTC) < since:
             continue
         row = session_row(main)
@@ -103,7 +103,11 @@ def session_row(main: Path) -> dict[str, Any]:
         "started_at": _iso(stamps[0]) if stamps else None,
         "ended_at": _iso(stamps[-1]) if stamps else None,
         "active_minutes": round(active.total_seconds() / 60, 1),
-        "usage": {"totals": usage["totals"], "by_model": {m: dict(t) for m, t in sorted(by_model.items())}},
+        "usage": {
+            "totals": usage["totals"],
+            "by_model": {m: dict(t) for m, t in sorted(by_model.items())},
+            "warnings": usage["warnings"],
+        },
         "tokens": tokens_split,
         "cache": scan.cache_profile(),
         "first_prompt": scan.first_prompt,
@@ -498,7 +502,19 @@ def _strings(value: Any) -> Iterator[str]:
 def _tree_files(root: Path, suffix: str) -> list[Path]:
     if not root.is_dir():
         return []
-    return sorted(Path(d, n) for d, _, names in os.walk(root) for n in names if n.endswith(suffix))
+    return sorted(
+        Path(d, n) for d, _, names in os.walk(root, onerror=_raise_walk_error) for n in names if n.endswith(suffix)
+    )
+
+
+def _main_transcripts(projects_root: Path) -> list[Path]:
+    # `Path.glob` swallows scandir errors, which would drop an unreadable project's sessions without a word.
+    dirs = [d for d in projects_root.iterdir() if d.is_dir()]
+    return sorted(f for d in dirs for f in d.iterdir() if f.name.endswith(".jsonl") and f.is_file())
+
+
+def _raise_walk_error(error: OSError) -> NoReturn:
+    raise error
 
 
 def _iso(value: datetime) -> str:

@@ -76,6 +76,7 @@ FAILED_CHECKS_BATCH = 50
 REVERT_QUERY = """
 query($q: String!, $first: Int!, $after: String) {
   search(query: $q, type: ISSUE, first: $first, after: $after) {
+    issueCount
     pageInfo { hasNextPage endCursor }
     nodes { ... on PullRequest { number url title body createdAt } }
   }
@@ -93,7 +94,9 @@ def fetch(
     """Every PR in `repo` (`owner/name`) by `author` created on or after `since` and before `until`, as outcome rows.
 
     Reverts are also looked for among PRs by anyone (one extra search); follow-ups only among `author`'s own PRs.
-    A failed `gh` call raises with its stderr.
+    Both are found only among PRs created inside the same `since`/`until` window, so with `until` set a revert or
+    follow-up created later is missed. A failed `gh` call raises with its stderr, and a search the code host caps
+    short of its result count raises rather than returning a partial list.
     """
     run = runner or run_graphql
     created = f">={since.isoformat()}"
@@ -109,16 +112,26 @@ def fetch(
 def rows_from_prs(
     repo: str, prs: list[dict[str, Any]], extra_candidates: Iterable[dict[str, Any]] = ()
 ) -> list[dict[str, Any]]:
-    """Outcome rows for GraphQL `PullRequest` nodes, with reverts and follow-ups found among them and the extras."""
+    """Outcome rows for `PullRequest` nodes: reverts found among them and the extras, follow-ups among them only.
+
+    Nodes must be as `fetch` builds them: a commit whose rollup failed carries `statusCheckRollup.contexts`.
+    Raw `PR_QUERY` nodes raise `KeyError` on such a commit.
+    """
     rows = [parse_pr(repo, pr) for pr in prs]
     candidates = {c["number"]: c for c in [*extra_candidates, *prs]}
+    own = {pr["number"] for pr in prs}
     for row in rows:
-        row["reverted_by"], row["followed_up_by"] = follow_ups(row, candidates.values())
+        reverted, followed = follow_ups(row, candidates.values())
+        row["reverted_by"], row["followed_up_by"] = reverted, [n for n in followed if n in own]
     return rows
 
 
 def parse_pr(repo: str, pr: dict[str, Any]) -> dict[str, Any]:
-    """One `PullRequest` node as a row, without the follow-up fields that need the other PRs."""
+    """One `PullRequest` node as a row, without the follow-up fields that need the other PRs.
+
+    A commit whose rollup failed must carry `statusCheckRollup.contexts`, as `fetch` attaches it; a raw `PR_QUERY`
+    node raises `KeyError` on such a commit.
+    """
     author = _login(pr)
     comments = [classify_comment(c, "issue") for c in pr["comments"]["nodes"]]
     comments += [
@@ -197,7 +210,9 @@ def follow_ups(row: dict[str, Any], candidates: Iterable[dict[str, Any]]) -> tup
     if not row["merged_at"]:
         return [], []
     merged = _ts(row["merged_at"])
-    ref = re.compile(rf"(?:(?<![\w/])|{re.escape(row['repo'])})#{row['number']}\b|{re.escape(row['url'])}(?!\d)")
+    ref = re.compile(
+        rf"(?:(?<![\w/])|(?<![\w.-]){re.escape(row['repo'])})#{row['number']}\b|{re.escape(row['url'])}(?!\d)", re.I
+    )
     reverted, followed = [], []
     for c in sorted(candidates, key=lambda c: c["number"]):
         created = _ts(c["createdAt"])
@@ -243,6 +258,10 @@ def _search_all(run: Runner, query: str, q: str) -> list[dict[str, Any]]:
         page = data["search"]
         nodes += [n for n in page["nodes"] if n]
         if not page["pageInfo"]["hasNextPage"]:
+            if len(nodes) < page["issueCount"]:
+                raise RuntimeError(
+                    f"search {q!r} returned {len(nodes)} of {page['issueCount']} results; narrow the `created:` window"
+                )
             return nodes
         after = page["pageInfo"]["endCursor"]
 

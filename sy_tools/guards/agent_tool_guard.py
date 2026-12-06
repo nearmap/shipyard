@@ -12,7 +12,7 @@ the call, so a broken guard is loud rather than open.
 Threat model: a backstop that keeps honest agents inside their roles, not a security boundary. Accepted limits:
 a dispatcher's `general-purpose` delegate has no Shipyard agent_type, so it is not traced to its dispatcher;
 in a setup where plugin hooks do not run, nothing here applies; and a dispatch whose floor is declared as the
-`frontier` tier may pass the `frontier_fallback` model, never a repo-local fallback under a committed floor.
+`frontier` tier may pass the `frontier_fallback` model, which config validation keeps at or above every other floor.
 
 Commands:
   (no args)   read Claude Code hook JSON from stdin; deny a governed call the calling agent does not own, and
@@ -176,19 +176,11 @@ def _binding_reason(agent: str, model: object, effort: object) -> str | None:
     """
     if model is None and effort is None:
         return None
-    values, provenance = config.resolve()
+    values = config.resolve()[0]
     floor = config.agent_floor(agent, values)
     tiers = values.get("models", {}).get("tiers", {})
     want_model, want_effort = floor["min_model"], floor["min_effort"]
-    local_fallback_under_lock = (
-        provenance.get(f"models.agents.{agent}.min_model") == "repo-committed"
-        and provenance.get("models.tiers.frontier_fallback") == "repo-local"
-    )
-    fallback_ok = (
-        floor["min_model_declared"] == "frontier"
-        and not local_fallback_under_lock
-        and model == tiers.get("frontier_fallback")
-    )
+    fallback_ok = floor["min_model_declared"] == "frontier" and model == tiers.get("frontier_fallback")
     model_ok = (
         model is None
         or want_model is None

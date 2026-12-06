@@ -999,6 +999,17 @@ def _validate_models(values: dict, provenance: dict[str, str]) -> list[str]:
                 f"models.agents.{name}.model is {alias!r} (from {source}) but {name} has a floor of "
                 f"{min_model!r}. Lower the floor itself with models.agents.{name}.min_model to dispatch below it."
             )
+        fallback = _resolve_tier("frontier_fallback", tiers)
+        if (
+            floor["min_model_declared"] != "frontier"
+            and min_model in MODEL_ORDER
+            and fallback in MODEL_ORDER
+            and MODEL_ORDER.index(fallback) < MODEL_ORDER.index(min_model)
+        ):
+            errors.append(
+                f"models.tiers.frontier_fallback is {fallback!r}, below the {min_model!r} floor of {name}. "
+                f"Raise frontier_fallback to {min_model!r} or higher, or lower models.agents.{name}.min_model."
+            )
         effort = binding.get("effort")
         min_effort = floor.get("min_effort")
         if (

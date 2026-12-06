@@ -770,10 +770,36 @@ def test_a_committed_effort_floor_compares_raw_even_when_a_tier_shares_its_name(
     assert config.agent_floor("sweep")["min_effort"] == "high"
 
 
-def test_below_shipped_default_measures_against_the_shipped_tiers(fixture_repo):
-    _write_layers(fixture_repo, {"tiers": {"frontier": "sonnet"}}, {})
+def test_a_repo_local_tier_named_after_a_model_cannot_shadow_a_committed_lock(fixture_repo):
+    _write_layers(fixture_repo, {"agents": {"trace": {"min_model": "opus"}}}, {"tiers": {"opus": "haiku"}})
+    assert config.agent_floor("trace")["min_model"] == "opus"
+    assert config.dispatch_binding("trace", model="haiku")["model"] == "opus"
+    assert any(e.startswith("models.tiers.opus is named after a model") for e in config.validate()), config.validate()
+
+
+@pytest.mark.parametrize("layer", ["repo-committed", "user-global"])
+def test_below_shipped_default_measures_against_the_shipped_tiers(fixture_repo, layer):
+    remap = {"tiers": {"frontier": "sonnet"}}
+    if layer == "user-global":
+        (fixture_repo / "home" / ".shipyard").mkdir(parents=True)
+        (fixture_repo / "home" / ".shipyard" / "config.json").write_text(json.dumps({"models": remap}), "utf-8")
+        remap = {}
+    _write_layers(fixture_repo, remap, {})
     assert config.dispatch_binding("gate")["below_shipped_default"]["model"] == "fable"
-    assert any(w.startswith("gate model is 'sonnet'") for w in config.weakened()), config.weakened()
+    gate = [w for w in config.weakened() if w.startswith("gate model is 'sonnet'")]
+    assert len(gate) == 1 and gate[0].endswith(f"(set in {layer})"), config.weakened()
+
+
+@pytest.mark.parametrize("models", [{"tiers": "fable"}, {"agents": {"trace": "opus"}}], ids=["tiers", "agent"])
+def test_a_non_object_models_entry_is_a_validation_error_not_a_crash(fixture_repo, models):
+    layer = fixture_repo / ".shipyard" / "config.json"
+    layer.write_text(json.dumps({**FIXTURE_LAYER, "models": models}), encoding="utf-8")
+    config.reset_cache()
+    try:
+        errors = config.validate()
+    finally:
+        layer.write_text(json.dumps(FIXTURE_LAYER), encoding="utf-8")  # the fixture re-resolves on teardown
+    assert any(e.startswith("repo-committed: models.") and "must be an object" in e for e in errors), errors
 
 
 def test_dispatch_binding_never_reads_the_effort_ceiling(fixture_repo, monkeypatch):

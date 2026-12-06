@@ -480,6 +480,9 @@ def weakened() -> list[str]:
         for field, shipped in b["below_shipped_default"].items():
             key = f"models.agents.{name}"
             layer = provenance.get(f"{key}.{field}") or provenance.get(f"{key}.min_{field}")
+            tier_layer = provenance.get(f"models.tiers.{values['models']['agents'][name].get(field)}")
+            if field == "model" and tier_layer not in (None, "shipped-default"):
+                layer = tier_layer
             out.append(f"{name} {field} is {b[field]!r}, below the shipped {shipped!r} (set in {layer or 'unknown'})")
     return out
 
@@ -904,6 +907,7 @@ def _resolve_uncached() -> _Resolved:
             provenance[key] = label
         values = _deep_merge(values, layer)
     values.pop("$schema", None)
+    _check_model_shapes(loaded)
     _apply_derived_defaults(values, provenance, root)
     lock_tiers = _shipped_tiers()
     for label in ("user-global", "repo-committed"):
@@ -939,6 +943,19 @@ def _hold_committed_floors(values: dict, provenance: dict[str, str], committed: 
     return refused
 
 
+def _check_model_shapes(loaded: dict[str, dict]) -> None:
+    for label, layer in loaded.items():
+        models = layer.get("models", {})
+        if not isinstance(models, dict):
+            raise ConfigError(f"{label}: models must be an object")
+        for key in ("tiers", "agents"):
+            if not isinstance(models.get(key, {}), dict):
+                raise ConfigError(f"{label}: models.{key} must be an object")
+        for name, binding in models.get("agents", {}).items():
+            if not isinstance(binding, dict):
+                raise ConfigError(f"{label}: models.agents.{name} must be an object")
+
+
 def _apply_derived_defaults(values: dict, provenance: dict[str, str], root: Path) -> None:
     if values.get("worktree", {}).get("root") in (None, ""):
         logical = _logical_repo(root)
@@ -960,7 +977,9 @@ def _validate_models(values: dict, provenance: dict[str, str]) -> list[str]:
     models = values.get("models", {})
     tiers = models.get("tiers", {})
     for tier, alias in sorted(tiers.items()):
-        if alias not in MODEL_ORDER:
+        if tier in MODEL_ORDER:
+            errors.append(f"models.tiers.{tier} is named after a model; a model alias always means that model.")
+        elif alias not in MODEL_ORDER:
             errors.append(f"models.tiers.{tier} is {alias!r}, which is not a known model.")
     for name, binding in sorted(models.get("agents", {}).items()):
         source = provenance.get(f"models.agents.{name}.model", "shipped-default")
@@ -1092,7 +1111,7 @@ def _fill_ledger() -> Path:
 
 
 def _resolve_tier(value: object, tiers: dict) -> object:
-    return tiers.get(value, value) if isinstance(value, str) else value
+    return tiers.get(value, value) if isinstance(value, str) and value not in MODEL_ORDER else value
 
 
 def _shipped_tiers() -> dict:

@@ -45,7 +45,8 @@ from .ship_metrics import SCHEMA_ID, ShipMetricsV1
 
 mcp = MCPServer(name=SERVER_NAME, version=SERVER_VERSION)
 TOOL_WRITES: dict[str, bool] = {}
-"""Every registered tool, and whether it writes the tracker, the PR, the memory store, ship state or a local file.
+"""Every registered tool, and whether it writes the tracker, the PR, the memory store, ship state, or a local path
+the caller names.
 
 `sy_tools/guards/agent_tool_guard.py` reads the `tool(...)` marks below from this file's source to derive
 which calls it governs, so a tool registered any other way is refused there."""

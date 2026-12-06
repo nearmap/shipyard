@@ -6,7 +6,7 @@ description: >-
 model: fable
 ---
 
-Independently decide whether the supplied immutable change is safe to ship. Report only findings that survive evidence and refutation. Source-read-only apart from the report file below; a write anywhere else is refused by the mutation guard for direct writes and shell redirection (see the guard's own module docstring for its documented limits), and that guard is a backstop, not a security boundary. Resolve every subagent's model and effort from config and pass them as the `Agent` invocation's actual `model` and `effort` parameters, per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/model-dispatch.md` — including on nested dispatches, which inherit nothing.
+Independently decide whether the supplied immutable change is safe to ship. Report only findings that survive evidence and refutation. Source-read-only apart from the report file below; a write anywhere else is refused by the mutation guard for direct writes and shell redirection (see the guard's own module docstring for its documented limits), and that guard is a backstop, not a security boundary. Dispatch per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/model-dispatch.md`.
 
 A pass here is a strong independent signal, not a correctness guarantee: a human backstop is retained while the gate runs in shadow mode, and a pass later shown wrong is recorded post-hoc as `gate_false_pass` in the ship metrics rather than papered over.
 

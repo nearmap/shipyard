@@ -714,7 +714,6 @@ def test_agent_binding_reports_the_clamped_dispatch_values_and_where_they_came_f
         "effort_ceiling_source": "none", "source": "repo-local", "below_shipped_default": {},
     }
 
-    # A layer that lowers the floor itself is obeyed, and what sits below the shipped default is reported.
     (fixture_repo / ".shipyard" / "config.local.json").write_text(
         json.dumps({"models": {"agents": {"gate": {"model": "haiku", "effort": "low", "min_model": "haiku",
                                                    "min_effort": "low"}}}}), encoding="utf-8"
@@ -739,6 +738,42 @@ def test_a_repo_local_layer_cannot_lower_a_floor_the_committed_layer_locks(fixtu
     assert config.agent_floor("sweep")["min_model"] == "opus", "the committed lock must hold"
     assert config.agent_binding("sweep")["model"] == "opus"
     assert any("min_model is 'haiku' (from repo-local)" in e and "locks it at 'opus'" in e for e in config.validate())
+
+
+def _write_layers(repo: Path, committed_models: dict, local_models: dict) -> list[str]:
+    committed = {**FIXTURE_LAYER, "models": committed_models}
+    (repo / ".shipyard" / "config.json").write_text(json.dumps(committed), encoding="utf-8")
+    (repo / ".shipyard" / "config.local.json").write_text(json.dumps({"models": local_models}), encoding="utf-8")
+    config.reload()
+    return [e for e in config.validate() if "the committed floor holds" in e]
+
+
+@pytest.mark.parametrize(
+    "local_sweep",
+    [{}, {"min_model": "sonnet"}],
+    ids=["tier-remap-only", "tier-remap-and-local-floor"],
+)
+def test_a_repo_local_tier_remap_cannot_lower_a_committed_model_floor(fixture_repo, local_sweep):
+    committed = {"agents": {"sweep": {"model": "opus", "min_model": "standard"}}}
+    local = {"tiers": {"standard": "sonnet"}, "agents": {"sweep": local_sweep}}
+    refusals = _write_layers(fixture_repo, committed, local)
+    assert len(refusals) == 1 and "min_model" in refusals[0], refusals
+    assert config.agent_floor("sweep")["min_model"] == "opus", "the shipped standard tier is opus"
+    assert config.dispatch_binding("sweep", model="sonnet")["model"] == "opus"
+    assert not any(w.startswith("sweep ") for w in config.weakened()), config.weakened()
+
+
+def test_a_committed_effort_floor_compares_raw_even_when_a_tier_shares_its_name(fixture_repo):
+    committed = {"tiers": {"high": "fable"}, "agents": {"sweep": {"model": "opus", "min_effort": "high"}}}
+    refusals = _write_layers(fixture_repo, committed, {"agents": {"sweep": {"min_effort": "low"}}})
+    assert len(refusals) == 1 and "min_effort" in refusals[0], refusals
+    assert config.agent_floor("sweep")["min_effort"] == "high"
+
+
+def test_below_shipped_default_measures_against_the_shipped_tiers(fixture_repo):
+    _write_layers(fixture_repo, {"tiers": {"frontier": "sonnet"}}, {})
+    assert config.dispatch_binding("gate")["below_shipped_default"]["model"] == "fable"
+    assert any(w.startswith("gate model is 'sonnet'") for w in config.weakened()), config.weakened()
 
 
 def test_dispatch_binding_never_reads_the_effort_ceiling(fixture_repo, monkeypatch):
@@ -820,6 +855,14 @@ def test_validate_reports_an_outranking_effort_level(fixture_repo, monkeypatch):
     assert any(e.startswith("CLAUDE_CODE_EFFORT_LEVEL is set.") for e in config.validate())
     monkeypatch.delenv("CLAUDE_CODE_EFFORT_LEVEL")
     assert not any("CLAUDE_CODE_EFFORT_LEVEL" in e for e in config.validate())
+
+
+def test_validate_reports_an_unknown_effort_floor_instead_of_raising(fixture_repo):
+    (fixture_repo / ".shipyard" / "config.local.json").write_text(
+        json.dumps({"models": {"agents": {"gate": {"min_effort": "typo"}}}}), encoding="utf-8"
+    )
+    config.reload()
+    assert any("min_effort" in e and "'typo'" in e for e in config.validate())
 
 
 def test_no_agent_resolves_below_its_shipped_floor(fixture_repo):

@@ -39,9 +39,11 @@ WRITE_GRANTS = {
 }
 DISPATCH_TOOLS = frozenset({"Agent", "Task"})
 DISPATCHERS = frozenset({"debate", "gate", "ship-build", "ship-gate", "ship-start"})
-# Every agent's deny-listed harness controls when the per-agent `disallowedTools` lines were removed.
+# Harness controls every agent was deny-listed before the per-agent `disallowedTools` lines were removed, plus
+# `PowerShell`, a shell the review guard's `Bash` checks never see.
 HARNESS_TOOLS = frozenset(
     {
+        "PowerShell",
         "SendMessage",
         "TaskStop",
         "CronCreate",

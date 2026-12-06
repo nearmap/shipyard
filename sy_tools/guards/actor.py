@@ -10,7 +10,7 @@ AGENTS_DIR = Path(__file__).resolve().parents[2] / "agents"
 def shipyard_agent(raw: object) -> str | None:
     """The bare Shipyard agent name for `sy:<name>`, or bare `<name>` from a project install; None otherwise.
 
-    Another plugin's agent of the same bare name (`patent:trace`) is not Shipyard's and resolves to None.
+    Another plugin's agent of the same bare name (`other:trace`) is not Shipyard's and resolves to None.
     """
     namespace, _, name = str(raw or "").strip().rpartition(":")
     if namespace not in ("", "sy"):

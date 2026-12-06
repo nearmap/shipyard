@@ -137,7 +137,7 @@ models.agents.gate.model is 'sonnet' (from repo-local) but gate has a floor of '
 Lower the floor itself with models.agents.gate.min_model to dispatch below it.
 ```
 
-Any config layer may set `models.agents.<name>.min_model` and `min_effort`, which replace the shipped floor, lower included, so a repo can trial a cheaper reviewer. Nothing below what Shipyard ships is silent: `agent_model` returns it in `below_shipped_default`, and `validate_config` lists it with the layer that set it. A committed `min_model` or `min_effort` cannot be lowered by a repo-local layer: the committed value holds, and `validate_config` reports the refusal.
+Any config layer may set `models.agents.<name>.min_model` and `min_effort`, which replace the shipped floor, lower included, so a repo can trial a cheaper reviewer. Nothing below what Shipyard ships is silent: `agent_model` returns it in `below_shipped_default`, and `validate_config` lists it with the layer that set it. A committed `min_model` or `min_effort` cannot be lowered by a repo-local layer, a remapped `models.tiers` entry included: the committed value holds, and `validate_config` reports the refusal.
 
 `python scripts/validate.py` fails when a shipped default sits below a shipped floor. Most agents have permissive floors, so `{"models": {"agents": {"hunt": {"model": "cheap"}}}}` is fine.
 

@@ -30,9 +30,12 @@ def _checkout(tmp_path: Path, branch: str) -> Path:
     return repo
 
 
-def _hook(monkeypatch, capsys, cwd: Path) -> tuple[int, str, str]:
+def _hook(monkeypatch, capsys, cwd: Path, transcript: Path | None = None) -> tuple[int, str, str]:
+    event = {"hook_event_name": "SessionStart", "cwd": str(cwd)}
+    if transcript:
+        event["transcript_path"] = str(transcript)
     monkeypatch.setattr(sys, "argv", ["run_state", "hook"])
-    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps({"hook_event_name": "SessionStart", "cwd": str(cwd)})))
+    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(event)))
     code = run_state.main()
     out, err = capsys.readouterr()
     return code, out, err
@@ -113,17 +116,54 @@ def test_the_hook_derives_a_ship_block_without_writing_the_state(tmp_path, scrat
     assert _hook(monkeypatch, capsys, cwd) == (0, "", ""), "a ship whose worktree is gone has finished"
 
 
-def test_the_hook_is_silent_off_the_runs_ticket_branch(tmp_path, scratch, monkeypatch, capsys):
+def test_the_hook_prints_only_the_run_this_sessions_transcript_wrote(tmp_path, scratch, monkeypatch, capsys):
     for ticket, repo in (("PROJ-2", "other-repo"), ("PROJ-3", "repo")):
         (scratch / ticket).mkdir()
         path = scratch / ticket / run_state.FILENAME
-        path.write_text(json.dumps({"workflow": "spike", "repo": repo, "next": "x"}), encoding="utf-8")
+        path.write_text(json.dumps({"workflow": "spike", "repo": repo, "next": f"{ticket} next"}), encoding="utf-8")
+    main = _checkout(tmp_path, "main")
 
-    assert _hook(monkeypatch, capsys, _checkout(tmp_path, "main")) == (0, "", ""), "main drives no one run"
+    def session(name: str, *calls: tuple[str, dict, object], sidechain: bool = False) -> Path:
+        lines = []
+        for i, (tool, arguments, result) in enumerate(calls):
+            use = {"type": "tool_use", "id": f"{name}{i}", "name": f"mcp__plugin_sy_sy__{tool}", "input": arguments}
+            content = result if isinstance(result, str) else json.dumps(result)
+            done = {"type": "tool_result", "tool_use_id": f"{name}{i}", "content": content,
+                    **({"is_error": True} if result == "error" else {})}
+            lines += [{"type": "assistant", "isSidechain": sidechain, "message": {"content": [use]}},
+                      {"type": "user", "isSidechain": sidechain, "message": {"content": [done]}}]
+        path = tmp_path / f"{name}.jsonl"
+        path.write_text("".join(json.dumps(line) + "\n" for line in lines), encoding="utf-8")
+        return path
+
+    def wrote(ticket: str, name: str = run_state.FILENAME) -> tuple[str, dict, object]:
+        return "run_state", {"ticket": ticket, "fields": {"next": "x"}}, {"path": str(scratch / ticket / name)}
+
+    _, out, _ = _hook(monkeypatch, capsys, main, session("a", wrote("PROJ-2"), wrote("PROJ-3")))
+    assert "PROJ-3 next" in out and "PROJ-2" not in out, f"the newest write is this session's run: {out}"
+    _, out, _ = _hook(monkeypatch, capsys, main, session("b", wrote("PROJ-2")))
+    assert "PROJ-2 next" in out and "PROJ-3" not in out, f"another session's run must not leak in: {out}"
+    read = ("run_state", {"ticket": "PROJ-2"}, {"path": str(scratch / "PROJ-2" / run_state.FILENAME)})
+    unread = [session("c", read), session("d", wrote("PROJ-2"), sidechain=True), session("e"),
+              session("f", (*wrote("PROJ-2")[:2], "error")), session("g", (*wrote("PROJ-2")[:2], "not json")),
+              tmp_path / "absent.jsonl"]
+    for transcript in unread:
+        assert _hook(monkeypatch, capsys, main, transcript) == (0, "", ""), f"{transcript.name} names no run on main"
+    assert _hook(monkeypatch, capsys, main) == (0, "", ""), "main drives no one run"
     other = _checkout(tmp_path / "a", "PROJ-2/x")
     assert _hook(monkeypatch, capsys, other) == (0, "", ""), "another repo's run is not this one"
+    proj3 = _checkout(tmp_path / "d", "PROJ-3/x")
+    assert "PROJ-3 next" in _hook(monkeypatch, capsys, proj3)[1], "with no state-tool result the branch rule stands"
+    assert _hook(monkeypatch, capsys, proj3, session("h", wrote("PROJ-9"))) == (0, "", ""), "a gone file is silent"
+    (scratch / "PROJ-4").mkdir()
+    ship = scratch / "PROJ-4" / run_state.SHIP_FILENAME
+    ship.write_text(SHIP_FIXTURE.read_text(encoding="utf-8"), encoding="utf-8")
+    shipped = session("i", ("ship_phase", {"task": "PROJ-4"}, {"path": str(ship)}))
+    assert _hook(monkeypatch, capsys, proj3, shipped) == (0, "", ""), "a ship whose worktree is gone has finished"
 
     (scratch / "PROJ-3" / run_state.FILENAME).write_text("[]\n", encoding="utf-8")
+    code, out, err = _hook(monkeypatch, capsys, main, session("j", wrote("PROJ-3")))
+    assert (code, out, len(err.splitlines())) == (1, "", 1) and "not a mapping" in err, f"malformed must be loud: {err}"
     code, out, err = _hook(monkeypatch, capsys, _checkout(tmp_path / "b", "PROJ-3/x"))
     assert (code, out) == (1, "") and "not a mapping" in err, "a malformed state must fail loudly, not read as none"
 

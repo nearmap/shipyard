@@ -179,6 +179,11 @@ def _iter_jsonl(path: Path, warnings: list[str]) -> Iterable[dict[str, Any]]:
             yield value
 
 
+def claude_config_dir() -> Path:
+    """Claude Code's config dir: `$CLAUDE_CONFIG_DIR` when set and non-empty, else `~/.claude`."""
+    return Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude").expanduser()
+
+
 def resolve_main_transcript(session_id: str | None, transcript: str | None) -> Path:
     """The one on-disk main transcript a session id or an explicit path names.
 
@@ -193,7 +198,7 @@ def resolve_main_transcript(session_id: str | None, transcript: str | None) -> P
         return path
     if not session_id:
         raise ValueError("provide --session-id or --transcript")
-    roots = [Path.home() / ".claude" / "projects"]
+    roots = [claude_config_dir() / "projects"]
     matches: list[Path] = []
     for root in roots:
         if root.exists():
@@ -218,7 +223,7 @@ def observed_effort_ceiling(
     or when it requested the top of `order` and ran there (no ceiling below the top). A run granted a
     lower request says nothing about the ceiling and is skipped.
     """
-    root = projects or Path.home() / ".claude" / "projects"
+    root = projects or claude_config_dir() / "projects"
     if not root.is_dir():
         return None
     for meta_path in _newest_metas(root, limit):

@@ -8,7 +8,7 @@ import zipfile
 
 import pytest
 
-from sy_tools import retro, retro_collate
+from sy_tools import retro, retro_collate, sessions
 
 COUNTS = {
     "input_tokens": 1_000_000,
@@ -561,17 +561,28 @@ def test_seed_reuses_an_old_runs_facet_only_where_the_session_still_ends_the_sam
 
 
 def test_a_merged_pr_with_no_linked_session_is_unknown_not_unplanned_even_with_a_ticket():
-    def pr(ref: str, sids: list[str], planned_by: list[str]) -> dict:
-        size = {"additions": 5, "deletions": 5}
+    def pr(ref: str, sids: list[str], planned_by: list[str], lines: int) -> dict:
+        size = {"additions": lines, "deletions": 0}
         return {"ref": ref, "sessions": sids, "planned_by": planned_by, "size": size, "outcome": {"state": "MERGED"}}
 
-    prs = [pr("o/r#1", ["a"], []), pr("o/r#2", ["b"], []), pr("o/r#3", [], ["ticket"]), pr("o/r#4", ["gone"], [])]
+    prs = [
+        pr("o/r#1", ["a"], [], 10),
+        pr("o/r#2", ["b"], [], 20),
+        pr("o/r#3", [], ["ticket"], 1000),
+        pr("o/r#4", ["gone"], ["ticket"], 1000),
+    ]
     disc = {"prs": prs, "sessions": {"shipyard": {"level": "light"}}, "window": {"tz": "UTC"}}
     unplanned = {**_row("b", 1), "skills": {"slash": {}, "tool": {}}}
-    p1 = retro._goal_metrics([_row("a", 4), unplanned], {}, disc)["goals"]["P1"]
-    assert (p1["merged_prs_with_a_plan"], p1["merged_prs_unknown"]) == ("1/2", 2), p1
+    # `gone` is out of the window; its in-window fork ran a planning skill but is linked to no PR
+    fork = {**_row("f", 3), "forked_from": "gone"}
+    goals = retro._goal_metrics([_row("a", 4), unplanned, fork], {}, disc)["goals"]
+    p1 = goals["P1"]
+    assert (p1["merged_prs_with_a_plan"], p1["merged_prs_planned_with_skill"]) == ("1/2", "1/2"), p1
+    assert p1["merged_prs_unknown"] == 2, p1
+    assert p1["median_changed_lines"] == {"planned": 10, "unplanned": 20}, "sessionless PRs are in neither median"
     assert p1["unknown_prs"] == ["o/r#3", "o/r#4"], "no transcript says how they were made"
     assert [r["ref"] for r in p1["unplanned_prs"]] == ["o/r#2"], p1["unplanned_prs"]
+    assert goals["P5"]["median_human_turns_per_pr"] == 0.5, "the fork's turns are not credited to #4 via its parent"
 
 
 def test_comment_batches_drop_bot_overviews_and_reuse_an_earlier_runs_tag_by_id(tmp_path: Path):
@@ -947,3 +958,43 @@ def test_a_fork_of_a_fork_leaves_out_every_ancestors_history_and_counts_one_chat
     assert header.startswith("FORKED FROM a, b:"), header
     assert "leaf question" in body and "root" not in body and "middle" not in body, body
     assert retro._chats(rows) == 1, [(r["session_id"], r["forked_from"]) for r in rows]
+
+
+def test_signals_skip_the_history_a_fork_copied_from_its_parent(tmp_path: Path):
+    def rec(uuid: str, kind: str, at: str, content: object) -> dict:
+        return {
+            "type": kind,
+            "uuid": uuid,
+            "timestamp": f"2026-11-0{at}Z",
+            "cwd": "/w",
+            "message": {"content": content},
+        }
+
+    def skill(uuid: str, at: str, tid: str) -> dict:
+        return rec(
+            uuid, "assistant", at, [{"type": "tool_use", "id": tid, "name": "Skill", "input": {"skill": "sy:ship"}}]
+        )
+
+    blocked = [{"type": "tool_result", "tool_use_id": "b", "content": f"{retro.HOOK_BLOCK} no", "is_error": True}]
+    history = [
+        skill("p1", "1T10:00:00", "s1"),
+        rec("p2", "assistant", "1T10:00:01", [{"type": "tool_use", "id": "b", "name": "Bash", "input": {}}]),
+        rec("p3", "user", "1T10:00:02", blocked),
+    ]
+    project = tmp_path / "projects" / "-w"
+    project.mkdir(parents=True)
+    for sid, records in (("parent", history), ("fork", [*history, skill("f1", "2T09:00:00", "s2")])):
+        (project / f"{sid}.jsonl").write_text("".join(json.dumps(r) + "\n" for r in records))
+    rows = sessions.collect([tmp_path / "projects"])
+    out = tmp_path / "out"
+    (out / "digests").mkdir(parents=True)
+    for r in rows:
+        (out / "digests" / f"{r['session_id']}.txt").write_text("d")
+    (out / "sessions.jsonl").write_text(
+        "".join(json.dumps({**r, "projects_root": str(project.parent)}) + "\n" for r in rows)
+    )
+    (out / "discovery.json").write_text(json.dumps({"sessions": {"shipyard": {"level": "light"}}}))
+    feedback = retro.shipyard_signals(out)
+    assert feedback is not None
+    per = feedback["signals"]["sessions"]
+    assert [(s["session"], s["hook_blocks"]) for s in per] == [("parent", 1), ("fork", 0)], per

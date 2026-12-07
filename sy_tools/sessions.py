@@ -250,6 +250,8 @@ class _Scan:
                 if (owner := self.registry.records.get(uuid)) is not None:
                     if owner != self.owner:
                         self._copied(record, owner, is_main=is_main)
+                        if is_main:
+                            self._replay_skill(record)
                     continue
                 self.registry.records[uuid] = self.owner
             self.started.setdefault(self._path, record["timestamp"])
@@ -315,7 +317,7 @@ class _Scan:
             if name == "Skill" and tool_input.get("skill"):
                 (self.skill_tool if is_main else self.skill_nested)[tool_input["skill"]] += 1
                 if is_main:
-                    self.skill = tool_input["skill"]
+                    self._switch_skill(tool_input["skill"])
             elif name in AGENT_TOOLS:
                 agent = str(tool_input.get("subagent_type") or "general-purpose")
                 self.bindings[(agent, str(tool_input.get("model") or ""), str(tool_input.get("effort") or ""))] += 1
@@ -327,24 +329,18 @@ class _Scan:
 
     def _user(self, record: dict[str, Any], tool_uses: _ToolUses, *, is_main: bool) -> None:
         content = record["message"]["content"]
-        texts: list[str] = [content] if isinstance(content, str) else []
         for block in _blocks(content):
-            if block.get("type") == "text":
-                texts.append(block["text"])
-            elif block.get("type") == "tool_result":
+            if block.get("type") == "tool_result":
                 self._tool_result(block, tool_uses, is_main=is_main)
         if not is_main:
             return
         if record.get("isCompactSummary"):
             self.compactions += 1
             return
-        text = "\n".join(texts)
-        for name in (n.lstrip("/") for n in re.findall(r"<command-name>([^<]*)</command-name>", text)):
+        text = _user_text(content)
+        for name in _slash_names(text):
             self.slash[name] += 1
-            if name == "clear":
-                self.skill = NO_SKILL
-            elif name not in HOUSEKEEPING:
-                self.skill = name
+            self._switch_skill(name)
         if INTERRUPT in text:
             self.interrupts += 1
             self._tally("interrupts")
@@ -356,6 +352,27 @@ class _Scan:
             self.user_turns += 1
             self._tally("user_turns")
             self.first_prompt = self.first_prompt or human[:300]
+
+    def _switch_skill(self, name: str) -> None:
+        if name == "clear":
+            self.skill = NO_SKILL
+        elif name not in HOUSEKEEPING:
+            self.skill = name
+
+    def _replay_skill(self, record: dict[str, Any]) -> None:
+        # Copied history counts nowhere, but the skill it was running is the one the fork continues under.
+        content = record.get("message", {}).get("content")
+        if record["type"] == "assistant":
+            for block in _blocks(content):
+                if (
+                    block.get("type") == "tool_use"
+                    and block["name"] == "Skill"
+                    and (block.get("input") or {}).get("skill")
+                ):
+                    self._switch_skill(block["input"]["skill"])
+        elif record["type"] == "user" and not record.get("isCompactSummary"):
+            for name in _slash_names(_user_text(content)):
+                self._switch_skill(name)
 
     def _tool_result(self, block: dict[str, Any], tool_uses: _ToolUses, *, is_main: bool) -> None:
         if block["tool_use_id"] in self.registry.results:
@@ -634,6 +651,15 @@ def _error_class(text: str) -> str:
 def _blocks(content: Any) -> Iterable[dict[str, Any]]:
     if isinstance(content, list):
         yield from (block for block in content if isinstance(block, dict))
+
+
+def _user_text(content: Any) -> str:
+    texts = [content] if isinstance(content, str) else []
+    return "\n".join(texts + [b["text"] for b in _blocks(content) if b.get("type") == "text"])
+
+
+def _slash_names(text: str) -> list[str]:
+    return [n.lstrip("/") for n in re.findall(r"<command-name>([^<]*)</command-name>", text)]
 
 
 def _result_text(content: Any) -> str:

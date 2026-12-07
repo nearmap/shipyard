@@ -368,12 +368,10 @@ def write_digests(rows: list[dict[str, Any]], out: Path, skip: frozenset[str] = 
     batches: list[list[dict[str, Any]]] = [[]]
     size = 0
     for r in rows:
-        owners = [Path(t) for t in r.get("copied_from_transcripts") or []]
-        copied = frozenset().union(*(sessions.record_uuids(t) for t in owners))
-        events = _events(Path(r["projects_root"]) / r["project_dir"] / f"{r['session_id']}.jsonl", copied)
+        events = _events(Path(r["projects_root"]) / r["project_dir"] / f"{r['session_id']}.jsonl", _copied_uuids(r))
         text = _digest([line for _, line in events])
-        if owners:
-            text = f"FORKED FROM {', '.join(t.stem for t in owners)}: the history it copied is left out\n{text}"
+        if owners := [Path(t).stem for t in r.get("copied_from_transcripts") or []]:
+            text = f"FORKED FROM {', '.join(owners)}: the history it copied is left out\n{text}"
         path = out / "digests" / f"{r['session_id']}.txt"
         path.write_text(text, encoding="utf-8")
         if r["session_id"] in skip:
@@ -940,7 +938,7 @@ def shipyard_signals(out: Path) -> dict[str, Any] | None:
     def scan(r: dict[str, Any]) -> dict[str, Any]:
         if r["session_id"] not in scans:
             path = Path(r["projects_root"]) / r["project_dir"] / f"{r['session_id']}.jsonl"
-            scans[r["session_id"]] = _shipyard_scan(path, r["session_id"])
+            scans[r["session_id"]] = _shipyard_scan(path, r["session_id"], _copied_uuids(r))
         return scans[r["session_id"]]
 
     per = []
@@ -1045,6 +1043,10 @@ def _definitions(name: str, kind: str, dirs: list[Path]) -> list[Path]:
     return sorted(found)
 
 
+def _copied_uuids(r: dict[str, Any]) -> frozenset[str]:
+    return frozenset().union(*(sessions.record_uuids(Path(t)) for t in r.get("copied_from_transcripts") or []))
+
+
 def _skill_names(r: dict[str, Any]) -> dict[str, int]:
     return dict(Counter(r["skills"].get("slash") or {}) + Counter(r["skills"].get("tool") or {}))
 
@@ -1088,7 +1090,7 @@ def _goal_metrics(
         members.setdefault(c, []).append(s)
 
     def pr_chats(p: dict[str, Any]) -> set[str]:
-        return {chats.get(s, s) for s in p["sessions"]}
+        return {chats[s] for s in p["sessions"] if s in by_sid}
 
     shares = Counter(c for p in disc["prs"] for c in pr_chats(p))
     chat_turns = {c: sum(by_sid[s]["interventions"]["user_turns"] for s in ss) for c, ss in members.items()}
@@ -1105,14 +1107,16 @@ def _goal_metrics(
     plan_runs = sum(
         (Counter({k: n for k, n in _skill_names(r).items() if k in PLANNING_SKILLS}) for r in rows), Counter()
     )
+    with_session = {p["ref"] for p in merged if any(s in by_sid for s in p["sessions"])}
     with_skill = {
         p["ref"]
         for p in merged
         if any(k in PLANNING_SKILLS for c in pr_chats(p) for s in members.get(c, []) for k in _skill_names(by_sid[s]))
-    }
-    planned = with_skill | {p["ref"] for p in merged if p.get("approach_marker") or p.get("planned_by")}
+    } & with_session
+    planned = (
+        with_skill | {p["ref"] for p in merged if p.get("approach_marker") or p.get("planned_by")}
+    ) & with_session
     lines = {p["ref"]: _lines(p) for p in merged}
-    with_session = {p["ref"] for p in merged if any(s in by_sid for s in p["sessions"])}
     sessionless = {p["ref"] for p in merged if p["ref"] not in with_session}
     unplanned = sorted((r for r in lines if r not in planned | sessionless), key=lambda r: -lines[r])
     starts = [r["started_at"] for r in rows if r.get("started_at")]
@@ -1133,7 +1137,7 @@ def _goal_metrics(
             "P1": {
                 "planning_layers": tally("planning_layer"),
                 "planning_skill_runs": dict(plan_runs.most_common()),
-                "merged_prs_with_a_plan": f"{len(planned & with_session)}/{len(with_session)}",
+                "merged_prs_with_a_plan": f"{len(planned)}/{len(with_session)}",
                 "merged_prs_planned_with_skill": f"{len(with_skill)}/{len(with_session)}",
                 "merged_prs_unknown": len(sessionless),
                 "transcripts_from": min(starts) if starts else None,
@@ -1364,8 +1368,11 @@ def _weekly(rows: list[dict[str, Any]], facets: dict[str, dict[str, Any]], tz: s
     return out
 
 
-def _shipyard_scan(path: Path, sid: str) -> dict[str, Any]:
-    """Main-thread Shipyard signals of one transcript; a `/clear` that opens it has `agents_in_flight: None`."""
+def _shipyard_scan(path: Path, sid: str, skip_uuids: frozenset[str] = frozenset()) -> dict[str, Any]:
+    """Main-thread Shipyard signals of one transcript; a `/clear` that opens it has `agents_in_flight: None`.
+
+    A record whose `uuid` is in `skip_uuids` is history a fork copied from its parent and is not read.
+    """
     s: dict[str, Any] = {
         "first_context": None,
         "clears": [],
@@ -1387,6 +1394,8 @@ def _shipyard_scan(path: Path, sid: str) -> dict[str, Any]:
         try:
             rec = json.loads(line)
         except json.JSONDecodeError:
+            continue
+        if rec.get("uuid") in skip_uuids:
             continue
         kind, ts = rec.get("type"), rec.get("timestamp")
         if kind in ("queue-operation", "attachment"):

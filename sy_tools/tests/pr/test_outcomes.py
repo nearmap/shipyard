@@ -146,7 +146,14 @@ def test_issue_keys_come_from_the_title_branch_and_tracker_urls_only():
         "Not https://git.example.test/acme/widgets/pull/5. Again https://tracker.example.test/browse/WID-42."
     )
     assert outcomes.issue_keys("Size widgets", "WID-42/sizing", body) == ["WID-42", "WID-7", "acme/widgets#31"]
-    titles = {"Handle UTF-8 BOM": [], "[AM-12] x": ["AM-12"], "AM-12 - x": ["AM-12"]}
+    titles = {
+        "Handle UTF-8 BOM": [],
+        "UTF-8 BOM handling": [],
+        "SHA-256 digests": [],
+        "[AM-12] x": ["AM-12"],
+        "AM-12 - x": ["AM-12"],
+        "AM-12: x": ["AM-12"],
+    }
     assert {t: outcomes.issue_keys(t, "main", "") for t in titles} == titles, "a title key counts only at the start"
 
 

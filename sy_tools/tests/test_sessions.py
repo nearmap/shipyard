@@ -399,3 +399,31 @@ def test_a_parent_resumed_after_its_fork_is_ordered_by_its_first_uuidless_record
     else:
         assert rows["b-parent"]["forked_from"] == "a-fork", "nothing tells them apart: first-timestamp order is kept"
         assert flagged == {"a-fork", "b-parent"}, "both rows carry the unresolved-order caveat"
+
+
+@pytest.mark.parametrize("cleared", [False, True])
+def test_a_fork_continues_under_the_skill_its_copied_history_was_running(tmp_path, cleared):
+    def user(uuid: str, at: str, text: str) -> dict:
+        return {"type": "user", "uuid": uuid, "timestamp": at, "cwd": "/w", "message": {"content": text}}
+
+    def reply(uuid: str, at: str, msg: str) -> dict:
+        message = {"id": msg, "model": "model-big", "content": [], "usage": {"input_tokens": 1, "output_tokens": 1}}
+        return {"type": "assistant", "uuid": uuid, "timestamp": at, "message": message}
+
+    history = [
+        user("p1", "2026-03-01T10:00:00Z", "<command-name>/sy:ship</command-name>"),
+        user("p2", "2026-03-01T10:00:10Z", "go"),
+        reply("p3", "2026-03-01T10:00:20Z", "m1"),
+    ]
+    if cleared:
+        history.append(user("p4", "2026-03-01T10:01:00Z", "<command-name>/clear</command-name>"))
+    _jsonl(tmp_path / "-w" / "parent.jsonl", *history)
+    added = [user("f1", "2026-03-02T09:00:00Z", "fork turn"), reply("f2", "2026-03-02T09:00:10Z", "m2")]
+    _jsonl(tmp_path / "-w" / "fork.jsonl", *history, *added)
+    rows = {r["session_id"]: r for r in sessions.collect([tmp_path])}
+    fork, parent = rows["fork"], rows["parent"]
+    skill = "none" if cleared else "sy:ship"
+    assert fork["by_skill"] == {skill: {"user_turns": 1}}, "the fork's own turn runs under the inherited skill"
+    assert list(fork["tokens"]["by_skill"]) == [skill]
+    assert fork["skills"]["slash"] == {}, "copied slash commands are not the fork's own"
+    assert parent["skills"]["slash"]["sy:ship"] == 1

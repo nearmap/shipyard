@@ -1,4 +1,4 @@
-"""`context_watch`: each band announced once per main-thread session, and the user warning on Stop."""
+"""`context_watch`: each band announced once per main-thread session, and a Stop that reports drift, not size."""
 from __future__ import annotations
 
 import json
@@ -80,20 +80,10 @@ def test_subagent_sidechain_and_synthetic_records_never_count_as_the_main_thread
     assert context_watch.hook_output(_stop(synthetic)) is None, "a zero-usage synthetic record is not drift"
 
 
-def test_stop_warns_at_or_above_the_threshold_with_the_newest_write_s_ttl(tmp_path):
-    five = context_watch.hook_output(_stop(_transcript(tmp_path, _request(0, 300_000))))
-    assert five and "300k" in five["systemMessage"] and "5 minutes" in five["systemMessage"], five
-    hour = context_watch.hook_output(_stop(_transcript(tmp_path, _request(0, 300_000, one_hour=True))))
-    assert hour and "an hour" in hour["systemMessage"], hour
-    dropped = context_watch.hook_output(_stop(_transcript(tmp_path, _request(0, 280_000, one_hour=True),
-                                                          _request(1, 300_000))))
-    assert dropped and "5 minutes" in dropped["systemMessage"], "a session dropped from 1h to 5m must not read 1h"
-    assert context_watch.hook_output(_stop(_transcript(tmp_path, _request(0, 120_000)))) is None
-
-
-def test_stop_stays_quiet_while_a_background_task_runs(tmp_path):
-    path = _transcript(tmp_path, _request(0, 300_000))
-    assert context_watch.hook_output(_stop(path, background_tasks=[{"id": "b1"}])) is None
+def test_stop_never_warns_on_size(tmp_path):
+    for one_hour in (False, True):
+        out = context_watch.hook_output(_stop(_transcript(tmp_path, _request(0, 300_000, one_hour=one_hour))))
+        assert out is None, f"Stop must not warn at 300k (one_hour={one_hour}): {out}"
 
 
 def test_transcript_drift_and_read_errors_show_on_stop_and_stay_quiet_on_post_tool_use(tmp_path):
@@ -129,7 +119,7 @@ def test_a_tail_cut_inside_a_multibyte_character_is_skipped_not_raised(tmp_path,
 
 def test_the_recycle_doc_states_the_hook_s_thresholds():
     text = DOC.read_text(encoding="utf-8")
-    for tokens in (context_watch.RECYCLE_TOKENS, context_watch.BAND_TOKENS, context_watch.HARD_RECYCLE_TOKENS):
+    for tokens in (context_watch.RECYCLE_TOKENS, context_watch.BAND_TOKENS):
         assert f"{tokens // 1000}k" in text, f"context-recycle.md must state {tokens // 1000}k"
 
 
@@ -137,8 +127,8 @@ def test_short_usage_spellings_count_toward_context(tmp_path):
     usage = {"input_tokens": 2, "cache_read_tokens": 299_000, "cache_creation_tokens": 1000}
     path = _transcript(tmp_path, [json.dumps({"type": "assistant", "requestId": "r0",
                                                "message": {"model": "m", "usage": usage}})])
-    out = context_watch.hook_output(_stop(path))
-    assert out and "300k" in out["systemMessage"], out
+    out = context_watch.hook_output(_post(path))
+    assert out and "300k" in out["hookSpecificOutput"]["additionalContext"], out
 
 
 def test_stop_reports_an_unwritable_marker_root(tmp_path, monkeypatch):

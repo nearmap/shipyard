@@ -30,6 +30,7 @@ When the person says done, run once over the whole record:
 
 - the claims reader over every section and every reply posted, on the full data and not the pilot slice;
 - each target and floor marked met or not met;
+- the glossary skill's `check` over the page and the agent view, when `skills.glossary` resolves non-null (`${CLAUDE_PLUGIN_ROOT}/skills/shared/references/glossary.md`);
 - `sy:img-inspector` over every figure and the published page;
 - a redaction grep over the page and the agent view for absolute home paths and for identifiers that must not leave the host repo (`redaction.extra_words`, resolved per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/config-values.md`).
 

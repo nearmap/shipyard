@@ -31,6 +31,7 @@ Base on real diff/log. The mutable description is the PR's human-attention secti
 - manual-only test plan; omit if none;
 - optional small table only when genuinely clearer;
 - image placeholder only when needed;
+- the repository's glossary terms, when `skills.glossary` resolves non-null (`${CLAUDE_PLUGIN_ROOT}/skills/shared/references/glossary.md` § Text);
 - no AI self-credit/co-author lines; the session trailer below is provenance, not credit.
 
 The description ends with a session trailer as its last paragraph, appended by the shell rather than typed: `printf '\nClaude-Code-Session-Id: %s\n' "$CLAUDE_CODE_SESSION_ID" >> <body file>`. When the PR ships a plan, the plan heading's `Approach:` line goes into that paragraph first, copied verbatim. A refresh keeps every existing `Claude-Code-Session-Id:` line and appends this session's only when it is missing.

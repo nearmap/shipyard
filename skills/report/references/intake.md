@@ -18,7 +18,7 @@ Draft every answer from the Task, its links and the prior work first. Ask only f
 - **targets and floors**: each number the result must reach or hold, such as a sample size, a coverage or an accuracy. Each one is checked and marked met or not met at HANDOVER;
 - **data anchors**: where each source lives, as a path, a dataset name or a data dictionary;
 - **output type and its record extras**: what the analysis produces, and the sections the hand-over record adds for that type beyond the core in `handover.md`. Shipyard holds no list of output types: the person names the type, and the two of you agree its extra sections here;
-- **glossary source**: the host repo's glossary or term index (a docs corpus, a `glossary.md`, a terminology tool), found by searching the host repo first. When none exists, the plan's format lane starts one;
+- **glossary source**: the skill `skills.glossary` names, when it resolves non-null (`${CLAUDE_PLUGIN_ROOT}/skills/shared/references/glossary.md`). Otherwise the host repo's glossary or term index (a docs corpus, a `glossary.md`, a terminology tool), found by searching the host repo. When none exists, the plan's format lane starts one;
 - **done when**: the deliverable and who signs it off.
 
 Test each definition and target for a second reading (a count or a mean, per item or overall, which population) and ask the person to pick when one exists. Ask for the missing items in batched `AskUserQuestion` calls of up to four (`${CLAUDE_PLUGIN_ROOT}/skills/shared/references/user-interaction.md`). Put a definition or an audience question first: those are the answers that most often reset a plan later.

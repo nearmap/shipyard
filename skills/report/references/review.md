@@ -6,7 +6,7 @@ Each layer is read by agents who are told to find fault before the person sees i
 
 Dispatch each reader as a fresh `general-purpose` agent at this session's model, with the paths of what it reads (`cards.md` at PLAN; `report.md`, `report.filled.md` and `out/*.json` at a layer), the brief, the style contract, and the ledger's decisions and answered questions, so it does not re-open what is settled. A re-read resumes the same reader with only the changed sections and the findings they answer. Readers cannot see pixels: give them each figure's source and its `sy:img-inspector` verdict. When a parallel dispatch is refused, dispatch each reader in its own message. Brief it: do not praise; for each section, state its claim in one sentence; name each word or step you could not follow; return PASS or FIX per section, with the fix. Dispatch them in parallel.
 
-- **Readability and explainability** runs on every layer and every plan. It reads as the brief's audience at the brief's depth. It flags any term not in the glossary or not standard in the field, any method a reader could not reproduce from the text, any number without its denominator, and any step in an argument that is assumed.
+- **Readability and explainability** runs on every layer and every plan. It reads as the brief's audience at the brief's depth. It flags any term not in the glossary or not standard in the field (with a glossary skill, from its `check` mode over the draft), any method a reader could not reproduce from the text, any number without its denominator, and any step in an argument that is assumed.
 - **Claims** runs on every layer. It checks four things:
   - each number equals its source key in `out/*.json`;
   - the same key gives the same value in every section;

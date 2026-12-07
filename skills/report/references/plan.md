@@ -15,7 +15,7 @@ Lay it out in lanes:
   - **reader action**: what the audience should do with it, when the audience acts on the result;
   - **new work**: the scripts or runs it needs that do not exist yet, each tagged NEW;
   - **agent block**: the paths, keys and commands an agent needs to reproduce it.
-- **Format lane**: the style contract (`build.md` § Style contract), the glossary terms in use, and the doc-purpose rule: what this output is for and what does not belong in it (proposals, internal advice for an external reader, work not done).
+- **Format lane**: the style contract (`build.md` § Style contract), the glossary terms in use (from the glossary skill's `terms` mode, when there is one), and the doc-purpose rule: what this output is for and what does not belong in it (proposals, internal advice for an external reader, work not done).
 - **Data contract**, only when the analysis extracts data: the row key, the columns each section needs, the sample rule, the asserts, and the measured cost of the pilot run.
 - **Open questions**: each question for the person on its own card, with the agent's current guess in grey. The person answers each one in its own comment.
 - **Decisions**: each decision with its reason, as the person gives it.

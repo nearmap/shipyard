@@ -1528,8 +1528,7 @@ def run_state(
 def ticket_session(ticket: Annotated[str, Field(description="The ticket key, e.g. PROJ-123.")]) -> dict[str, Any]:
     """The session that last started a `/sy:<workflow> <ticket>` run, so another session can message it.
 
-    A ticket keeps one record, and the newest session to drive it wins. Returns `{"session": null}` when no session
-    has. Otherwise `session` holds `name`, the address `SendMessage` takes, plus `session_id`, `workflow`, `summary`,
+    A ticket keeps one record, and the newest session to drive it wins. Returns `{"session": null}` when none is recorded: no run yet, or a key not shaped like `PROJ-123`. Otherwise `session` holds `name`, the address `SendMessage` takes, plus `session_id`, `workflow`, `summary`,
     `cwd` and `updated_at`. Liveness is `ListAgents`'s, not this tool's: a name `ListAgents` does not list is a
     session that has ended, so say so, and never message its `session_id`.
     """

@@ -1,6 +1,6 @@
 # The repository's glossary
 
-A repository may keep a glossary: one canonical term per concept, with the synonyms it does not use. Text that uses those terms is easier to search and harder to misread, and code named in them matches its docs. `skills.glossary` names the repository's glossary skill, as a bare name or in the `plugin:skill` form. Resolve it with `get_config {"key": "skills.glossary"}`. When it resolves null, no glossary pass runs, and text uses the repository's words as you find them in its docs and code.
+A repository may keep a glossary: one canonical term per concept, with the synonyms it does not use. `skills.glossary` names the repository's glossary skill, as a bare name or in the `plugin:skill` form. Resolve it with `get_config {"key": "skills.glossary"}`. When it resolves null, no glossary pass runs, and text uses the repository's words as you find them in its docs and code.
 
 ## The skill's contract
 

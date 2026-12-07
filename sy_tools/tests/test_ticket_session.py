@@ -64,7 +64,7 @@ def test_a_title_the_user_chose_is_kept_and_recorded_as_the_address(scratch, mon
     assert server.ticket_session(ticket="AM-12")["session"]["name"] == "my glossary work"
 
 
-@pytest.mark.parametrize("prompt", ["/sy:pr", "please /sy:ship AM-12", "/ship AM-12", "/sy:ship AM-12x"])
+@pytest.mark.parametrize("prompt", ["/sy:pr", "please /sy:ship AM-12", "/ship AM-12", "/sy:ship AM-12x", "/sy:ship 42"])
 def test_a_prompt_that_starts_no_ticket_run_writes_nothing(scratch, monkeypatch, capsys, prompt):
     assert _hook(monkeypatch, capsys, prompt) == (0, "")
     assert not list(scratch.rglob(ticket_session.FILENAME))

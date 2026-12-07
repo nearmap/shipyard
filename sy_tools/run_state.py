@@ -5,7 +5,8 @@ The tracker keeps the team-facing record, so losing this file costs a slower res
 
 Commands:
   PYTHONPATH="${CLAUDE_PLUGIN_ROOT}" python -P -m sy_tools.run_state hook
-      SessionStart: print the resume block of the run this branch's ticket drives, or nothing when there is none.
+      SessionStart: print the resume block of the run this session's transcript last wrote, else of the run this
+      branch's ticket drives, or nothing when there is none.
 """
 from __future__ import annotations
 
@@ -32,6 +33,8 @@ ORDER = (
     "workflow", "ticket", "repo", "resume_command", "updated_at", "goal", "decisions", "done", "open_threads", "next",
     "dont_reread", "tracker_record",
 )
+STATE_TOOLS = tuple(f"{prefix}{name}" for prefix in ("mcp__plugin_sy_sy__", "mcp__sy__")
+                    for name in ("run_state", "ship_phase", "ship_state_update", "ship_gate_round"))
 SHIP_KEYS = ("task", "worktree", "pr", "phase_active", "phase_checkpoint", "gate_rounds_total", "bail")
 MAX_THREADS = 6
 TICKET = re.compile(r"[A-Za-z][A-Za-z0-9_]*-\d+")
@@ -113,7 +116,8 @@ def ship_scalars(text: str, path: Path) -> dict[str, Any]:
 def active(cwd: Path) -> tuple[Path, dict[str, Any]] | None:
     """The newest state file of the run this checkout's branch ticket drives, else none.
 
-    Off a ticket branch nothing is active: the hook cannot tell this session's run from another's.
+    The hook's fallback when the session's transcript names no run. Off a ticket branch nothing is active: the
+    branch alone cannot tell this session's run from another's.
     """
     ticket = _branch_ticket(cwd)
     if not ticket:
@@ -126,6 +130,39 @@ def active(cwd: Path) -> tuple[Path, dict[str, Any]] | None:
         if _repo_of(path, state) == repo:
             return path, state
     return None
+
+
+def session_run(transcript: Path) -> Path | None:
+    """The state file this session's own main thread last wrote through a state tool, else none.
+
+    Reads only structured `tool_use` input and the paired `tool_result`'s JSON `path`, never message text. A
+    `run_state` or `ship_gate_round` call counts only as a write (non-empty `fields`; any of `entry`, `findings`
+    or `human_thread_fix`). An error result is no result; so is a result that is not a JSON string, which also
+    prints one stderr warning however many there are. An unreadable or missing transcript names no run.
+    """
+    markers = tuple(name.encode() for name in STATE_TOOLS)
+    pending: dict[str, str] = {}
+    newest: Path | None = None
+    drifted = False
+    try:
+        with transcript.open("rb") as fh:
+            for raw in fh:
+                # Transcripts reach tens of MB: only a state-tool call or its paired result is worth parsing.
+                if not any(m in raw for m in markers) and not any(i.encode() in raw for i in pending):
+                    continue
+                try:
+                    record = json.loads(raw)
+                except ValueError:
+                    continue
+                try:
+                    newest = _paired(record, pending) or newest
+                except ValueError:
+                    drifted = True
+    except OSError:
+        return None
+    if drifted:
+        print("sy: transcript tool_result format may have changed; its state-tool results are ignored", file=sys.stderr)
+    return newest
 
 
 def block(path: Path, state: dict[str, Any]) -> str:
@@ -163,8 +200,10 @@ def main() -> int:
         return 2
     event = json.load(sys.stdin)
     cwd = Path(event.get("cwd") or os.getcwd())
+    transcript = event.get("transcript_path")
+    own = session_run(Path(transcript)) if transcript else None
     try:
-        found = active(cwd)
+        found = active(cwd) if own is None else _own_run(own)
     except (ValueError, OSError, config.ConfigError) as exc:
         # SessionStart never blocks on a non-zero exit; stderr reaches the user, who can fix the file.
         print(f"sy run_state: cannot read the active run's state: {exc}", file=sys.stderr)
@@ -226,6 +265,49 @@ def _branch_ticket(cwd: Path) -> str | None:
     run = subprocess.run(["git", "symbolic-ref", "--short", "HEAD"], cwd=cwd, capture_output=True, text=True)
     head = run.stdout.strip().split("/", 1)[0] if run.returncode == 0 else ""
     return head if TICKET.fullmatch(head) else None
+
+
+def _own_run(path: Path) -> tuple[Path, dict[str, Any]] | None:
+    if not path.is_file():
+        return None
+    state = load(path)
+    return None if path.name == SHIP_FILENAME and _repo_of(path, state) is None else (path, state)
+
+
+def _paired(record: dict[str, Any], pending: dict[str, str]) -> Path | None:
+    """Record a main-thread state-tool call in `pending`, or return the state path its paired result names."""
+    message = record.get("message")
+    content = message.get("content") if isinstance(message, dict) else None
+    if record.get("isSidechain") or record.get("type") not in ("assistant", "user") or not isinstance(content, list):
+        return None
+    found: Path | None = None
+    for item in content:
+        if not isinstance(item, dict):
+            continue
+        if item.get("type") == "tool_use" and item.get("name") in STATE_TOOLS and isinstance(item.get("id"), str):
+            if _writes(item["name"], item.get("input") if isinstance(item.get("input"), dict) else {}):
+                pending[item["id"]] = item["name"]
+        elif item.get("type") == "tool_result" and pending.pop(str(item.get("tool_use_id")), None):
+            found = _result_path(item) or found
+    return found
+
+
+def _writes(tool: str, arguments: dict[str, Any]) -> bool:
+    if tool.endswith("__run_state"):
+        return bool(arguments.get("fields"))
+    if tool.endswith("__ship_gate_round"):
+        return any(arguments.get(name) is not None for name in ("entry", "findings", "human_thread_fix"))
+    return True
+
+
+def _result_path(result: dict[str, Any]) -> Path | None:
+    if result.get("is_error"):
+        return None
+    if not isinstance(result.get("content"), str):
+        raise ValueError("tool_result content is not a string")
+    parsed = json.loads(result["content"])
+    path = Path(str(parsed.get("path") or "")) if isinstance(parsed, dict) else None
+    return path if path and path.name in (FILENAME, SHIP_FILENAME) else None
 
 
 def _repo_of(path: Path, state: dict[str, Any]) -> str | None:

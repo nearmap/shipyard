@@ -9,8 +9,7 @@ Commands:
 """
 from __future__ import annotations
 
-# Runs as a hook on whatever bare `python` is on `PATH`: stdlib-only, so the run-state is JSON, and
-# ship state is read through `ship_scalars` rather than a YAML library.
+# A hook on bare `python`: stdlib only, hence JSON state and `ship_scalars` over a YAML library.
 from datetime import UTC, datetime
 import json
 import os
@@ -76,6 +75,10 @@ def load(path: Path) -> dict[str, Any]:
         raise ValueError(f"{path} is not parseable JSON: {exc}") from None
     if not isinstance(loaded, dict):
         raise ValueError(f"{path} is not a mapping")
+    try:
+        _check({key: loaded[key] for key in CALLER_FIELDS if key in loaded})
+    except ValueError as exc:
+        raise ValueError(f"{path}: {exc}") from None
     return loaded
 
 
@@ -108,7 +111,7 @@ def ship_scalars(text: str, path: Path) -> dict[str, Any]:
 
 
 def active(cwd: Path) -> tuple[Path, dict[str, Any]] | None:
-    """The newest unfinished state file of the run this checkout's branch ticket drives, else none.
+    """The newest state file of the run this checkout's branch ticket drives, else none.
 
     Off a ticket branch nothing is active: the hook cannot tell this session's run from another's.
     """

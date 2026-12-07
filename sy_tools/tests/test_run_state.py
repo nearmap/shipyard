@@ -63,6 +63,9 @@ def test_the_tool_merges_named_fields_and_reads_back_what_it_wrote(tmp_path, mon
     (tmp_path / run_state.FILENAME).unlink()
     with pytest.raises(server.ToolError, match="needs"):
         server.run_state("PROJ-2", {"goal": "no workflow"})
+    (tmp_path / run_state.FILENAME).write_text(json.dumps({"open_threads": 1}), encoding="utf-8")
+    with pytest.raises(server.ToolError, match="open_threads"):
+        server.run_state("PROJ-1")
 
 
 def test_the_hook_prints_the_branch_tickets_mvp_run_state(tmp_path, scratch, monkeypatch, capsys):
@@ -123,3 +126,8 @@ def test_the_hook_is_silent_off_the_runs_ticket_branch(tmp_path, scratch, monkey
     (scratch / "PROJ-3" / run_state.FILENAME).write_text("[]\n", encoding="utf-8")
     code, out, err = _hook(monkeypatch, capsys, _checkout(tmp_path / "b", "PROJ-3/x"))
     assert (code, out) == (1, "") and "not a mapping" in err, "a malformed state must fail loudly, not read as none"
+
+    bad = {"workflow": "spike", "repo": "repo", "next": "x", "open_threads": 1}
+    (scratch / "PROJ-3" / run_state.FILENAME).write_text(json.dumps(bad), encoding="utf-8")
+    code, out, err = _hook(monkeypatch, capsys, _checkout(tmp_path / "c", "PROJ-3/x"))
+    assert (code, out, len(err.splitlines())) == (1, "", 1) and "open_threads" in err, f"a bad field must fail: {err}"

@@ -1218,15 +1218,23 @@ async def test_set_status_fails_loudly_listing_what_is_reachable(credentials, mo
 
 
 @pytest.mark.anyio
-async def test_set_status_already_in_the_target_column_is_a_no_op(credentials, monkeypatch):
+@pytest.mark.parametrize("listing", [TRANSITIONS, {"transitions": []}], ids=["some", "none"])
+async def test_set_status_already_in_the_target_column_is_a_no_op(credentials, monkeypatch, listing):
     """With its column unset, ready-to-spec is the backlog column a new issue already sits in, and many
-    workflows have no self-transition to it."""
-    calls = _transport(monkeypatch, TRANSITIONS, {"fields": {"status": {"name": "Created"}}})
+    workflows have no self-transition to it, or no transition out of it at all."""
+    calls = _transport(monkeypatch, listing, {"fields": {"status": {"name": "Created"}}})
 
     result = await adapter.JiraAdapter().set_status("PROJ-7", "ready-to-spec")
 
-    assert "POST" not in [c["method"] for c in calls], f"no transition should be sent: {calls}"
+    assert [c["method"] for c in calls] == ["GET", "GET"], f"no transition should be sent: {calls}"
     assert result == {"id": "PROJ-7", "status": "ready-to-spec", "native": "Created"}
+
+
+@pytest.mark.anyio
+async def test_set_status_refuses_a_malformed_transition_listing(credentials, monkeypatch):
+    _transport(monkeypatch, {"transitions": "Done"})
+    with pytest.raises(TrackerError, match="no transitions"):
+        await adapter.JiraAdapter().set_status("PROJ-7", "done")
 
 
 @pytest.mark.anyio

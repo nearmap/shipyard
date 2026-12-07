@@ -4,7 +4,7 @@ In order. Nothing below writes the tracker before step 6's approval.
 
 ## 1. Freeze
 
-Run `references/loop.md` § Ready to close first. An open scope item or an unticketed bug stops the harvest.
+Run `references/loop.md` § Ready to close first.
 
 Run `git status --porcelain --ignored` in the MVP worktree. Before pushing, put the untracked or ignored files the reference depends on — generators, data builders — to the user in one `AskUserQuestion`: an approved file is committed; a declined one becomes a `do not port` row with its reason. Never force-add a secret or credential file (`.env`, keys, tokens): each one becomes a `do not port` row naming what production needs instead.
 

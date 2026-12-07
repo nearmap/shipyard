@@ -289,7 +289,7 @@ class JiraAdapter:
         base, auth = _credentials()
         _, listing = await request("GET", f"{base}{API}/issue/{issue}/transitions", auth)
         available = listing.get("transitions") if isinstance(listing, dict) else None
-        if not isinstance(available, list) or not available:
+        if not isinstance(available, list):
             raise TrackerError(f"no transitions are available on {issue}; got {_shape(listing)}")
         wanted = target.strip().lower()
         # Keyed on each transition's `to.name`, never the transition's own `name`: they often coincide,
@@ -302,7 +302,7 @@ class JiraAdapter:
                 return {"id": issue, "status": status, "native": current}
             raise TrackerError(
                 f"no transition from {issue}'s current status reaches {target!r}; "
-                f"reachable targets: {', '.join(sorted(reachable))}"
+                f"reachable targets: {', '.join(sorted(reachable)) or 'none'}"
             )
         await _send_json("POST", f"{base}{API}/issue/{issue}/transitions", auth, {"transition": {"id": matched}})
         moved = _field((await _read_fields(base, auth, issue, ("status",))).get("status"), "name")

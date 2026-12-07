@@ -317,7 +317,7 @@ class _Scan:
         if name != "Bash":
             return
         command = str(tool_input.get("command", ""))
-        if PR_CREATE.search(command):
+        if PR_CREATE.search(command) and not block.get("is_error"):
             self.pr_created.update(urls)
         if "git commit" in command and not block.get("is_error"):
             shas = COMMIT_BRACKET.findall(text)

@@ -61,7 +61,8 @@ class EventOwnedWrite(ValueError):
 
 class MalformedField(ValueError):
     """Input a resume or the round count could not use, refused whole: a `ship_state_update` write whose
-    `pending_question` a resume could not re-ask, or a GATE round entry missing one of `ROUND_KEYS`."""
+    `pending_question` a resume could not re-ask, or a GATE round entry missing one of `ROUND_KEYS` or with
+    non-list `findings` or a malformed finding."""
 
 
 EVENT_OWNED = {
@@ -84,12 +85,15 @@ def record_round(
     When the last round is one `open_round` opened for the same `reviewed_sha` and nothing has finished it,
     the entry fills that round in instead, so the worker's record and the hook's never count one pass twice.
     A re-send of the last recorded, unfinished round, equal on every `ROUND_KEYS` value, returns no fields.
-    An entry missing one of `ROUND_KEYS` raises `MalformedField`. A None `phase_checkpoint` or
-    `standards_reviewed_sha` leaves the saved value as it is.
+    An entry missing one of `ROUND_KEYS`, or whose `findings` is not a list, raises `MalformedField`.
+    A None `phase_checkpoint` or `standards_reviewed_sha` leaves the saved value as it is.
     """
     missing = [k for k in ROUND_KEYS if k not in entry]
     if missing:
         raise MalformedField(f"SHIP-S01 round entry missing {', '.join(missing)}. Nothing was written.")
+    if not isinstance(entry["findings"], list):
+        raise MalformedField("SHIP-S01 round entry findings must be a list. Nothing was written.")
+    _check_findings(entry["findings"])
     log = _log(state)
     if _resent(log, entry):
         return {}
@@ -178,6 +182,7 @@ def generic_write(state: dict[str, Any], fields: dict[str, Any]) -> dict[str, An
 
 def add_findings(state: dict[str, Any], findings: list[dict[str, Any]]) -> dict[str, Any]:
     """Fields appending a late triage's findings to the last logged round, which must not be finished yet."""
+    _check_findings(findings)
     log = _log(state)
     if not log or not isinstance(log[-1], dict):
         return _with_log(state, {}, "gate_round_findings", ["SHIP-S08 findings added with no round logged"])
@@ -256,6 +261,13 @@ def _accept_rounds(log: list[dict[str, Any]]) -> Counter[str]:
     for e in log:
         counts.update({f["root_cause_key"] for f in _findings(e) if f.get("disposition") in ACCEPTS})
     return counts
+
+
+def _check_findings(findings: list[Any]) -> None:
+    keys = ("root_cause_key", "disposition", "impact", "source", "kind")
+    for f in findings:
+        if not isinstance(f, dict) or any(f.get(k) is not None and not isinstance(f[k], str) for k in keys):
+            raise MalformedField("SHIP-S01 each finding must be a dict with string key fields. Nothing was written.")
 
 
 def _log(state: dict[str, Any]) -> list[Any]:

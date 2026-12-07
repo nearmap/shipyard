@@ -8,7 +8,7 @@ Commands:
 """
 from __future__ import annotations
 
-# Runs as a hook on whatever bare `python` is on `PATH`: stdlib plus `sy_tools.config` only.
+# Runs as a hook on whatever bare `python` is on `PATH`: stdlib plus `sy_tools.config` and `sy_tools.usage` only.
 from datetime import UTC, datetime, timedelta
 import json
 import os
@@ -20,6 +20,7 @@ import sys
 from typing import Any
 
 from . import config
+from .usage import claude_config_dir
 
 TAG = re.compile(r"sy--v(\d+)\.(\d+)\.(\d+)")
 CHECK_EVERY = timedelta(days=1)
@@ -80,7 +81,7 @@ def _installed() -> Path:
     """Claude Code's plugin registry; `CLAUDE_CODE_PLUGIN_CACHE_DIR` names the plugins root, despite its name."""
     root = os.environ.get("CLAUDE_CODE_PLUGIN_CACHE_DIR")
     if not root:
-        root = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude") / "plugins"
+        root = claude_config_dir() / "plugins"
     return Path(root) / "installed_plugins.json"
 
 

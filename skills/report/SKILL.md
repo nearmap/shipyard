@@ -22,7 +22,7 @@ On every invocation, and after any compaction or resume, before other work: `get
 
 ## Invariants
 
-- **Only the data contract is planned and gated.** The row key, the columns, the sample rule, the asserts and the cost are drafted from the figures you expect, traced with `sy:trace`, reviewed once by `sy:spec-gate`, and approved by one `AskUserQuestion`. Figures, sections and prose are never planned ahead: they are asked for, built, rendered and looked at, one turn at a time (`references/figure-loop.md`).
+- **Only the data contract is planned and gated.** The row key, the columns, the sample rule, the asserts and the cost are drafted from the figures you expect, traced with `sy:trace`, debated once at small scale by `sy:debate`, reviewed once by `sy:spec-gate`, and approved by one `AskUserQuestion`. Figures, sections and prose are never planned ahead: they are asked for, built, rendered and looked at, one turn at a time (`references/figure-loop.md`).
 - **Extracted data lives outside every worktree**, under `scratch_dir {"identifier": "<task>"}/data/`, with its path, sha256, row count and wall time posted to the Task. A re-spec, a branch wipe or a worktree removal never touches it, and nothing already read is read again.
 - **Sample first.** The sample rule is a line in the contract, approved with the columns: a seeded uniform random draw on the row key by default, stratified by a column the ticket names when figures need every stratum populated. The sample is extracted before the full set so figure work starts in minutes; the full extraction runs in the background with a progress and an ETA on every status turn.
 - **A change to the data contract is a normal turn, never a refusal.** A column derivable from the parquet is a cell. A column from a new source on the same row key is one more parquet joined at load, posted as `# Data contract vN+1` as a diff. A new row key is a second extraction, usually from the existing parquet, with its own sample rule and asserts and its own document. Each full-data extraction gets one approval question naming its cost.
@@ -62,6 +62,6 @@ Load only the reference for the current state. A change to the data contract fro
 - `sy:img-inspector` for every rendered figure;
 - `sy:sweep` only when a data source's layout is large enough to need breadth reconnaissance before the contract can be drafted.
 
-No `sy:debate`: the core decision of a report is which figures, and you make it by looking. No `sy:gate`, `sy:ship-*`, or `sy:hunt`.
+`sy:debate` once, with `scale: small`, over the data contract's core decision (the row key, the reduction rule for any finer-keyed source, and the sample rule), after the traces and before `sy:spec-gate`; never over figures, which you choose by looking, and not again on a later contract change unless that change is a new row key. No `sy:gate`, `sy:ship-*`, or `sy:hunt`.
 
 Every subagent dispatch resolves its model and effort from config and passes them as the `Agent` invocation's actual `model` and `effort` parameters, per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/model-dispatch.md`; a nested dispatch inherits nothing and must resolve again.

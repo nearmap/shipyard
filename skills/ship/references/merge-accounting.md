@@ -32,7 +32,7 @@ gh pr merge <pr> --match-head-commit "$VERIFIED_HEAD_SHA" --<resolved strategy> 
 
 For a squash merge, compose the subject and body from the PR's own description per `/sy:pr` §4 rather than letting GitHub concatenate every branch commit subject into the message; a merge/rebase strategy has no subject/body to compose and this step does not apply to it.
 
-While `stacked_on_pr` is set, a pre-gh-stack stack (`references/immutable-gate.md` § Fix cycle) stops the merge and reports that its blocker has not landed; otherwise run `gh stack merge <pr> --<resolved strategy> --yes` from the build worktree instead: it lands the whole stack or nothing, with no head pin or `--admin`. When branch protection blocks it and `ship.merge_admin` resolves true, ask through `AskUserQuestion` each time: wait for protection, then retry (Recommended); `gh pr merge --admin` per PR bottom-up, first retargeting the next layer to the target branch; or hold.
+While `stacked_on_pr` is set, a pre-gh-stack stack (`references/immutable-gate.md` § Fix cycle) stops the merge and reports that its blocker has not landed; otherwise run `gh stack merge <pr> --<resolved strategy> --yes` from the build worktree instead: it lands the whole stack or nothing, with no head pin or `--admin`. When branch protection blocks it and `ship.merge_admin` resolves true, ask through `AskUserQuestion` each time: wait for protection, then retry (Recommended); `gh pr merge --admin` per PR bottom-up; or hold.
 
 Then verify merged state, set the task `done` via the `tracker` skill, and remove only build/slice/review worktrees (under the resolved `worktree.root`) and branches recorded by this run.
 

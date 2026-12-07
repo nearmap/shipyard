@@ -86,3 +86,23 @@ def test_a_focused_delta_after_a_rebase_diffs_from_the_reviewed_head_that_left_t
     out = server.review_bundle(str(repo), reviewed, "HEAD")
     diff = (Path(out["path"]) / "diff.patch").read_text()
     assert "-x = 1" in diff and "+x = 2" in diff, diff
+
+
+def test_a_non_ascii_path_is_listed_raw_and_its_hunk_is_in_the_diff(tmp_path, monkeypatch):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _git(repo, "init", "-q")
+    (repo / "base.py").write_text("b = 1\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "base")
+    base = _git(repo, "rev-parse", "HEAD")
+    (repo / "café.py").write_text("accent = 1\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "head")
+    monkeypatch.setattr(config, "repo_scratch_dir", lambda start=None: tmp_path / "scratch")
+
+    bundle = Path(server.review_bundle(str(repo), base, "HEAD")["path"])
+    assert (bundle / "files.txt").read_text(encoding="utf-8") == "café.py\n"
+    files = json.loads((bundle / "metadata.json").read_text(encoding="utf-8"))["files"]
+    assert [(f["path"], f["status"]) for f in files] == [("café.py", "A")], files
+    assert "+accent = 1" in (bundle / "diff.patch").read_text(encoding="utf-8")

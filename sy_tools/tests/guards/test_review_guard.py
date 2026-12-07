@@ -96,14 +96,14 @@ def test_no_sandbox_write_brief_resolves_a_scratch_dir_the_guard_denies(mode):
     )
 
 
-def test_repo_standards_is_refused_a_write_even_inside_the_sandbox_root():
+def test_a_read_only_review_mode_is_refused_a_write_even_inside_the_sandbox_root():
     """In `REVIEW_MODES` but not `SANDBOX_WRITE_MODES`; keying either write site on the wrong set inverts this."""
     cwd = str(Path(__file__).resolve().parent)
     root = config.repo_scratch_dir(Path(cwd))
-    assert review_guard.decision('repo-standards', 'Write', {'file_path': str(root / 'x.md')}, cwd=cwd) is not None
+    assert review_guard.decision('sweep', 'Write', {'file_path': str(root / 'x.md')}, cwd=cwd) is not None
     redirect = {'command': f'echo x > {root / "x.md"}'}
-    assert review_guard.decision('repo-standards', 'Bash', redirect, cwd=cwd) is not None
-    assert review_guard.decision('repo-standards', 'Bash', {'command': 'grep -rn x skills/'}, cwd=cwd) is None
+    assert review_guard.decision('sweep', 'Bash', redirect, cwd=cwd) is not None
+    assert review_guard.decision('sweep', 'Bash', {'command': 'grep -rn x skills/'}, cwd=cwd) is None
 
 
 @pytest.mark.parametrize('mode', sorted(review_guard.SANDBOX_WRITE_MODES))

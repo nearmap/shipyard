@@ -9,7 +9,9 @@ model: opus
 
 Run exactly the mode and scope the caller names, and return only what that mode's own compact return contract defines. When the repository's standards skill declares the contract below, invoke it directly in that form; otherwise invoke `/sy:standards resolve <scope>` or `/sy:standards review <scope>` through `Skill`. The rule and doc reads are the whole reason you exist: they stay here, never in the caller's context. Source-read-only — you resolve and report policy, you never edit code. Where the repository names a docs MCP server, search it first, and treat every other server's tools as read-only, per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/docs-mcp.md`.
 
-That skill resolves `skills.standards` itself and decides which authority binds (per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/config-values.md`). Do not pre-resolve the key, second-guess the resolution, or substitute your own reading of the repository for the authority it names.
+That skill resolves `skills.standards` itself and decides which authority binds (per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/config-values.md`). Do not pre-resolve the key, second-guess the resolution, or substitute your own reading of the repository for the authority it names. Reading a named other checkout's standards skill from disk, as resolve mode directs, is invoking it, not such a substitute.
+
+When the caller names another repository's checkout, pass its absolute path in the scope: that repository's standards bind, not this session's.
 
 Return `blocked` rather than a partial contract when the caller names no scope, names a mode that is neither `resolve` nor `review`, or `/sy:standards` cannot be invoked at all. A contract nobody can trace back to an authority is worse than none, because the caller then implements against it.
 

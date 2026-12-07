@@ -1090,6 +1090,13 @@ def get_config(
         bool,
         Field(description="Return `default` (empty unless given) for an unconfigured key instead of failing."),
     ] = False,
+    repo: Annotated[
+        str,
+        Field(
+            description="Absolute path of another git checkout to resolve against instead of this session's "
+            "repository. Refused when it names no checkout."
+        ),
+    ] = "",
 ) -> dict[str, Any]:
     """Read resolved configuration values by dotted key.
 
@@ -1103,9 +1110,9 @@ def get_config(
         raise ToolError("give either `key` or `keys`, not both and not neither")
     names = list(keys) or [key]
     _required(keys=names)
-    fallback = optional or bool(default)
+    fallback = {"default": default} if optional or default else {}
     try:
-        values = {k: config.get(k, default=default) if fallback else config.get(k) for k in names}
+        values = {k: config.get(k, repo=repo, **fallback) for k in names}
     except config.ConfigError as exc:
         raise ToolError(str(exc)) from None
     return {"values": values} if keys else {"key": key, "value": values[key]}
@@ -1296,8 +1303,8 @@ def retro_facets(out: RunFolder) -> dict[str, Any]:
     """Merge new and cached session facets into `<out>/facets-local.jsonl`, never shared, and its scrubbed form
     `<out>/facets.jsonl`, which is shared, and update the facet cache.
 
-    Fails on a missing, extra or duplicated session. Returns `{facets_path, local_facets_path, sessions,
-    from_cache}`."""
+    Fails, writing nothing, on a missing, extra or duplicated session or a facet off the schema. Returns
+    `{facets_path, local_facets_path, sessions, from_cache}`."""
     try:
         return retro.merge_facets(_run_folder("retro_facets", out))
     except RETRO_REFUSALS as exc:
@@ -1313,7 +1320,8 @@ def retro_record(
         Field(
             description="Fields to write: `patterns` and `own_skills` (merged by `id` / `name`), `shipyard_feedback` "
             "and `not_applicable` (merged by key), `vision_closeness`, `control`, `shipyard_usage`, `pain_points`, "
-            "`suggestions`, `approval` (replaced)."
+            "`suggestions`, `approval` (replaced); `remove` `{field: [id, name or key]}` drops entries from the four "
+            "merged fields first."
         ),
     ],
 ) -> dict[str, Any]:
@@ -1343,8 +1351,9 @@ def retro_collate(
 def retro_fold_tags(out: RunFolder) -> dict[str, Any]:
     """Fold the `sy:comment-tag` tags under `<out>/comments` into each PR's `rules_hit` in discovery.json.
 
-    A batch whose repository's rules file is `[]` is tagged `no rule` here. Fails unless the tags cover every
-    batched comment exactly once. Returns `{tagged, prs_with_tags}`."""
+    A batch whose repository's rules file is `[]` is tagged `no rule` here; one whose rules file is
+    `{"blocked": true}` is left out and its repository listed in discovery.json's `unresolved_repos`. Fails unless the
+    tags cover every other batched comment exactly once. Returns `{tagged, prs_with_tags}`."""
     try:
         return retro.fold_tags(_run_folder("retro_fold_tags", out))
     except RETRO_REFUSALS as exc:

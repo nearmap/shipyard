@@ -146,6 +146,39 @@ def test_resolution_reads_the_layers_of_the_repo_the_project_pointer_names(fixtu
     )
 
 
+def test_an_explicit_repo_resolves_that_checkout_s_layers_and_leaves_the_session_s_alone(fixture_repo, tmp_path):
+    """A retro reads another repository's `skills.standards`; the session's own value would name the wrong rules."""
+    other = tmp_path.parent / f"{tmp_path.name}-other"
+    (other / ".shipyard").mkdir(parents=True)
+    subprocess.run(["git", "init", "-q"], cwd=other, check=True)
+    (other / ".shipyard" / "config.json").write_text(
+        json.dumps({"skills": {"standards": "other-standards"}}), encoding="utf-8"
+    )
+    (other / "src").mkdir()
+
+    assert server.get_config("skills.standards", repo=str(other / "src"))["value"] == "other-standards", (
+        "a path inside the other checkout must resolve that checkout's committed layer"
+    )
+    assert config.get("columns.ready", repo=str(other)) is None, "the session repo's layer must not leak in"
+    assert config.get("columns.ready") == "Fixture Ready", "the session's own resolution must be unchanged"
+    assert config.resolved_root() == fixture_repo.resolve(), "an explicit repo must not replace the memoized root"
+
+
+@pytest.mark.parametrize(
+    ("repo", "match"),
+    [("relative/path", "not an absolute path"), ("missing", "not a directory inside a git checkout"),
+     ("plain", "not a directory inside a git checkout")],
+    ids=["relative", "missing", "not a checkout"],
+)
+def test_an_explicit_repo_that_names_no_checkout_is_refused(fixture_repo, tmp_path, repo, match):
+    """Falling back to the session's repository would answer with the wrong repository's settings."""
+    outside = tmp_path.parent / f"{tmp_path.name}-outside"
+    (outside / "plain").mkdir(parents=True)
+    target = repo if repo.startswith("relative") else str(outside / repo)
+    with pytest.raises(server.ToolError, match=match):
+        server.get_config("columns.ready", repo=target)
+
+
 def test_layer_precedence_and_derived_defaults(fixture_repo):
     assert config.get("columns.ready") == "Fixture Ready", "a repo layer must win over the shipped default"
     assert config.get("ship.merge_admin") is True

@@ -158,8 +158,9 @@ def merge_facets(out: Path) -> dict[str, Any]:
     """Join the new `facets/facets-*.json` and the cached facets, one line per session in order, into
     `facets-local.jsonl`, which is never shared, and its `shared_facet` form `facets.jsonl`, which is.
 
-    The two must cover exactly the run's sessions, each once. Each line gains `start`, `cwd` and `repo` from the
-    session table, and every new facet is added to the facet cache beside the run folder.
+    The two must cover exactly the run's sessions, each once, and every line must match the facet schema, its
+    counts whole numbers, before anything is written. Each line gains `start`, `cwd` and `repo` from the session
+    table, and every new facet is added to the facet cache beside the run folder.
     """
     keys = {s["session_id"]: s for s in _read_json(out / "facets" / "run.json")["sessions"]}
     cached = _read_json(out / "facets" / "cached.json")
@@ -168,6 +169,10 @@ def merge_facets(out: Path) -> dict[str, Any]:
     rows = {r["session_id"]: r for r in _read_jsonl(out / "sessions.jsonl")}
     facets = {f["session_id"]: f for f in [*new, *cached]}
     local = [_consumer_facet(facets[s], rows[s]) for s in keys]
+    validator = _STRICT_VALIDATOR(_read_json(SCHEMA)["$defs"]["facet"])
+    bad = [f["session_id"] for f in local if not validator.is_valid(f)]
+    if bad:
+        raise ValueError(f"facets for {bad} do not match the facet schema; rerun sy:session-read over their batch")
     _write_jsonl(out / LOCAL_FACETS, local)
     _write_jsonl(out / "facets.jsonl", [shared_facet(f) for f in local])
     cache_path = out.parent / FACETS_CACHE
@@ -489,24 +494,35 @@ def fold_tags(out: Path) -> dict[str, int]:
     """Count each PR's tagged rules from `comments/tags-*.json` into discovery.json's `rules_hit`.
 
     The tags must cover exactly the comments in `comments/batch-*.json` and `reused-comments.json`, each once. A
-    batch with no tags file whose repository's `rules-<owner>__<name>.json` is `[]` is tagged `no rule` here.
+    batch with no tags file whose repository's `rules-<owner>__<name>.json` is `[]` is tagged `no rule` here. A
+    repository whose rules file is `{"blocked": true}` has its batches and tags left out, and is listed in
+    discovery.json's `unresolved_repos`, which every call rewrites.
     """
     disc_path = out / "discovery.json"
     disc = json.loads(disc_path.read_text(encoding="utf-8"))
     comments_dir = out / "comments"
+    blocked: set[str] = set()
     for batch in sorted(comments_dir.glob("batch-*.json")):
+        key = _batch_repo_key(batch)
         tags = batch.with_name(batch.name.replace("batch-", "tags-", 1))
-        rules = comments_dir / f"rules-{batch.stem.removeprefix('batch-').rsplit('-', 1)[0]}.json"
-        if not tags.is_file() and rules.is_file() and _read_json(rules) == []:
+        rules = comments_dir / f"rules-{key}.json"
+        rules_doc = _read_json(rules) if rules.is_file() else None
+        if rules_doc == {"blocked": True}:
+            blocked.add(key)
+        elif not tags.is_file() and rules_doc == []:
             no_rule = [
                 {"id": c["id"], "rule": "no rule", "also": None, "kind": None, "why": "the repository has no standards"}
                 for c in _read_json(batch)
             ]
             tags.write_text(json.dumps(no_rule, indent=1) + "\n", encoding="utf-8")
     reused = _read_json(comments_dir / REUSED_COMMENTS) if (comments_dir / REUSED_COMMENTS).is_file() else []
-    batched = [c for f in sorted(comments_dir.glob("batch-*.json")) for c in _read_json(f)]
+    batched = [
+        c for f in sorted(comments_dir.glob("batch-*.json")) if _batch_repo_key(f) not in blocked for c in _read_json(f)
+    ]
     comments = [c["id"] for c in [*batched, *reused]]
-    tags = [t for f in sorted((out / "comments").glob("tags-*.json")) for t in _read_json(f)]
+    tags = [
+        t for f in sorted(comments_dir.glob("tags-*.json")) if _batch_repo_key(f) not in blocked for t in _read_json(f)
+    ]
     _reconcile(comments, [t["id"] for t in tags], "comment tags; run sy:comment-tag over every batch")
     hits: dict[str, Counter] = {}
     for t in tags:
@@ -514,6 +530,7 @@ def fold_tags(out: Path) -> dict[str, int]:
     tagged = len(tags)
     for p in disc["prs"]:
         p["outcome"]["rules_hit"] = dict(hits.get(p["ref"], {}))
+    disc["unresolved_repos"] = sorted(k.replace("__", "/", 1) for k in blocked)
     disc_path.write_text(json.dumps(disc, indent=1) + "\n", encoding="utf-8")
     return {"tagged": tagged, "prs_with_tags": len(hits)}
 
@@ -527,22 +544,45 @@ def record(out: Path, updates: dict[str, Any]) -> dict[str, Any]:
     """Write steps 4 to 7's fields into `discovery.json`, checked against the schema before anything is written.
 
     `patterns` and `own_skills` entries merge into the entry with the same `id` or `name`, or are added.
-    `shipyard_feedback` and `not_applicable` merge key by key. Every other field replaces the old value. An
-    `approval` of `approved` without `approved_at` is stamped now; writing one records the sha256 of each shared
-    file it approves.
+    `shipyard_feedback` and `not_applicable` merge key by key. `remove`, `{field: [id, name or key]}` over those
+    four, drops entries before anything merges. An upsert that resets `why` to `unknown` drops the entry's
+    `source`. Every other field replaces the old value. An `approval` of `approved` without `approved_at` is stamped
+    now; writing one records the sha256 of each shared file it approves.
     A tracked field stays in `unknown` until it holds an answer; an explicit empty `[]` or `{}` is one.
     """
-    allowed = {*RECORD_UPSERT, *RECORD_MERGE, *RECORD_REPLACE}
+    allowed = {*RECORD_UPSERT, *RECORD_MERGE, *RECORD_REPLACE, "remove"}
     unknown = set(updates) - allowed
     assert not unknown, f"retro_record does not write {sorted(unknown)}; it writes {sorted(allowed)}"
+    removable = {*RECORD_UPSERT, *RECORD_MERGE}
+    remove = updates.get("remove") or {}
+    assert isinstance(remove, dict) and all(
+        isinstance(v, list) and all(isinstance(x, str) for x in v) for v in remove.values()
+    ), f"retro_record's remove is {{field: [id, name or key]}}, not {remove!r}"
+    assert set(remove) <= removable, f"retro_record removes only from {sorted(removable)}, not {sorted(remove)}"
     path = out / "discovery.json"
     disc = json.loads(path.read_text(encoding="utf-8"))
+    for field_name, named in remove.items():
+        entries = disc.get(field_name) or []
+        held = {e[RECORD_UPSERT[field_name]] for e in entries} if field_name in RECORD_UPSERT else set(entries)
+        missing = sorted(set(named) - held)
+        assert not missing, f"retro_record cannot remove {missing} from {field_name}: no such entry"
+    for field_name, gone in remove.items():
+        if field_name in RECORD_UPSERT:
+            key = RECORD_UPSERT[field_name]
+            disc[field_name] = [e for e in disc.get(field_name) or [] if e[key] not in gone]
+        else:
+            disc[field_name] = {k: v for k, v in (disc.get(field_name) or {}).items() if k not in gone}
     for field_name, value in updates.items():
+        if field_name == "remove":
+            continue
         if field_name in RECORD_UPSERT:
             key = RECORD_UPSERT[field_name]
             entries = {e[key]: e for e in disc.get(field_name) or []}
             for e in value:
-                entries[e[key]] = {**entries.get(e[key], {}), **e}
+                merged = {**entries.get(e[key], {}), **e}
+                if e.get("why") == "unknown" and "source" not in e:
+                    merged.pop("source", None)
+                entries[e[key]] = merged
             disc[field_name] = list(entries.values())
         elif field_name in RECORD_MERGE:
             disc[field_name] = {**(disc.get(field_name) or {}), **value}
@@ -558,7 +598,7 @@ def record(out: Path, updates: dict[str, Any]) -> dict[str, Any]:
         approval["approved_at"] = datetime.now(UTC).isoformat(timespec="seconds")
     if approval.get("status") == "approved" and "approval" in updates:
         approval["sha256"] = _approval_hashes(out, disc)
-    jsonschema.validate(disc, _read_json(SCHEMA))
+    _STRICT_VALIDATOR(_read_json(SCHEMA)).validate(disc)
     atomic_write(path, json.dumps(disc, indent=1) + "\n")
     return {"discovery": str(path), "written": sorted(updates), "patterns": len(disc["patterns"])}
 
@@ -650,6 +690,7 @@ def analyze(out: Path) -> dict[str, Any]:
     as_of = _prices()["as_of"]
     analysis["pricing_as_of"] = as_of
     analysis["pricing_stale"] = (date.fromisoformat(disc["window"]["until"]) - date.fromisoformat(as_of)).days > 90
+    analysis["unresolved_repos"] = disc.get("unresolved_repos", [])
     (out / "analysis.json").write_text(json.dumps(analysis, indent=1) + "\n", encoding="utf-8")
     for p in disc["prs"]:
         approaches = Counter(a for s in p["sessions"] if s in facets for a in _stages(facets[s]))
@@ -1872,6 +1913,14 @@ def _window(since: date, until: date, tz: str) -> tuple[datetime, datetime]:
     return datetime.combine(since, time.min, zone), datetime.combine(until + timedelta(days=1), time.min, zone)
 
 
+_STRICT_VALIDATOR = jsonschema.validators.extend(
+    jsonschema.Draft202012Validator,
+    type_checker=jsonschema.Draft202012Validator.TYPE_CHECKER.redefine(
+        "integer", lambda _, x: isinstance(x, int) and not isinstance(x, bool)
+    ),
+)
+
+
 def _transcript_key(r: dict[str, Any], facet_schema: str) -> dict[str, int | str]:
     st = (Path(r["projects_root"]) / r["project_dir"] / f"{r['session_id']}.jsonl").stat()
     return {"size": st.st_size, "mtime": st.st_mtime_ns, "facet_schema": facet_schema}
@@ -1892,7 +1941,7 @@ def _seed_cache(
     ended = {r["session_id"]: r.get("ended_at") for r in _read_jsonl(seed / "sessions.jsonl")}
     facets = seed / LOCAL_FACETS if (seed / LOCAL_FACETS).is_file() else seed / "facets.jsonl"
     old = {f["session_id"]: f for f in _read_jsonl(facets)}
-    valid = jsonschema.Draft202012Validator(facet_schema).is_valid
+    valid = _STRICT_VALIDATOR(facet_schema).is_valid
     added = 0
     for r in rows:
         s = r["session_id"]
@@ -2049,6 +2098,10 @@ def _stages(facet: dict[str, Any]) -> list[str]:
     """A facet's approach stages in order; a facet written before stages were a list holds one string."""
     v = facet.get("approach")
     return [v] if isinstance(v, str) else list(v or [])
+
+
+def _batch_repo_key(path: Path) -> str:
+    return path.stem.split("-", 1)[1].rsplit("-", 1)[0]
 
 
 def _reconcile(expected: list[str], got: list[str], what: str) -> None:

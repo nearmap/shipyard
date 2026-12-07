@@ -2233,7 +2233,8 @@ def fixed_config(monkeypatch) -> dict[str, Any]:
     """A resolver answering a fixed handful of keys and refusing every other one."""
     values = {"columns.ready": "Fixture Ready", "worktree.root": "/fixture/worktrees", "ci.poll_timeout": 900}
 
-    def get(key: str, *, default: Any = _UNREAD) -> Any:
+    def get(key: str, *, default: Any = _UNREAD, repo: str = "") -> Any:
+        assert not repo, "these cases resolve against the session's repository"
         if key in values:
             return values[key]
         if default is _UNREAD:

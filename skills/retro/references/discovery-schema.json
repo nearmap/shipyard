@@ -52,6 +52,13 @@
         "type": "string"
       }
     },
+    "unresolved_repos": {
+      "description": "`<owner>/<name>` of each repository whose standards could not be resolved, so its review comments were not tagged. `retro_fold_tags` rewrites it on every call; absent before then.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
     "sessions": {
       "description": "Measured. Totals over every session in the window.",
       "type": "object",

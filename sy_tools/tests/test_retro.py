@@ -27,6 +27,16 @@ UNIT_PRICES = {
 }
 
 
+WELL_FORMED = {
+    "work_type": "build_feature",
+    "approach": "planned",
+    "approach_own_words": "x",
+    "outcome": "fully_achieved",
+    "human_turns": {"factual": 3},
+    "friction": {"review_rework": 2},
+}
+
+
 @pytest.fixture(autouse=True)
 def _no_fill_ledger(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(retro.config, "scratch_dir", lambda identifier: tmp_path / "scratch" / identifier)
@@ -224,7 +234,7 @@ def test_shipyard_scan_measures_one_transcript(tmp_path: Path):
 def test_shipyard_scan_reads_a_real_headless_transcript():
     path = Path(__file__).parent / "fixtures" / "retro" / "background_handback.jsonl"
     s = retro._shipyard_scan(path, "a9c1847e55ec")
-    assert s["first_context"] == 56_496, s
+    assert s["first_context"] == 50_002, s
     assert (s["handbacks"], s["open_agents_at_end"], s["hook_blocks"], s["tool_errors"]) == (1, 0, 0, {}), s
 
 
@@ -285,8 +295,7 @@ def test_cached_facets_skip_batches_and_merge_reconciles_against_the_run(
     words = {"approach_own_words": "said 'ship it'", "friction_detail": "retried s1:L4"}
     finding = {"class": "rework", "skill": "sy:ship", "what": "w", "evidence": ['s1:L4 "again"'], "fix": "f"}
     facets = [
-        {"session_id": s, "approach": "planned", "summary": s, **words, "shipyard_findings": [finding]}
-        for s in ("s0", "s1")
+        {"session_id": s, **WELL_FORMED, "summary": s, **words, "shipyard_findings": [finding]} for s in ("s0", "s1")
     ]
     facets_out.write_text(json.dumps(facets))
     assert retro.merge_facets(tmp_path / "run1")["from_cache"] == 0
@@ -307,7 +316,11 @@ def test_cached_facets_skip_batches_and_merge_reconciles_against_the_run(
         "start": "2026-01-05T10:00:00+00:00",
         "cwd": None,
         "repo": None,
+        "work_type": "build_feature",
         "approach": ["planned"],
+        "outcome": "fully_achieved",
+        "human_turns": {"factual": 3},
+        "friction": {"review_rework": 2},
         "summary": "s1",
         "approach_own_words": "",
         "friction_detail": "",
@@ -321,6 +334,27 @@ def test_cached_facets_skip_batches_and_merge_reconciles_against_the_run(
     assert (third["facets_cached"], len(third["batches"])) == (0, 1), "a facet read against an older schema is reread"
 
 
+@pytest.mark.parametrize("count", ["2", 2.0], ids=["string", "float"])
+def test_merge_facets_refuses_a_count_that_is_not_a_whole_number_before_writing(tmp_path: Path, count: object):
+    out = tmp_path / "run"
+    (out / "facets").mkdir(parents=True)
+    (out / "sessions.jsonl").write_text(json.dumps({"session_id": "a", "started_at": None, "cwd": None}) + "\n")
+    (out / "facets" / "run.json").write_text(
+        json.dumps({"sessions": [{"session_id": "a", "size": 1, "mtime": 1, "facet_schema": "k"}]})
+    )
+    (out / "facets" / "cached.json").write_text("[]")
+    cache = tmp_path / retro.FACETS_CACHE
+    cache.write_text('{"session_id": "old"}\n')
+    facet = {"session_id": "a", **WELL_FORMED, "summary": "s"}
+    (out / "facets" / "facets-1.json").write_text(json.dumps([{**facet, "friction": {"review_rework": count}}]))
+    with pytest.raises(ValueError, match=r"\['a'\] do not match the facet schema; rerun sy:session-read"):
+        retro.merge_facets(out)
+    assert cache.read_text() == '{"session_id": "old"}\n', "a refused merge must leave the facet cache untouched"
+    assert not (out / retro.LOCAL_FACETS).exists(), "a refused merge writes nothing"
+    (out / "facets" / "facets-1.json").write_text(json.dumps([facet]))
+    assert retro.merge_facets(out)["sessions"] == 1
+
+
 def test_fold_tags_refuses_tags_that_do_not_match_the_batches(tmp_path: Path):
     (tmp_path / "discovery.json").write_text(json.dumps({"prs": [{"ref": "o/r#1", "outcome": {}}]}))
     (tmp_path / "comments").mkdir()
@@ -331,6 +365,21 @@ def test_fold_tags_refuses_tags_that_do_not_match_the_batches(tmp_path: Path):
         retro.fold_tags(tmp_path)
     (tmp_path / "comments" / "tags-o__r-001.json").write_text(json.dumps(tags[:1]))
     assert retro.fold_tags(tmp_path) == {"tagged": 1, "prs_with_tags": 1}
+
+
+def test_fold_tags_skips_a_repository_whose_standards_are_blocked(tmp_path: Path):
+    prs = [{"ref": "o/r#1", "outcome": {}}, {"ref": "o/s#2", "outcome": {}}]
+    (tmp_path / "discovery.json").write_text(json.dumps({"prs": prs}))
+    comments = tmp_path / "comments"
+    comments.mkdir()
+    (comments / "batch-o__r-001.json").write_text(json.dumps([{"id": "o/r#1/c1"}]))
+    (comments / "tags-o__r-001.json").write_text(json.dumps([{"id": "o/r#1/c1", "rule": "R1"}]))
+    (comments / "batch-o__s-001.json").write_text(json.dumps([{"id": "o/s#2/c1"}, {"id": "o/s#2/c2"}]))
+    (comments / "rules-o__s.json").write_text(json.dumps({"blocked": True}))
+    assert retro.fold_tags(tmp_path) == {"tagged": 1, "prs_with_tags": 1}
+    disc = json.loads((tmp_path / "discovery.json").read_text())
+    assert disc["unresolved_repos"] == ["o/s"], disc
+    assert [p["outcome"]["rules_hit"] for p in disc["prs"]] == [{"R1": 1}, {}], disc
 
 
 def test_digest_drops_plain_tools_past_line_ten_thousand():
@@ -405,6 +454,64 @@ def test_package_refuses_a_file_rewritten_after_approval(tmp_path: Path):
     retro.report(tmp_path)
     with pytest.raises(AssertionError, match=r"analysis-agents\.md changed after approval"):
         retro.package(tmp_path, "Ada")
+
+
+def test_record_remove_drops_entries_from_discovery_the_agent_report_and_the_zip(tmp_path: Path):
+    (tmp_path / "sessions.jsonl").write_text(json.dumps(_row("a", 4)) + "\n")
+    meta = {"key": {"version": retro.SESSION_TABLE_VERSION}, "headless_left_out": 0}
+    (tmp_path / "sessions.meta.json").write_text(json.dumps(meta))
+    disc = retro.draft_discovery([], [], {}, ["o/r"], date(2026, 11, 1), date(2026, 11, 30), "UTC")
+    (tmp_path / "discovery.json").write_text(json.dumps(disc))
+    (tmp_path / retro.LOCAL_FACETS).write_text(json.dumps({"session_id": "a", "outcome": "fully_achieved"}) + "\n")
+    (tmp_path / "facets.jsonl").write_text((tmp_path / retro.LOCAL_FACETS).read_text())
+    (tmp_path / "prs.jsonl").write_text("")
+    (tmp_path / "analysis.md").write_text("summary\n")
+    retro.analyze(tmp_path)
+    kept = {"id": "P1-1", "goal": "P1", "pattern": "kept", "evidence": [], "why": "no time", "source": "own_words"}
+    misread = {"id": "P5-9", "goal": "P5", "pattern": "MISREAD-PATTERN", "evidence": [], "why": "unknown"}
+    retro.record(
+        tmp_path,
+        {"patterns": [kept, misread], "not_applicable": {"P5": {"why": "RETRACTED-GOAL", "source": "own_words"}}},
+    )
+    retro.report(tmp_path)
+    agents = tmp_path / "analysis-agents.md"
+    assert "MISREAD-PATTERN" in agents.read_text() and "RETRACTED-GOAL" in agents.read_text(), "fixture must show both"
+
+    retro.record(tmp_path, {"remove": {"patterns": ["P5-9"], "not_applicable": ["P5"]}})
+    retro.record(tmp_path, {"patterns": [{"id": "P1-1", "why": "unknown"}]})
+    retro.report(tmp_path)
+    retro.record(tmp_path, {"approval": {"status": "approved", "redactions": 0}})
+    zipped = zipfile.ZipFile(retro.package(tmp_path, "Ada")["zip"])
+
+    out = json.loads((tmp_path / "discovery.json").read_text())
+    assert [p["id"] for p in out["patterns"]] == ["P1-1"] and out["not_applicable"] == {}, out
+    assert "source" not in out["patterns"][0], "a why reset to unknown must not keep the old answer's source"
+    for name, text in (
+        ("discovery.json", (tmp_path / "discovery.json").read_text()),
+        ("analysis-agents.md", agents.read_text()),
+        ("zip", "".join(zipped.read(n).decode() for n in zipped.namelist())),
+    ):
+        assert "MISREAD-PATTERN" not in text and "RETRACTED-GOAL" not in text, f"{name} still holds a removed entry"
+    with pytest.raises(AssertionError, match="removes only from"):
+        retro.record(tmp_path, {"remove": {"pain_points": ["x"]}})
+
+
+@pytest.mark.parametrize(
+    ("remove", "match"),
+    [
+        ({"patterns": ["P1-9"]}, r"cannot remove \['P1-9'\] from patterns: no such entry"),
+        (["patterns"], "remove is"),
+        ({"patterns": "P1-1"}, "remove is"),
+    ],
+)
+def test_record_refuses_a_bad_remove_without_writing(tmp_path: Path, remove: object, match: str):
+    disc = retro.draft_discovery([], [], {}, ["o/r"], date(2026, 11, 1), date(2026, 11, 30), "UTC")
+    (tmp_path / "discovery.json").write_text(json.dumps(disc))
+    retro.record(tmp_path, {"patterns": [{"id": "P1-1", "goal": "P1", "pattern": "p", "evidence": [], "why": "w"}]})
+    before = (tmp_path / "discovery.json").read_text()
+    with pytest.raises(AssertionError, match=match):
+        retro.record(tmp_path, {"remove": remove, "pain_points": ["x"]})
+    assert (tmp_path / "discovery.json").read_text() == before, "a refused remove must write nothing"
 
 
 def test_collate_joins_packaged_retros_one_column_per_person(tmp_path: Path):
@@ -617,6 +724,10 @@ def test_seed_reuses_an_old_runs_facet_only_where_the_session_still_ends_the_sam
         "friction": {},
         "summary": "s",
     }
+    fractional = {**facet, "friction": {"review_rework": 1.0}}
+    (old / "facets.jsonl").write_text("".join(json.dumps({"session_id": s, **fractional}) + "\n" for s in ended))
+    lax = retro.gather(*span, tmp_path / "fractional", [root], seed=old)
+    assert lax["facets_seeded"] == 0, "a 1.0 friction count is a float, not an integer, so the facet is reread"
     (old / "facets.jsonl").write_text("".join(json.dumps({"session_id": s, **facet}) + "\n" for s in ended))
 
     run = retro.gather(*span, tmp_path / "run", [root], seed=old)

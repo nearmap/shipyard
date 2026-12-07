@@ -1303,8 +1303,8 @@ def ship_gate_round(
     those just read, and return what the loop reads next.
 
     Recording appends the round to `gate_round_log` and bumps `gate_rounds_total` in one atomic write; an
-    entry missing `reviewed_sha`, `verdict` or `findings`, or with non-list `findings`, is refused and writes nothing, and a re-send of the
-    last recorded round changes nothing. Every call returns the budget against
+    entry missing `reviewed_sha`, `verdict` or `findings`, or with non-list `findings`, is refused and writes
+    nothing, and a re-send of the last recorded round changes nothing. Every call returns the budget against
     `ship.escalation.max_gate_rounds` (substantive rounds only), each root cause's count of rounds that
     accepted it, the breaking recurrences in the last round, and whether the next pass is terminal. A
     transition the contract forbids is logged in `transition_log` and still applied.

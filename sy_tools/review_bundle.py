@@ -62,7 +62,8 @@ def build(tree: Path, base: str, head: str, description: str = "", state: Path |
     (out / "metadata.json").write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
     (out / "files.txt").write_text("".join(f"{p}\n" for p in kept), encoding="utf-8")
     plain = [p for p in kept if not p.endswith(".ipynb")]
-    diff = _git(tree, "--literal-pathspecs", "diff", "-M", f"{base}..{head}", "--", *plain, strip=False) if plain else ""
+    args = ("--literal-pathspecs", "diff", "-M", f"{base}..{head}", "--", *plain)
+    diff = _git(tree, *args, strip=False) if plain else ""
     diff += "".join(_notebook_diff(tree, base, head, p) for p in kept if p.endswith(".ipynb"))
     (out / "diff.patch").write_text(diff, encoding="utf-8")
     if state is not None:

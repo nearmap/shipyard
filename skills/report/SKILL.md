@@ -43,7 +43,7 @@ On every invocation, and after any compaction or resume, before other work: `get
 Classify before loading detailed procedure:
 
 ```text
-INTAKE     no Task, or the Task lacks a row key, expected figures or data anchors → references/data-contract.md § 1
+INTAKE     no Task, or the Task lacks a row key, expected figures or data anchors → references/data-contract.md § 1 (premise and prior-work check first)
 CONTRACT   intake complete, no approved `# Data contract` on the Task            → references/data-contract.md § 2
 EXTRACT    contract approved, sample or full parquet not yet recorded             → references/data-contract.md § 3
 LOOP       sample parquet recorded                                                → references/figure-loop.md

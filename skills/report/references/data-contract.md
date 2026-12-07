@@ -2,6 +2,8 @@
 
 ## 1. Intake: what the Task must carry
 
+First, on fresh `origin/main`, run `/sy:spec` §1's premise and prior-work check (`${CLAUDE_PLUGIN_ROOT}/skills/spec/SKILL.md`): confirm the question still needs answering, and search for a report that already answers it, a duplicate, or an open sibling Task (`find-issues` over summary and label, plus a code and PR search). When the premise fails, stop with a status update naming the evidence, then one `AskUserQuestion`: close the Task with the evidence (`done` if already delivered, otherwise `backlog`, via `/sy:tracker`, with an evidence comment) · continue anyway · change the goal. Write nothing to the tracker before the answer. Skip the check on a resume or compaction rebuild when a `# Data contract` comment exists.
+
 Four things the tool cannot infer, as dot points in the Task body:
 
 - **the question** the report answers;

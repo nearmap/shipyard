@@ -1,8 +1,9 @@
 """Name a session after the ticket its `/sy:` workflow drives, and record where that session can be reached.
 
 A peer session finds another by the name `ListAgents` shows and messages it by that name, so a session named
-`<TICKET> sy:<workflow>` is found by its ticket alone. The record, `session.json` in the ticket's scratch directory,
-lets the `ticket_session` tool answer "which session drives this ticket" without asking the user.
+`<TICKET> sy:<workflow> <summary>` is found by its ticket alone. The summary is up to two words from the slug of the
+ticket's branch. The record, `session.json` in the ticket's scratch directory, lets the `ticket_session` tool answer
+"which session drives this ticket" without asking the user.
 
 Commands:
   PYTHONPATH="${CLAUDE_PLUGIN_ROOT}" python -P -m sy_tools.ticket_session hook
@@ -16,6 +17,7 @@ from datetime import UTC, datetime
 import json
 from pathlib import Path
 import re
+import subprocess
 import sys
 from typing import Any
 
@@ -24,7 +26,8 @@ from .atomic import atomic_write
 
 FILENAME = "session.json"
 PROMPT = re.compile(r"\s*/sy:([a-z][a-z-]*)\s+([A-Za-z][A-Za-z0-9_]*-\d+)(?:\s|$)")
-OWN_TITLE = re.compile(r"[A-Za-z][A-Za-z0-9_]*-\d+ sy:[a-z][a-z-]*")
+OWN_TITLE = re.compile(r"[A-Za-z][A-Za-z0-9_]*-\d+ sy:[a-z][a-z-]*(?: [a-z0-9]+){0,2}")
+SUMMARY_WORDS = 2
 
 
 def record(event: dict[str, Any]) -> tuple[dict[str, Any], str | None] | None:
@@ -37,13 +40,15 @@ def record(event: dict[str, Any]) -> tuple[dict[str, Any], str | None] | None:
     if not match:
         return None
     workflow, ticket = match.groups()
-    title = f"{ticket} sy:{workflow}"
+    summary = _summary(ticket, Path(str(event.get("cwd") or ".")))
+    title = " ".join(filter(None, (f"{ticket} sy:{workflow}", summary)))
     current = event.get("session_title") or None
     keep = current is not None and not OWN_TITLE.fullmatch(current)
     name = current if keep else title
     entry = {
         "ticket": ticket,
         "workflow": workflow,
+        "summary": summary,
         "name": name,
         "session_id": str(event.get("session_id") or ""),
         "cwd": str(event.get("cwd") or ""),
@@ -88,6 +93,21 @@ def main() -> int:
     if title:
         print(json.dumps({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "sessionTitle": title}}))
     return 0
+
+
+def _summary(ticket: str, cwd: Path) -> str:
+    """Up to two words from the slug of the ticket's `<ticket>/<slug>` branch, or empty before one exists."""
+    if not cwd.is_dir():
+        return ""
+    run = subprocess.run(
+        ["git", "for-each-ref", "--format=%(refname:short)", "--sort=-committerdate", f"refs/heads/{ticket}/"],
+        cwd=cwd, capture_output=True, text=True,
+    )
+    branches = run.stdout.split() if run.returncode == 0 else []
+    if not branches:
+        return ""
+    words = re.findall(r"[a-z0-9]+", branches[0].split("/", 1)[1].lower())
+    return " ".join(words[:SUMMARY_WORDS])
 
 
 if __name__ == "__main__":

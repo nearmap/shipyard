@@ -4,6 +4,7 @@ from __future__ import annotations
 import io
 import json
 from pathlib import Path
+import subprocess
 import sys
 
 import pytest
@@ -22,8 +23,8 @@ def scratch(tmp_path, monkeypatch) -> Path:
     return root
 
 
-def _hook(monkeypatch, capsys, prompt: str, title: str | None = None) -> tuple[int, str]:
-    event = {"hook_event_name": "UserPromptSubmit", "prompt": prompt, "session_id": SESSION, "cwd": "/repo"}
+def _hook(monkeypatch, capsys, prompt: str, title: str | None = None, cwd: str = "/repo") -> tuple[int, str]:
+    event = {"hook_event_name": "UserPromptSubmit", "prompt": prompt, "session_id": SESSION, "cwd": cwd}
     if title is not None:
         event["session_title"] = title
     monkeypatch.setattr(sys, "argv", ["ticket_session", "hook"])
@@ -38,6 +39,18 @@ def test_a_ticket_prompt_names_the_session_and_the_tool_finds_it(scratch, monkey
     assert json.loads(out)["hookSpecificOutput"]["sessionTitle"] == "AM-12 sy:ship"
     found = server.ticket_session(ticket="AM-12")["session"]
     assert (found["name"], found["session_id"], found["workflow"]) == ("AM-12 sy:ship", SESSION, "ship")
+
+
+def test_the_ticket_branch_slug_adds_a_two_word_summary(scratch, tmp_path, monkeypatch, capsys):
+    repo = tmp_path / "repo"
+    git = ["git", "-c", "user.name=t", "-c", "user.email=t@t"]
+    subprocess.run([*git, "init", "-q", "-b", "main", str(repo)], check=True)
+    subprocess.run([*git, "-C", str(repo), "commit", "-q", "--allow-empty", "-m", "x"], check=True)
+    subprocess.run([*git, "-C", str(repo), "branch", "AM-12/glossary_skill-wiring"], check=True)
+    _, out = _hook(monkeypatch, capsys, "/sy:ship AM-12", cwd=str(repo))
+    assert json.loads(out)["hookSpecificOutput"]["sessionTitle"] == "AM-12 sy:ship glossary skill"
+    _, out = _hook(monkeypatch, capsys, "/sy:ship AM-12", title="AM-12 sy:spec glossary skill", cwd=str(repo))
+    assert json.loads(out)["hookSpecificOutput"]["sessionTitle"] == "AM-12 sy:ship glossary skill"
 
 
 def test_a_later_workflow_renames_a_title_this_hook_wrote(scratch, monkeypatch, capsys):

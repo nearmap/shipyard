@@ -167,6 +167,14 @@ def test_a_round_entry_with_non_list_findings_is_refused_whole(state):
     assert state.read_text() == before
 
 
+@pytest.mark.parametrize("bad", ["x", {"root_cause_key": 1}, {"impact": 2}, {"disposition": ["accepted"]}])
+def test_a_malformed_finding_is_refused_whole(state, bad):
+    before = state.read_text()
+    with pytest.raises(server.ToolError, match="each finding must be a dict"):
+        server.ship_gate_round(str(state), entry={**_round(), "findings": [bad]}, phase_checkpoint={"pushed": "c"})
+    assert state.read_text() == before
+
+
 def test_the_tool_owns_the_round_number_and_logs_a_generic_write_to_an_event_field(state):
     p = str(state)
     server.ship_gate_round(p, entry={**_round(), "round": 99, "legacy_note": "kept"}, phase_checkpoint={"pushed": "c"})

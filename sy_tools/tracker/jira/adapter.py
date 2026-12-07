@@ -23,7 +23,15 @@ from urllib.parse import quote
 import httpx2
 
 from ... import config
-from .. import TIMEOUT_SECONDS, TrackerError, canonical_status, canonical_type, native_status, native_type
+from .. import (
+    TIMEOUT_SECONDS,
+    TrackerError,
+    canonical_status,
+    canonical_type,
+    latest_comment,
+    native_status,
+    native_type,
+)
 from . import adf
 
 TOKEN_ENV = "ACLI_TOKEN"
@@ -148,7 +156,7 @@ class JiraAdapter:
             raise TrackerError(f"create in {project} returned no issue key; treat the issue as not created")
         return {"id": key, "url": _browse(base, key), "type": issue_type, "title": title, "parent": parent}
 
-    async def get_issue(self, issue: str) -> dict:
+    async def get_issue(self, issue: str, latest_comment_heading: str | None = None) -> dict:
         """Read one issue and its comments, with rich text as Markdown and statuses canonicalised.
 
         Three calls at most: the field read scoped to `ISSUE_FIELDS`, a bounded newest-first comment
@@ -171,6 +179,7 @@ class JiraAdapter:
             "dependencies": _linked(fields.get("issuelinks"), BLOCKER_SIDE, "issuelinks"),
             "comments": comments,
             "comments_truncated": truncated,
+            **(latest_comment(comments, latest_comment_heading) if latest_comment_heading else {}),
         }
 
     async def update_issue(self, issue: str, body: str) -> dict:
@@ -272,14 +281,15 @@ class JiraAdapter:
     async def set_status(self, issue: str, status: str) -> dict:
         """Move `issue` to the column this repo uses for a canonical status, verified by reading back.
 
-        When nothing reachable matches, this fails listing the reachable targets rather than retrying
-        blind or accepting the current status: a workflow gap has to be seen, not absorbed.
+        An issue already in the target column is left there and reported as moved, since many workflows
+        have no self-transition. Otherwise, when nothing reachable matches, this fails listing the reachable
+        targets rather than retrying blind: a workflow gap has to be seen, not absorbed.
         """
         target = native_status(status)
         base, auth = _credentials()
         _, listing = await request("GET", f"{base}{API}/issue/{issue}/transitions", auth)
         available = listing.get("transitions") if isinstance(listing, dict) else None
-        if not isinstance(available, list) or not available:
+        if not isinstance(available, list):
             raise TrackerError(f"no transitions are available on {issue}; got {_shape(listing)}")
         wanted = target.strip().lower()
         # Keyed on each transition's `to.name`, never the transition's own `name`: they often coincide,
@@ -287,9 +297,12 @@ class JiraAdapter:
         reachable = {_field(t.get("to"), "name") or "?": _field(t, "id") for t in available if isinstance(t, dict)}
         matched = next((tid for name, tid in reachable.items() if name.strip().lower() == wanted), None)
         if not matched:
+            current = _field((await _read_fields(base, auth, issue, ("status",))).get("status"), "name")
+            if (current or "").strip().lower() == wanted:
+                return {"id": issue, "status": status, "native": current}
             raise TrackerError(
                 f"no transition from {issue}'s current status reaches {target!r}; "
-                f"reachable targets: {', '.join(sorted(reachable))}"
+                f"reachable targets: {', '.join(sorted(reachable)) or 'none'}"
             )
         await _send_json("POST", f"{base}{API}/issue/{issue}/transitions", auth, {"transition": {"id": matched}})
         moved = _field((await _read_fields(base, auth, issue, ("status",))).get("status"), "name")

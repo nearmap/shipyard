@@ -43,6 +43,7 @@ show_config {}
 |---|---|---|
 | `tracker` | yes | Which adapter under `skills/tracker/` to use. |
 | `columns.backlog` | **yes** | Board column name for the `backlog` status. |
+| `columns.ready_to_spec` | no | Column for `ready-to-spec`; unset uses `backlog`'s. |
 | `columns.ready` | **yes** | Board column name for `ready`. |
 | `columns.in_progress` | **yes** | Board column name for `in-progress`. |
 | `columns.in_review` | **yes** | Board column name for `in-review`. |

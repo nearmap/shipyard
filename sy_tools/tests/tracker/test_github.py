@@ -822,6 +822,22 @@ async def test_get_issue_reports_board_values_relations_labels_and_comments(monk
 
 
 @pytest.mark.anyio
+async def test_get_issue_with_a_heading_returns_only_the_newest_comment_under_it(monkeypatch, board):
+    """`gh` returns the thread oldest first, so the newest match is the last one."""
+    view = _issue_view()
+    view["comments"] = [
+        {"id": f"IC_{i}", "author": {"login": "octocat"}, "createdAt": "", "body": body}
+        for i, body in enumerate(["# MVP ledger\n\nold", "a note", "# MVP ledger\n\nnew", "# Other"])
+    ]
+    _install(monkeypatch, _json(view), _json(_items(status="In review", issue_type="Epic")))
+
+    read = await adapter.GithubAdapter().get_issue("7", latest_comment_heading="# MVP ledger")
+
+    assert [c["id"] for c in read["comments"]] == ["IC_2"], read["comments"]
+    assert (read["comments_total"], read["comments_matching"]) == (4, 2), read
+
+
+@pytest.mark.anyio
 async def test_an_issue_id_gh_would_read_as_a_flag_is_refused_before_any_call(monkeypatch, board, tmp_path):
     """An id crosses the tool boundary opaque and lands in `gh`'s argv, where a leading dash is a flag.
 
@@ -1072,6 +1088,17 @@ async def test_find_issues_filters_on_board_values_and_reports_is_last_honestly(
     assert full_page["is_last"] is False, "a full page must not claim to be the last one"
     assert unfiltered.calls[0][unfiltered.calls[0].index("--limit") + 1] == "2", (
         "with no board-value filter the list call is the page, so it may still page at `limit`"
+    )
+
+
+@pytest.mark.anyio
+async def test_find_issues_for_an_unset_optional_status_returns_its_stand_in_column(monkeypatch, board):
+    _install(monkeypatch, _repo_view(), _json(_items(status="Backlog")), *_resolution(), _json(_list_row()))
+
+    found = await adapter.GithubAdapter().find_issues(status="ready-to-spec")
+
+    assert [item["url"] for item in found["issues"]] == [ISSUE_URL], (
+        f"with columns.ready_to_spec unset, a ready-to-spec search reads the Backlog column: {found}"
     )
 
 

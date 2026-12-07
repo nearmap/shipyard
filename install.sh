@@ -98,5 +98,5 @@ Shipyard validated (tracker: $TRACKER). To load it:
     claude plugin install sy@shipyard      # or run /plugin and enable "sy"
 
 Commands are namespaced:  /sy:plan  /sy:spec  /sy:ship  /sy:doit  /sy:spike  /sy:mvp  /sy:shutdown  /sy:pr  /sy:ci
-                          /sy:explain  /sy:whiteboard  /sy:help  /sy:init-repo  /sy:config
+                          /sy:afk  /sy:explain  /sy:whiteboard  /sy:help  /sy:init-repo  /sy:config
 EOF

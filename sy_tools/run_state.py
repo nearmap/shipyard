@@ -1,0 +1,242 @@
+"""One workflow run's resume state, `run-state.json` in the run's scratch directory, and the hook that surfaces it.
+
+Every workflow keeps the same small file; `/sy:ship`'s is its `ship-state.yaml`, which this module only reads.
+The tracker keeps the team-facing record, so losing this file costs a slower resume and never a decision.
+
+Commands:
+  PYTHONPATH="${CLAUDE_PLUGIN_ROOT}" python -P -m sy_tools.run_state hook
+      SessionStart: print the resume block of the run this branch's ticket drives, or nothing when there is none.
+"""
+from __future__ import annotations
+
+# A hook on bare `python`: stdlib only, hence JSON state and `ship_scalars` over a YAML library.
+from datetime import UTC, datetime
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+from typing import Any
+
+from . import config
+from .atomic import atomic_write
+
+FILENAME = "run-state.json"
+SHIP_FILENAME = "ship-state.yaml"
+TEXT_FIELDS = ("workflow", "resume_command", "goal", "next", "tracker_record")
+LIST_FIELDS = ("open_threads", "dont_reread")
+CALLER_FIELDS = (*TEXT_FIELDS, *LIST_FIELDS, "done", "decisions")
+REQUIRED = ("workflow", "resume_command", "next")
+ORDER = (
+    "workflow", "ticket", "repo", "resume_command", "updated_at", "goal", "decisions", "done", "open_threads", "next",
+    "dont_reread", "tracker_record",
+)
+SHIP_KEYS = ("task", "worktree", "pr", "phase_active", "phase_checkpoint", "gate_rounds_total", "bail")
+MAX_THREADS = 6
+TICKET = re.compile(r"[A-Za-z][A-Za-z0-9_]*-\d+")
+_TOP_KEY = re.compile(r"([A-Za-z_][\w-]*):(?:\s+(.*))?$")
+
+
+def write(directory: Path, ticket: str, fields: dict[str, Any]) -> dict[str, Any]:
+    """Merge `fields` into the run-state in `directory`, creating it, and return the whole state written.
+
+    `decisions` only appends: an entry already recorded is skipped, and a write never drops one. Every other
+    field a write names, a list included, replaces the stored value whole.
+    """
+    unknown = sorted(set(fields) - set(CALLER_FIELDS))
+    if unknown:
+        raise ValueError(f"unknown run-state fields {unknown}; the schema is {list(CALLER_FIELDS)}")
+    _check(fields)
+    path = directory / FILENAME
+    loaded = load(path) if path.is_file() else {}
+    stamp = datetime.now(UTC).isoformat(timespec="seconds")
+    decisions = list(loaded.get("decisions") or [])
+    decisions += [d for d in fields.get("decisions", []) if d not in decisions]
+    merged = {**loaded, **fields, "ticket": ticket, "repo": config.repo_name(), "updated_at": stamp}
+    missing = [name for name in REQUIRED if not merged.get(name)]
+    if missing:
+        raise ValueError(f"a run-state needs {missing} before it can be written")
+    if decisions:
+        merged["decisions"] = decisions
+    state = {key: merged[key] for key in ORDER if key in merged}
+    atomic_write(path, json.dumps(state, indent=2, ensure_ascii=False) + "\n")
+    return state
+
+
+def load(path: Path) -> dict[str, Any]:
+    """The mapping in one state file, refusing anything that is not one."""
+    text = path.read_text(encoding="utf-8")
+    if path.name == SHIP_FILENAME:
+        return ship_scalars(text, path)
+    try:
+        loaded = json.loads(text)
+    except ValueError as exc:
+        raise ValueError(f"{path} is not parseable JSON: {exc}") from None
+    if not isinstance(loaded, dict):
+        raise ValueError(f"{path} is not a mapping")
+    try:
+        _check({key: loaded[key] for key in CALLER_FIELDS if key in loaded})
+    except ValueError as exc:
+        raise ValueError(f"{path}: {exc}") from None
+    return loaded
+
+
+def ship_scalars(text: str, path: Path) -> dict[str, Any]:
+    """The top-level scalars in `SHIP_KEYS` of one `ship-state.yaml`, read without a YAML library.
+
+    Covers the block-style mapping `yaml.safe_dump` writes and a hand-seeded file: plain, quoted and folded
+    scalars. It is for display only: a nested value under one of these keys comes back as its lines joined.
+    """
+    found: dict[str, Any] = {}
+    key: str | None = None
+    parts: list[str] = []
+    saw_key = False
+    for line in [*text.splitlines(), "__end__:"]:
+        if not line.strip() or line.startswith(("#", "---", " ", "\t", "-")):
+            if line.startswith((" ", "\t")) and key:
+                parts.append(line.strip())
+            continue
+        match = _TOP_KEY.match(line)
+        if not match:
+            raise ValueError(f"{path} is not a mapping: line {line[:60]!r} is no top-level key")
+        if key in SHIP_KEYS and parts:
+            found[key] = _scalar(_joined(parts))
+        saw_key |= match.group(1) != "__end__"
+        key, value = match.group(1), (match.group(2) or "").strip()
+        parts = [value] if value and _uncommented(value) not in ("|", ">", "|-", ">-") else []
+    if not saw_key:
+        raise ValueError(f"{path} is not a mapping")
+    return found
+
+
+def active(cwd: Path) -> tuple[Path, dict[str, Any]] | None:
+    """The newest state file of the run this checkout's branch ticket drives, else none.
+
+    Off a ticket branch nothing is active: the hook cannot tell this session's run from another's.
+    """
+    ticket = _branch_ticket(cwd)
+    if not ticket:
+        return None
+    root = Path(str(config.get("scratch.dir")))
+    repo = config.repo_name(cwd)
+    owned = [p for p in (root / ticket / FILENAME, root / ticket / SHIP_FILENAME) if p.is_file()]
+    for path in sorted(owned, key=lambda p: p.stat().st_mtime, reverse=True):
+        state = load(path)
+        if _repo_of(path, state) == repo:
+            return path, state
+    return None
+
+
+def block(path: Path, state: dict[str, Any]) -> str:
+    """The short resume block for one state file."""
+    if path.name == SHIP_FILENAME:
+        task = state.get("task") or path.parent.name
+        lines = [
+            f"sy: active run /sy:ship {task}; resume with `/sy:ship {task}`. State: {path} (read-only here).",
+            f"phase_active: {state.get('phase_active')}; pr: {state.get('pr')}",
+            f"gate rounds so far: {state.get('gate_rounds_total') or 0}",
+            f"next: {state.get('phase_checkpoint')}",
+        ]
+        if state.get("bail"):
+            lines.append(f"bail: {state['bail']}")
+        return "\n".join(lines)
+    threads = [str(t) for t in state.get("open_threads") or []]
+    lines = [
+        f"sy: active run {state.get('workflow')} {state.get('ticket')}; resume with `{state.get('resume_command')}`. "
+        f"Run-state: {path}, updated {state.get('updated_at')}.",
+        f"next: {state.get('next')}",
+        *([f"decisions: {len(state['decisions'])} in the run-state; read them before acting"]
+          if state.get("decisions") else []),
+        *(["open threads:"] if threads else []),
+        *(f"- {t}" for t in threads[:MAX_THREADS]),
+        *([f"- (+{len(threads) - MAX_THREADS} more in the run-state)"] if len(threads) > MAX_THREADS else []),
+        f"tracker record: {state.get('tracker_record') or 'none'}",
+    ]
+    return "\n".join(lines)
+
+
+def main() -> int:
+    """Run the `hook` command: silent with no active run, the block on stdout with one, loud on a broken file."""
+    if sys.argv[1:] != ["hook"]:
+        print("usage: python -m sy_tools.run_state hook", file=sys.stderr)
+        return 2
+    event = json.load(sys.stdin)
+    cwd = Path(event.get("cwd") or os.getcwd())
+    try:
+        found = active(cwd)
+    except (ValueError, OSError, config.ConfigError) as exc:
+        # SessionStart never blocks on a non-zero exit; stderr reaches the user, who can fix the file.
+        print(f"sy run_state: cannot read the active run's state: {exc}", file=sys.stderr)
+        return 1
+    if found:
+        print(block(*found))
+    return 0
+
+
+def _check(fields: dict[str, Any]) -> None:
+    for name in TEXT_FIELDS:
+        if name in fields and not isinstance(fields[name], str):
+            raise ValueError(f"run-state field {name!r} must be a string")
+    for name in LIST_FIELDS:
+        if name in fields and not (isinstance(fields[name], list) and all(isinstance(v, str) for v in fields[name])):
+            raise ValueError(f"run-state field {name!r} must be a list of strings")
+    done = fields.get("done", [])
+    if not isinstance(done, list) or not all(
+        isinstance(d, dict) and set(d) == {"item", "evidence"} and all(isinstance(v, str) for v in d.values())
+        for d in done
+    ):
+        raise ValueError("run-state field 'done' must be a list of {item, evidence} strings")
+    decisions = fields.get("decisions", [])
+    if not isinstance(decisions, list) or not all(
+        isinstance(d, dict) and set(d) == {"decision", "why"} and all(isinstance(v, str) for v in d.values())
+        for d in decisions
+    ):
+        raise ValueError("run-state field 'decisions' must be a list of {decision, why} strings")
+
+
+def _scalar(raw: str) -> Any:
+    if raw in ("null", "~", ""):
+        return None
+    if len(raw) >= 2 and raw[0] == raw[-1] == "'":
+        return raw[1:-1].replace("''", "'")
+    if len(raw) >= 2 and raw[0] == raw[-1] == '"':
+        try:
+            return json.loads(raw)
+        except ValueError:
+            return raw[1:-1]
+    return raw
+
+
+def _joined(lines: list[str]) -> str:
+    if lines[0][:1] in ("'", '"'):
+        return _uncommented(" ".join(lines))
+    return " ".join(_uncommented(line) for line in lines if not line.startswith("#")).strip()
+
+
+def _uncommented(value: str) -> str:
+    """`value` without a trailing ` # comment`, keeping a `#` inside a quoted scalar."""
+    if value[:1] in ("'", '"'):
+        close = re.match(r"'(?:[^']|'')*'|\"(?:[^\"\\]|\\.)*\"", value)
+        return close.group(0) if close else value
+    return re.split(r"\s#", value, maxsplit=1)[0].rstrip()
+
+
+def _branch_ticket(cwd: Path) -> str | None:
+    run = subprocess.run(["git", "symbolic-ref", "--short", "HEAD"], cwd=cwd, capture_output=True, text=True)
+    head = run.stdout.strip().split("/", 1)[0] if run.returncode == 0 else ""
+    return head if TICKET.fullmatch(head) else None
+
+
+def _repo_of(path: Path, state: dict[str, Any]) -> str | None:
+    if path.name == FILENAME:
+        if not state.get("repo"):
+            raise ValueError(f"{path} names no repo; it was not written by the run_state tool")
+        return str(state["repo"])
+    worktree = Path(str(state.get("worktree") or ""))
+    # A finished ship removes its worktree, and a ship state with none is no run this checkout can resume.
+    return config.repo_name(worktree) if worktree.is_absolute() and worktree.is_dir() else None
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

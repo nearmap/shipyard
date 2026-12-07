@@ -36,6 +36,7 @@ from .. import (
     TrackerError,
     canonical_status,
     canonical_type,
+    latest_comment,
     native_status,
     native_type,
 )
@@ -100,9 +101,12 @@ class GithubAdapter:
         """Create an issue, set its board `Type` to `issue_type`, and link `parent` when given."""
         return await to_thread.run_sync(self._sync_create_issue, issue_type, title, body, parent)
 
-    async def get_issue(self, issue: str) -> dict:
+    async def get_issue(self, issue: str, latest_comment_heading: str | None = None) -> dict:
         """Read one issue: its Markdown body, board status and type, relations, labels and comments."""
-        return await to_thread.run_sync(self._sync_get_issue, issue)
+        read = await to_thread.run_sync(self._sync_get_issue, issue)
+        if latest_comment_heading:
+            read.update(latest_comment(read["comments"][::-1], latest_comment_heading))
+        return read
 
     async def update_issue(self, issue: str, body: str) -> dict:
         """Replace `issue`'s Markdown description with `body`."""
@@ -441,10 +445,11 @@ class GithubAdapter:
                     context=" This search is refused rather than answered with an empty page: no card can "
                     "carry a board value the board does not offer.",
                 )
+        wanted_status = canonical_status(wanted[STATUS_FIELD])
         candidates = [
             (url, item)
             for url, item in index.items()
-            if (status is None or item["status"] == status)
+            if (status is None or item["status"] == wanted_status)
             and (issue_type is None or item["type"] == issue_type)
             and _in_repo(url, repo)
             and _is_issue_card(url, item)

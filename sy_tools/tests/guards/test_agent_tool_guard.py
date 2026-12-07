@@ -35,6 +35,7 @@ WRITES = {
     "ship_state_update",
     "ship_gate_round",
     "ship_phase",
+    "run_state",
     "memory_add",
     "memory_refute",
     "attachment-download",
@@ -155,8 +156,8 @@ async def test_every_registered_tool_is_marked_and_the_guard_reads_the_same_writ
     assert writes() == {n for n, w in server.TOOL_WRITES.items() if w}
 
 
-def test_the_write_set_is_exactly_the_twenty_writes() -> None:
-    assert len(WRITES) == 20
+def test_the_write_set_is_exactly_the_twenty_one_writes() -> None:
+    assert len(WRITES) == 21
     assert writes() == WRITES, writes() ^ WRITES
     assert {n for n, w in server.TOOL_WRITES.items() if w} == WRITES
 

@@ -4,6 +4,8 @@ In order. Nothing below writes the tracker before step 6's approval.
 
 ## 1. Freeze
 
+Run `references/loop.md` § Ready to close first.
+
 Run `git status --porcelain --ignored` in the MVP worktree. Before pushing, put the untracked or ignored files the reference depends on — generators, data builders — to the user in one `AskUserQuestion`: an approved file is committed; a declined one becomes a `do not port` row with its reason. Never force-add a secret or credential file (`.env`, keys, tokens): each one becomes a `do not port` row naming what production needs instead.
 
 Push the MVP branch and take its head as the reference SHA. No tag: the branch is never rebased or force-pushed, so the SHA stays reachable for as long as the branch lives, and `/sy:shutdown` deletes the branch once every Task the manifest names is done. A later harvest posts a newer SHA the same way.
@@ -11,7 +13,7 @@ Push the MVP branch and take its head as the reference SHA. No tag: the branch i
 ## 2. Inputs
 
 - Changed paths: `git diff --name-status $(git merge-base origin/main <sha>) <sha>`, `<sha>` being the reference SHA.
-- Shortcuts: the trailer log (`SKILL.md` § Rebuild first) over the same range.
+- Shortcuts: the Shortcut lines (`SKILL.md` § Rebuild first) over the same range.
 - The ledger's live rules.
 - The parent epic's open children (`find-issues {"parent": "<epic>"}`), which may already own rows.
 
@@ -32,13 +34,13 @@ Run `sy:debate` over the decomposition unconditionally (`${CLAUDE_PLUGIN_ROOT}/s
 
 ## 6. Approval
 
-One `AskUserQuestion` naming every mutation: create N Tasks in `backlog` under the epic; `add-dependency` each blocker; post one `# MVP reference` comment per derived Task; post a `harvest` ledger entry carrying the reference SHA and `# MVP coverage manifest` on the MVP ticket; when the parent epic carries a `/sy:plan` roadmap, post one decision-log delta on it.
+One `AskUserQuestion` naming every mutation: create N Tasks under the epic, each in `ready-to-spec`, or `backlog` while an open blocker holds it; `add-dependency` each blocker; post one `# MVP reference` comment per derived Task; post a `harvest` ledger entry carrying the reference SHA and `# MVP coverage manifest` on the MVP ticket; when the parent epic carries a `/sy:plan` roadmap, post one decision-log delta on it.
 
 ## 7. Write and verify by read-back
 
 Post the `harvest` ledger entry first (`references/loop.md` § The ledger entry): it is what a harvest interrupted from here resumes from. Create the Tasks (`create-issue` with `parent`), record the blockers, and post each `# MVP reference` comment via `post-comment`:
 
-- `human`: port by hand from the reference — never cherry-pick or check out reference files; no MVP names (the ticket key, the MVP branch, `mvp`/`demo`/`spike`, demo prefixes) in shipped code; and this Task's scope in plain words.
+- `human`: an `Approach: mvp` line under the heading, then: port by hand from the reference — never cherry-pick or check out reference files; no MVP names (the ticket key, the MVP branch, `mvp`/`demo`/`spike`, demo prefixes) in shipped code; and this Task's scope in plain words.
 - `agent_detail`: the MVP branch and reference SHA, the owned paths, the owned shortcuts with their commit SHAs, or the literal `none`, and the `do not port` rows touching this Task.
 
 Post the `# MVP coverage manifest` on the MVP ticket, its `agent_detail` carrying every row. Read each write back with `get-issue`; a Task, blocker, or comment missing from the read is a failed write, never assumed posted. Both comment types are append-only: a later correction is a new comment naming what it supersedes, per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/write-integrity.md`.
@@ -46,6 +48,8 @@ Post the `# MVP coverage manifest` on the MVP ticket, its `agent_detail` carryin
 ## 8. Epic
 
 When the parent epic carries a `/sy:plan` roadmap (a decision-log comment), post one decision-log delta without a `Plan checkpoint` footer, so earlier retros stay in `/sy:plan` re-entry's window, per `${CLAUDE_PLUGIN_ROOT}/skills/plan/references/checkpoint-handoff.md`: the new leaves, with the MVP ticket as their conceptual parent branch. Leave the epic body for `/sy:plan <epic>` to re-render.
+
+When the harvest changes a phase status, a decision or a planned path and the repository keeps a roadmap doc, add that doc's update to the first new Task's scope: the MVP branch never merges, so it lands with that Task's PR.
 
 ## 9. Handoff
 

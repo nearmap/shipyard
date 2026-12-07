@@ -85,6 +85,12 @@ MERGE     direct user merge authorization    → parent · references/merge-acco
 
 Do not preload mutually exclusive procedures; a worker loads only its own.
 
+## Recycle
+
+- Boundary: an existing wait: the pre-gate checkpoint, merge authorization, a `blocked` return, the `max_gate_rounds` question, or run end. Never at another `needs-decision` question (its options live only in the worker's return), never mid-handover.
+- Checkpoint: run-state `ship-state.yaml`, current.
+- Resume: `/sy:ship <task>`.
+
 ## Completion bar
 
 Normal completion is a reviewable PR with current acceptance evidence, green CI and independent review covering the same head, the automated reviewer explicitly requested with the request confirmed (when `ship.request_ci_reviewer` resolves true — see `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/config-values.md`), and every review thread that exists when GATE converges — bot and human — reconciled and answered rather than left for you, a doc-accuracy self-check over the shipped documentation diff, Task `in-review`, human retrospective, and standalone JSON usage/metrics comments. A review requested since promotion and still pending, or a thread opened since GATE's last pass and still unanswered, at handoff is a residual the handoff status names. Then stop at handoff.

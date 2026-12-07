@@ -4,10 +4,10 @@ description: >-
   Create, promote, or clean up the GitHub PR for the current branch; keep the description
   brutally short, preserve durable acceptance evidence in comments, and handle review threads.
   On an explicit `merge`, merge it once CI is green and reviewers are settled.
-argument-hint: "[optional emphasis, draft, or merge]"
+argument-hint: "[optional emphasis, draft, draft-replies, or merge]"
 ---
 
-Create/update the GitHub PR for the **current branch**. `$ARGUMENTS` may provide emphasis, `draft`, or `merge` (§4).
+Create/update the GitHub PR for the **current branch**. `$ARGUMENTS` may provide emphasis, `draft`, `draft-replies` (§3), or `merge` (§4).
 
 This skill inherits caller model/effort. Assess scope before reading: a handful of short comments can be read directly; long review/thread tails go to `sy:sweep` and return briefs.
 
@@ -33,7 +33,7 @@ Base on real diff/log. The mutable description is the PR's human-attention secti
 - image placeholder only when needed;
 - no AI self-credit/co-author lines; the session trailer below is provenance, not credit.
 
-The description ends with a session trailer as its last paragraph, appended by the shell rather than typed: `printf '\nClaude-Code-Session-Id: %s\n' "$CLAUDE_CODE_SESSION_ID" >> <body file>`. A refresh keeps every existing `Claude-Code-Session-Id:` line and appends this session's only when it is missing.
+The description ends with a session trailer as its last paragraph, appended by the shell rather than typed: `printf '\nClaude-Code-Session-Id: %s\n' "$CLAUDE_CODE_SESSION_ID" >> <body file>`. When the PR ships a plan, the plan heading's `Approach:` line goes into that paragraph first, copied verbatim. A refresh keeps every existing `Claude-Code-Session-Id:` line and appends this session's only when it is missing.
 
 **Acceptance criteria/evidence never live only in the mutable description.** `/sy:ship` posts them as a dedicated PR comment so promotion/refresh cannot erase them.
 
@@ -79,6 +79,8 @@ Every relevant review thread gets an answer; push back on bad trade-offs instead
 
 Caller reads decisive threads and writes replies. Post every reply and every top-level PR comment through the `pr_comment` tool only, with `session` set to what `echo "$CLAUDE_CODE_SESSION_ID"` prints in your own Bash tool, and `reply_to` set to the review comment's id for an inline thread reply. The tool marks the comment with that session and verifies the stored body itself. There is no edit: a correction is a new reply.
 
+`draft-replies` in `$ARGUMENTS` drafts instead of posting. Read every unanswered review thread as above, then print one table: thread link, `file:line`, the comment in one line, the proposed fix (or the pushback and why), and the drafted reply. It posts no reply or comment, pushes nothing, resolves no thread, and creates or edits no PR.
+
 ## 4. Merge (verified-head only)
 
 Merging is never part of the create/promote/cleanup flow. Two callers reach it: `/sy:ship`'s explicit-authorization path (`ship/references/merge-accounting.md`), and `merge` in `$ARGUMENTS` for a PR that never went through `/sy:ship`. That argument is the user's authorization for this one PR, so it counts only when the user typed it or asked for the merge in their own words; never infer it from a request to create or tidy a PR. For it, merge once CI is green and reviewers are settled:
@@ -107,7 +109,7 @@ gh pr merge <pr> --rebase --match-head-commit <CI-green + reviewed SHA>
 ```
 
 - `--match-head-commit` aborts the merge if the head moved since validation, so only the reviewed/CI-green commit can land, never a race-pushed one — true for every strategy. Composing a message never relaxes that guard — drop the subject and body before you drop the head match.
-- Only `squash` composes a subject/body; stage it from the description's why plus its summary bullets, so the squashed commit reads as the changelog entry for the change rather than as build noise, and end it with the description's `Claude-Code-Session-Id:` lines, unchanged, as its last paragraph. `merge` and `rebase` pass neither flag.
+- Only `squash` composes a subject/body; stage it from the description's why plus its summary bullets, so the squashed commit reads as the changelog entry for the change rather than as build noise, and end it with the description's `Approach:` and `Claude-Code-Session-Id:` lines, unchanged, as its last paragraph. `merge` and `rebase` pass neither flag.
 - `gh pr merge -F/--body-file` takes a **plain file path**, never `@file`.
 - add `--admin` when `ship.merge_admin` resolves true (`get_config {"key": "ship.merge_admin"}`), the repo's standing choice; otherwise only when the owner's go-ahead names the admin bypass itself, since a plain `merge` authorizes the merge, not the bypass. It clears a ruleset the author cannot satisfy alone (e.g. a required approval the author can't self-give) and bypasses the ruleset, not CI/review freshness.
 

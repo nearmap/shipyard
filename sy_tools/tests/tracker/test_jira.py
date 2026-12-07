@@ -574,6 +574,25 @@ async def test_get_issue_reads_canonical_fields_markdown_and_only_the_blockers(c
 
 
 @pytest.mark.anyio
+async def test_get_issue_with_a_heading_returns_only_the_newest_comment_under_it(credentials, monkeypatch):
+    """Jira returns the thread newest first, so the first match is the newest one."""
+    bodies = ["# MVP ledger\n\nnew", "a note", "# MVP ledger\n\nold"]
+    thread = {
+        "comments": [
+            {"id": str(i), "author": {"displayName": "Bot"}, "created": "", "body": adf.markdown_to_adf(b)}
+            for i, b in enumerate(bodies)
+        ],
+        "startAt": 0, "total": 3,
+    }
+    _transport(monkeypatch, ISSUE, thread)
+
+    read = await adapter.JiraAdapter().get_issue("PROJ-7", latest_comment_heading="# MVP ledger")
+
+    assert [c["id"] for c in read["comments"]] == ["0"], read["comments"]
+    assert (read["comments_total"], read["comments_matching"]) == (3, 2), read
+
+
+@pytest.mark.anyio
 async def test_get_issue_survives_an_issue_with_no_body_no_children_and_no_comments(credentials, monkeypatch):
     """Jira returns `description: null` for an empty body; that is an empty string, not a failure."""
     bare = {"fields": {
@@ -1190,12 +1209,32 @@ async def test_set_status_matches_the_transition_target_not_the_transition_name(
 
 @pytest.mark.anyio
 async def test_set_status_fails_loudly_listing_what_is_reachable(credentials, monkeypatch):
-    calls = _transport(monkeypatch, TRANSITIONS)
+    calls = _transport(monkeypatch, TRANSITIONS, STATUS_READ)
     with pytest.raises(TrackerError) as failure:
         await adapter.JiraAdapter().set_status("PROJ-7", "done")
     assert "Closed" in str(failure.value), "the failure must name the column that was asked for"
     assert "In Review" in str(failure.value), f"the reachable targets are the actionable part: {failure.value}"
-    assert len(calls) == 1, "an unreachable target must not be attempted blind"
+    assert [c["method"] for c in calls] == ["GET", "GET"], "an unreachable target must not be attempted blind"
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("listing", [TRANSITIONS, {"transitions": []}], ids=["some", "none"])
+async def test_set_status_already_in_the_target_column_is_a_no_op(credentials, monkeypatch, listing):
+    """With its column unset, ready-to-spec is the backlog column a new issue already sits in, and many
+    workflows have no self-transition to it, or no transition out of it at all."""
+    calls = _transport(monkeypatch, listing, {"fields": {"status": {"name": "Created"}}})
+
+    result = await adapter.JiraAdapter().set_status("PROJ-7", "ready-to-spec")
+
+    assert [c["method"] for c in calls] == ["GET", "GET"], f"no transition should be sent: {calls}"
+    assert result == {"id": "PROJ-7", "status": "ready-to-spec", "native": "Created"}
+
+
+@pytest.mark.anyio
+async def test_set_status_refuses_a_malformed_transition_listing(credentials, monkeypatch):
+    _transport(monkeypatch, {"transitions": "Done"})
+    with pytest.raises(TrackerError, match="no transitions"):
+        await adapter.JiraAdapter().set_status("PROJ-7", "done")
 
 
 @pytest.mark.anyio

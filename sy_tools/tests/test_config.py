@@ -20,7 +20,7 @@ PLUGIN_ROOT = Path(__file__).resolve().parents[2]
 
 FIXTURE_COLUMNS = {
     "backlog": "Fixture Backlog", "ready": "Fixture Ready", "in_progress": "Fixture In Progress",
-    "in_review": "Fixture In Review", "done": "Fixture Done",
+    "in_review": "Fixture In Review", "done": "Fixture Done", "ready_to_spec": "Fixture Ready To Spec",
 }
 FIXTURE_LAYER = {
     "$schema": "https://raw.githubusercontent.com/nearmap/shipyard/main/config/schema.json",
@@ -946,6 +946,16 @@ def test_validate_reports_a_missing_required_key(fixture_repo, monkeypatch):
     (fixture_repo / ".shipyard" / "config.json").write_text(json.dumps(broken), encoding="utf-8")
     config.reload()
     assert any("columns.ready is required" in e for e in config.validate())
+
+
+def test_a_config_without_the_optional_ready_to_spec_column_still_validates(fixture_repo):
+    """A board configured before `ready-to-spec` existed keeps working, with that status on its backlog column."""
+    without = {**FIXTURE_LAYER, "columns": {k: v for k, v in FIXTURE_COLUMNS.items() if k != "ready_to_spec"}}
+    (fixture_repo / ".shipyard" / "config.json").write_text(json.dumps(without), encoding="utf-8")
+    config.reload()
+    errors = config.validate()
+    assert not any("columns" in e for e in errors), f"an unset optional column is not a config fault: {errors}"
+    assert tracker.native_status("ready-to-spec") == "Fixture Backlog"
 
 
 def test_validate_reports_an_outranking_subagent_model_even_with_nothing_resolvable(fixture_repo, monkeypatch):

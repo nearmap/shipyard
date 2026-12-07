@@ -559,6 +559,11 @@ def scratch_dir(identifier: str) -> Path:
     return candidate
 
 
+def repo_name(start: Path | None = None) -> str:
+    """The logical repository's name, identical from every worktree of it; `start` defaults to the repo root."""
+    return _logical_repo(Path(start) if start is not None else repo_root()).name
+
+
 def repo_scratch_dir(start: Path | None = None) -> Path:
     """This repository's own scratch directory, resolved identically from any worktree of it.
 

@@ -80,10 +80,11 @@
     },
     "columns": {
       "type": "object",
-      "description": "Board column names for the five canonical statuses. All five are required; matching is case-insensitive.",
+      "description": "Board column names for the canonical statuses. All but ready_to_spec are required; matching is case-insensitive.",
       "additionalProperties": false,
       "properties": {
         "backlog": { "type": ["string", "null"] },
+        "ready_to_spec": { "type": ["string", "null"] },
         "ready": { "type": ["string", "null"] },
         "in_progress": { "type": ["string", "null"] },
         "in_review": { "type": ["string", "null"] },

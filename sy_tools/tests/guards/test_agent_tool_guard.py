@@ -114,6 +114,7 @@ def test_allowed(event: dict, bindings) -> None:
         _event("mcp__plugin_sy_sy__attachment-download", "sy:trace", "a1"),
         _event("Agent", "sy:trace", "a1"),
         _event("Task", "repo-review", "a1"),
+        _event("Agent", "sy:session-read", "a1"),
         _event(SET_STATUS, None, "a1"),
     ],
     ids=[
@@ -123,6 +124,7 @@ def test_allowed(event: dict, bindings) -> None:
         "leaf local-file write",
         "leaf dispatch",
         "bare-name leaf Task",
+        "retro reader dispatch",
         "unattributed subagent write",
     ],
 )

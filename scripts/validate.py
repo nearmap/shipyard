@@ -18,7 +18,7 @@ EXPECTED_AGENTS = {
     "sweep", "seam", "trace", "slice", "hunt", "gate", "gate-triage",
     "ship-start", "ship-build", "ship-gate",
     "img-inspector", "explain-author", "debate", "debater", "spec-gate",
-    "repo-standards", "repo-review",
+    "repo-standards", "repo-review", "session-read", "comment-tag",
 }
 EXPECTED_SKILLS = {
     "plan", "spec", "ship", "spike", "pr", "ci", "standards", "tracker", "explain", "init-repo", "help",

@@ -494,24 +494,35 @@ def fold_tags(out: Path) -> dict[str, int]:
     """Count each PR's tagged rules from `comments/tags-*.json` into discovery.json's `rules_hit`.
 
     The tags must cover exactly the comments in `comments/batch-*.json` and `reused-comments.json`, each once. A
-    batch with no tags file whose repository's `rules-<owner>__<name>.json` is `[]` is tagged `no rule` here.
+    batch with no tags file whose repository's `rules-<owner>__<name>.json` is `[]` is tagged `no rule` here. A
+    repository whose rules file is `{"blocked": true}` has its batches and tags left out, and is listed in
+    discovery.json's `unresolved_repos`, which every call rewrites.
     """
     disc_path = out / "discovery.json"
     disc = json.loads(disc_path.read_text(encoding="utf-8"))
     comments_dir = out / "comments"
+    blocked: set[str] = set()
     for batch in sorted(comments_dir.glob("batch-*.json")):
+        key = _batch_repo_key(batch)
         tags = batch.with_name(batch.name.replace("batch-", "tags-", 1))
-        rules = comments_dir / f"rules-{batch.stem.removeprefix('batch-').rsplit('-', 1)[0]}.json"
-        if not tags.is_file() and rules.is_file() and _read_json(rules) == []:
+        rules = comments_dir / f"rules-{key}.json"
+        rules_doc = _read_json(rules) if rules.is_file() else None
+        if rules_doc == {"blocked": True}:
+            blocked.add(key)
+        elif not tags.is_file() and rules_doc == []:
             no_rule = [
                 {"id": c["id"], "rule": "no rule", "also": None, "kind": None, "why": "the repository has no standards"}
                 for c in _read_json(batch)
             ]
             tags.write_text(json.dumps(no_rule, indent=1) + "\n", encoding="utf-8")
     reused = _read_json(comments_dir / REUSED_COMMENTS) if (comments_dir / REUSED_COMMENTS).is_file() else []
-    batched = [c for f in sorted(comments_dir.glob("batch-*.json")) for c in _read_json(f)]
+    batched = [
+        c for f in sorted(comments_dir.glob("batch-*.json")) if _batch_repo_key(f) not in blocked for c in _read_json(f)
+    ]
     comments = [c["id"] for c in [*batched, *reused]]
-    tags = [t for f in sorted((out / "comments").glob("tags-*.json")) for t in _read_json(f)]
+    tags = [
+        t for f in sorted(comments_dir.glob("tags-*.json")) if _batch_repo_key(f) not in blocked for t in _read_json(f)
+    ]
     _reconcile(comments, [t["id"] for t in tags], "comment tags; run sy:comment-tag over every batch")
     hits: dict[str, Counter] = {}
     for t in tags:
@@ -519,6 +530,7 @@ def fold_tags(out: Path) -> dict[str, int]:
     tagged = len(tags)
     for p in disc["prs"]:
         p["outcome"]["rules_hit"] = dict(hits.get(p["ref"], {}))
+    disc["unresolved_repos"] = sorted(k.replace("__", "/", 1) for k in blocked)
     disc_path.write_text(json.dumps(disc, indent=1) + "\n", encoding="utf-8")
     return {"tagged": tagged, "prs_with_tags": len(hits)}
 
@@ -678,6 +690,7 @@ def analyze(out: Path) -> dict[str, Any]:
     as_of = _prices()["as_of"]
     analysis["pricing_as_of"] = as_of
     analysis["pricing_stale"] = (date.fromisoformat(disc["window"]["until"]) - date.fromisoformat(as_of)).days > 90
+    analysis["unresolved_repos"] = disc.get("unresolved_repos", [])
     (out / "analysis.json").write_text(json.dumps(analysis, indent=1) + "\n", encoding="utf-8")
     for p in disc["prs"]:
         approaches = Counter(a for s in p["sessions"] if s in facets for a in _stages(facets[s]))
@@ -2085,6 +2098,10 @@ def _stages(facet: dict[str, Any]) -> list[str]:
     """A facet's approach stages in order; a facet written before stages were a list holds one string."""
     v = facet.get("approach")
     return [v] if isinstance(v, str) else list(v or [])
+
+
+def _batch_repo_key(path: Path) -> str:
+    return path.stem.split("-", 1)[1].rsplit("-", 1)[0]
 
 
 def _reconcile(expected: list[str], got: list[str], what: str) -> None:

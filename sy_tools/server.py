@@ -1351,8 +1351,9 @@ def retro_collate(
 def retro_fold_tags(out: RunFolder) -> dict[str, Any]:
     """Fold the `sy:comment-tag` tags under `<out>/comments` into each PR's `rules_hit` in discovery.json.
 
-    A batch whose repository's rules file is `[]` is tagged `no rule` here. Fails unless the tags cover every
-    batched comment exactly once. Returns `{tagged, prs_with_tags}`."""
+    A batch whose repository's rules file is `[]` is tagged `no rule` here; one whose rules file is
+    `{"blocked": true}` is left out and its repository listed in discovery.json's `unresolved_repos`. Fails unless the
+    tags cover every other batched comment exactly once. Returns `{tagged, prs_with_tags}`."""
     try:
         return retro.fold_tags(_run_folder("retro_fold_tags", out))
     except RETRO_REFUSALS as exc:

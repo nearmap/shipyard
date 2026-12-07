@@ -367,6 +367,21 @@ def test_fold_tags_refuses_tags_that_do_not_match_the_batches(tmp_path: Path):
     assert retro.fold_tags(tmp_path) == {"tagged": 1, "prs_with_tags": 1}
 
 
+def test_fold_tags_skips_a_repository_whose_standards_are_blocked(tmp_path: Path):
+    prs = [{"ref": "o/r#1", "outcome": {}}, {"ref": "o/s#2", "outcome": {}}]
+    (tmp_path / "discovery.json").write_text(json.dumps({"prs": prs}))
+    comments = tmp_path / "comments"
+    comments.mkdir()
+    (comments / "batch-o__r-001.json").write_text(json.dumps([{"id": "o/r#1/c1"}]))
+    (comments / "tags-o__r-001.json").write_text(json.dumps([{"id": "o/r#1/c1", "rule": "R1"}]))
+    (comments / "batch-o__s-001.json").write_text(json.dumps([{"id": "o/s#2/c1"}, {"id": "o/s#2/c2"}]))
+    (comments / "rules-o__s.json").write_text(json.dumps({"blocked": True}))
+    assert retro.fold_tags(tmp_path) == {"tagged": 1, "prs_with_tags": 1}
+    disc = json.loads((tmp_path / "discovery.json").read_text())
+    assert disc["unresolved_repos"] == ["o/s"], disc
+    assert [p["outcome"]["rules_hit"] for p in disc["prs"]] == [{"R1": 1}, {}], disc
+
+
 def test_digest_drops_plain_tools_past_line_ten_thousand():
     lines = [f"L{10_000 + n} 10:00:00 TOOL Bash: {'x' * 500}" for n in range(100)]
     lines += ["L20000 10:00:00 USER: keep me", "L20001 10:00:00 TOOL Agent: keep me too"]

@@ -262,7 +262,8 @@ def test_the_configured_delta_effort_lets_a_gate_dispatch_run_below_its_effort_f
     gate: dict[str, str | None] = {"delta_effort": "high"}
     values = {"models": {"tiers": {}}, "ship": {"gate": gate}}
     monkeypatch.setattr(config, "resolve", lambda: (values, {}))
-    monkeypatch.setattr(config, "agent_floor", lambda name, v: {"min_model": None, "min_effort": "max"})
+    floor = {"min_model": None, "min_model_declared": None, "min_effort": "max"}
+    monkeypatch.setattr(config, "agent_floor", lambda name, v: floor)
     assert decision(_event("Agent", subagent_type="sy:gate", effort="high")) is None
     assert decision(_event("Agent", subagent_type="sy:gate", effort="medium")) is not None
     assert decision(_event("Agent", subagent_type="sy:hunt", effort="high")) is not None, "gate only"

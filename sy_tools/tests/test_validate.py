@@ -577,6 +577,48 @@ def test_the_human_text_routing_check_is_registered_in_the_validation_run():
         "the routing check must be registered in main()"
 
 
+_SCALED_DOIT = "- Then dispatch `sy:spec-gate` with `scale: small`.\n"
+
+
+def _scale_check(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, doit: str, spec: str) -> list[str]:
+    """Build the two-file tree `check_spec_gate_scale` reads and return its errors."""
+    for rel, text in (("skills/doit/SKILL.md", doit), ("skills/spec/SKILL.md", spec)):
+        path = tmp_path / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+    monkeypatch.setattr(validate, "ROOT", tmp_path)
+    errors: list[str] = []
+    validate.check_spec_gate_scale(errors)
+    return errors
+
+
+def test_a_doit_dispatching_spec_gate_scaled_and_an_unscaled_spec_pass(tmp_path, monkeypatch):
+    errors = _scale_check(tmp_path, monkeypatch, _SCALED_DOIT, "- Dispatch `sy:spec-gate`.\n")
+    assert not errors, f"a scaled doit and an unscaled spec must pass: {errors}"
+
+
+def test_a_doit_without_the_scaled_spec_gate_dispatch_is_refused(tmp_path, monkeypatch):
+    doit = "Doit runs its `sy:debate` pass and `sy:spec-gate` review with `scale: small`.\n"
+    errors = _scale_check(tmp_path, monkeypatch, doit, "")
+    assert any("skills/doit/SKILL.md must state its dispatch" in error for error in errors), \
+        f"a doit that never dispatches a scaled spec-gate must be refused: {errors}"
+
+
+def test_a_spec_carrying_scale_small_warns_without_failing(tmp_path, monkeypatch):
+    spec = "- Dispatch `sy:spec-gate` with `scale: small`.\n"
+    errors = _scale_check(tmp_path, monkeypatch, _SCALED_DOIT, spec)
+    warnings = validate.spec_gate_scale_warnings(tmp_path)
+    assert not errors, f"the spec half is report-only: {errors}"
+    assert any("skills/spec/SKILL.md must dispatch" in w for w in warnings), \
+        f"a scaled spec-gate in /sy:spec narrows the full review: {warnings}"
+
+
+def test_the_spec_gate_scale_check_is_registered_in_the_validation_run():
+    """A check nothing calls protects nothing, and `main()` is its only caller."""
+    assert "check_spec_gate_scale(errors)" in inspect.getsource(validate.main), \
+        "the spec-gate scale check must be registered in main()"
+
+
 def _tier_check(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stem: str, declared_name: str) -> list[str]:
     """`check_agent_frontmatter_tiers` over one synthetic agent, with the real floors and tiers in scope."""
     for rel in ("config/floors.json", "config/defaults.json"):

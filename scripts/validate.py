@@ -2,7 +2,8 @@
 """Validate the Shipyard plugin: structure, frontmatter, the tracker seam, and contract completeness.
 
 Run before loading or releasing the plugin. Every check appends to one error list; main() prints them
-all and exits 1 if any check failed.
+all and exits 1 if any check failed. `word_count.py`'s checks only report (SY-003): main() prints them as
+warnings, which never change the exit code. `--word-table` also prints each phase's words against the baseline.
 """
 from __future__ import annotations
 
@@ -2240,6 +2241,17 @@ def main() -> int:
     # outside the `sy_tools` tree pytest's `testpaths` collects.
     run_self_test("scripts/ci_poll.sh", errors)
     run_self_test("docs/smoke_mcp.py", errors)
+
+    # Imported here: test_validate.py loads this file by path, where `scripts/` is not importable.
+    from word_count import budget_errors, shared_reference_citations, word_table
+
+    warnings = shared_reference_citations(ROOT) + budget_errors(ROOT)
+    if "--word-table" in sys.argv[1:]:
+        print(word_table(ROOT))
+    if warnings:
+        print("Shipyard validation warnings (report-only, never fail):")
+        for warning in warnings:
+            print(f"  - {warning}")
 
     if errors:
         print("Shipyard validation FAILED:", file=sys.stderr)

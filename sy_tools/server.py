@@ -29,19 +29,22 @@ import json
 import os
 from pathlib import Path
 import re
-from typing import Annotated, Any, TypeVar
+import subprocess
+from typing import Annotated, Any, Literal, TypeVar
 
 from anyio import to_thread
 from mcp.server import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError as MCPToolError
-from pydantic import AliasChoices, Field, ValidationError
+from pydantic import AliasChoices, BeforeValidator, Field, ValidationError
 import yaml
 
-from . import SERVER_NAME, SERVER_VERSION, config, memory, secrets, tracker, usage
+from . import SERVER_NAME, SERVER_VERSION, config, memory, secrets, ship_events, tracker, usage
 from . import preflight as preflight_cache  # aliased: the `preflight` tool below shadows the module name
+from . import review_bundle as review_bundle_module  # aliased: the `review_bundle` tool below shadows the module name
 from .atomic import atomic_write
 from .pr import comment as pr_comments
 from .ship_metrics import SCHEMA_ID, ShipMetricsV1
+from .state_lock import locked
 
 mcp = MCPServer(name=SERVER_NAME, version=SERVER_VERSION)
 TOOL_WRITES: dict[str, bool] = {}
@@ -74,6 +77,11 @@ IssueId = Annotated[
     ),
 ]
 """The one argument nearly every verb takes, described once so all of them describe it the same way."""
+
+
+def _json_object(value: Any) -> Any:
+    """Parse a JSON string into the object it encodes; agents often send an object argument as a string."""
+    return json.loads(value) if isinstance(value, str) else value
 
 
 def _required(**fields: str | list[str]) -> None:
@@ -1173,43 +1181,220 @@ def scratch_dir(
     return {"path": str(directory)}
 
 
+@tool("review_bundle", writes=False)
+def review_bundle(
+    tree: Annotated[str, Field(description="Absolute path of the review worktree, checked out at `head_sha`.")],
+    base_sha: Annotated[str, Field(description="The review scope's base, REVIEW_BASE_SHA.")],
+    head_sha: Annotated[str, Field(description="The reviewed head, REVIEWED_SHA.")],
+    description: Annotated[str, Field(description="The change's purpose or PR description, for intent.")] = "",
+    task: Annotated[str, Field(description="The ship's task key, to add the findings earlier rounds recorded.")] = "",
+) -> dict[str, Any]:
+    """Build one review scope's bundle once per GATE round, for `sy:gate` and the repository's review skills.
+
+    Writes `metadata.json`, `diff.patch`, `files.txt` and, with `task`, `known.json` into a directory under
+    the repository's scratch root named for the head, and returns that directory. Lock, generated and binary
+    files are listed but left out of the diff.
+    """
+    root = Path(tree)
+    if not root.is_absolute() or not root.is_dir():
+        raise ToolError(f"{tree!r} is not an absolute path to a worktree")
+    state = config.scratch_dir(task) / "ship-state.yaml" if task.strip() else None
+    if state is not None and not state.is_file():
+        raise ToolError(f"no ship state for {task!r} at {state}")
+    try:
+        out = review_bundle_module.build(root, base_sha, head_sha, description, state)
+    except (AssertionError, subprocess.CalledProcessError, config.ConfigError) as exc:
+        raise ToolError(f"review_bundle refused: {exc}") from None
+    loaded = json.loads((out / "metadata.json").read_text(encoding="utf-8"))
+    return {
+        "path": str(out),
+        "files": sum(not f["skip"] for f in loaded["files"]),
+        "skipped": [f["path"] for f in loaded["files"] if f["skip"]],
+        "governing": [g["doc"] for g in loaded["governing"]],
+    }
+
+
+StatePath = Annotated[
+    str,
+    Field(
+        description="Absolute path of one run's `ship-state.yaml`, which must already exist. Or give `task`.",
+        validation_alias=AliasChoices("path", "state_path"),
+    ),
+]
+StateTask = Annotated[
+    str,
+    Field(
+        description="The run's task key, e.g. PROJ-123: the `ship-state.yaml` in its scratch directory.",
+        validation_alias=AliasChoices("task", "task_key", "identifier", "issue", "key"),
+    ),
+]
+
+
 @tool("ship_state_update", writes=True)
 def ship_state_update(
-    path: Annotated[
-        str,
-        Field(description="Absolute path of one run's `ship-state.yaml`, which must already exist."),
-    ],
+    path: StatePath = "",
     fields: Annotated[
-        dict[str, Any],
-        Field(description="The fields to write, by name. Only these are written; the rest of the file is left alone."),
-    ],
+        dict[str, Any] | None,
+        BeforeValidator(_json_object),
+        Field(
+            description="The fields to write, by name. Only these are written; the rest of the file is left alone.",
+            validation_alias=AliasChoices("fields", "updates", "patch"),
+        ),
+    ] = None,
+    task: StateTask = "",
 ) -> dict[str, Any]:
     """Merge named fields into a run's `ship-state.yaml`, leaving every other field in the file untouched.
 
-    The round trip drops YAML comments, so the file has to stay comment-free. A path with no file at it is
-    an error and never a new file: the ship START phase seeds the state, and creating one at a mistyped
-    path strands the run's real state where nothing will read it.
+    Takes the file by `path` or by `task`, not both. The round trip drops YAML comments, so the file has to
+    stay comment-free. A path with no file at it is an error and never a new file: the ship START phase seeds
+    the state, and creating one at a mistyped path strands the run's real state where nothing will read it.
+    A write that changes a field an event verb owns is refused, naming the verb to call instead, and
+    nothing is written. `pending_question`, the owner question a resume re-asks, is null or
+    `{question, options}`; any other shape is refused.
     """
-    _required(path=path)
     if not fields:
         raise ToolError("'fields' is required and must name at least one field to write")
-    state = Path(path)
+    state = _state_path("ship_state_update", path, task)
+    with locked(state):
+        loaded = _load_state(state)
+        try:
+            after = {**loaded, **ship_events.generic_write(loaded, fields)}
+        except (ship_events.EventOwnedWrite, ship_events.MalformedField) as exc:
+            raise ToolError(str(exc)) from None
+        atomic_write(state, yaml.safe_dump(after, sort_keys=False))
+    return {"path": str(state), "fields": list(fields)}
+
+
+@tool("ship_gate_round", writes=True)
+def ship_gate_round(
+    path: StatePath = "",
+    task: StateTask = "",
+    entry: Annotated[
+        dict[str, Any] | None,
+        BeforeValidator(_json_object),
+        Field(
+            description="Record a pass: `reviewed_sha`, `verdict`, `findings` (each `root_cause_key`, "
+            "`source` gate|repo-review|automated-reviewer|human, `kind` spec_gap|build_defect|taste, "
+            "`disposition` accepted|rejected|deferred, `severity`, `impact` breaking|non-breaking), and "
+            "`terminal_pass` when it is one. The tool numbers the round."
+        ),
+    ] = None,
+    phase_checkpoint: Annotated[
+        dict[str, Any] | None,
+        BeforeValidator(_json_object),
+        Field(description="With `entry`: dispositioned vs pending findings and the pushed SHA; omitted keeps it."),
+    ] = None,
+    standards_reviewed_sha: Annotated[
+        str, Field(description="With `entry`: the pass's REVIEWED_SHA when its STANDARDS_SCOPE was full or since.")
+    ] = "",
+    human_thread_fix: Annotated[
+        bool | None, Field(description="Finish the last round: whether its fixes included a human-thread fix.")
+    ] = None,
+    next_round_causes: Annotated[
+        list[str] | None,
+        Field(description="With `human_thread_fix`: why another pass follows; `[]` when the round converged."),
+    ] = None,
+    findings: Annotated[
+        list[dict[str, Any]] | None,
+        Field(description="Add a late triage's findings, shaped as in `entry`, to the last round before it finishes."),
+    ] = None,
+) -> dict[str, Any]:
+    """Record one GATE pass (`entry`), add late `findings` to it, finish it (`human_thread_fix`), or with none of
+    those just read, and return what the loop reads next.
+
+    Recording appends the round to `gate_round_log` and bumps `gate_rounds_total` in one atomic write; an
+    entry missing `reviewed_sha`, `verdict` or `findings`, or with non-list `findings`, is refused and writes
+    nothing, and a re-send of the last recorded round changes nothing. Every call returns the budget against
+    `ship.escalation.max_gate_rounds` (substantive rounds only), each root cause's count of rounds that
+    accepted it, the breaking recurrences in the last round, and whether the next pass is terminal. A
+    transition the contract forbids is logged in `transition_log` and still applied.
+    """
+    if sum(x is not None for x in (entry, findings, human_thread_fix)) > 1:
+        raise ToolError(
+            "'ship_gate_round' takes one of 'entry' to record a pass, 'findings' to add to it, or "
+            "'human_thread_fix' to finish it"
+        )
+    if next_round_causes is not None and human_thread_fix is None:
+        raise ToolError("'next_round_causes' needs 'human_thread_fix'; nothing was written")
+    if entry is None and phase_checkpoint is not None:
+        raise ToolError("'phase_checkpoint' needs 'entry'; nothing was written")
+    if entry is None and standards_reviewed_sha:
+        raise ToolError("'standards_reviewed_sha' needs 'entry'; nothing was written")
+    state = _state_path("ship_gate_round", path, task)
+    with locked(state):
+        loaded = _load_state(state)
+        try:
+            if entry is not None:
+                fields = ship_events.record_round(loaded, entry, phase_checkpoint, standards_reviewed_sha or None)
+            elif findings is not None:
+                fields = ship_events.add_findings(loaded, findings)
+            elif human_thread_fix is not None:
+                fields = ship_events.finish_round(loaded, human_thread_fix, next_round_causes or [])
+            else:
+                fields = {}
+        except ship_events.MalformedField as exc:
+            raise ToolError(str(exc)) from None
+        after = {**loaded, **fields}
+        if fields:
+            atomic_write(state, yaml.safe_dump(after, sort_keys=False))
+    cap = int(str(config.get("ship.escalation.max_gate_rounds")))
+    return {"path": str(state), **ship_events.derive(after, cap), "illegal": _new_illegal(loaded, after)}
+
+
+@tool("ship_phase", writes=True)
+def ship_phase(
+    action: Annotated[
+        Literal["dispatch", "return"],
+        Field(description="`dispatch` stamps `phase_active` before a worker runs; `return` clears it."),
+    ],
+    phase: Annotated[str, Field(description="START, BUILD or GATE.")],
+    path: StatePath = "",
+    task: StateTask = "",
+) -> dict[str, Any]:
+    """Stamp or clear `phase_active` around one ship worker dispatch.
+
+    The parent calls `dispatch` immediately before the worker and `return` as the first step of
+    processing what it returned. A dispatch over an unreturned phase, or a return of a phase that is not
+    active, is logged in `transition_log` and still applied.
+    """
+    state = _state_path("ship_phase", path, task)
+    with locked(state):
+        loaded = _load_state(state)
+        after = {**loaded, **ship_events.phase(loaded, action, phase.strip().upper())}
+        atomic_write(state, yaml.safe_dump(after, sort_keys=False))
+    return {"path": str(state), "phase_active": after["phase_active"], "illegal": _new_illegal(loaded, after)}
+
+
+def _new_illegal(before: dict[str, Any], after: dict[str, Any]) -> list[str]:
+    log = after.get("transition_log") or []
+    return [i for e in log[len(before.get("transition_log") or []) :] for i in e["illegal"]]
+
+
+def _state_path(tool: str, path: str, task: str) -> Path:
+    """The existing state file named by `path` or `task`; never creates one."""
+    if bool(path.strip()) == bool(task.strip()):
+        raise ToolError(f"{tool!r} takes the state file by 'path' or by 'task', not both and not neither")
+    state = Path(path) if path.strip() else config.scratch_dir(task) / "ship-state.yaml"
     if not state.is_absolute():
-        raise ToolError(f"{path!r} is not absolute; a relative path resolves against an unpredictable cwd")
+        raise ToolError(f"{str(state)!r} is not absolute; a relative path resolves against an unpredictable cwd")
     if not state.is_file():
         raise ToolError(
-            f"no ship state file at {path!r}; the ship START phase seeds it and this tool never creates one"
+            f"no ship state file at {str(state)!r}; the ship START phase seeds it and this tool never creates one"
         )
+    return state
+
+
+def _load_state(state: Path) -> dict[str, Any]:
+    """The state file's mapping, read under the caller's lock so it is never a stale copy."""
     try:
         loaded = yaml.safe_load(state.read_text(encoding="utf-8"))
     except yaml.YAMLError as exc:
         raise ToolError(
-            f"ship state at {path!r} is not parseable YAML, so there is nothing to merge into: {exc}"
+            f"ship state at {str(state)!r} is not parseable YAML, so there is nothing to merge into: {exc}"
         ) from None
     if not isinstance(loaded, dict):
-        raise ToolError(f"ship state at {path!r} is not a mapping, so there is nothing to merge into")
-    atomic_write(state, yaml.safe_dump({**loaded, **fields}, sort_keys=False))
-    return {"path": path, "fields": list(fields)}
+        raise ToolError(f"ship state at {str(state)!r} is not a mapping, so there is nothing to merge into")
+    return loaded
 
 
 @tool("fingerprint_config", writes=False)

@@ -33,6 +33,8 @@ WRITES = {
     "type-convert",
     "attachment-update",
     "ship_state_update",
+    "ship_gate_round",
+    "ship_phase",
     "memory_add",
     "memory_refute",
     "attachment-download",
@@ -153,8 +155,8 @@ async def test_every_registered_tool_is_marked_and_the_guard_reads_the_same_writ
     assert writes() == {n for n, w in server.TOOL_WRITES.items() if w}
 
 
-def test_the_write_set_is_exactly_the_eighteen_writes() -> None:
-    assert len(WRITES) == 18
+def test_the_write_set_is_exactly_the_twenty_writes() -> None:
+    assert len(WRITES) == 20
     assert writes() == WRITES, writes() ^ WRITES
     assert {n for n, w in server.TOOL_WRITES.items() if w} == WRITES
 
@@ -254,3 +256,16 @@ def test_a_fill_below_the_shipped_default_is_logged_and_a_passed_field_is_not(mo
     assert agent_tool_guard._filled_input(_event("Agent", subagent_type="sy:hunt", model="x", effort="y")) is None
     entries = [json.loads(line) for line in ledger.read_text(encoding="utf-8").splitlines()]
     assert entries == [{"session_id": "s1", "agent": "sy:hunt", "model": None, "effort": "low", "count": 1}], entries
+
+
+def test_the_configured_delta_effort_lets_a_gate_dispatch_run_below_its_effort_floor(monkeypatch) -> None:
+    gate: dict[str, str | None] = {"delta_effort": "high"}
+    values = {"models": {"tiers": {}}, "ship": {"gate": gate}}
+    monkeypatch.setattr(config, "resolve", lambda: (values, {}))
+    floor = {"min_model": None, "min_model_declared": None, "min_effort": "max"}
+    monkeypatch.setattr(config, "agent_floor", lambda name, v: floor)
+    assert decision(_event("Agent", subagent_type="sy:gate", effort="high")) is None
+    assert decision(_event("Agent", subagent_type="sy:gate", effort="medium")) is not None
+    assert decision(_event("Agent", subagent_type="sy:hunt", effort="high")) is not None, "gate only"
+    gate["delta_effort"] = None
+    assert decision(_event("Agent", subagent_type="sy:gate", effort="high")) is not None, "only when set"

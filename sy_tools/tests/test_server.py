@@ -50,8 +50,11 @@ TOOL_NAMES = {
     "pr_comment",
     "preflight",
     "reload_config",
+    "review_bundle",
     "scratch_dir",
     "set-status",
+    "ship_gate_round",
+    "ship_phase",
     "ship_state_update",
     "show_config",
     "type-convert",
@@ -2330,6 +2333,31 @@ def test_an_interrupted_ship_state_write_leaves_the_previous_state_byte_identica
     )
 
 
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "args",
+    [
+        {"state_path": "<file>", "updates": {"phase": "GATE"}},
+        {"path": "<file>", "patch": '{"phase": "GATE"}'},
+        {"task_key": "PROJ-9", "fields": {"phase": "GATE"}},
+        {"identifier": "PROJ-9", "updates": '{"phase": "GATE"}'},
+    ],
+)
+async def test_the_argument_names_agents_guess_still_write_the_state(ship_state, monkeypatch, args):
+    """Replayed transcripts show agents guessing these names; each one used to be refused and retried."""
+    monkeypatch.setattr(server.config, "scratch_dir", lambda task: ship_state.parent if task == "PROJ-9" else None)
+    args = {k: str(ship_state) if v == "<file>" else v for k, v in args.items()}
+    async with mcp.Client(server.mcp) as client:
+        result = await client.call_tool("ship_state_update", args)
+    assert result.is_error is False, result.content
+    assert yaml.safe_load(ship_state.read_text(encoding="utf-8"))["phase"] == "GATE"
+
+
+def test_ship_state_update_takes_path_or_task_but_not_both(ship_state):
+    with pytest.raises(server.ToolError, match="not both and not neither"):
+        server.ship_state_update(str(ship_state), {"phase": "GATE"}, task="PROJ-9")
+
+
 def test_applying_the_same_fields_twice_leaves_the_file_byte_identical(ship_state):
     """A retried phase re-applies what it already wrote; the second write must change nothing on disk."""
     fields = {"phase": "GATE", "gate_round_log": [{"round": 1, "verdict": "CHANGES"}]}
@@ -2371,10 +2399,39 @@ def test_ship_state_update_refuses_a_relative_path(ship_state, monkeypatch):
         server.ship_state_update(ship_state.name, {"phase": "GATE"})
 
 
-def test_appending_a_gate_round_round_trips_through_the_yaml_dump(ship_state):
-    """The list of mappings a later phase resumes from has to read back with its keys and values intact."""
+def test_a_list_of_mappings_round_trips_and_a_generic_gate_log_write_is_refused(ship_state):
+    """The list of mappings a later phase resumes from has to read back intact; the round log is the verb's alone."""
     rounds = yaml.safe_load(ship_state.read_text(encoding="utf-8"))["gate_round_log"]
-    appended = {"round": 2, "verdict": "PASS", "findings": []}
-    server.ship_state_update(str(ship_state), {"gate_round_log": [*rounds, appended]})
-    written = yaml.safe_load(ship_state.read_text(encoding="utf-8"))["gate_round_log"]
-    assert written == [*rounds, appended], f"the appended round did not survive the round trip: {written}"
+    with pytest.raises(server.ToolError, match="SHIP-S09 gate_round_log is written only by ship_gate_round"):
+        server.ship_state_update(str(ship_state), {"gate_round_log": [*rounds, {"round": 2}]})
+    events = [{"at": "t", "from": 1, "to": 2, "nested": {"k": [1, 2]}}]
+    server.ship_state_update(str(ship_state), {"plan_supersede_events": events})
+    written = yaml.safe_load(ship_state.read_text(encoding="utf-8"))
+    assert written["plan_supersede_events"] == events and written["gate_round_log"] == rounds, written
+
+
+@pytest.mark.parametrize(
+    ("args", "needs"),
+    [
+        ({"next_round_causes": ["gate-finding"]}, "'next_round_causes' needs 'human_thread_fix'"),
+        ({"phase_checkpoint": {"pushed": "abc"}}, "'phase_checkpoint' needs 'entry'"),
+        ({"findings": [], "standards_reviewed_sha": "abc"}, "'standards_reviewed_sha' needs 'entry'"),
+    ],
+    ids=["causes without finish", "checkpoint without entry", "standards sha without entry"],
+)
+def test_ship_gate_round_refuses_an_argument_its_shape_would_drop(ship_state, args, needs):
+    before = ship_state.read_bytes()
+    with pytest.raises(server.ToolError, match=needs):
+        server.ship_gate_round(str(ship_state), **args)
+    assert ship_state.read_bytes() == before, "a refused call writes nothing"
+
+
+@pytest.mark.anyio
+async def test_a_phase_checkpoint_sent_as_a_json_string_is_stored_as_a_mapping(ship_state, monkeypatch):
+    monkeypatch.setattr(server.config, "get", lambda key: 3)
+    entry = {"reviewed_sha": "abc", "verdict": "CHANGES", "findings": []}
+    args = {"path": str(ship_state), "entry": entry, "phase_checkpoint": '{"pushed": "abc"}'}
+    async with mcp.Client(server.mcp) as client:
+        result = await client.call_tool("ship_gate_round", args)
+    assert result.is_error is False, result.content
+    assert yaml.safe_load(ship_state.read_text(encoding="utf-8"))["phase_checkpoint"] == {"pushed": "abc"}

@@ -53,7 +53,8 @@ REVIEW_MODES = {
 # The subset that may write into the resolved scratch root. Everything in REVIEW_MODES but not here is
 # read-only; anything here but not in REVIEW_MODES would be unguarded entirely, which `_self_test` pins.
 SANDBOX_WRITE_MODES = {
-    'gate', 'gate-triage', 'trace', 'spec-gate', 'debate', 'seam', 'hunt', 'repo-review', 'explain-author',
+    'gate', 'gate-triage', 'trace', 'spec-gate', 'debate', 'seam', 'hunt', 'repo-standards', 'repo-review',
+    'explain-author',
 }
 # The agents this guard deliberately leaves unguarded: they build, so they must mutate the checkout.
 BUILD_AGENTS = frozenset({'ship-build', 'ship-gate', 'ship-start', 'slice'})
@@ -514,14 +515,14 @@ def _run_cases(root: Path) -> None:
         ('hunt', 'Bash', {'command': f'echo data > {root / "link" / "out.txt"}'}, True),
         ('repo-review', 'Bash', {'command': 'git commit -m x'}, True),
         ('repo-review', 'Bash', {'command': 'git rev-parse HEAD'}, False),
-        # `repo-standards` is guarded but ungranted: being in REVIEW_MODES and not SANDBOX_WRITE_MODES has to
+        # `sweep` is guarded but ungranted: being in REVIEW_MODES and not SANDBOX_WRITE_MODES has to
         # deny a write *inside* the root too, which is the direction an accidental `in REVIEW_MODES` test
         # at either write site would invert.
-        ('repo-standards', 'Write', {'file_path': str(root / 'repro.py')}, True),
-        ('repo-standards', 'Write', {'file_path': 'src/a.py'}, True),
-        ('repo-standards', 'Bash', {'command': f'echo data > {root / "out.txt"}'}, True),
-        ('repo-standards', 'Bash', {'command': 'rm -rf src'}, True),
-        ('repo-standards', 'Bash', {'command': "grep -rn 'foo' skills/"}, False),
+        ('sweep', 'Write', {'file_path': str(root / 'repro.py')}, True),
+        ('sweep', 'Write', {'file_path': 'src/a.py'}, True),
+        ('sweep', 'Bash', {'command': f'echo data > {root / "out.txt"}'}, True),
+        ('sweep', 'Bash', {'command': 'rm -rf src'}, True),
+        ('sweep', 'Bash', {'command': "grep -rn 'foo' skills/"}, False),
         ('gate-triage', 'Bash', {'command': 'git diff HEAD~1 -- src/'}, False),
         ('gate', 'Bash', {'command': 'git log --oneline -5'}, False),
         ('gate', 'Bash', {'command': 'git diff HEAD~1 -- src/'}, False),

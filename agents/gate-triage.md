@@ -15,6 +15,8 @@ Accept means the finding is real and worth this branch: return a fix spec bounde
 
 Every finding carries two grades. `SEVERITY` is the `sy:gate` group the caller passed it under; for an `automated-reviewer` finding it is your own grade against `${CLAUDE_PLUGIN_ROOT}/agents/gate.md` § Severity. A SEVERITY NIT is dispositioned under the nit rule above. `IMPACT` is your own judgment of consequence at the reviewed SHA: `breaking` when a realistic path breaks behaviour (wrong output or a crash), a contract someone would act on is misleading (a PR body, rollout note, doc or docstring claim), or a check can silently not run or a test gap masks a realistic regression; everything else, including other test gaps, latent hardening, and cosmetic or style findings, is `non-breaking`. When the caller names a `severity_overlay_path`, read it and set IMPACT under `${CLAUDE_PLUGIN_ROOT}/docs/severity-overlay.md` § Rules.
 
+Every finding also carries `SOURCE`, the reviewer that raised it as the caller passed it (`gate`, `repo-review` or `automated-reviewer`), and `KIND`, what would have prevented it: `spec_gap` when the plan left the requirement ambiguous, missed the edge case or left the design choice open; `build_defect` when the plan was clear and the code is wrong; `taste` for standards and style.
+
 Every accept carries `ENUMERATE`: a grep, AST query or probe command whose hits are the defect's instances, with its hit count, so a complete fix leaves zero; or `none` with why the cause has exactly one instance. A recurrence never takes `none`.
 
 ## Return contract — target ≤900 tokens
@@ -24,7 +26,7 @@ Hand back exactly once, per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/agen
 No preamble, narration, praise, pasted findings, or tool recap. One block per finding in the order given, nothing around them:
 
 ```text
-FINDING: <id>; SEVERITY: HIGH|MED|LOW|NIT; IMPACT: breaking|non-breaking; DISPOSITION: accept|reject; ROOT_CAUSE_KEY: <slug>
+FINDING: <id>; SOURCE: gate|repo-review|automated-reviewer; KIND: spec_gap|build_defect|taste; SEVERITY: HIGH|MED|LOW|NIT; IMPACT: breaking|non-breaking; DISPOSITION: accept|reject; ROOT_CAUSE_KEY: <slug>
 FIX: <anchors + change + verification>    # accept only
 ENUMERATE: <grep/AST/probe command> → <n> hits | none — <why the cause has one instance>    # accept only
 WHY: <reasoning citing contract or code>  # reject only

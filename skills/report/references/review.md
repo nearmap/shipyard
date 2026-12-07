@@ -1,0 +1,52 @@
+# REVIEW: adversarial readers first, then the person, once per layer
+
+Each layer is read by agents who are told to find fault before the person sees it, so that the person's comments go on judgment rather than on defects an agent could have caught.
+
+## Readers
+
+Dispatch each reader as a fresh agent with the layer, the brief and the style contract. Brief it: do not praise; for each section, state its claim in one sentence; name each word or step you could not follow; return PASS or FIX per section, with the fix. Dispatch them in parallel. Resolve the model and effort from config (`${CLAUDE_PLUGIN_ROOT}/skills/shared/references/model-dispatch.md`).
+
+- **Readability and explainability** runs on every layer and every plan. It reads as the brief's audience at the brief's depth. It flags any term not in the glossary or not standard in the field, any method a reader could not reproduce from the text, any number without its denominator, and any step in an argument that is assumed.
+- **Claims** runs on every layer. It checks four things:
+  - each number equals its source key in `out/*.json`;
+  - the same key gives the same value in every section;
+  - each comparison, ranking or quantifier ("best in every class") holds over its rows, with any rows that fail it named;
+  - no claim is stronger than its evidence.
+
+  On a model-judge result, it also audits the prompt for leaks.
+- **Bias and baseline** runs on the content layer. It looks for a reading direction that treats an older method as ground truth, examples that do not show the point they are said to prove, and a population filter the text does not state.
+
+Fold the fixes in before the person sees the layer. A finding is fixed, or the content it concerns is left out. A caveat never stands in for a fix. When readers still return FIX after two passes, show the person the open findings next to the layer.
+
+## Comment rounds
+
+Publish the layer privately and tell the person it is ready for comments. Then, at every turn:
+
+1. Read every comment on the artifact, replies included (the artifact comment tools). Read the Open questions answers the same way.
+2. List each comment as a delta: the comment, the change it asks for, done or not done. A relabel is not a done removal or rewrite. Check each done item against the republished artifact itself, not against the label.
+3. Make the changes, republish, and reply to every comment thread with what changed. Check any number in a reply as the claims reader would check it. Resolve a thread only when its delta is done.
+4. Answer an Open question in the artifact, not in chat. Move it to Decisions when the person answers, and record the answer in the ledger.
+
+Hold rules are as in `plan.md` § Holds and sign-off. A round closes when every thread is done and replied to, and the person says the layer is right. Then BUILD starts the next layer, or HANDOVER starts after layer 3.
+
+## Ledger
+
+Each `# Report ledger` entry is a `post-comment` whose `human` half says what changed. Its `agent_detail` is a full snapshot in one fenced block:
+
+```text
+phase: <INTAKE | PLAN | BUILD layer n | REVIEW layer n | HANDOVER>
+brief: <comment id>
+style_contract: <board element id or path>
+record_extras: <the sections this output type adds>
+decisions:
+- <decision>: <reason>
+assumptions:
+- <assumption>: <decided by agent | open question id | answered: ...>
+artifacts:
+- <name>: <url>; version <v>
+data:
+- <path>; rows <n>; sha256 <h>
+head: <sha>
+```
+
+Post an entry at a phase change, a decision, a hold change or a dataset landing. A posted entry is never edited: a correction is the next entry.

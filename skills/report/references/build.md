@@ -1,0 +1,44 @@
+# BUILD: markdown first, then three layers, each reviewed before the next
+
+The build never starts with the finished artifact. It starts with markdown, because a change to text is cheaper than a change to a built page, and it adds cost only once the cheaper layer is agreed.
+
+## The work tree
+
+In the task's worktree, one folder holds the analysis:
+
+- one numbered script per question or section (`s01_<name>.py`, `s02_...`), each writing its results as keyed values to `out/<name>.json`;
+- `run.sh`, which runs every script in order from a clean checkout;
+- `report.md`, the draft, with every number written as a `{{key}}` placeholder;
+- `fill.py`, which fills the placeholders from `out/*.json` and fails on an unknown key or a missing value.
+
+Extracted data lives outside every worktree, under `scratch_dir {"identifier": "<task>"}/data/`. Post each dataset's path, row count and sha256 to the ledger, so that a later session reuses it instead of extracting it again. Edits go through `sy:slice` in the recorded worktree; verbose logs go to the scratch directory, and only failures and summary lines are read back.
+
+## Background jobs
+
+Every background job (an extraction, a compute run, a model batch, a render) follows one rule:
+
+1. **Pilot.** Run it first on a slice that holds at least one item of every kind of input: each data type, source, class or format the full run will meet. Read back the row counts, the asserts and the wall time.
+2. **Measure.** From the pilot, compute the full run's expected time and spend. Record them in the run-state.
+3. **Start.** Start the full job as a background command with a progress file. Never poll it in context.
+4. **Report.** Every status turn carries its progress and ETA.
+5. **Stop on failure.** A failure stops the job and is reported with its first error line. It is never retried silently.
+
+A model-judge job also runs the leakage audit before its pilot (`review.md` § Readers, the claims reader). Its prompt carries no dates, order words, or cues that tell the judge which answer is expected. It has a control arm, where the same item is shown twice, to measure the judge's own noise.
+
+## Layers
+
+1. **Content.** `report.md` with every section from the signed-off plan, its numbers filled, and its examples chosen by query over their metadata, each stating the point it proves. Publish it as a plain document artifact so that the person can comment on it.
+2. **Complexity.** Figures, tables, variants and the depth each audience needs. Add the anticipated variants (the paired quantity, the other denominator, a threshold sweep, the unfiltered population) where a section's claim rests on one cut. Every figure goes through `sy:img-inspector`.
+3. **Visual style.** The designed artifact, built from the same `report.md` and `out/*.json`. Load the artifact design guidance before you write the page (the `artifact-design` skill, or the artifact server's `design` topic). It has a headline per section and details that open on demand, and the agent view (`handover.md` § Two views).
+
+Each layer ends in REVIEW (`review.md`). The next layer starts only when its review round has closed.
+
+## Style contract
+
+Fixed in the plan's format lane and applied to every layer:
+
+- **Audience and depth** from the brief, per section.
+- **Words.** Use the glossary terms and their spelling; standard terms of the field over coined ones. Write short, active sentences with one idea each. Define every abbreviation on first use.
+- **Numbers.** Each headline number carries a one-line method: what was counted, the denominator and the unit. State the population behind each number. Any claim that reads as strong points at its evidence.
+- **Baseline.** Give the result against ground truth first, then the comparison between methods.
+- **Doc purpose.** Keep out what the format lane excludes. When a reviewer asks for content that belongs to another document, name that document.

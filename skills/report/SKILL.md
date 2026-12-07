@@ -68,7 +68,7 @@ Every status turn opens with one line:
 - `sy:img-inspector` for every rendered figure and page (`${CLAUDE_PLUGIN_ROOT}/skills/shared/references/image-inspection.md`). No image is read in this session.
 - The adversarial readers in `references/review.md`.
 
-No `sy:gate`, `sy:ship-*` or `sy:hunt`.
+There is no code-review gate and no ship worker: the readers above stand in for them.
 
 ## Recycle
 

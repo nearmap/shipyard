@@ -23,7 +23,7 @@ EXPECTED_AGENTS = {
 }
 EXPECTED_SKILLS = {
     "plan", "spec", "ship", "spike", "pr", "ci", "standards", "tracker", "explain", "init-repo", "help",
-    "config", "tighten", "mvp", "shutdown", "afk", "whiteboard", "doit", "retro",
+    "config", "tighten", "mvp", "shutdown", "afk", "whiteboard", "doit", "retro", "report",
 }
 FORBIDDEN_OLD_NAMES = {"explore-sonnet", "seam-scout", "path-tracer", "slice-builder", "bug-hunter", "rev-gate"}
 
@@ -1241,6 +1241,12 @@ def check_invariants(errors: list[str]) -> None:
     explain = read("skills/explain/SKILL.md")
     whiteboard = read("skills/whiteboard/SKILL.md")
     doit = read("skills/doit/SKILL.md")
+    report = "\n".join(
+        read(f"skills/report/{rel}") for rel in (
+            "SKILL.md", "references/intake.md", "references/plan.md", "references/build.md",
+            "references/review.md", "references/handover.md",
+        )
+    )
     whiteboard_intake = read("skills/whiteboard/references/intake.md")
     user_interaction = read("skills/shared/references/user-interaction.md")
     write_integrity = read("skills/shared/references/write-integrity.md")
@@ -1420,7 +1426,7 @@ def check_invariants(errors: list[str]) -> None:
     for name, text in (
         ("ship", ship + start + handoff), ("spec", spec), ("plan", plan), ("spike", spike),
         ("pr", pr), ("explain", explain), ("init-repo", init_repo), ("mvp", mvp), ("shutdown", shutdown),
-        ("doit", doit),
+        ("doit", doit), ("report", report),
     ):
         if "AskUserQuestion" not in text:
             fail(f"{name} skill must route user decisions through AskUserQuestion per user-interaction.md", errors)
@@ -1469,6 +1475,7 @@ def check_invariants(errors: list[str]) -> None:
             fail(f"{name} adapter must declare its preflight hook, cached inside the preflight tool", errors)
     for name, text in (
         ("plan", plan), ("spec", spec), ("ship", ship), ("spike", spike), ("mvp", mvp), ("shutdown", shutdown),
+        ("report", report),
     ):
         if "preflight.md" not in text:
             fail(f"{name} must run the tracker preflight (preflight.md) before other work", errors)
@@ -1974,7 +1981,7 @@ def check_invariants(errors: list[str]) -> None:
         ("immutable-gate", gate_ref), ("handoff-accounting", handoff), ("merge-accounting", merge),
         ("tracker", tracker_skill), ("roadmap-shaping", roadmap_shaping),
         ("checkpoint-handoff", checkpoint_handoff), ("gate", gate), ("mvp", mvp), ("shutdown", shutdown),
-        ("whiteboard", whiteboard), ("doit", doit),
+        ("whiteboard", whiteboard), ("doit", doit), ("report", report),
     ):
         if "config-values.md" not in text:
             fail(f"{name} names a live-resolved config value and must cite config-values.md", errors)

@@ -194,7 +194,7 @@
             "repo_review": {
               "type": "string",
               "enum": ["separate", "lenses"],
-              "description": "How sy:gate uses the repository's skills.reviewer: separate dispatches sy:repo-review on each full review; lenses has sy:gate apply that skill itself as review lenses, with any step that must run something as one sy:hunt."
+              "description": "How sy:gate uses the repository's skills.reviewer: separate dispatches sy:repo-review on each full review; lenses has sy:gate apply that skill itself as review lenses, with any step that must run something as one sy:hunt; a skill lacking `## Checks` or `## Run` falls back to separate."
             }
           }
         },

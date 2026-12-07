@@ -143,6 +143,12 @@ def test_the_hook_prints_only_the_run_this_sessions_transcript_wrote(tmp_path, s
     assert "PROJ-3 next" in out and "PROJ-2" not in out, f"the newest write is this session's run: {out}"
     _, out, _ = _hook(monkeypatch, capsys, main, session("b", wrote("PROJ-2")))
     assert "PROJ-2 next" in out and "PROJ-3" not in out, f"another session's run must not leak in: {out}"
+    gate = [("ship_gate_round", {"task": "PROJ-2", **arguments}, {"path": str(scratch / "PROJ-2" / run_state.FILENAME)})
+            for arguments in ({}, {"human_thread_fix": False})]
+    _, out, _ = _hook(monkeypatch, capsys, main, session("k", wrote("PROJ-3"), gate[0]))
+    assert "PROJ-3 next" in out and "PROJ-2" not in out, f"a read-only gate call is not a write: {out}"
+    _, out, _ = _hook(monkeypatch, capsys, main, session("l", wrote("PROJ-3"), *gate))
+    assert "PROJ-2 next" in out and "PROJ-3" not in out, f"finishing a round is a write: {out}"
     read = ("run_state", {"ticket": "PROJ-2"}, {"path": str(scratch / "PROJ-2" / run_state.FILENAME)})
     unread = [session("c", read), session("d", wrote("PROJ-2"), sidechain=True), session("e"),
               session("f", wrote("PROJ-2"), is_error=True), session("g", (*wrote("PROJ-2")[:2], "not json")),

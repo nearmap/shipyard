@@ -136,8 +136,9 @@ def session_run(transcript: Path) -> Path | None:
     """The state file this session's own main thread last wrote through a state tool, else none.
 
     Reads only structured `tool_use` input and the paired `tool_result`'s JSON `path`, never message text. A
-    `run_state` call counts only as a write (non-empty `fields`); an error or non-JSON result is no result. An
-    unreadable or missing transcript names no run.
+    `run_state` or `ship_gate_round` call counts only as a write (non-empty `fields`; any of `entry`, `findings`
+    or `human_thread_fix`); an error or non-JSON result is no result. An unreadable or missing transcript names
+    no run.
     """
     markers = tuple(name.encode() for name in STATE_TOOLS)
     pending: dict[str, str] = {}
@@ -278,12 +279,19 @@ def _paired(record: dict[str, Any], pending: dict[str, str]) -> Path | None:
         if not isinstance(item, dict):
             continue
         if item.get("type") == "tool_use" and item.get("name") in STATE_TOOLS and isinstance(item.get("id"), str):
-            arguments = item.get("input") if isinstance(item.get("input"), dict) else {}
-            if not item["name"].endswith("__run_state") or arguments.get("fields"):
+            if _writes(item["name"], item.get("input") if isinstance(item.get("input"), dict) else {}):
                 pending[item["id"]] = item["name"]
         elif item.get("type") == "tool_result" and pending.pop(str(item.get("tool_use_id")), None):
             found = _result_path(item) or found
     return found
+
+
+def _writes(tool: str, arguments: dict[str, Any]) -> bool:
+    if tool.endswith("__run_state"):
+        return bool(arguments.get("fields"))
+    if tool.endswith("__ship_gate_round"):
+        return any(arguments.get(name) is not None for name in ("entry", "findings", "human_thread_fix"))
+    return True
 
 
 def _result_path(result: dict[str, Any]) -> Path | None:

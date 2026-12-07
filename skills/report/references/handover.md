@@ -17,10 +17,10 @@ Every hand-over carries the same core, plus the extra sections the brief agreed 
 
 ## Two views
 
-Both views are filled from one template, from `out/*.json` and the ledger, so their numbers cannot drift apart. A process fact, such as a reader verdict or a pilot's wall time, cites its ledger entry. The final claims check also compares which claims and caveats each view carries.
+The record is filled from one template (`handover.tmpl.md`), from `out/*.json` and the ledger, and both views come from it, so their numbers cannot drift apart. It cites only ledger entries already posted. A process fact, such as a reader verdict or a pilot's wall time, cites its ledger entry. The final claims check also compares which claims and caveats each view carries.
 
 - **Human view**: the record in the style contract's words, at the audience's depth, with a headline per section and the details on demand.
-- **Agent view**: per section, the claim, its source keys and values, the scripts that produced them, the dataset paths and hashes, the definitions, and the open caveats, in plain text an agent can copy. On the page it is a closed panel with a copy button, so it ships with the page. When the publish tool takes more than one file, it also goes up as `agent.md` beside the page.
+- **Agent view**: per section, every claim the human view makes, each with its source keys and values, the scripts that produced them, the dataset paths and hashes, the definitions, and the open caveats, in plain text an agent can copy. On the page it is a closed panel with a copy button, so it ships with the page. When the publish tool takes more than one file, it also goes up as `agent.md` beside the page.
 
 When the output is a dataset or a folder rather than a page, the folder gets an `AGENTS.md` that holds the agent view, and the artifact links to it.
 
@@ -33,12 +33,12 @@ When the person says done, run once over the whole record:
 - `sy:img-inspector` over every figure and the published page;
 - a redaction grep over the page and the agent view for absolute home paths and for identifiers that must not leave the host repo (`redaction.extra_words`, resolved per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/config-values.md`).
 
-Fix what they find as an ordinary BUILD change, then look again. There is no gate round.
+Fix what they find as an ordinary BUILD change, then run the checks once more. Anything still failing after that second run is listed in the record's caveats, with its reason. There is no gate round.
 
 ## Release
 
 1. Republish the artifact as final. Sharing it beyond the person is theirs to do or to ask for. Any upload to a shared location needs their word and a destination they name.
-2. Commit the scripts, `report.md`, `fill.py` and `run.sh`. Nothing from the scratch `data/` folder is committed. When the host repo wants a PR for the analysis code, open it through `/sy:pr`. When it does not, the commit on the task branch is the reference.
-3. Post the pointer as the last `# Report ledger` entry, after its numbers pass the claims reader. `human` is the question, the headline answer and the artifact link. `agent_detail` is the ledger snapshot with the artifact version, head SHA, dataset paths and hashes, and the agent view's URL.
+2. Commit the whole analysis folder: every script, the templates, `report.md`, `fill.py`, `render.py` and `run.sh`. Nothing from the scratch `data/` folder is committed. When the host repo wants a PR for the analysis code, open it through `/sy:pr`. When it does not, the commit on the task branch is the reference.
+3. After the commit, post the pointer as the last `# Report ledger` entry, once its numbers pass the claims reader. `human` is the question, the headline answer and the artifact link. `agent_detail` is the ledger snapshot with the artifact version, head SHA, dataset paths and hashes, and the agent view's URL.
 4. `set-status` the Task `in-review` when someone else signs off, or `done` on the person's word.
 5. Suggest `/sy:shutdown <task>` only after the person says the scratch data may go. Analysis data is often reused by a follow-up.

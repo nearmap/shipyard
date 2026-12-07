@@ -8,9 +8,10 @@ In the task's worktree, one folder holds the analysis:
 
 - one numbered script per question or section (`s01_<name>.py`, `s02_...`), each writing its results as keyed values to `out/<name>.json`;
 - `run.sh`, which runs every script in order from a clean checkout;
-- `report.md`, the draft, with every number written as a `{{key}}` placeholder;
+- `report.md`, the draft, with every number written as a `{{key}}` placeholder, each section headline as a `> ` line, and each figure as `![caption](figs/<name>.svg)`;
+- `figs/`, written by one script per figure from `out/*.json`. Use the host repo's plotting standard when it has one; otherwise write SVG directly, since no plotting library can be assumed;
 - `fill.py`, which writes `report.filled.md` from `report.md` and `out/*.json`. A placeholder may name a format (`{{key:.1f}}`); a boolean fills as a word, never `True`. It fails on an unknown key, a missing value, or an empty value not on its allowlist;
-- `render.py`, which turns `report.filled.md` into the page each layer publishes.
+- `render.py`, which turns `report.filled.md` into one self-contained page, with figures inlined, and runs the redaction grep (`handover.md` § Final checks) before every publish.
 
 Extracted data lives outside every worktree, under `scratch_dir {"identifier": "<task>"}/data/`. Post each dataset's path, row count and sha256 to the ledger, so that a later session reuses it instead of extracting it again. Edit the analysis inline, and use `sy:slice` only for a bounded code change outside it. Verbose logs go to the scratch directory, and only failures and summary lines are read back.
 
@@ -32,9 +33,9 @@ A model-judge job also runs the leakage audit before its pilot (`review.md` § R
 
 1. **Content.** `report.md` with every section from the signed-off plan, its numbers filled, and its examples chosen by query over their metadata, each stating the point it proves. Publish it as a plain document artifact so that the person can comment on it.
 2. **Complexity.** Figures, tables, variants and the depth each audience needs. Add the anticipated variants (the paired quantity, the other denominator, a threshold sweep, the unfiltered population) where a section's claim rests on one cut. Every figure goes through `sy:img-inspector`.
-3. **Visual style.** The designed artifact, built from the same `report.md` and `out/*.json`. Load the artifact design guidance before you write the page (the `artifact-design` skill, or the artifact server's `design` topic). It has a headline per section and details that open on demand, and the agent view (`handover.md` § Two views).
+3. **Visual style.** The designed artifact, built from the same `report.md` and `out/*.json`. Load the artifact design guidance before you write the page (the `artifact-design` skill when it is installed, else the artifact server's `design` topic). Keep the page type that the earlier layers used, so it stays edited in place. It has a headline per section and details that open on demand, and the agent view (`handover.md` § Two views).
 
-Work the signed-off plan did not list, such as a script a section turns out to need, is added with an `Assumption:` line and its card is updated. Each layer ends in REVIEW (`review.md`). The next layer starts only when its review round has closed.
+Work the signed-off plan did not list, such as a script a section turns out to need, is added with an `Assumption:` line and its card is updated. One artifact carries the whole output: each layer republishes it, so it is edited in place, and each layer publishes only after its readers have run. A variant never overrides a signed-off decision. A population the plan excluded may appear as a labelled variant, but never in a headline number. Each layer ends in REVIEW (`review.md`). The next layer starts only when its review round has closed.
 
 ## Style contract
 

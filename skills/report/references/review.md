@@ -4,7 +4,7 @@ Each layer is read by agents who are told to find fault before the person sees i
 
 ## Readers
 
-Dispatch each reader as a fresh `general-purpose` agent at this session's model, with the paths of what it reads (`cards.md` at PLAN; `report.md`, `report.filled.md` and `out/*.json` at a layer), the brief, the style contract, and the ledger's decisions and answered questions, so it does not re-open what is settled. A re-read gets only the changed sections and the findings they answer. Brief it: do not praise; for each section, state its claim in one sentence; name each word or step you could not follow; return PASS or FIX per section, with the fix. Dispatch them in parallel.
+Dispatch each reader as a fresh `general-purpose` agent at this session's model, with the paths of what it reads (`cards.md` at PLAN; `report.md`, `report.filled.md` and `out/*.json` at a layer), the brief, the style contract, and the ledger's decisions and answered questions, so it does not re-open what is settled. A re-read resumes the same reader with only the changed sections and the findings they answer. Readers cannot see pixels: give them each figure's source and its `sy:img-inspector` verdict. When a parallel dispatch is refused, dispatch each reader in its own message. Brief it: do not praise; for each section, state its claim in one sentence; name each word or step you could not follow; return PASS or FIX per section, with the fix. Dispatch them in parallel.
 
 - **Readability and explainability** runs on every layer and every plan. It reads as the brief's audience at the brief's depth. It flags any term not in the glossary or not standard in the field, any method a reader could not reproduce from the text, any number without its denominator, and any step in an argument that is assumed.
 - **Claims** runs on every layer. It checks four things:
@@ -14,9 +14,11 @@ Dispatch each reader as a fresh `general-purpose` agent at this session's model,
   - no claim is stronger than its evidence.
 
   On a model-judge result, it also audits the prompt for leaks.
-- **Bias and baseline** runs on the content layer. It looks for a reading direction that treats an older method as ground truth, examples that do not show the point they are said to prove, and a population filter the text does not state.
+- **Bias and baseline** runs on the content layer, and again on any layer that adds a population, a denominator or a variant. It looks for a reading direction that treats an older method as ground truth, examples that do not show the point they are said to prove, and a population filter the text does not state.
 
-Fold the fixes in before the person sees the layer. A finding is fixed, or the content it concerns is left out. A caveat never stands in for a fix. Re-read the changed sections once. When a reader still returns FIX after that second pass, fold what you can and list the rest in a "Review findings still open" section of the layer. A question a reader raises that only the person can answer goes into Open questions. When a fix changes a headline or the answer, say so in the next status turn.
+Fold the fixes in before the person sees the layer. A finding is fixed, or the content it concerns is left out. A caveat never stands in for a fix. Re-read the changed sections once. When a reader still returns FIX after that second pass, fold what you can and list the rest in a "Review findings still open" section of the layer. A question a reader raises that only the person can answer goes into Open questions. When a fix changes a headline or the answer, say so in the next status turn. When a fix would undo an earlier pass's fix, the brief's audience decides. When the audience does not settle it, it goes into Open questions.
+
+The page itself is inspected by `sy:img-inspector` from headless screenshots of the published page at desktop and phone width, in light and dark, with every disclosure open.
 
 ## Comment rounds
 

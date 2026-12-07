@@ -73,12 +73,120 @@ def test_an_unfinished_round_still_spends_budget_and_a_raise_moves_the_floor():
 def test_a_breaking_recurrence_needs_two_earlier_accepting_rounds():
     log = [
         {"round": 1, "human_thread_fix": False, **_round(_finding("k"), _finding("r", "rejected"))},
-        {"round": 2, "human_thread_fix": False, **_round(_finding("k", "deferred"), _finding("r", "rejected"))},
-        {"round": 3, **_round(_finding("k", "rejected"), _finding("r"), _finding("k2"))},
+        {
+            "round": 2,
+            "human_thread_fix": False,
+            **_round(_finding("k", "deferred"), _finding("r", "rejected"), _finding("o")),
+        },
+        {"round": 3, **_round(_finding("k", "rejected"), _finding("r"), _finding("k2"), _finding("o"))},
     ]
     derived = ship_events.derive({"gate_round_log": log}, cap=5)
-    assert derived["breaking_recurrences"] == ["k"], "r was only ever rejected before; k2 is new"
-    assert derived["prior_accepts"] == {"k": 2, "r": 1, "k2": 1}
+    assert derived["breaking_recurrences"] == ["k"], "r was only ever rejected before; k2 is new; o has one earlier"
+    assert derived["prior_accepts"] == {"k": 2, "o": 2, "r": 1, "k2": 1}
+    assert derived["recurrence_deferred"] == [], "a ride-along deferral without reason: recurrence is not capped"
+
+
+def _twice_accepted(*findings: dict[str, Any]) -> dict[str, Any]:
+    log = [{"round": n, "human_thread_fix": False, **_round(*findings)} for n in (1, 2)]
+    return {"phase_active": "GATE", "gate_rounds_total": 2, "gate_round_log": log}
+
+
+NB = _finding("nb", impact="non-breaking")
+NO_IMPACT = {k: v for k, v in _finding("ni").items() if k != "impact"}
+K = _finding("k", impact="non-breaking")
+K_REJECTED = _finding("k", "rejected", impact="non-breaking")
+
+
+def test_a_non_breaking_key_two_earlier_rounds_accepted_is_deferred_and_still_counted():
+    state = _twice_accepted(NB, _finding("br"), NO_IMPACT)
+    entry = _round(NB, _finding("br"), NO_IMPACT)
+    state |= ship_events.record_round(state, entry, None, None)
+    recorded = state["gate_round_log"][-1]["findings"]
+    reasons = {f["root_cause_key"]: (f["disposition"], f.get("reason")) for f in recorded}
+    assert reasons == {"nb": ("deferred", "recurrence"), "br": ("accepted", None), "ni": ("accepted", None)}, reasons
+    assert entry["findings"][0] is NB and NB["disposition"] == "accepted", "the caller's entry is left as sent"
+    derived = ship_events.derive(state, cap=5)
+    assert derived["recurrence_deferred"] == ["nb"] and derived["breaking_recurrences"] == ["br", "ni"], derived
+    assert derived["prior_accepts"]["nb"] == 3, "a capped finding still counts as accepted"
+    state = _twice_accepted(NB, _finding("br"))
+    state |= ship_events.record_round(state, _round(NB), None, None)
+    state |= ship_events.finish_round(state, False, [])
+    derived = ship_events.derive(state, cap=5)
+    assert derived["next_pass_terminal"] and derived["budget"]["used"] == 2, "a capped-only round is not substantive"
+    once = {**state, "gate_rounds_total": 1, "gate_round_log": state["gate_round_log"][:1]}
+    added = ship_events.record_round(once, _round(NB), None, None)["gate_round_log"][-1]
+    assert added["findings"] == [NB], "one earlier accepting round is no recurrence"
+
+
+def test_the_cap_holds_on_fill_in_late_findings_and_re_send():
+    state = _twice_accepted(NB, _finding("late", impact="non-breaking"))
+    opened = ship_events.open_round(state, "abc", "CHANGES", "verdict.md")
+    assert opened is not None
+    state |= opened
+    state |= ship_events.record_round(state, _round(NB), None, None)
+    assert state["gate_rounds_total"] == 3 and state["gate_round_log"][-1]["findings"][0]["reason"] == "recurrence"
+    assert ship_events.record_round(state, _round(NB), None, None) == {}, "a re-send of the capped round matches"
+    state |= ship_events.add_findings(state, [_finding("late", impact="non-breaking")])
+    assert ship_events.derive(state, cap=5)["recurrence_deferred"] == ["late", "nb"]
+    a, b = _finding("a", impact="non-breaking"), _finding("b", impact="non-breaking")
+    log = [
+        {"round": 1, "human_thread_fix": False, **_round(a, b)},
+        {"round": 2, "human_thread_fix": False, **_round(a)},
+    ]
+    mixed = {"phase_active": "GATE", "gate_rounds_total": 2, "gate_round_log": log}
+    mixed |= ship_events.record_round(mixed, _round(a, b), None, None)
+    assert ship_events.record_round(mixed, _round(a, b), None, None) == {}, "a re-send counts only rounds before it"
+    assert mixed["gate_rounds_total"] == 3
+    first = {"round": 1, "human_thread_fix": False, **_round(K)}
+    once = {"phase_active": "GATE", "gate_rounds_total": 1, "gate_round_log": [first]}
+    once |= ship_events.record_round(once, _round(K), None, None)
+    late = ship_events.add_findings(once, [K])["gate_round_log"][-1]["findings"][-1]
+    assert late["disposition"] == "accepted" and "reason" not in late, "late findings count only rounds before theirs"
+
+
+def test_a_round_saved_before_the_cap_still_matches_its_re_send():
+    state = _twice_accepted(NB)
+    state["gate_round_log"].append({"round": 3, "recorded": True, **_round(NB)})
+    state["gate_rounds_total"] = 3
+    assert ship_events.record_round(state, _round(NB), None, None) == {}, "an uncapped saved round matches as sent"
+
+
+def test_recurrence_deferred_lists_each_key_its_last_accepting_round_deferred_for_recurrence():
+    k = _finding("k", impact="non-breaking")
+    state = _twice_accepted(NB, k)
+    stray = {**_finding("r", "rejected"), "reason": "recurrence"}
+    state |= ship_events.record_round(state, _round({**NB, "disposition": "deferred"}, k, stray), None, None)
+    assert state["gate_round_log"][-1]["findings"][0]["reason"] == "recurrence", "a sent deferral is capped too"
+    assert ship_events.derive(state, cap=5)["recurrence_deferred"] == ["k", "nb"], "a rejected finding is not listed"
+    state |= ship_events.finish_round(state, False, ["gate-finding"])
+    state |= ship_events.record_round(state, _round(_finding("k")), None, None)
+    derived = ship_events.derive(state, cap=5)
+    assert derived["recurrence_deferred"] == ["nb"], "nb stays capped past a round without it; k is re-recorded"
+    assert derived["breaking_recurrences"] == ["k"], derived
+
+
+@pytest.mark.parametrize("third", [(K, K_REJECTED), (K_REJECTED, K)], ids=["capped-first", "rejected-first"])
+def test_a_rejected_finding_beside_a_recurrence_deferral_leaves_its_key_deferred(third):
+    state = _twice_accepted(K)
+    state |= ship_events.record_round(state, _round(*third), None, None)
+    assert ship_events.derive(state, cap=5)["recurrence_deferred"] == ["k"]
+
+
+def test_a_later_rejection_of_a_deferred_key_leaves_it_deferred():
+    state = _twice_accepted(K)
+    state |= ship_events.record_round(state, _round(K), None, None)
+    late = state | ship_events.add_findings(state, [K_REJECTED])
+    assert ship_events.derive(late, cap=5)["recurrence_deferred"] == ["k"], "a late rejection in the same round"
+    state |= ship_events.finish_round(state, False, ["gate-finding"])
+    state |= ship_events.record_round(state, _round(K_REJECTED), None, None)
+    assert ship_events.derive(state, cap=5)["recurrence_deferred"] == ["k"], "a rejection in a later round"
+
+
+def test_a_breaking_finding_beside_a_capped_one_keeps_its_key_off_the_deferred_list():
+    state = _twice_accepted(K)
+    state |= ship_events.record_round(state, _round(_finding("k"), K), None, None)
+    derived = ship_events.derive(state, cap=5)
+    assert derived["recurrence_deferred"] == [] and derived["breaking_recurrences"] == ["k"], derived
 
 
 def test_an_illegal_transition_is_logged_and_still_applied(state):
@@ -421,3 +529,35 @@ def test_the_server_loads_where_fcntl_does_not_exist():
     )
     done = subprocess.run([sys.executable, "-I", "-P", "-c", run, str(ROOT)], capture_output=True, text=True)
     assert done.returncode == 0, done.stderr
+
+
+def test_a_gate_stop_without_pyyaml_records_its_round_under_the_plugin_env(tmp_path):
+    project, root, bin_dir = tmp_path / "repo", tmp_path / "scratch", tmp_path / "bin"
+    state = root / "TASK-1" / "ship-state.yaml"
+    for d in (project / ".shipyard", state.parent, bin_dir):
+        d.mkdir(parents=True)
+    subprocess.run(["git", "init", "-q", str(project)], check=True)
+    (project / ".shipyard" / "config.json").write_text(json.dumps({"scratch": {"dir": str(root)}}))
+    state.write_text(yaml.safe_dump({"phase_active": "GATE", "gate_rounds_total": 0, "gate_round_log": []}))
+    pixi = bin_dir / "pixi"  # stands in for `pixi run --manifest-path <m> python ...`, cwd reset included
+    pixi.write_text(f'#!/bin/sh\ncd "$(dirname "$3")"\nshift 4\nexec "{sys.executable}" "$@"\n')
+    pixi.chmod(0o755)
+    transcript = tmp_path / "gate.jsonl"
+    ret = {"type": "text", "text": "REVIEWED_SHA: abc\nVERDICT_FILE: /v/1"}
+    rows = [
+        {"type": "user", "message": {"content": f"Review. Plan: {root}/TASK-1/plan-v1.md"}},
+        {"type": "assistant", "message": {"content": [ret]}},
+    ]
+    transcript.write_text("\n".join(json.dumps(r) for r in rows))
+    run = (
+        "import runpy, sys; sys.path.insert(0, sys.argv[1]); sys.modules['yaml'] = None; "
+        "sys.argv = ['gate_stop', 'hook']; runpy.run_module('sy_tools.gate_stop', run_name='__main__')"
+    )
+    env = {"PATH": f"{bin_dir}:/usr/bin:/bin", "HOME": str(tmp_path), "CLAUDE_PLUGIN_ROOT": str(ROOT)}
+    event = json.dumps({"agent_type": "sy:gate", "agent_transcript_path": str(transcript)})
+    done = subprocess.run(
+        [sys.executable, "-I", "-P", "-c", run, str(ROOT)],
+        input=event, capture_output=True, text=True, cwd=project, env=env,
+    )
+    assert done.returncode == 0 and not done.stderr, done.stderr
+    assert yaml.safe_load(state.read_text())["gate_rounds_total"] == 1, "the plugin env opened the round"

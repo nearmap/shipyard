@@ -1,5 +1,5 @@
 {
-  "base": "4c7bc70983aff6aec3533d88da05fa875c4f5b9b",
+  "base": "92cd600d3d12c39e2fac0e2de5aca863e5dc32f3",
   "core_workflow_names": 95,
   "phases": {
     "agent:comment-tag": {
@@ -24,8 +24,8 @@
     },
     "agent:gate": {
       "own": 1877,
-      "refs": 8289,
-      "total": 10166
+      "refs": 8341,
+      "total": 10218
     },
     "agent:gate-triage": {
       "own": 1116,
@@ -44,8 +44,8 @@
     },
     "agent:repo-review": {
       "own": 1327,
-      "refs": 10270,
-      "total": 11597
+      "refs": 10322,
+      "total": 11649
     },
     "agent:repo-standards": {
       "own": 569,
@@ -69,8 +69,8 @@
     },
     "agent:ship-gate": {
       "own": 634,
-      "refs": 6643,
-      "total": 7277
+      "refs": 6695,
+      "total": 7329
     },
     "agent:ship-start": {
       "own": 286,
@@ -154,8 +154,8 @@
     },
     "skill:ship": {
       "own": 2787,
-      "refs": 18686,
-      "total": 21473
+      "refs": 18738,
+      "total": 21525
     },
     "skill:shutdown": {
       "own": 1012,
@@ -179,8 +179,8 @@
     },
     "skill:tighten": {
       "own": 4422,
-      "refs": 15492,
-      "total": 19914
+      "refs": 15544,
+      "total": 19966
     },
     "skill:tracker": {
       "own": 1090,

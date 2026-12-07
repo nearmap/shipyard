@@ -9,8 +9,10 @@ complete return block, is not part of a ship, and the hook does nothing.
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 import re
+import subprocess
 import sys
 from typing import Any
 
@@ -20,14 +22,16 @@ from .state_lock import locked
 
 FIELD = re.compile(r"^(TL;DR|REVIEWED_SHA|VERDICT_FILE):\s*(.+?)\s*$", re.M)
 SPLIT = re.compile(r"^SPLIT_REQUIRED\b", re.M)
+_REEXEC = "SY_GATE_STOP_IN_PLUGIN_ENV"
 
 
 def record(event: dict[str, Any]) -> Path | None:
-    """Open the round for the gate this SubagentStop event reports, and return the state file it wrote, if any."""
+    """Open the round for the gate this SubagentStop event reports, and return the state file it wrote, if any.
+
+    Without PyYAML the write is handed to the plugin's pixi env and this returns None.
+    """
     if str(event.get("agent_type") or "").split(":")[-1] != "gate" or not event.get("agent_transcript_path"):
         return None
-    import yaml  # inline: hooks run on bare `python`, so only a gate's stop may need PyYAML
-
     brief, last = brief_and_verdict(Path(event["agent_transcript_path"]))
     fields = finished_verdict(last)
     if fields is None:
@@ -35,6 +39,10 @@ def record(event: dict[str, Any]) -> Path | None:
     state = _state_file(brief)
     if state is None:
         return None
+    try:
+        import yaml  # inline: hooks run on bare `python`, so only a gate's stop with a state file needs PyYAML
+    except ImportError:
+        return _in_plugin_env(event)
     with locked(state):
         loaded = yaml.safe_load(state.read_text(encoding="utf-8"))
         written = (
@@ -104,6 +112,20 @@ def brief_and_verdict(transcript: Path) -> tuple[str, str]:
         elif row.get("type") == "assistant" and re.search(r"^VERDICT_FILE:\s*/", "\n".join(texts), re.M):
             last = "\n".join(texts)
     return brief, last
+
+
+def _in_plugin_env(event: dict[str, Any]) -> None:
+    """Run this hook again under the plugin's pixi env, which has PyYAML; what that run wrote is not reported back."""
+    if os.environ.get(_REEXEC):
+        raise ModuleNotFoundError("No module named 'yaml', even under the plugin's pixi env")
+    root = config.plugin_root()
+    # `pixi run` resets cwd to the manifest's directory, so pin the repository this process resolved
+    env = {**os.environ, _REEXEC: "1", "PYTHONPATH": str(root), "CLAUDE_PROJECT_DIR": str(config.repo_root())}
+    manifest = str(root / "pyproject.toml")
+    command = ["pixi", "run", "--manifest-path", manifest, "python", "-P", "-m", "sy_tools.gate_stop", "hook"]
+    done = subprocess.run(command, input=json.dumps(event), text=True, env=env, check=False)
+    if done.returncode:
+        raise RuntimeError(f"the plugin's pixi env could not record the round (exit {done.returncode})")
 
 
 def _state_file(brief: str) -> Path | None:

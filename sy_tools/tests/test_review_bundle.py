@@ -9,7 +9,7 @@ import subprocess
 import pytest
 import yaml
 
-from sy_tools import config, server
+from sy_tools import config, review_bundle, server
 
 
 def _git(repo: Path, *args: str) -> str:
@@ -149,3 +149,16 @@ def test_a_path_the_git_attributes_mark_generated_is_skipped_wherever_the_attrib
     assert out["skipped"] == ["gen/a.py", "gen/old.py", "macro.txt"], out["skipped"]
     kept = (Path(out["path"]) / "files.txt").read_text().split()
     assert kept == ["false.txt", "gen/keep.py", "plain.txt", "unset.txt"], "only set or true skips a path"
+
+
+def test_generated_paths_reads_the_attributes_of_a_named_commit_not_the_working_tree(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _git(repo, "init", "-q")
+    (repo / ".gitattributes").write_text("gen/** linguist-generated\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "base")
+    (repo / ".gitattributes").write_text("")
+    paths = ["gen/a.py", "src/b.py"]
+    assert review_bundle.generated_paths(repo, paths, source="HEAD") == {"gen/a.py"}
+    assert review_bundle.generated_paths(repo, paths) == set(), "without source the working tree's attributes apply"

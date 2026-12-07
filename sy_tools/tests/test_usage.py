@@ -394,6 +394,17 @@ def _copy(output: int, *, content: list[dict], stop_reason: str | None = None, *
     return {"type": "assistant", "message": message, **record}
 
 
+def test_summarize_leaves_out_the_requests_it_is_told_to_skip(tmp_path, monkeypatch):
+    def reply(n: int, **ids: str) -> dict:
+        message = {"model": "m", "content": [], "usage": {"input_tokens": n, "output_tokens": 1}, "stop_reason": "x"}
+        return {"type": "assistant", "message": {**message, **({"id": ids["id"]} if "id" in ids else {})}, **ids}
+
+    records = [reply(1, id="r1", requestId="q1"), reply(10, requestId="q2"), reply(100, id="r3", requestId="q3")]
+    main = _write_session(tmp_path, monkeypatch, records)
+    result = usage.summarize(main, phase="ship", task=None, skip_requests=frozenset({"r1", "q2", "q3"}))
+    assert result["totals"]["input_tokens"] == 100, "r3 is keyed by its message id, so skipping q3 keeps it"
+
+
 def test_a_finalized_copy_after_a_placeholder_counts_its_output_once(tmp_path, monkeypatch):
     """First-copy dedupe kept the placeholder output; the request's real output is its largest copy."""
     text = [{"type": "text", "text": "done"}]

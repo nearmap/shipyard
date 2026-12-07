@@ -19,6 +19,16 @@
         "changedFiles": 4,
         "author": {"__typename": "User", "login": "dev-one"},
         "mergeCommit": {"oid": "f00dfeedf00dfeedf00dfeedf00dfeedf00dfeed"},
+        "files": {
+          "totalCount": 4,
+          "pageInfo": {"hasNextPage": false, "endCursor": "files-1"},
+          "nodes": [
+            {"path": "src/size.py", "additions": 80, "deletions": 20},
+            {"path": "src/units.py", "additions": 10, "deletions": 5},
+            {"path": "tests/test_size.py", "additions": 28, "deletions": 0},
+            {"path": "uv.lock", "additions": 2, "deletions": 5}
+          ]
+        },
         "commits": {
           "totalCount": 3,
           "nodes": [

@@ -9,15 +9,18 @@ In the task's worktree, one folder holds the analysis:
 - one numbered script per question or section (`s01_<name>.py`, `s02_...`), each writing its results as keyed values to `out/<name>.json`;
 - `run.sh`, which runs every script in order from a clean checkout;
 - `report.md`, the draft, with every number written as a `{{key}}` placeholder;
-- `fill.py`, which fills the placeholders from `out/*.json` and fails on an unknown key or a missing value.
+- `fill.py`, which writes `report.filled.md` from `report.md` and `out/*.json`. A placeholder may name a format (`{{key:.1f}}`); a boolean fills as a word, never `True`. It fails on an unknown key, a missing value, or an empty value not on its allowlist;
+- `render.py`, which turns `report.filled.md` into the page each layer publishes.
 
-Extracted data lives outside every worktree, under `scratch_dir {"identifier": "<task>"}/data/`. Post each dataset's path, row count and sha256 to the ledger, so that a later session reuses it instead of extracting it again. Edits go through `sy:slice` in the recorded worktree; verbose logs go to the scratch directory, and only failures and summary lines are read back.
+Extracted data lives outside every worktree, under `scratch_dir {"identifier": "<task>"}/data/`. Post each dataset's path, row count and sha256 to the ledger, so that a later session reuses it instead of extracting it again. Edit the analysis inline, and use `sy:slice` only for a bounded code change outside it. Verbose logs go to the scratch directory, and only failures and summary lines are read back.
 
 ## Background jobs
 
 Every background job (an extraction, a compute run, a model batch, a render) follows one rule:
 
-1. **Pilot.** Run it first on a slice that holds at least one item of every kind of input: each data type, source, class or format the full run will meet. Read back the row counts, the asserts and the wall time.
+A job expected to take under a minute runs in the foreground after its pilot; a longer one runs in the background.
+
+1. **Pilot.** Run it first on a slice that holds at least one item of every kind of input: each data type, source, class or format the full run will meet. Read back the row counts, the asserts and the wall time. The pilot checks types, joins and units; an assert that needs full coverage, such as a floor or a count per item, is checked on the full run.
 2. **Measure.** From the pilot, compute the full run's expected time and spend. Record them in the run-state.
 3. **Start.** Start the full job as a background command with a progress file. Never poll it in context.
 4. **Report.** Every status turn carries its progress and ETA.
@@ -31,7 +34,7 @@ A model-judge job also runs the leakage audit before its pilot (`review.md` § R
 2. **Complexity.** Figures, tables, variants and the depth each audience needs. Add the anticipated variants (the paired quantity, the other denominator, a threshold sweep, the unfiltered population) where a section's claim rests on one cut. Every figure goes through `sy:img-inspector`.
 3. **Visual style.** The designed artifact, built from the same `report.md` and `out/*.json`. Load the artifact design guidance before you write the page (the `artifact-design` skill, or the artifact server's `design` topic). It has a headline per section and details that open on demand, and the agent view (`handover.md` § Two views).
 
-Each layer ends in REVIEW (`review.md`). The next layer starts only when its review round has closed.
+Work the signed-off plan did not list, such as a script a section turns out to need, is added with an `Assumption:` line and its card is updated. Each layer ends in REVIEW (`review.md`). The next layer starts only when its review round has closed.
 
 ## Style contract
 

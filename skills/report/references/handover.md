@@ -17,10 +17,10 @@ Every hand-over carries the same core, plus the extra sections the brief agreed 
 
 ## Two views
 
-The human view and the agent view are built from the same `report.md` and `out/*.json`, so they cannot drift apart.
+Both views are filled from one template, from `out/*.json` and the ledger, so their numbers cannot drift apart. A process fact, such as a reader verdict or a pilot's wall time, cites its ledger entry. The final claims check also compares which claims and caveats each view carries.
 
 - **Human view**: the record in the style contract's words, at the audience's depth, with a headline per section and the details on demand.
-- **Agent view**: per section, the claim, its source keys and values, the scripts that produced them, the dataset paths and hashes, the definitions, and the open caveats, in plain text an agent can copy. On the page it is a closed panel with a copy button; it is also published as `agent.md` beside the page.
+- **Agent view**: per section, the claim, its source keys and values, the scripts that produced them, the dataset paths and hashes, the definitions, and the open caveats, in plain text an agent can copy. On the page it is a closed panel with a copy button, so it ships with the page. When the publish tool takes more than one file, it also goes up as `agent.md` beside the page.
 
 When the output is a dataset or a folder rather than a page, the folder gets an `AGENTS.md` that holds the agent view, and the artifact links to it.
 
@@ -31,7 +31,7 @@ When the person says done, run once over the whole record:
 - the claims reader over every section and every reply posted, on the full data and not the pilot slice;
 - each target and floor marked met or not met;
 - `sy:img-inspector` over every figure and the published page;
-- a redaction grep over the page and the agent view for identifiers that must not leave the host repo (`redaction.extra_words`, resolved per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/config-values.md`).
+- a redaction grep over the page and the agent view for absolute home paths and for identifiers that must not leave the host repo (`redaction.extra_words`, resolved per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/config-values.md`).
 
 Fix what they find as an ordinary BUILD change, then look again. There is no gate round.
 

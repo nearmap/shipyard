@@ -20,7 +20,7 @@ Fold the fixes in before the person sees the layer. A finding is fixed, or the c
 
 ## Comment rounds
 
-Publish the layer privately and tell the person it is ready for comments. Then, at every turn:
+Publish the layer privately and tell the person it is ready for comments. Ask them to comment in batches: most of a round's cost is a fixed re-read of the whole context, so one round of many comments costs far less per comment than many rounds of a few. Then, at every turn:
 
 1. Read every comment on the artifact, replies included (the artifact comment tools). Read the Open questions answers the same way.
 2. List each comment as a delta: the comment, the change it asks for, done or not done. A relabel is not a done removal or rewrite. Check each done item against the republished artifact itself, not against the label.

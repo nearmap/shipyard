@@ -73,5 +73,5 @@ There is no code-review gate and no ship worker: the readers above stand in for 
 ## Recycle
 
 - Boundary: at each phase change, and between REVIEW rounds.
-- Checkpoint: the run-state, plus a `# Report ledger` entry for any decision not yet posted.
+- Checkpoint: the run-state (`workflow: report`, `resume_command: /sy:report <task>`, the phase, the open questions, artifact URLs and versions, running jobs, and `next` on every write), plus a `# Report ledger` entry for any decision not yet posted. After a compaction, the SessionStart hook prints this run's resume block.
 - Resume: `/sy:report <task>`.

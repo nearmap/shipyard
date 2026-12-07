@@ -129,6 +129,20 @@ def test_a_round_captured_twice_is_one_round_and_late_findings_join_it(tmp_path)
     assert [r["round"] for r in d["rounds"]] == [1], "two identical legacy snapshots are one round"
 
 
+def test_a_failed_pr_create_mentions_the_existing_pr_without_creating_it(tmp_path):
+    url = "https://git.example.com/o/r/pull/9"
+    call = {"type": "tool_use", "id": "b", "name": "Bash", "input": {"command": "pr create --fill"}}
+    failed = {"type": "tool_result", "tool_use_id": "b", "is_error": True, "content": f"already exists:\n{url}"}
+    main = tmp_path / "s.jsonl"
+    _jsonl(
+        main,
+        _usage("m1", 1, call),
+        {"type": "user", "timestamp": "2026-01-05T10:01:00Z", "message": {"content": [failed]}},
+    )
+    links = sessions.session_row(main)["links"]
+    assert (links["pr_urls_created"], links["pr_urls_mentioned"]) == ([], [url]), "a failed create made no PR"
+
+
 @pytest.mark.parametrize(
     "text",
     ["SPLIT_REQUIRED: two areas\nREVIEWED_SHA: abc\nVERDICT_FILE: /v.md", "TL;DR: safe to ship\nVERDICT_FILE: /v.md"],

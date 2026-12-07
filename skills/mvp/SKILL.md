@@ -78,6 +78,6 @@ Load only the reference for the current state. Do not preload mutually exclusive
 
 ## Recycle
 
-- Boundary: between loop steps, before a Question. From 400k, start no new loop step: write the checkpoint, give one `## Action needed` block (run `/clear`, then the resume command) and close the turn with the `AskUserQuestion` that follows it.
+- Boundary: between loop steps, before a Question.
 - Checkpoint: the run-state (§ The run-state: `workflow: mvp`, the Resume line as `resume_command`, and `next` on every write), plus a ledger entry for any decision not yet posted.
 - Resume: `/sy:mvp <ticket>`.

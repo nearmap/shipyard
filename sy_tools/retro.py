@@ -49,7 +49,7 @@ _PR_URL = re.compile(r"https://[^/\s]+/([^/\s]+/[^/\s]+)/pull/(\d+)")
 _COMMAND = re.compile(r"<command-name>([^<]*)</command-name>(?:.*?<command-args>([^<]*)</command-args>)?", re.S)
 _EVENT = re.compile(r"L\d+ \S+ ([A-Z]+)(?: ([^:\s]+))?:")
 _DEFAULT_BRANCHES = {"main", "master", "HEAD", ""}
-_WINDOW_FOLDER = re.compile(r"\d{4}-\d{2}-\d{2}_\d{4}-\d{2}-\d{2}")
+_WINDOW_FOLDER = re.compile(r"\d{4}-\d{2}-\d{2}_\d{4}-\d{2}-\d{2}(?:-\d+)?")
 FEEDBACK_FILE = "shipyard-feedback.md"
 SHARED_FILES = ("discovery.json", "analysis.md", "analysis-agents.md", "facets.jsonl", FEEDBACK_FILE)
 FEEDBACK_CLASSES = (
@@ -232,12 +232,15 @@ def package(out: Path, name: str) -> dict[str, str]:
     `{"zip": <its path>}`.
 
     `facets.jsonl` goes in its `shared_facet` form. `shipyard-feedback.md` is left out only at Shipyard level `none`,
-    where `report` writes none.
+    where `report` writes none. Refuses a shared file whose content differs from the one `record` approved.
     """
     disc = json.loads((out / "discovery.json").read_text(encoding="utf-8"))
     assert disc["approval"]["status"] == "approved", "approve the run before packaging it"
+    approved = disc["approval"].get("sha256") or {}
+    for f, digest in _approval_hashes(out, disc).items():
+        assert approved.get(f) == digest, f"{f} changed after approval: show it again and re-approve in step 7"
     slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
-    assert slug, f"name {name!r} has no letters or digits"
+    assert slug, f"name {name!r} needs at least one ASCII letter or digit (a-z, 0-9): pass a Latin-letter form of it"
     path = out / f"retro-{slug}-{disc['window']['until']}.zip"
     with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
         for f in SHARED_FILES:
@@ -264,13 +267,18 @@ def collate(src: Path, out: Path) -> dict[str, Any]:
     """
     found: dict[str, dict[str, Any]] = {}
     skipped: list[dict[str, Any]] = []
-    for name, disc, facets in _retros(src):
-        person: dict[str, Any] = {
-            **_person(disc, facets),
-            "name": name,
-            "generated_at": disc["generated_at"],
-            "approval": disc["approval"]["status"],
-        }
+    for name, disc, source in _retros(src):
+        try:
+            person: dict[str, Any] = {
+                **_person(disc),
+                "name": name,
+                "generated_at": disc["generated_at"],
+                "approval": disc["approval"]["status"],
+            }
+        except KeyError as e:
+            raise ValueError(
+                f"{source}: not a retro_package retro, missing {e}: repackage it or move it under a _ folder"
+            ) from e
         older = found.get(name)
         if older and _newness(older) >= _newness(person):
             older, person = person, older
@@ -520,7 +528,9 @@ def record(out: Path, updates: dict[str, Any]) -> dict[str, Any]:
 
     `patterns` and `own_skills` entries merge into the entry with the same `id` or `name`, or are added.
     `shipyard_feedback` and `not_applicable` merge key by key. Every other field replaces the old value. An
-    `approval` of `approved` without `approved_at` is stamped now.
+    `approval` of `approved` without `approved_at` is stamped now; writing one records the sha256 of each shared
+    file it approves.
+    A tracked field stays in `unknown` until it holds an answer; an explicit empty `[]` or `{}` is one.
     """
     allowed = {*RECORD_UPSERT, *RECORD_MERGE, *RECORD_REPLACE}
     unknown = set(updates) - allowed
@@ -538,10 +548,16 @@ def record(out: Path, updates: dict[str, Any]) -> dict[str, Any]:
             disc[field_name] = {**(disc.get(field_name) or {}), **value}
         else:
             disc[field_name] = value
-    disc["unknown"] = [u for u in still_unknown(disc) if u not in updates]
+    prior = disc.get("unknown") or []
+    filled = _filled(disc)
+    answered_empty = {k for k in filled if disc.get(k) in ([], {}) and (k in updates or k not in prior)}
+    disc["unknown"] = [k for k, ok in filled.items() if not ok and k not in answered_empty]
+    disc["unknown"] += [u for u in prior if u not in filled]
     approval = disc["approval"]
     if approval.get("status") == "approved" and not approval.get("approved_at"):
         approval["approved_at"] = datetime.now(UTC).isoformat(timespec="seconds")
+    if approval.get("status") == "approved" and "approval" in updates:
+        approval["sha256"] = _approval_hashes(out, disc)
     jsonschema.validate(disc, _read_json(SCHEMA))
     atomic_write(path, json.dumps(disc, indent=1) + "\n")
     return {"discovery": str(path), "written": sorted(updates), "patterns": len(disc["patterns"])}
@@ -553,15 +569,7 @@ def still_unknown(disc: dict[str, Any]) -> list[str]:
     An entry leaves the list once its field holds an answer, so a retro recorded before `retro_record` kept the
     list current reads the same as one recorded after.
     """
-    usage = disc.get("shipyard_usage") or {}
-    filled = {
-        "analysis": bool(disc.get("analysis")),
-        "patterns[].why": all(x.get("why") not in (None, "", "unknown") for x in disc.get("patterns") or []),
-        "vision_closeness": (disc.get("vision_closeness") or {}).get("rating") not in (None, "", "unknown"),
-        "shipyard_usage": bool(usage.get("tried") or usage.get("skipped")),
-        "control": bool(disc.get("control")),
-        "pain_points": bool(disc.get("pain_points")),
-    }
+    filled = _filled(disc)
     return [u for u in disc.get("unknown") or [] if not filled.get(u, False)]
 
 
@@ -1112,7 +1120,8 @@ def _gate_round_costs(rows: list[dict[str, Any]], prs: list[dict[str, Any]], pri
     `sy:gate` runs in the background leaves the round to a continuation. A round whose worker never logged it
     is numbered after the session's previous round and counted in `unlogged`, its findings unknown; a verdict over
     a `REVIEWED_SHA` the session already reviewed opens no round, and a dispatch recording only round numbers the
-    session already recorded adds its cost and findings to the latest of them without opening one. `closing` is
+    session already recorded adds its cost and findings to the latest of them without opening one; by round, each
+    finding counts under the round its log entry names. `closing` is
     the work after a session's last round, such as CI, promotion and thread replies. Its repository and path
     (the PR's `Approach:` marker) come from the PR its session links to, else `unknown`. `source` and `kind`
     exist only on rounds recorded after they were added; earlier findings count under `unrecorded`.
@@ -1131,6 +1140,7 @@ def _gate_round_costs(rows: list[dict[str, Any]], prs: list[dict[str, Any]], pri
         carried, last, reviewed, dispatches = 0.0, 0, set(), list(r.get("gate_dispatches") or [])
         recorded: set[int] = set()
         broke: set[int] = set()
+        broke_by_entry: set[int] = set()
         for i, d in enumerate(dispatches):
             numbers = [e["round"] for e in d["rounds"] if isinstance(e.get("round"), int)]
             new_shas = [v for v in d.get("verdicts") or [] if v not in reviewed]
@@ -1158,11 +1168,25 @@ def _gate_round_costs(rows: list[dict[str, Any]], prs: list[dict[str, Any]], pri
                 b = by[axis].setdefault(key, {**empty, "evidence": []})
                 b["dispatches"] += 0 if repeat else 1
                 b["usd"] += usd
-                b["accepted_breaking"] += len(breaking)
-                b["rounds_with_breaking"] += first_break
                 b["unlogged"] += unlogged
                 if len(b["evidence"]) < 3 and r["session_id"] not in b["evidence"]:
                     b["evidence"].append(r["session_id"])
+                if axis != "round":
+                    b["accepted_breaking"] += len(breaking)
+                    b["rounds_with_breaking"] += first_break
+            for e in d["rounds"]:
+                e_round = e.get("round")
+                logged = isinstance(e_round, int)
+                b = by["round"].setdefault(
+                    (str(e_round) if e_round < 4 else "4+") if logged else label, {**empty, "evidence": []}
+                )
+                e_breaking = [
+                    f for f in e["findings"] if f.get("disposition") == "accepted" and f.get("impact") == "breaking"
+                ]
+                b["accepted_breaking"] += len(e_breaking)
+                b["rounds_with_breaking"] += bool(e_breaking) and not (logged and e_round in broke_by_entry)
+                if logged and e_breaking:
+                    broke_by_entry.add(e_round)
     for axis in by.values():
         for b in axis.values():
             b["usd_per_accepted_breaking"] = (
@@ -1429,7 +1453,7 @@ def _feedback_md(disc: dict[str, Any]) -> str:
     return "\n".join(md) + "\n"
 
 
-def _retros(src: Path) -> list[tuple[str, dict[str, Any], list[dict[str, Any]]]]:
+def _retros(src: Path) -> list[tuple[str, dict[str, Any], Path]]:
     found = []
 
     def kept(path: Path) -> bool:
@@ -1444,14 +1468,15 @@ def _retros(src: Path) -> list[tuple[str, dict[str, Any], list[dict[str, Any]]]]
     zips = sorted(filter(kept, src.rglob("*.zip")))
     for z in zips:
         with zipfile.ZipFile(z) as zf:
-            members = {Path(n).name: n for n in zf.namelist() if not appledouble(n)}
-            for base, member in members.items():
+            files = [n for n in zf.namelist() if not appledouble(n) and not n.endswith("/")]
+            base, count = Counter(Path(n).name for n in files).most_common(1)[0] if files else ("", 0)
+            assert count < 2, f"{z} holds two files named {base}: send one zip per person"
+            for member in files:
+                base = Path(member).name
                 if base.endswith("discovery.json"):
                     prefix = base[: -len("discovery.json")]
-                    facets = members.get(prefix + "facets.jsonl")
-                    rows = zf.read(facets).decode().splitlines() if facets else []
                     owner = named(prefix.strip("-") or (z.parent.name if z.parent != src else z.stem), z)
-                    found.append((owner, json.loads(zf.read(member)), _json_lines(rows)))
+                    found.append((owner, json.loads(zf.read(member)), z))
     packaged = {z.parent for z in zips}
     for d in sorted(d for d in src.rglob("*discovery.json") if kept(d) and not appledouble(d.name)):
         prefix = d.name[: -len("discovery.json")]
@@ -1460,21 +1485,39 @@ def _retros(src: Path) -> list[tuple[str, dict[str, Any], list[dict[str, Any]]]]
         assert prefix or not _WINDOW_FOLDER.fullmatch(d.parent.name), (
             f"{d} names no person: package the run, or rename its folder to the person's name"
         )
-        facets = d.with_name(prefix + "facets.jsonl")
-        rows = facets.read_text(encoding="utf-8").splitlines() if facets.is_file() else []
         owner = named(prefix.strip("-") or d.parent.name, d.parent)
-        found.append((owner, json.loads(d.read_text(encoding="utf-8")), _json_lines(rows)))
+        found.append((owner, json.loads(d.read_text(encoding="utf-8")), d))
     return found
 
 
-def _person(disc: dict[str, Any], facets: list[dict[str, Any]]) -> dict[str, Any]:
-    goals = (disc.get("analysis") or {}).get("goals") or {}
+def _filled(disc: dict[str, Any]) -> dict[str, bool]:
+    usage = disc.get("shipyard_usage") or {}
+    return {
+        "analysis": bool(disc.get("analysis")),
+        "patterns[].why": all(x.get("why") not in (None, "", "unknown") for x in disc.get("patterns") or []),
+        "vision_closeness": (disc.get("vision_closeness") or {}).get("rating") not in (None, "", "unknown"),
+        "shipyard_usage": bool(usage.get("tried") or usage.get("skipped")),
+        "control": bool(disc.get("control")),
+        "pain_points": bool(disc.get("pain_points")),
+    }
+
+
+def _approval_hashes(out: Path, disc: dict[str, Any]) -> dict[str, str]:
+    """sha256 of each shared file in `out`; discovery.json is hashed from `disc` as canonical JSON, less `approval`."""
+    content = json.dumps({k: v for k, v in disc.items() if k != "approval"}, sort_keys=True).encode()
+    files = {f: hashlib.sha256((out / f).read_bytes()).hexdigest() for f in SHARED_FILES if (out / f).is_file()}
+    return {**files, "discovery.json": hashlib.sha256(content).hexdigest()}
+
+
+def _person(disc: dict[str, Any]) -> dict[str, Any]:
+    analysis = disc.get("analysis")
+    goals = (analysis or {}).get("goals") or {}
     p4, t3, p3 = goals.get("P4") or {}, goals.get("T3") or {}, goals.get("P3") or {}
     turns = p4.get("human_turns_by_class") or {}
-    friction: Counter = Counter()
-    for f in facets:
-        friction.update(f.get("friction") or {})
-    n = len(facets) or 1
+    friction = compactions = None
+    if analysis:
+        friction = {k: round(v["count"] / analysis["sessions_with_facets"], 2) for k, v in analysis["friction"].items()}
+        compactions = round((t3.get("compactions") or 0) / analysis["sessions"], 2)
     skills = disc["sessions"].get("skills") or {}
     feedback = disc.get("shipyard_feedback") or {}
     signals = (feedback.get("signals") or {}).get("totals") or {}
@@ -1487,14 +1530,14 @@ def _person(disc: dict[str, Any], facets: list[dict[str, Any]]) -> dict[str, Any
         "vision_closeness": disc.get("vision_closeness"),
         "achieved_share": (goals.get("P2") or {}).get("outcome_achieved_share"),
         "human_turn_share": _shares(turns),
-        "friction_per_session": {k: round(v / n, 2) for k, v in friction.most_common()},
+        "friction_per_session": friction,
         "outputs": p3.get("outputs"),
         "work_types": p3.get("work_types"),
         "approaches": p3.get("approaches"),
         "cost_share": t3.get("by_class_share"),
         "subagent_share": t3.get("subagent_share"),
         "median_peak_context": t3.get("median_peak_context"),
-        "compactions_per_session": round((t3.get("compactions") or 0) / n, 2),
+        "compactions_per_session": compactions,
         "own_skills": dict(Counter({k: v for k, v in skills.items() if not k.startswith("sy:")}).most_common(8)),
         "own_skill_records": disc.get("own_skills") or [],
         "shipyard_skills": {k: v for k, v in skills.items() if k.startswith("sy:")},
@@ -1705,10 +1748,6 @@ def _flat_value(v: Any) -> str:
 def _shares(counts: dict[str, int]) -> dict[str, float]:
     whole = sum(counts.values()) or 1
     return {k: round(v / whole, 2) for k, v in sorted(counts.items(), key=lambda kv: -kv[1])}
-
-
-def _json_lines(lines: list[str]) -> list[dict[str, Any]]:
-    return [json.loads(x) for x in lines if x.strip()]
 
 
 def _cell(text: str | None) -> str:

@@ -45,6 +45,11 @@ def _row(sid: str, turns: int) -> dict:
     }
 
 
+def _approve(run: Path, disc: dict) -> None:
+    disc["approval"] = {"status": "approved", "sha256": retro._approval_hashes(run, disc)}
+    (run / "discovery.json").write_text(json.dumps(disc))
+
+
 def test_cost_prices_reads_and_each_write_ttl_apart():
     seen: dict[str, str | None] = {}
     cost = retro._cost("claude-opus-5-5[1m]", COUNTS, retro._prices(), seen)
@@ -358,8 +363,9 @@ def test_package_zips_the_approved_files_under_the_persons_name(tmp_path: Path):
     (tmp_path / "discovery.json").write_text(json.dumps(disc))
     with pytest.raises(AssertionError, match="approve"):
         retro.package(tmp_path, "Ada Lovelace")
-    disc["approval"]["status"] = "approved"
-    (tmp_path / "discovery.json").write_text(json.dumps(disc))
+    _approve(tmp_path, disc)
+    with pytest.raises(AssertionError, match="ASCII letter or digit"):
+        retro.package(tmp_path, "李")
     path = Path(retro.package(tmp_path, "Ada Lovelace")["zip"])
     assert path.name == "retro-ada-lovelace-2026-11-28.zip"
     assert sorted(zipfile.ZipFile(path).namelist()) == sorted(f"ada-lovelace-{f}" for f in retro.SHARED_FILES)
@@ -367,6 +373,38 @@ def test_package_zips_the_approved_files_under_the_persons_name(tmp_path: Path):
     assert shared == {"session_id": "a", "cwd": None, "repo": "o/r", "summary": "s", "friction_detail": ""}, shared
     assert retro.scrub_facets(tmp_path / "facets.jsonl") == 1
     assert json.loads((tmp_path / "facets.jsonl").read_text()) == shared, "an already-shared file scrubs the same"
+
+
+def test_package_refuses_a_file_rewritten_after_approval(tmp_path: Path):
+    """Step 7 redacts a friction detail in the shared files; rerunning retro_report restores it from the facets."""
+    secret = "ACME-SECRET client escalation"
+    (tmp_path / "sessions.jsonl").write_text("".join(json.dumps(_row(s, n)) + "\n" for s, n in (("a", 4), ("b", 2))))
+    meta = {"key": {"version": retro.SESSION_TABLE_VERSION}, "headless_left_out": 0}
+    (tmp_path / "sessions.meta.json").write_text(json.dumps(meta))
+    disc = retro.draft_discovery([], [], {}, ["o/r"], date(2026, 11, 1), date(2026, 11, 30), "UTC")
+    pr = {"ref": "o/r#1", "repo": "o/r", "number": 1, "sessions": ["a", "b"], "link_evidence": {}, "approach": "?"}
+    disc["prs"] = [{**pr, "size": {"additions": 3, "deletions": 1}, "outcome": {"state": "MERGED"}}]
+    (tmp_path / "discovery.json").write_text(json.dumps(disc))
+    facets = [
+        {"session_id": "a", "outcome": "fully_achieved", "friction": {"review_rework": 1}, "friction_detail": secret},
+        {"session_id": "b", "outcome": "not_achieved"},
+    ]
+    (tmp_path / retro.LOCAL_FACETS).write_text("".join(json.dumps(f) + "\n" for f in facets))
+    (tmp_path / "facets.jsonl").write_text("".join(json.dumps(retro.shared_facet(f)) + "\n" for f in facets))
+    (tmp_path / "prs.jsonl").write_text(json.dumps({"repo": "o/r", "number": 1, "title": "t"}) + "\n")
+    retro.analyze(tmp_path)
+    retro.report(tmp_path)
+    (tmp_path / "analysis.md").write_text("summary\n")
+    agents = tmp_path / "analysis-agents.md"
+    assert secret in agents.read_text(), "the fixture must put the detail in the shared evidence"
+    agents.write_text(agents.read_text().replace(secret, "[redacted]"))
+    redacted = json.loads((tmp_path / "discovery.json").read_text().replace(secret, "[redacted]"))
+    (tmp_path / "discovery.json").write_text(json.dumps(redacted))
+    retro.record(tmp_path, {"approval": {"status": "approved", "redactions": 1}})
+    retro.package(tmp_path, "Ada")
+    retro.report(tmp_path)
+    with pytest.raises(AssertionError, match=r"analysis-agents\.md changed after approval"):
+        retro.package(tmp_path, "Ada")
 
 
 def test_collate_joins_packaged_retros_one_column_per_person(tmp_path: Path):
@@ -388,7 +426,12 @@ def test_collate_joins_packaged_retros_one_column_per_person(tmp_path: Path):
             "window": {"since": "2026-11-01", "until": "2026-11-28"},
             "sessions": {"count": 2, "skills": {"rq": 3}, "shipyard": {"level": "light"}},
             "vision_closeness": {"rating": rating, "why": f"{name} says so"},
-            "analysis": {"goals": {"P4": {"human_turns_by_class": {"steering": 3, "factual": 1}}}},
+            "analysis": {
+                "sessions": 2,
+                "sessions_with_facets": 1,
+                "friction": {"tool_or_env": {"count": 2}},
+                "goals": {"P4": {"human_turns_by_class": {"steering": 3, "factual": 1}}},
+            },
             "patterns": [{"id": "P4-1", "goal": "P4", "pattern": "acts early", "evidence": ["x:L1"], "why": "w"}],
             **(sourced if name == "Ada" else {}),
             "shipyard_feedback": {
@@ -402,10 +445,10 @@ def test_collate_joins_packaged_retros_one_column_per_person(tmp_path: Path):
                 ],
             },
         }
-        (run / "discovery.json").write_text(json.dumps(disc))
         (run / "facets.jsonl").write_text(json.dumps({"friction": {"tool_or_env": 2}}) + "\n")
         for f in ("analysis.md", "analysis-agents.md", retro.FEEDBACK_FILE):
             (run / f).write_text("x")
+        _approve(run, disc)
         retro.package(run, name)
     summary = retro.collate(tmp_path, tmp_path / "out")
     assert [p["name"] for p in summary["people"]] == ["ada", "bo"], summary
@@ -501,6 +544,47 @@ def test_collate_keeps_two_anonymous_people_apart_and_refuses_a_run_folder_that_
     (tmp_path / "2026-11-01_2026-11-28").mkdir()
     (tmp_path / "2026-11-01_2026-11-28" / "discovery.json").write_text(json.dumps(disc))
     with pytest.raises(AssertionError, match="names no person"):
+        retro.collate(tmp_path, tmp_path / "out")
+    (tmp_path / "2026-11-01_2026-11-28").rename(tmp_path / "2026-11-01_2026-11-28-2")
+    with pytest.raises(AssertionError, match="names no person"):
+        retro.collate(tmp_path, tmp_path / "out")
+
+
+def test_collate_takes_per_session_rates_from_the_analysis_and_leaves_them_unknown_without_one(tmp_path: Path):
+    """Ada sent discovery.json alone, without its facets file; Bo's run was never analysed."""
+    base = {
+        "generated_at": "2026-11-28T00:00:00+00:00",
+        "approval": {"status": "approved"},
+        "window": {"since": "2026-11-01", "until": "2026-11-28"},
+        "sessions": {"count": 20, "shipyard": {"level": "none"}},
+    }
+    analysis = {
+        "sessions": 20,
+        "sessions_with_facets": 20,
+        "goals": {"T3": {"compactions": 40}},
+        "friction": {"tool_or_env": {"count": 10}},
+    }
+    for name, disc in (("ada", {**base, "analysis": analysis}), ("bo", {**base, "analysis": None})):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "discovery.json").write_text(json.dumps(disc))
+    retro.collate(tmp_path, tmp_path / "out")
+    ada, bo = json.loads((tmp_path / "out" / "collation.json").read_text())["people"]
+    assert (ada["compactions_per_session"], ada["friction_per_session"]) == (2.0, {"tool_or_env": 0.5}), ada
+    assert (bo["compactions_per_session"], bo["friction_per_session"]) == (None, None), bo
+
+
+def test_collate_refuses_a_zip_holding_two_people_and_names_the_retro_it_cannot_read(tmp_path: Path):
+    disc = {"approval": {"status": "approved"}, "window": {"since": "2026-11-01", "until": "2026-11-28"}}
+    disc["sessions"] = {"count": 1, "shipyard": {"level": "none"}}
+    (tmp_path / "team").mkdir()
+    with zipfile.ZipFile(tmp_path / "team" / "all.zip", "w") as zf:
+        zf.writestr("a/discovery.json", json.dumps(disc))
+        zf.writestr("b/discovery.json", json.dumps(disc))
+    with pytest.raises(AssertionError, match=r"holds two files named discovery\.json"):
+        retro.collate(tmp_path, tmp_path / "out")
+    (tmp_path / "team" / "all.zip").unlink()
+    (tmp_path / "team" / "discovery.json").write_text(json.dumps(disc))
+    with pytest.raises(ValueError, match=r"team/discovery\.json: not a retro_package retro, missing 'generated_at'"):
         retro.collate(tmp_path, tmp_path / "out")
 
 
@@ -618,6 +702,26 @@ def test_record_merges_patterns_by_id_stamps_approval_and_refuses_what_the_schem
     assert json.loads((tmp_path / "discovery.json").read_text())["vision_closeness"]["rating"] == "unknown"
 
 
+def test_record_keeps_an_unanswered_field_unknown_and_takes_an_explicit_empty_answer(tmp_path: Path):
+    disc = retro.draft_discovery([], [], {}, ["o/r"], date(2026, 11, 1), date(2026, 11, 30), "UTC")
+    disc["patterns"] = [{"id": "P1-1", "goal": "P1", "pattern": "p", "evidence": ["s:L1"], "why": "no time"}]
+    (tmp_path / "discovery.json").write_text(json.dumps(disc))
+
+    def unknown() -> list[str]:
+        return json.loads((tmp_path / "discovery.json").read_text())["unknown"]
+
+    retro.record(tmp_path, {"vision_closeness": {"rating": "unknown", "why": "unknown"}})
+    assert "vision_closeness" in unknown() and "patterns[].why" not in unknown(), unknown()
+    retro.record(
+        tmp_path, {"patterns": [{"id": "P2-1", "goal": "P2", "pattern": "q", "evidence": [], "why": "unknown"}]}
+    )
+    assert "patterns[].why" in unknown(), "a new unanswered pattern must put its why back on the list"
+    retro.record(tmp_path, {"pain_points": []})
+    assert "pain_points" not in unknown(), "an explicit empty answer is an answer"
+    retro.record(tmp_path, {"vision_closeness": {"rating": "close", "why": "x"}})
+    assert unknown() == ["analysis", "patterns[].why", "shipyard_usage", "control"], unknown()
+
+
 def test_gate_round_cost_groups_by_round_repo_and_path_and_prices_per_accepted_breaking_finding():
     prices = {
         "models": {"m": {"input": 1e6, "output": 0, "cache_read": 0}},
@@ -641,6 +745,13 @@ def test_gate_round_cost_groups_by_round_repo_and_path_and_prices_per_accepted_b
     assert out["by_round"]["1"]["usd_per_accepted_breaking"] == 3.0 and out["by_round"]["4+"]["accepted_breaking"] == 0
     assert out["by_path"]["doit"]["dispatches"] == 1 and out["by_path"]["unknown"]["usd"] == 2.0
     assert out["by_repo"]["o/r"]["evidence"] == ["a"] and out["accepted_by_kind"] == {"spec_gap": 1}
+    late = [{"rounds": [{"round": 1, "findings": []}], "tokens": {"m": {"input_tokens": 1}}}]
+    late.append({"rounds": [{"round": 1, "findings": found}, {"round": 2, "findings": []}], "tokens": {}})
+    by_round = retro._gate_round_costs([{"session_id": "c", "cwd": None, "gate_dispatches": late}], [], prices)[
+        "by_round"
+    ]
+    assert (by_round["1"]["accepted_breaking"], by_round["1"]["rounds_with_breaking"]) == (1, 1), by_round
+    assert (by_round["2"]["accepted_breaking"], by_round["2"]["dispatches"]) == (0, 1), by_round
 
 
 def test_a_verdict_no_worker_logged_is_its_own_round_and_work_after_the_last_round_is_closing():

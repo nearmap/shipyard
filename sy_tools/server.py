@@ -1398,7 +1398,8 @@ def retro_package(
 ) -> dict[str, Any]:
     """Zip an approved run's shared files, `facets.jsonl` in its scrubbed form, into `<out>/retro-<name>-<until>.zip`.
 
-    Refuses a run not yet approved through `retro_record`. Returns `{zip}`, the zip's path."""
+    Refuses a run not yet approved through `retro_record`, or one whose shared files changed since. Returns `{zip}`,
+    the zip's path."""
     try:
         return retro.package(_run_folder("retro_package", out), name)
     except RETRO_REFUSALS as exc:

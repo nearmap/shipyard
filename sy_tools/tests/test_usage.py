@@ -534,3 +534,20 @@ def test_only_a_long_prompt_by_transcript_carries_the_long_key(tmp_path, monkeyp
         "long:claude-haiku-5-5": 100_000,
         "claude-haiku-5-5": 99_999,
     }, long["by_transcript"]
+
+
+def test_claude_config_dir_locates_transcripts_and_the_effort_ceiling(tmp_path, monkeypatch):
+    """With `CLAUDE_CONFIG_DIR` outside `HOME`, both lookups read the configured dir, resolved at call time."""
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "cfg"))
+    repo = tmp_path / "cfg" / "projects" / "-repo"
+    subagents = repo / "s1" / "subagents"
+    subagents.mkdir(parents=True)
+    (repo / "s1.jsonl").write_text("", encoding="utf-8")
+    (subagents / "agent-a.meta.json").write_text(json.dumps({"effort": "max"}), encoding="utf-8")
+    (subagents / "agent-a.jsonl").write_text(
+        json.dumps({"type": "assistant", "perTurnEffort": "xhigh"}) + "\n", encoding="utf-8"
+    )
+    assert usage.resolve_main_transcript("s1", None) == (repo / "s1.jsonl").resolve()
+    found = usage.observed_effort_ceiling(("low", "medium", "high", "xhigh", "max"))
+    assert found is not None and found[0] == "xhigh", found

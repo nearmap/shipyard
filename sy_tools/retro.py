@@ -13,7 +13,6 @@ from datetime import UTC, date, datetime, time, timedelta
 from functools import cache
 import hashlib
 import json
-import os
 from pathlib import Path
 import re
 from statistics import median
@@ -28,7 +27,7 @@ import jsonschema
 from . import config, sessions
 from .atomic import atomic_write
 from .pr import outcomes as pr_outcomes
-from .usage import context_tokens
+from .usage import claude_config_dir, context_tokens
 
 COMMENT_BATCH = 50
 DIGEST_CHARS = 40_000
@@ -217,9 +216,8 @@ def projects_roots() -> list[Path]:
     """Every Claude Code transcript folder on this machine: `$CLAUDE_CONFIG_DIR`, `~/.claude`, and `.claude*` folders
     in the home folder or one level below it."""
     home = Path.home()
-    env = os.environ.get("CLAUDE_CONFIG_DIR")
     found = [
-        *([Path(env).expanduser()] if env else []),
+        claude_config_dir(),
         home / ".claude",
         *home.glob(".claude*"),
         *home.glob("*/.claude*"),
@@ -312,14 +310,14 @@ def own_skills(out: Path) -> dict[str, Any]:
     Returns `{"own_skills": [{name, runs, kind, source_found}], "sources": <path of own-skills-sources.json>}`.
 
     Own means not Shipyard's and not a Claude Code built-in: a skill with no definition file and no plugin prefix
-    counts as built-in. Files are looked for in each transcript folder's config dir, `$CLAUDE_CONFIG_DIR`, each
-    session's `<cwd>/.claude`, and the plugins under each config dir. Paths go to `own-skills-sources.json`, which
-    is never shared. The fields the agent fills from those files start `unknown`; entries already filled are kept.
+    counts as built-in. Files are looked for in each transcript folder's config dir, Claude Code's config dir
+    (`$CLAUDE_CONFIG_DIR`, default `~/.claude`), each session's `<cwd>/.claude`, and the plugins under each config
+    dir. Paths go to `own-skills-sources.json`, which is never shared. The fields the agent fills from those files
+    start `unknown`; entries already filled are kept.
     """
     disc = json.loads((out / "discovery.json").read_text(encoding="utf-8"))
     rows = _read_jsonl(out / "sessions.jsonl")
-    env = os.environ.get("CLAUDE_CONFIG_DIR")
-    configs = {Path(r["projects_root"]).parent for r in rows} | ({Path(env).expanduser()} if env else set())
+    configs = {Path(r["projects_root"]).parent for r in rows} | {claude_config_dir()}
     dirs = [*configs, *{Path(r["cwd"]) / ".claude" for r in rows if r.get("cwd")}]
     runs = [
         (k, n, "skill") for k, n in (disc["sessions"].get("skills") or {}).items() if k not in sessions.HOUSEKEEPING

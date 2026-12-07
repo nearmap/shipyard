@@ -10,6 +10,7 @@ unchanged, so a direct call keeps a gate assertion about *not doing work* readab
 """
 from __future__ import annotations
 
+from collections.abc import Iterator
 import json
 import os
 from pathlib import Path
@@ -50,6 +51,15 @@ TOOL_NAMES = {
     "pr_comment",
     "preflight",
     "reload_config",
+    "retro_analyze",
+    "retro_collate",
+    "retro_facets",
+    "retro_fold_tags",
+    "retro_gather",
+    "retro_own_skills",
+    "retro_package",
+    "retro_record",
+    "retro_report",
     "review_bundle",
     "run_state",
     "scratch_dir",
@@ -2444,3 +2454,52 @@ async def test_a_phase_checkpoint_sent_as_a_json_string_is_stored_as_a_mapping(s
         result = await client.call_tool("ship_gate_round", args)
     assert result.is_error is False, result.content
     assert yaml.safe_load(ship_state.read_text(encoding="utf-8"))["phase_checkpoint"] == {"pushed": "abc"}
+
+
+@pytest.fixture
+def outside_git(tmp_path, monkeypatch) -> Iterator[None]:
+    """Claude Code's project pointer at a folder in no git checkout, as for a session started outside one."""
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(tmp_path))
+    server.config.reset_cache()
+    yield
+    server.config.reset_cache()  # lazy: the next read resolves after monkeypatch restores the pointer
+
+
+@pytest.mark.anyio
+async def test_retro_gather_outside_a_git_checkout_refuses_naming_the_fix(outside_git):
+    async with mcp.Client(server.mcp) as client:
+        result = await client.call_tool("retro_gather", {"since": "2026-11-01", "until": "2026-11-02"})
+    assert result.is_error is True
+    assert "retro_gather refused: ConfigError:" in _text(result), _text(result)
+    assert _text(result).endswith("Start the session in a git checkout."), _text(result)
+
+
+@pytest.mark.anyio
+async def test_retro_gather_refuses_an_out_outside_the_retro_root_naming_the_default(scratch_root, tmp_path):
+    args = {"since": "2026-11-01", "until": "2026-11-02", "out": str(tmp_path / "elsewhere")}
+    async with mcp.Client(server.mcp) as client:
+        result = await client.call_tool("retro_gather", args)
+    assert result.is_error is True
+    assert f"omit `out` to use {scratch_root / 'retro' / '2026-11-01_2026-11-02'}" in _text(result), _text(result)
+    assert not (tmp_path / "elsewhere").exists(), "a refused gather writes nothing"
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("tool", "extra"),
+    [
+        ("retro_fold_tags", {}),
+        ("retro_analyze", {}),
+        ("retro_own_skills", {}),
+        ("retro_report", {}),
+        ("retro_package", {"name": "Ada"}),
+    ],
+)
+async def test_a_retro_step_on_a_folder_no_gather_drafted_refuses_naming_the_fix(tool, extra, tmp_path):
+    async with mcp.Client(server.mcp) as client:
+        result = await client.call_tool(tool, {"out": str(tmp_path), **extra})
+    assert result.is_error is True
+    assert _text(result).endswith(
+        f"{tool} refused: {str(tmp_path)!r} holds no discovery.json; pass the `out` that `retro_gather` returned "
+        "when called with `repos`"
+    ), _text(result)

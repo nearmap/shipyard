@@ -25,7 +25,7 @@ REBASELINE = "cut it, or justify the growth (SY-002) and record it with `python 
 
 _CITABLE = r"[A-Za-z0-9_./-]+\.(?:md|json|ya?ml)"
 _PLUGIN_REF = re.compile(r"\$\{CLAUDE_PLUGIN_ROOT\}/(" + _CITABLE + ")")
-_LOCAL_REF = re.compile(r"`(references/" + _CITABLE + ")`")
+_LOCAL_REF = re.compile(r"(?<![\w/.-])(references/" + _CITABLE + ")")
 _AGENT = re.compile(r"`sy:([a-z][a-z0-9-]*)`")
 _WORKFLOW = re.compile(r"/sy:([a-z][a-z0-9-]*)")
 

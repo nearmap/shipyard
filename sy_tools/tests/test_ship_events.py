@@ -113,7 +113,9 @@ def test_a_non_breaking_key_two_earlier_rounds_accepted_is_deferred_and_still_co
 
 def test_the_cap_holds_on_fill_in_late_findings_and_re_send():
     state = _twice_accepted(NB, _finding("late", impact="non-breaking"))
-    state |= ship_events.open_round(state, "abc", "CHANGES", "verdict.md")
+    opened = ship_events.open_round(state, "abc", "CHANGES", "verdict.md")
+    assert opened is not None
+    state |= opened
     state |= ship_events.record_round(state, _round(NB), None, None)
     assert state["gate_rounds_total"] == 3 and state["gate_round_log"][-1]["findings"][0]["reason"] == "recurrence"
     assert ship_events.record_round(state, _round(NB), None, None) == {}, "a re-send of the capped round matches"
@@ -121,6 +123,27 @@ def test_the_cap_holds_on_fill_in_late_findings_and_re_send():
     assert ship_events.derive(state, cap=5)["recurrence_deferred"] == ["late", "nb"]
     round_two = {**state, "gate_rounds_total": 2, "gate_round_log": [state["gate_round_log"][0], _round(NB)]}
     assert ship_events.record_round(round_two, _round(NB), None, None) == {}, "a re-send counts only rounds before it"
+
+
+def test_a_round_saved_before_the_cap_still_matches_its_re_send():
+    state = _twice_accepted(NB)
+    state["gate_round_log"].append({"round": 3, "recorded": True, **_round(NB)})
+    state["gate_rounds_total"] = 3
+    assert ship_events.record_round(state, _round(NB), None, None) == {}, "an uncapped saved round matches as sent"
+
+
+def test_recurrence_deferred_lists_each_key_whose_latest_finding_is_a_recurrence_deferral():
+    k = _finding("k", impact="non-breaking")
+    state = _twice_accepted(NB, k)
+    stray = {**_finding("r", "rejected"), "reason": "recurrence"}
+    state |= ship_events.record_round(state, _round({**NB, "disposition": "deferred"}, k, stray), None, None)
+    assert state["gate_round_log"][-1]["findings"][0]["reason"] == "recurrence", "a sent deferral is capped too"
+    assert ship_events.derive(state, cap=5)["recurrence_deferred"] == ["k", "nb"], "a rejected finding is not listed"
+    state |= ship_events.finish_round(state, False, ["gate-finding"])
+    state |= ship_events.record_round(state, _round(_finding("k")), None, None)
+    derived = ship_events.derive(state, cap=5)
+    assert derived["recurrence_deferred"] == ["nb"], "nb stays capped past a round without it; k is re-recorded"
+    assert derived["breaking_recurrences"] == ["k"], derived
 
 
 def test_an_illegal_transition_is_logged_and_still_applied(state):

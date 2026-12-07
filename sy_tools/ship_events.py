@@ -87,7 +87,7 @@ def record_round(
     the entry fills that round in instead, so the worker's record and the hook's never count one pass twice.
     A re-send of the last recorded, unfinished round, equal on every `ROUND_KEYS` value, returns no fields.
     An accepted non-breaking finding whose key two earlier rounds accepted is recorded `deferred` with
-    `reason: recurrence` before that comparison, so a re-send still matches.
+    `reason: recurrence`, and a re-send matches the saved round capped or as sent.
     An entry missing one of `ROUND_KEYS`, or whose `findings` is not a list, raises `MalformedField`.
     A None `phase_checkpoint` or `standards_reviewed_sha` leaves the saved value as it is.
     """
@@ -99,6 +99,8 @@ def record_round(
     _check_findings(entry["findings"])
     log = _log(state)
     entry = {**entry, "findings": list(entry["findings"])}
+    if _resent(log, entry):
+        return {}
     _cap_recurrences(entry["findings"], _accept_rounds(log[:-1]))
     if _resent(log, entry):
         return {}
@@ -224,7 +226,7 @@ def derive(state: dict[str, Any], cap: int) -> dict[str, Any]:
     human-thread fix, numbered past `gate_rounds_budget_base` by its own integer `round`, else its log position. A
     round not yet finished counts, so an interrupted round never frees budget. The pass after a round that accepted
     only non-breaking findings is terminal; a terminal pass that fixed some is followed by one more, which fixes
-    none (`terminal_may_fix`). `recurrence_deferred` lists the last round's keys its recording capped.
+    none (`terminal_may_fix`). `recurrence_deferred` lists the keys whose latest finding is a recurrence deferral.
     """
     raw = _log(state)
     log = [e for e in raw if isinstance(e, dict)]
@@ -233,6 +235,11 @@ def derive(state: dict[str, Any], cap: int) -> dict[str, Any]:
     last = log[-1] if log else {}
     prev = log[-2] if len(log) > 1 else {}
     earlier = _accept_rounds(log[:-1])
+    latest = {
+        f["root_cause_key"]: f.get("disposition") == "deferred" and f.get("reason") == RECURRENCE
+        for e in log
+        for f in _findings(e)
+    }
     breaking_recurrences = sorted(
         {
             f["root_cause_key"]
@@ -245,7 +252,7 @@ def derive(state: dict[str, Any], cap: int) -> dict[str, Any]:
         "budget": {"used": used, "cap": cap, "left": max(cap - used, 0), "base": base},
         "prior_accepts": dict(_accept_rounds(log).most_common()),
         "breaking_recurrences": breaking_recurrences,
-        "recurrence_deferred": sorted({f["root_cause_key"] for f in _findings(last) if f.get("reason") == RECURRENCE}),
+        "recurrence_deferred": sorted(k for k, deferred in latest.items() if deferred),
         "next_pass_terminal": _all_low(last) and not (last.get("terminal_pass") and prev.get("terminal_pass")),
         "terminal_may_fix": not last.get("terminal_pass"),
     }
@@ -281,7 +288,7 @@ def _cap_recurrences(findings: list[Any], earlier: Counter[str]) -> None:
     deferral. A finding with no `impact` counts as breaking and is never capped."""
     for i, f in enumerate(findings):
         key = f.get("root_cause_key") if isinstance(f, dict) else None
-        if key and f.get("disposition") == "accepted" and f.get("impact") == "non-breaking" and earlier[key] >= 2:
+        if key and f.get("disposition") in ACCEPTS and f.get("impact") == "non-breaking" and earlier[key] >= 2:
             findings[i] = {**f, "disposition": "deferred", "reason": RECURRENCE}
 
 

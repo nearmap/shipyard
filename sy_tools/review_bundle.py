@@ -30,25 +30,24 @@ def build(tree: Path, base: str, head: str, description: str = "", state: Path |
     """Write the bundle for `base..head` as checked out at `tree`, and return its directory.
 
     `tree` must be at `head`. The diff is between the two trees, so `base` need not be an ancestor: after a
-    rebase it is the prior reviewed head, which has left the branch. Skipped paths are lock files, generated or
-    binary files and anything `.gitattributes` marks `linguist-generated`; they stay in `metadata.json`.
+    rebase it is the prior reviewed head, which has left the branch. Skipped paths are lock files, binary files and
+    anything the git attributes mark `linguist-generated`; they stay in `metadata.json`.
     """
     at = _git(tree, "rev-parse", "HEAD")
     assert at == _git(tree, "rev-parse", head), f"{tree} is at {at}, not {head}"
     head, base = at, _git(tree, "rev-parse", base)
     out = config.repo_scratch_dir(tree) / f"review-bundle-{head[:12]}"
     out.mkdir(parents=True, exist_ok=True)
-    generated = _generated(tree)
     named = _git(tree, "diff", "-z", "--name-status", "--no-renames", f"{base}..{head}").split("\0")[:-1]
     status = dict(zip(named[1::2], named[::2], strict=True))
+    rows = [
+        r.split("\t", 2)
+        for r in _git(tree, "diff", "-z", "--numstat", "--no-renames", f"{base}..{head}").split("\0")[:-1]
+    ]
+    generated = _generated(tree, [path for _, _, path in rows])
     files: list[dict[str, Any]] = []
-    for row in _git(tree, "diff", "-z", "--numstat", "--no-renames", f"{base}..{head}").split("\0")[:-1]:
-        added, deleted, path = row.split("\t", 2)
-        skip = (
-            added == "-"
-            or any(fnmatch.fnmatch(Path(path).name, g) for g in SKIP)
-            or any(fnmatch.fnmatch(path, g) for g in generated)
-        )
+    for added, deleted, path in rows:
+        skip = added == "-" or path in generated or any(fnmatch.fnmatch(Path(path).name, g) for g in SKIP)
         files.append({"path": path, "status": status[path], "additions": added, "deletions": deleted, "skip": skip})
     kept: list[str] = [f["path"] for f in files if not f["skip"]]
     meta = {
@@ -71,17 +70,18 @@ def build(tree: Path, base: str, head: str, description: str = "", state: Path |
     return out
 
 
-def _git(tree: Path, *args: str, strip: bool = True) -> str:
-    out = subprocess.run(["git", "-C", str(tree), *args], capture_output=True, text=True, check=True).stdout
-    return out.strip() if strip else out
+def _git(tree: Path, *args: str, strip: bool = True, input: str | None = None) -> str:
+    run = subprocess.run(["git", "-C", str(tree), *args], input=input, capture_output=True, text=True, check=True)
+    return run.stdout.strip() if strip else run.stdout
 
 
-def _generated(tree: Path) -> list[str]:
-    attributes = tree / ".gitattributes"
-    if not attributes.is_file():
-        return []
-    rows = (line.split() for line in attributes.read_text(encoding="utf-8").splitlines())
-    return [r[0] for r in rows if len(r) > 1 and any(a in ("linguist-generated", "linguist-generated=true") for a in r)]
+def _generated(tree: Path, paths: list[str]) -> set[str]:
+    """The paths whose `linguist-generated` attribute is set or true, as git resolves it at `tree`."""
+    if not paths:
+        return set()
+    out = _git(tree, "check-attr", "-z", "--stdin", "linguist-generated", strip=False, input="\0".join(paths) + "\0")
+    fields = out.split("\0")[:-1]
+    return {path for path, value in zip(fields[::3], fields[2::3], strict=True) if value in ("set", "true")}
 
 
 def _notebook_diff(tree: Path, base: str, head: str, path: str) -> str:

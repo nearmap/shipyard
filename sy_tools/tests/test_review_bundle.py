@@ -125,3 +125,27 @@ def test_a_trailing_blank_context_line_survives_in_the_diff(tmp_path, monkeypatc
     assert patch.read_text().endswith(" \n"), "the blank context line the hunk header counts was stripped"
     _git(repo, "checkout", "-q", base)
     _git(repo, "apply", "--check", str(patch))
+
+
+def test_a_path_the_git_attributes_mark_generated_is_skipped_wherever_the_attribute_is_set(tmp_path, monkeypatch):
+    repo = tmp_path / "repo"
+    (repo / "gen").mkdir(parents=True)
+    _git(repo, "init", "-q")
+    macro = "[attr]made linguist-generated\nmacro.txt made\n"
+    (repo / ".gitattributes").write_text(f"{macro}false.txt linguist-generated=false\nunset.txt -linguist-generated\n")
+    (repo / "gen" / ".gitattributes").write_text("*.py linguist-generated\nkeep.py -linguist-generated\n")
+    (repo / "gen" / "old.py").write_text("old = 1\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "base")
+    base = _git(repo, "rev-parse", "HEAD")
+    (repo / "gen" / "old.py").unlink()
+    for name in ("gen/a.py", "gen/keep.py", "macro.txt", "false.txt", "unset.txt", "plain.txt"):
+        (repo / name).write_text(f"{name}\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "head")
+    monkeypatch.setattr(config, "repo_scratch_dir", lambda start=None: tmp_path / "scratch")
+
+    out = server.review_bundle(str(repo), base, "HEAD")
+    assert out["skipped"] == ["gen/a.py", "gen/old.py", "macro.txt"], out["skipped"]
+    kept = (Path(out["path"]) / "files.txt").read_text().split()
+    assert kept == ["false.txt", "gen/keep.py", "plain.txt", "unset.txt"], "only set or true skips a path"

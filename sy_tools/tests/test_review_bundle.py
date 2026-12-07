@@ -106,3 +106,22 @@ def test_a_non_ascii_path_is_listed_raw_and_its_hunk_is_in_the_diff(tmp_path, mo
     files = json.loads((bundle / "metadata.json").read_text(encoding="utf-8"))["files"]
     assert [(f["path"], f["status"]) for f in files] == [("café.py", "A")], files
     assert "+accent = 1" in (bundle / "diff.patch").read_text(encoding="utf-8")
+
+
+def test_a_trailing_blank_context_line_survives_in_the_diff(tmp_path, monkeypatch):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _git(repo, "init", "-q")
+    (repo / "f.txt").write_text("a\nb\n\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "base")
+    base = _git(repo, "rev-parse", "HEAD")
+    (repo / "f.txt").write_text("a\nc\n\n")
+    _git(repo, "commit", "-qam", "head")
+    monkeypatch.setattr(config, "repo_scratch_dir", lambda start=None: tmp_path / "scratch")
+
+    bundle = Path(server.review_bundle(str(repo), base, "HEAD")["path"])
+    patch = bundle / "diff.patch"
+    assert patch.read_text().endswith(" \n"), "the blank context line the hunk header counts was stripped"
+    _git(repo, "checkout", "-q", base)
+    _git(repo, "apply", "--check", str(patch))

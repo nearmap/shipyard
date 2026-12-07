@@ -906,7 +906,7 @@ def test_seed_reuses_no_facet_whose_session_now_forks_from_another(tmp_path: Pat
         {"session_id": "plain", "ended_at": ended, "forked_from": None},
         {"session_id": "fork", "ended_at": ended, "forked_from": "plain"},
     ]
-    keys = {r["session_id"]: {"size": 1} for r in rows}
+    keys: dict = {r["session_id"]: {"size": 1} for r in rows}
     cache: dict = {}
     schema = retro._read_json(retro.SCHEMA)["$defs"]["facet"]
 

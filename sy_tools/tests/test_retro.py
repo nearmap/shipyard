@@ -960,7 +960,7 @@ def test_a_fork_of_a_fork_leaves_out_every_ancestors_history_and_counts_one_chat
     assert retro._chats(rows) == 1, [(r["session_id"], r["forked_from"]) for r in rows]
 
 
-def test_signals_skip_the_history_a_fork_copied_from_its_parent(tmp_path: Path):
+def test_signals_read_a_fork_that_continues_a_sy_skill_without_its_copied_history(tmp_path: Path):
     def rec(uuid: str, kind: str, at: str, content: object) -> dict:
         return {
             "type": kind,
@@ -970,20 +970,16 @@ def test_signals_skip_the_history_a_fork_copied_from_its_parent(tmp_path: Path):
             "message": {"content": content},
         }
 
-    def skill(uuid: str, at: str, tid: str) -> dict:
-        return rec(
-            uuid, "assistant", at, [{"type": "tool_use", "id": tid, "name": "Skill", "input": {"skill": "sy:ship"}}]
-        )
-
+    ship = [{"type": "tool_use", "id": "s", "name": "Skill", "input": {"skill": "sy:ship"}}]
     blocked = [{"type": "tool_result", "tool_use_id": "b", "content": f"{retro.HOOK_BLOCK} no", "is_error": True}]
     history = [
-        skill("p1", "1T10:00:00", "s1"),
+        rec("p1", "assistant", "1T10:00:00", ship),
         rec("p2", "assistant", "1T10:00:01", [{"type": "tool_use", "id": "b", "name": "Bash", "input": {}}]),
         rec("p3", "user", "1T10:00:02", blocked),
     ]
     project = tmp_path / "projects" / "-w"
     project.mkdir(parents=True)
-    for sid, records in (("parent", history), ("fork", [*history, skill("f1", "2T09:00:00", "s2")])):
+    for sid, records in (("parent", history), ("fork", [*history, rec("f1", "user", "2T09:00:00", "go on")])):
         (project / f"{sid}.jsonl").write_text("".join(json.dumps(r) + "\n" for r in records))
     rows = sessions.collect([tmp_path / "projects"])
     out = tmp_path / "out"

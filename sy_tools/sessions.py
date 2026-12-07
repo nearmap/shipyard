@@ -95,7 +95,8 @@ def session_row(main: Path, registry: Registry | None = None) -> dict[str, Any]:
     """The session-table row for one main transcript and the subagent tree under `<session-id>/`.
 
     `registry` holds the records earlier sessions own; a record another session owns is copied history and counts
-    nowhere in this row. `None` reads the session on its own.
+    nowhere in this row, but the skill it leaves running is the row's `inherited_skill` (`None` when there is none).
+    `None` reads the session on its own.
     """
     scan = _Scan(registry=registry or Registry(), owner=str(main.resolve()))
     scan.read(main, is_main=True)
@@ -175,6 +176,7 @@ def session_row(main: Path, registry: Registry | None = None) -> dict[str, Any]:
         "forked_from": Path(scan.copied_from[0]).stem if scan.copied_from else None,
         "copied_from_transcripts": scan.copied_from,
         "copied_records": scan.copied_records,
+        "inherited_skill": None if scan.inherited == NO_SKILL else scan.inherited,
     }
 
 
@@ -217,6 +219,7 @@ class _Scan:
     error_classes: Counter[str] = field(default_factory=Counter)
     by_skill: dict[str, Counter[str]] = field(default_factory=dict)
     skill: str = NO_SKILL
+    inherited: str = NO_SKILL
     tool_skill: dict[str, str] = field(default_factory=dict)
     main_requests: dict[str, _MainRequest] = field(default_factory=dict)
     first_prompt: str | None = None
@@ -252,6 +255,7 @@ class _Scan:
                         self._copied(record, owner, is_main=is_main)
                         if is_main:
                             self._replay_skill(record)
+                            self.inherited = self.skill
                     continue
                 self.registry.records[uuid] = self.owner
             self.started.setdefault(self._path, record["timestamp"])

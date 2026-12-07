@@ -427,3 +427,4 @@ def test_a_fork_continues_under_the_skill_its_copied_history_was_running(tmp_pat
     assert list(fork["tokens"]["by_skill"]) == [skill]
     assert fork["skills"]["slash"] == {}, "copied slash commands are not the fork's own"
     assert parent["skills"]["slash"]["sy:ship"] == 1
+    assert (fork["inherited_skill"], parent["inherited_skill"]) == (None if cleared else "sy:ship", None)

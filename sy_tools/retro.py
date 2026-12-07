@@ -827,7 +827,7 @@ def draft_discovery(
         totals["interventions"].update(r.get("interventions") or {})
         totals["tool_errors"].update(r.get("tool_errors") or {})
     linked = {sid for by_sid in links.values() for sid in by_sid}
-    sy_sessions = sum(1 for r in rows if any(k.startswith("sy:") for k in _skill_names(r)))
+    sy_sessions = sum(1 for r in rows if _ran_shipyard(r))
     prices = _prices()
     shares = Counter(sid for by_sid in links.values() for sid in by_sid)
     by_sid = {r["session_id"]: r for r in rows}
@@ -928,11 +928,7 @@ def shipyard_signals(out: Path) -> dict[str, Any] | None:
         disc_path.write_text(json.dumps(disc, indent=1) + "\n", encoding="utf-8")
         return None
     rows = _read_jsonl(out / "sessions.jsonl")
-    sy = [
-        r
-        for r in rows
-        if (out / "digests" / f"{r['session_id']}.txt").is_file() and any(k.startswith("sy:") for k in _skill_names(r))
-    ]
+    sy = [r for r in rows if (out / "digests" / f"{r['session_id']}.txt").is_file() and _ran_shipyard(r)]
     scans: dict[str, dict[str, Any]] = {}
 
     def scan(r: dict[str, Any]) -> dict[str, Any]:
@@ -1047,6 +1043,11 @@ def _copied_uuids(r: dict[str, Any]) -> frozenset[str]:
     return frozenset().union(*(sessions.record_uuids(Path(t)) for t in r.get("copied_from_transcripts") or []))
 
 
+def _ran_shipyard(r: dict[str, Any]) -> bool:
+    """Whether session row `r` ran a `sy:` skill, or is a fork that continued under one."""
+    return any(k.startswith("sy:") for k in [*_skill_names(r), r.get("inherited_skill") or ""])
+
+
 def _skill_names(r: dict[str, Any]) -> dict[str, int]:
     return dict(Counter(r["skills"].get("slash") or {}) + Counter(r["skills"].get("tool") or {}))
 
@@ -1056,7 +1057,7 @@ def _goal_metrics(
 ) -> dict[str, Any]:
     by_sid = {r["session_id"]: r for r in rows}
     merged = [p for p in disc["prs"] if p["outcome"]["state"] == "MERGED"]
-    sy = {s for s, r in by_sid.items() if any(k.startswith("sy:") for k in _skill_names(r))}
+    sy = {s for s, r in by_sid.items() if _ran_shipyard(r)}
 
     def tally(key: str, sids: Any = None) -> dict[str, int]:
         c: Counter = Counter()

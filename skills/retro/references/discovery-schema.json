@@ -697,6 +697,13 @@
         },
         "redactions": {
           "type": "integer"
+        },
+        "sha256": {
+          "type": "object",
+          "description": "The sha256 of each shared file as approved; retro_package refuses a file that differs.",
+          "additionalProperties": {
+            "type": "string"
+          }
         }
       }
     },

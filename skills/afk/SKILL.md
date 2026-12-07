@@ -21,7 +21,7 @@ Name the workflow this session drives and its resume command, from its `## Recyc
 
 Never stop or wait on this session's background agents and shells, and never ask about them: they keep working while the user is away. Name each one. Work still running on return needs no clear.
 
-Until the user's next message, before any turn ends or asks for input (`AskUserQuestion`, an approval, an Action needed block), first write the step 4 state, then end with the step 5 line. The user can then `/clear` on return.
+Until the user's next message, before any turn ends or asks for input (`AskUserQuestion`, an approval, an Action needed block), first write the step 4 state, then end with the step 5 line.
 
 ## 3. Start what needs no answer
 
@@ -33,7 +33,7 @@ Write the checkpoint its Recycle section names, only at or past its boundary. Po
 
 ## 5. Close
 
-Ask any pending user decision via `AskUserQuestion` first, after step 4. Then end with exactly one last line: "Safe to `/clear`. Resume with `<command>`." when nothing is in flight; "Not safe to `/clear` until <boundary>: <what would be lost>." when the workflow is short of its Recycle boundary; or "Still working: <what>. When it stops or needs you, it saves its state and says it is safe to `/clear`." otherwise.
+Ask any pending user decision via `AskUserQuestion` first, after step 4. Then end with exactly one last line, the first that applies: "Not safe to `/clear` until <boundary>: <what would be lost>." when the workflow is short of its Recycle boundary; "Safe to `/clear`. Resume with `<command>`." when it is at or past that boundary (or drives no workflow) and nothing is in flight; or "Still working: <what>. When it stops or needs you, it saves its state and says it is safe to `/clear`." otherwise.
 
 ## 6. `all`
 

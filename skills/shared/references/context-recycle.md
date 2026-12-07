@@ -12,6 +12,6 @@ After that line has appeared, write the workflow's checkpoint at the boundary it
 
 ## When you ask to clear or hand over
 
-The run-state is the handover: never write a separate handover file. If a worker is in flight, ask via `AskUserQuestion`: "Wait for <phase> to return, then clear (Recommended)" or "Clear now (in-flight work is left uncommitted and adopted on resume)". `/clear` ends background workers, so a resume adopts their uncommitted or unpushed work into the continuation brief and never discards it. With nothing in flight, say `/clear`, then the resume command.
+The run-state is the handover: never write a separate handover file. If a worker is in flight, ask via `AskUserQuestion`: "Wait for <phase> to return, then clear (Recommended)" or "Clear now (in-flight work is left uncommitted and adopted on resume)". `/clear` ends background workers, so a resume adopts their uncommitted or unpushed work into the continuation brief and never discards it. With nothing in flight and the workflow at or past its boundary, say `/clear`, then the resume command.
 
 Before you step away, at any size, run `/sy:afk`.

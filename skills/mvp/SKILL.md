@@ -23,7 +23,7 @@ On every invocation, and after any compaction or resume, before other work:
 1. Read the run-state: `run_state {"ticket": "<ticket>"}`. It holds the goal, what is done with evidence, open threads and the next step.
 2. `get-issue` with `latest_comment_heading: "# MVP ledger"` and take that entry's `agent_detail`: the team record of rules, decisions, deploys, hold and harvest. Every entry is a snapshot, so the newest alone is enough; read each file its `read_on_resume` names. Only when that finds no entry, `get-issue` in full. If no entry is found, and `comments_truncated` is set, stop loudly rather than rebuild from less.
 3. When the ledger records a harvest SHA, `get-issue` with `latest_comment_heading: "# MVP coverage manifest"`; with none found and `comments_truncated` set, stop loudly.
-4. With no run-state, rebuild it from the ledger, the MVP ticket's child bugs, the brief's scope, the shortcuts and the branch, and write it.
+4. With no run-state, rebuild it from the ledger (its `bugs`), the brief's scope, the shortcuts and the branch, and write it.
 
 Read the shortcuts taken so far in the MVP worktree. This reads `Shortcut:` lines anywhere in a commit message, not only in its final trailer block:
 
@@ -45,7 +45,7 @@ At the end of every loop step, write `run_state {"ticket": "<ticket>", "fields":
 - The branch never merges into `main`. It may merge `main` in; it is never rebased or force-pushed.
 - Localhost first. Deploy only on the user's word.
 - A deploy is verified by the brief's version check reporting the pushed SHA, never by readiness alone.
-- The run-state is written at every loop step. A ledger entry is posted only on a deploy, a new user rule, a hold change or a decision (`references/loop.md`).
+- The run-state is written at every loop step. A ledger entry is posted only on a deploy, a new user rule, a hold change, a bug created or a decision (`references/loop.md`).
 - Never call the MVP ready while a scope item is open or a bug has neither ticket nor waiver (`references/loop.md` § Ready to close).
 - Every shortcut gets a `Shortcut: <what was faked> -> <what production needs>` trailer on the commit that takes it.
 - Ask only through `AskUserQuestion` (`${CLAUDE_PLUGIN_ROOT}/skills/shared/references/user-interaction.md`).

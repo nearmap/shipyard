@@ -379,8 +379,8 @@ def test_collate_scans_themes_for_leaks_and_names_under_proposed_changes(tmp_pat
 def test_collate_names_a_mac_rezipped_retro_by_its_folder_and_skips_appledouble(tmp_path: Path):
     """A retro unzipped and re-zipped on a Mac: no name prefix, a share folder, and `__MACOSX/._*` members."""
     disc = _disc(until="2026-11-27")
-    (tmp_path / "wei").mkdir()
-    with zipfile.ZipFile(tmp_path / "wei" / "2026-11-29.zip", "w") as zf:
+    (tmp_path / "lu").mkdir()
+    with zipfile.ZipFile(tmp_path / "lu" / "2026-11-29.zip", "w") as zf:
         zf.writestr("retro-share-2026-11-27/discovery.json", json.dumps({**disc, "approval": {"status": "draft"}}))
         zf.writestr("retro-share-2026-11-27/facets.jsonl", "")
         zf.writestr("__MACOSX/retro-share-2026-11-27/._discovery.json", b"\x00\x05\x16\x07binary")
@@ -392,8 +392,8 @@ def test_collate_names_a_mac_rezipped_retro_by_its_folder_and_skips_appledouble(
     summary = collate(tmp_path, tmp_path / "_out")
 
     approvals = [(p["name"], [w["approval"] for w in p["windows"]]) for p in summary["people"]]
-    assert approvals == [("kai", ["approved"]), ("wei", ["draft"])], summary
-    assert "| | kai | wei (draft) |" in (tmp_path / "_out" / "collation.md").read_text(), "a draft must be marked"
+    assert approvals == [("kai", ["approved"]), ("lu", ["draft"])], summary
+    assert "| | kai | lu (draft) |" in (tmp_path / "_out" / "collation.md").read_text(), "a draft must be marked"
 
 
 def test_collate_keeps_two_anonymous_people_apart_and_refuses_a_run_folder_that_names_no_one(tmp_path: Path):

@@ -777,6 +777,23 @@ def test_a_repo_local_tier_named_after_a_model_cannot_shadow_a_committed_lock(fi
     assert any(e.startswith("models.tiers.opus is named after a model") for e in config.validate()), config.validate()
 
 
+@pytest.mark.parametrize(
+    ("committed", "tiers", "refused"),
+    [
+        ("opus", {"frontier_fallback": "sonnet"}, True),
+        ("frontier", {"frontier_fallback": "haiku"}, True),
+        ("frontier", {}, False),
+    ],
+)
+def test_a_frontier_fallback_below_a_non_frontier_floor_is_refused_at_validation(
+    fixture_repo, committed, tiers, refused
+):
+    _write_layers(fixture_repo, {"agents": {"trace": {"min_model": committed}}}, {"tiers": tiers})
+    errors = [e for e in config.validate() if e.startswith("models.tiers.frontier_fallback is")]
+    assert bool(errors) is refused, errors
+    assert all("floor of" in e and "Raise frontier_fallback" in e for e in errors), errors
+
+
 @pytest.mark.parametrize("layer", ["repo-committed", "user-global"])
 def test_below_shipped_default_measures_against_the_shipped_tiers(fixture_repo, layer):
     remap = {"tiers": {"frontier": "sonnet"}}

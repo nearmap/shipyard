@@ -462,6 +462,7 @@ def agent_floor(name: str, values: dict | None = None) -> dict:
     binding = values.get("models", {}).get("agents", {}).get(name, {})
     return {
         "min_model": _resolve_tier(binding.get("min_model", shipped.get("min_model")), tiers),
+        "min_model_declared": binding.get("min_model", shipped.get("min_model")),
         "min_effort": binding.get("min_effort", shipped.get("min_effort")),
         "shipped": {
             "min_model": _resolve_tier(shipped.get("min_model"), _shipped_tiers()),
@@ -1000,6 +1001,13 @@ def _validate_models(values: dict, provenance: dict[str, str]) -> list[str]:
                 f"models.agents.{name}.model is {alias!r} (from {source}) but {name} has a floor of "
                 f"{min_model!r}. Lower the floor itself with models.agents.{name}.min_model to dispatch below it."
             )
+        fallback = _resolve_tier("frontier_fallback", tiers)
+        floor_model = fallback if floor["min_model_declared"] == "frontier" else min_model
+        if _below(fallback, floor_model, MODEL_ORDER):
+            errors.append(
+                f"models.tiers.frontier_fallback is {fallback!r}, below the {floor_model!r} floor of {name}. "
+                f"Raise frontier_fallback to {floor_model!r} or higher, or lower models.agents.{name}.min_model."
+            )
         effort = binding.get("effort")
         min_effort = floor.get("min_effort")
         if (
@@ -1112,6 +1120,10 @@ def _looks_like_secret(name: str) -> bool:
 
 def _fill_ledger() -> Path:
     return scratch_dir("dispatch-fills") / "fills.jsonl"
+
+
+def _below(value: object, floor: object, order: tuple[str, ...]) -> bool:
+    return value in order and floor in order and order.index(value) < order.index(floor)
 
 
 def _resolve_tier(value: object, tiers: dict) -> object:

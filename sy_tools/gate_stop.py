@@ -119,8 +119,8 @@ def _in_plugin_env(event: dict[str, Any]) -> None:
     if os.environ.get(_REEXEC):
         raise ModuleNotFoundError("No module named 'yaml', even under the plugin's pixi env")
     root = config.plugin_root()
-    env = {**os.environ, _REEXEC: "1", "PYTHONPATH": str(root)}
-    env.setdefault("CLAUDE_PROJECT_DIR", os.getcwd())  # `pixi run` resets cwd to the manifest's directory
+    # `pixi run` resets cwd to the manifest's directory, so pin the repository this process resolved
+    env = {**os.environ, _REEXEC: "1", "PYTHONPATH": str(root), "CLAUDE_PROJECT_DIR": str(config.repo_root())}
     manifest = str(root / "pyproject.toml")
     command = ["pixi", "run", "--manifest-path", manifest, "python", "-P", "-m", "sy_tools.gate_stop", "hook"]
     done = subprocess.run(command, input=json.dumps(event), text=True, env=env, check=False)

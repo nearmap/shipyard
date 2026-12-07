@@ -431,8 +431,8 @@ def test_a_gate_stop_without_pyyaml_records_its_round_under_the_plugin_env(tmp_p
     subprocess.run(["git", "init", "-q", str(project)], check=True)
     (project / ".shipyard" / "config.json").write_text(json.dumps({"scratch": {"dir": str(root)}}))
     state.write_text(yaml.safe_dump({"phase_active": "GATE", "gate_rounds_total": 0, "gate_round_log": []}))
-    pixi = bin_dir / "pixi"  # stands in for `pixi run --manifest-path <m> python ...` with this test's interpreter
-    pixi.write_text(f'#!/bin/sh\nshift 4\nexec "{sys.executable}" "$@"\n')
+    pixi = bin_dir / "pixi"  # stands in for `pixi run --manifest-path <m> python ...`, cwd reset included
+    pixi.write_text(f'#!/bin/sh\ncd "$(dirname "$3")"\nshift 4\nexec "{sys.executable}" "$@"\n')
     pixi.chmod(0o755)
     transcript = tmp_path / "gate.jsonl"
     ret = {"type": "text", "text": "REVIEWED_SHA: abc\nVERDICT_FILE: /v/1"}

@@ -1,0 +1,77 @@
+---
+name: report
+description: >-
+  Run one analysis from question to hand-over: a report, a dashboard, a dataset or any other output that is not a PR.
+  Plan it on a whiteboard while change is cheap, draft it as markdown, build it up in layers, and review every layer
+  adversarially and with you through artifact comments. It hands over one artifact with a human view and an agent view.
+argument-hint: "<task>, or a free-text goal"
+disable-model-invocation: true
+effort: high
+---
+
+Run one analysis whose output is a document, not a merge. The expensive mistakes in analysis work are a wrong question, a guessed definition, a thin first draft and a number nobody can trace. So this skill spends its effort before the build, on a plan you can still move around, and it puts every layer of the result in front of an adversarial reader before you see it.
+
+Before anything else, run the tracker preflight (`${CLAUDE_PLUGIN_ROOT}/skills/shared/references/preflight.md`); a failure stops here with its single `## Action needed` block.
+
+$ARGUMENTS
+
+## Rebuild first
+
+On every invocation, and after any compaction or resume, before other work:
+
+1. `run_state {"ticket": "<task>"}`. It holds the phase, the open questions, the artifact URLs and versions, the head SHA and the next step.
+2. `get-issue` with `latest_comment_heading: "# Report ledger"` and read that entry's `agent_detail`: the brief, the style contract, the record's extra sections, every decision. The newest entry is a full snapshot.
+3. Re-read the reference for the current phase. A reference read earlier in this session is only a summary after compaction.
+
+## Invariants
+
+- **The plan is cheap and comes first.** No analysis code runs at scale and no draft is written before you sign off the whiteboard plan (`references/plan.md`). Holds are honoured: when you say you are collecting comments, nothing acts until you say go.
+- **Markdown first, then layers.** The first draft is markdown, with every number written as a `{{key}}` placeholder that is filled from computed outputs. The draft grows in three layers, each reviewed before the next: content, then complexity (figures, variants, depth), then visual style (`references/build.md`).
+- **Every layer is reviewed twice.** First adversarial readers run, one of them on readability and explainability alone. Then you review through artifact comments (`references/review.md`).
+- **A finding is fixed or left out.** A known flaw, such as a leaked cue in a judge prompt or a biased baseline, is never shipped with a caveat in place of a fix.
+- **No number is typed by hand.** Each number has one source key, the same key gives the same value in every section, and a number written in a comment reply is checked like one in the report.
+- **Assumptions are recorded, and the ones the agent cannot settle are put to you.** The agent decides what it can and records each as an `Assumption:` line with its reason. The rest go into the artifact's Open questions section, one per question for you to answer in its own comment, or into an `AskUserQuestion` when the next step cannot start without the answer.
+- **Background work is piloted first.** Every background job (an extraction, a compute run, a model batch, a render) runs first on a slice that covers every kind of input, and is measured. It then starts on its own. Every status turn carries its progress and ETA. A failure stops and is reported, never retried silently.
+- **The artifact is the hand-over.** It holds the human view and an agent view built from the same source, and it is edited in place. The tracker gets a short pointer comment (`references/handover.md`).
+- **Outward actions stay with you.** Sharing an artifact, uploading to a shared location, or writing outside the task's scratch and branch each needs your word.
+- Talking to you follows exactly one of three modes per turn: status update, `AskUserQuestion`, or an isolated `## Action needed` block. See `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/user-interaction.md`.
+- Tracker mechanics belong to the `tracker` skill (`/sy:tracker`); this skill names canonical verbs only. Human-facing comments go through `/sy:tighten` before posting.
+- Config values (`worktree.root`, scratch dir) resolve per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/config-values.md`.
+
+## State router
+
+Classify before loading detailed procedure:
+
+```text
+INTAKE    no Task, or no `# Report ledger` with an approved brief → references/intake.md
+PLAN      brief approved, plan not signed off                      → references/plan.md
+BUILD     plan signed off, a layer in progress                     → references/build.md
+REVIEW    a layer drafted, its review not closed                   → references/review.md
+HANDOVER  you say done                                             → references/handover.md
+```
+
+Load only the reference for the current phase. BUILD and REVIEW alternate once per layer. A change of goal or audience goes back to PLAN for the sections it touches, never to INTAKE.
+
+## Status line
+
+Every status turn opens with one line:
+
+```text
+<task> · <phase> · layer <n>/3 · artifact v<N> · open questions <k> · jobs <name p% ETA> · head <sha>
+```
+
+## Agents
+
+- `sy:sweep` for breadth over large data sources or prior work. It returns its report inline and writes no file.
+- `sy:trace` for one load-bearing data path or join, at most the resolved `limits.max_depth_agents` cap in flight.
+- `sy:slice` for bounded code and document edits in the task's worktree.
+- `sy:img-inspector` for every rendered figure and page (`${CLAUDE_PLUGIN_ROOT}/skills/shared/references/image-inspection.md`). No image is read in this session.
+- The adversarial readers in `references/review.md`.
+
+No `sy:gate`, `sy:ship-*` or `sy:hunt`.
+
+## Recycle
+
+- Boundary: at each phase change, and between REVIEW rounds.
+- Checkpoint: the run-state, plus a `# Report ledger` entry for any decision not yet posted.
+- Resume: `/sy:report <task>`.

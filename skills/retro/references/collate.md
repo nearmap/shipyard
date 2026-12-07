@@ -1,0 +1,3 @@
+# Collate
+
+`collate <folder>` joins the team's retros, marking one sent unapproved with its status: each `retro-<name>-<date>.zip`, or a folder holding `[<name>-]discovery.json`, anywhere under the folder except in folders named `_*`. Call `retro_collate {"src": "<folder>", "out": "<folder>/collation"}`. It writes `collation.json` and `collation.md`, one column per person: measures, patterns and whys by goal, pain points, own skills grouped by closest Shipyard path, and Shipyard findings across people. The newest window per person wins; name each of the `skipped_windows`. Then write `themes.md` per `${CLAUDE_PLUGIN_ROOT}/skills/retro/references/themes.md`.

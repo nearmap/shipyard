@@ -355,3 +355,18 @@ def _gate_tree(root: Path, worker: list[dict], verdict: str = "") -> Path:
     (sub / "agent-w.meta.json").write_text(json.dumps({"agentType": "sy:ship-gate", "spawnDepth": 1}))
     (sub / "agent-v.meta.json").write_text(json.dumps({"agentType": "sy:gate", "parentAgentId": "w", "spawnDepth": 2}))
     return main
+
+
+def test_a_chained_fork_whose_id_sorts_before_its_parents_is_still_read_after_it(tmp_path):
+    def user(uuid: str, text: str) -> dict:
+        at = "2026-03-01T10:00:00Z"
+        return {"type": "user", "uuid": uuid, "timestamp": at, "cwd": "/w", "message": {"content": text}}
+
+    records = [user("u1", "a"), user("u2", "b"), user("u3", "c"), user("u4", "d")]
+    for stem, count in (("a-fork-of-b", 3), ("b-fork-of-c", 2), ("c-root", 1)):
+        _jsonl(tmp_path / "-w" / f"{stem}.jsonl", *({**r, "sessionId": stem} for r in records[:count]))
+    # c-root is the root, b-fork-of-c extends it, a-fork-of-b extends that; ids sort the opposite way
+    rows = {r["session_id"]: r for r in sessions.collect([tmp_path])}
+    assert rows["c-root"]["copied_records"] == 0
+    assert (rows["b-fork-of-c"]["forked_from"], rows["b-fork-of-c"]["copied_records"]) == ("c-root", 1)
+    assert rows["a-fork-of-b"]["copied_records"] == 2, "a's first two records are b's, not its own"

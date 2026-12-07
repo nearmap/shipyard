@@ -64,7 +64,7 @@ def collect(roots: list[Path], since: datetime | None = None, until: datetime | 
             head = _head(main, root, rank)
             if main.stem not in heads or head.order < heads[main.stem].order:
                 heads[main.stem] = head
-    ordered = sorted(heads.values(), key=lambda h: (h.first_at, h.main.stem))
+    ordered = _parents_first(sorted(heads.values(), key=lambda h: (h.first_at, h.main.stem)))
     shared: set[str] = set()
     needed = [False] * len(ordered)
     for i in reversed(range(len(ordered))):
@@ -555,6 +555,7 @@ class _Head:
     root: Path
     order: tuple[int, datetime, str]
     first_uuid: str | None
+    first_session_id: str | None = None
 
     @property
     def first_at(self) -> datetime:
@@ -565,12 +566,39 @@ def _head(main: Path, root: Path, rank: int) -> _Head:
     """The first timestamp in file order and the first record `uuid`: a fork's copied records keep older times."""
     first_at: datetime | None = None
     first_uuid: str | None = None
+    first_session_id: str | None = None
     for record in _Scan()._records(main):
         first_at = first_at or parse_ts(record["timestamp"])
         first_uuid = first_uuid or record.get("uuid")
         if first_uuid:
+            first_session_id = record.get("sessionId")
             break
-    return _Head(main, root, (rank, first_at or datetime.min.replace(tzinfo=UTC), str(main)), first_uuid)
+    order = (rank, first_at or datetime.min.replace(tzinfo=UTC), str(main))
+    return _Head(main, root, order, first_uuid, first_session_id)
+
+
+def _parents_first(ordered: list[_Head]) -> list[_Head]:
+    """Within transcripts sharing a first record `uuid`, the parent first: the one whose `uuid`s the others contain,
+    else the one whose first record's `sessionId` is its own file stem; a tie keeps first-timestamp order."""
+    slots: dict[str, list[int]] = {}
+    for i, head in enumerate(ordered):
+        if head.first_uuid is not None:
+            slots.setdefault(head.first_uuid, []).append(i)
+    result = list(ordered)
+    for indexes in slots.values():
+        if len(indexes) < 2:
+            continue
+        members = [ordered[i] for i in indexes]
+        uuids = {h.main: record_uuids(h.main) for h in members}
+
+        for i, head in zip(indexes, sorted(members, key=lambda h: _parent_rank(h, members, uuids)), strict=True):
+            result[i] = head
+    return result
+
+
+def _parent_rank(head: _Head, members: list[_Head], uuids: dict[Path, frozenset[str]]) -> tuple[int, bool]:
+    held = sum(uuids[o.main] <= uuids[head.main] for o in members if o is not head)
+    return held, head.first_session_id != head.main.stem
 
 
 @dataclass

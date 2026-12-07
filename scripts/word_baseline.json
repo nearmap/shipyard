@@ -1,5 +1,5 @@
 {
-  "base": "b7405fe5df6f6c5552e1daa7a8811b61f5ba43fa",
+  "base": "548aaac3ef9b7180a4200e4b04c51f5f3136c74b",
   "core_workflow_names": 95,
   "phases": {
     "agent:comment-tag": {
@@ -134,13 +134,13 @@
     },
     "skill:mvp": {
       "own": 872,
-      "refs": 2722,
-      "total": 3594
+      "refs": 3909,
+      "total": 4781
     },
     "skill:plan": {
       "own": 711,
-      "refs": 4055,
-      "total": 4766
+      "refs": 5105,
+      "total": 5816
     },
     "skill:pr": {
       "own": 1921,
@@ -148,14 +148,14 @@
       "total": 4470
     },
     "skill:retro": {
-      "own": 2960,
-      "refs": 12746,
-      "total": 15706
+      "own": 390,
+      "refs": 3211,
+      "total": 3601
     },
     "skill:ship": {
       "own": 2787,
-      "refs": 16996,
-      "total": 19783
+      "refs": 18686,
+      "total": 21473
     },
     "skill:shutdown": {
       "own": 1012,
@@ -174,8 +174,8 @@
     },
     "skill:standards": {
       "own": 113,
-      "refs": 0,
-      "total": 113
+      "refs": 395,
+      "total": 508
     },
     "skill:tighten": {
       "own": 4422,

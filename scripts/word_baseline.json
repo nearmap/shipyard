@@ -1,5 +1,5 @@
 {
-  "base": "d5cf98de897c28a53247225c4289de7bc9bfa19a",
+  "base": "6af04fe124186a2df5adc3d0e1bc75a31048a7ec",
   "core_workflow_names": 95,
   "phases": {
     "agent:comment-tag": {
@@ -99,8 +99,8 @@
     },
     "skill:afk": {
       "own": 436,
-      "refs": 3889,
-      "total": 4325
+      "refs": 3840,
+      "total": 4276
     },
     "skill:ci": {
       "own": 343,
@@ -113,9 +113,9 @@
       "total": 2682
     },
     "skill:doit": {
-      "own": 1037,
+      "own": 1039,
       "refs": 10488,
-      "total": 11525
+      "total": 11527
     },
     "skill:explain": {
       "own": 285,
@@ -124,8 +124,8 @@
     },
     "skill:help": {
       "own": 450,
-      "refs": 13845,
-      "total": 14295
+      "refs": 14030,
+      "total": 14480
     },
     "skill:init-repo": {
       "own": 1297,
@@ -133,9 +133,9 @@
       "total": 5417
     },
     "skill:mvp": {
-      "own": 872,
+      "own": 840,
       "refs": 3909,
-      "total": 4781
+      "total": 4749
     },
     "skill:plan": {
       "own": 711,
@@ -149,8 +149,8 @@
     },
     "skill:retro": {
       "own": 210,
-      "refs": 3266,
-      "total": 3476
+      "refs": 3253,
+      "total": 3463
     },
     "skill:ship": {
       "own": 2787,
@@ -164,13 +164,13 @@
     },
     "skill:spec": {
       "own": 3864,
-      "refs": 14826,
-      "total": 18690
+      "refs": 14777,
+      "total": 18641
     },
     "skill:spike": {
-      "own": 843,
-      "refs": 2720,
-      "total": 3563
+      "own": 812,
+      "refs": 2671,
+      "total": 3483
     },
     "skill:standards": {
       "own": 113,

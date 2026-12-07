@@ -6,7 +6,7 @@ Contributions are small, verifiable, and keep the tracker seam clean. This guide
 ## Dev loop
 
 1. Edit the skills, agents, docs, or adapter files.
-2. Validate: `pixi run validate` — checks frontmatter, the agent return contracts, the promises skills make to each other, and the script self-tests. It must pass.
+2. Validate: `pixi run validate` — checks frontmatter, the agent return contracts, the promises skills make to each other, and the script self-tests. It also reports, without failing (SY-003), each phase's loaded words against `scripts/word_baseline.json`, shared-reference citations of skill files, citation cycles, and drift in `scripts/word_count.py`'s `DISPATCHES`; `pixi run validate --word-table` prints the per-phase table. A PR that grows a phase cuts what it can, justifies the rest per SY-002, then re-records the baseline from its own tree, as its last commit, with `python scripts/word_count.py --write-baseline`; re-recording is never a way around the bound. It must pass.
 3. Run the MCP server's own test suite: `pixi run pytest`. It covers `sy_tools/` — the tool surface, both tracker adapters, config resolution, and the secret-scrub path. `validate.py` reads parts of that same tree as text — it requires files under `sy_tools/` to exist and content-checks `sy_tools/server.py` and both adapters — but executes none of it, so neither suite substitutes for the other. Lint and type-check the same tree: `pixi run ruff check sy_tools/` and `pixi run ty check sy_tools/`. CI enforces all four; run them locally rather than finding out from a failed check.
 4. Try the change in a dev build (below).
 5. Commands are namespaced by the plugin name (`sy`): `/sy:plan`, `/sy:spec`, `/sy:ship`, `/sy:doit`, `/sy:spike`, `/sy:mvp`, `/sy:shutdown`, `/sy:afk`, `/sy:retro`, `/sy:pr`, `/sy:ci`, `/sy:explain`, `/sy:whiteboard`, `/sy:help`, `/sy:init-repo`, `/sy:config`.
@@ -30,6 +30,8 @@ claude plugin eval --case 'smoke-*' --runs 1 --ablation none --no-publish --allo
 ```
 
 The `evals/smoke-*` cases start the real `sy` server and check that the agent tool guard refuses a leaf agent's tracker write and dispatch, and that `get-issue` takes `key` for `issue`. The eval sandbox replaces `HOME` and passes no tracker credentials, so no case reaches a tracker.
+
+`python scripts/context_probe.py` prints the first-turn context tokens of `reply ok` and `/sy:ship PROBE-0` with this checkout loaded and the installed `sy` disabled; `--compare-installed` adds the installed plugin's tokens. The figure includes your own CLAUDE.md, memory, other plugins and MCP servers, so compare only runs from one machine and setup. It fails nothing.
 
 **The weekly fixed eval.** `hunt-planted-defect` checks that `sy:hunt` finds the one defect planted in a frozen two-commit diff. Run it with:
 

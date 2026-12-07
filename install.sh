@@ -38,7 +38,7 @@ if command -v claude >/dev/null 2>&1; then
 fi
 
 echo "Validating Shipyard plugin..."
-# validate.py's output is for plugin maintainers; show it only when validation fails.
+# validate.py's output, report-only word-count warnings included, is for plugin maintainers; show it only when validation fails.
 VALIDATE_OUT="$(python "$PLUGIN_ROOT/scripts/validate.py" 2>&1)" || { echo "$VALIDATE_OUT" >&2; exit 1; }
 
 # Exit 2: only tracker settings are missing. /sy:retro and /sy:help never read the tracker, so they still work.

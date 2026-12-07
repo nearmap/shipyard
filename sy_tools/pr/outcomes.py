@@ -15,6 +15,9 @@ import re
 import subprocess
 import sys
 from typing import Any
+from urllib.parse import urlsplit
+
+from .. import sessions
 
 Runner = Callable[[str, dict[str, Any]], dict[str, Any]]
 """Runs one GraphQL query with its variables and returns the response's `data` object."""
@@ -31,8 +34,16 @@ SESSION_TRAILER = re.compile(r"^Claude-Code-Session-Id:\s*(\S+)", re.M)
 APPROACH_MARKER = re.compile(r"^Approach:\s*([\w.:-]+)", re.M)
 """Any approach ID, so a path added later, or a team's own, is kept as written rather than dropped."""
 AGENT_MARKER = re.compile(r"<!--\s*shipyard:agent session=([^\s>]+?)\s*-->")
+TRACKER_URL = re.compile(
+    rf"/browse/({sessions.ISSUE_KEY.pattern})|https?://[\w.-]+/([\w.-]+)/([\w.-]+)/issues/(\d+)"
+)
+"""A key in the body counts only inside a tracker URL, so `UTF-8` or `SHA-256` in prose is never a ticket."""
+BODY_LINK = re.compile(r"\]\(\s*<?([^\s()<>]+)|(https?://[^\s()<>\[\]\"'`]+)")
+DOC_HOSTS = ("docs.google.com", "notion.so")
 
 _ACTOR = "author { __typename login }"
+_FILES = "{ totalCount pageInfo { hasNextPage endCursor } nodes { path additions deletions } }"
+FILES_PAGE_SIZE = 100
 PR_QUERY = f"""
 query($q: String!, $first: Int!, $after: String) {{
   search(query: $q, type: ISSUE, first: $first, after: $after) {{
@@ -43,6 +54,7 @@ query($q: String!, $first: Int!, $after: String) {{
         number url title body state createdAt mergedAt closedAt headRefName baseRefName
         additions deletions changedFiles {_ACTOR}
         mergeCommit {{ oid }}
+        files(first: {FILES_PAGE_SIZE}) {_FILES}
         commits(first: 100) {{
           totalCount
           nodes {{ commit {{ id oid statusCheckRollup {{ state }} }} }}
@@ -73,6 +85,15 @@ query($ids: [ID!]!) {
 """
 """Failed checks of failed commits only: a busy CI posts hundreds of checks per commit, too many for the search."""
 FAILED_CHECKS_BATCH = 50
+
+FILES_QUERY = f"""
+query($owner: String!, $name: String!, $number: Int!, $first: Int!, $after: String) {{
+  repository(owner: $owner, name: $name) {{ pullRequest(number: $number) {{
+    files(first: $first, after: $after) {_FILES}
+  }} }}
+}}
+"""
+"""The changed files past the first page of one PR."""
 
 REVERT_QUERY = """
 query($q: String!, $first: Int!, $after: String) {
@@ -107,6 +128,7 @@ def fetch(
         created = f"{since.isoformat()}..{(until - timedelta(seconds=1)).isoformat()}"
     base = f"repo:{repo} is:pr created:{created} sort:created-asc"
     prs = _search_all(run, PR_QUERY, f"{base} author:{author}")
+    _attach_files(run, repo, prs)
     _attach_failed_checks(run, prs)
     reverts = _search_all(run, REVERT_QUERY, f"{base} revert")
     return rows_from_prs(repo, prs, reverts)
@@ -145,7 +167,8 @@ def parse_pr(repo: str, pr: dict[str, Any]) -> dict[str, Any]:
     others = [r for r in reviews if _login(r) != author]
     commits = [n["commit"] for n in pr["commits"]["nodes"]]
     failed = [c for c in commits if (c["statusCheckRollup"] or {}).get("state") in FAILED_ROLLUP]
-    session_ids = SESSION_TRAILER.findall(pr["body"] or "") + [c["session_id"] for c in comments if c["session_id"]]
+    body = pr["body"] or ""
+    session_ids = SESSION_TRAILER.findall(body) + [c["session_id"] for c in comments if c["session_id"]]
     return {
         "repo": repo,
         "number": pr["number"],
@@ -157,7 +180,9 @@ def parse_pr(repo: str, pr: dict[str, Any]) -> dict[str, Any]:
         "commit_shas": [c["oid"] for c in commits],
         "merge_commit_sha": (pr["mergeCommit"] or {}).get("oid"),
         "session_ids": list(dict.fromkeys(session_ids)),
-        "approach_marker": next(iter(APPROACH_MARKER.findall(pr["body"] or "")), None),
+        "approach_marker": next(iter(APPROACH_MARKER.findall(body)), None),
+        "issue_keys": issue_keys(pr["title"], pr["headRefName"], body),
+        "doc_links": doc_links(body),
         "state": pr["state"],
         "created_at": pr["createdAt"],
         "merged_at": pr["mergedAt"],
@@ -166,6 +191,7 @@ def parse_pr(repo: str, pr: dict[str, Any]) -> dict[str, Any]:
         "additions": pr["additions"],
         "deletions": pr["deletions"],
         "changed_files": pr["changedFiles"],
+        "files": [{k: f[k] for k in ("path", "additions", "deletions")} for f in pr["files"]["nodes"]],
         "review_rounds": len({r["commit"]["oid"] for r in others if r["commit"]}),
         "reviews": dict(Counter(r["state"] for r in others)),
         "comments": sorted(comments, key=lambda c: c["created_at"]),
@@ -173,6 +199,27 @@ def parse_pr(repo: str, pr: dict[str, Any]) -> dict[str, Any]:
         "ci_failed_checks": dict(Counter(name for c in failed for name in _failed_check_names(c))),
         "truncated": _truncated(pr),
     }
+
+
+def issue_keys(title: str, head_ref: str, body: str) -> list[str]:
+    """Ticket keys from the title and branch, plus those inside a tracker URL in the body; deduped, in order.
+
+    A `/browse/<KEY>` path gives `<KEY>`; a code-host issue URL `https://<host>/<owner>/<repo>/issues/<n>` gives
+    `<owner>/<repo>#<n>`. Bare body text is never matched.
+    """
+    keys = sessions.ISSUE_KEY.findall(f"{title}\n{head_ref}")
+    keys += [m[1] or f"{m[2]}/{m[3]}#{m[4]}" for m in TRACKER_URL.finditer(body)]
+    return list(dict.fromkeys(keys))
+
+
+def doc_links(body: str) -> list[str]:
+    """Body links (bare http(s) URLs and Markdown link targets) to a document; deduped, in order.
+
+    A document is a path ending `.md` or containing `/wiki/` (query and fragment ignored), or any page on
+    docs.google.com or notion.so, subdomains included.
+    """
+    links = (m[1] or m[2].rstrip(".,;:!?") for m in BODY_LINK.finditer(body))
+    return list(dict.fromkeys(link for link in links if _is_doc(link)))
 
 
 def classify_comment(node: dict[str, Any], kind: str) -> dict[str, Any]:
@@ -298,6 +345,21 @@ def _attach_failed_checks(run: Runner, prs: list[dict[str, Any]]) -> None:
         i += size
 
 
+def _attach_files(run: Runner, repo: str, prs: list[dict[str, Any]]) -> None:
+    """Append every remaining page of changed files in place to each PR whose first page did not hold them all."""
+    owner, name = repo.split("/")
+    for pr in prs:
+        files, size = pr["files"], FILES_PAGE_SIZE
+        while files["pageInfo"]["hasNextPage"]:
+            variables = {"owner": owner, "name": name, "number": pr["number"], "after": files["pageInfo"]["endCursor"]}
+            size, data = _shrinking(
+                size, lambda n, v=variables: run(FILES_QUERY, {**v, "first": n}), f"files of {repo}#{pr['number']}"
+            )
+            page = data["repository"]["pullRequest"]["files"]
+            files["nodes"] += page["nodes"]
+            files["pageInfo"] = page["pageInfo"]
+
+
 def _shrinking(size: int, call: Callable[[int], dict[str, Any]], what: str) -> tuple[int, dict[str, Any]]:
     """`call(size)`, halving `size` and retrying on a gateway error; returns the size that worked and its result."""
     while True:
@@ -321,7 +383,8 @@ def _failed_check_names(commit: dict[str, Any]) -> list[str]:
 
 def _truncated(pr: dict[str, Any]) -> list[str]:
     """Connections whose first page did not hold everything; the row undercounts them."""
-    out = [k for k in ("commits", "reviews", "reviewThreads", "comments") if pr[k]["totalCount"] > len(pr[k]["nodes"])]
+    connections = ("commits", "reviews", "reviewThreads", "comments", "files")
+    out = [k for k in connections if pr[k]["totalCount"] > len(pr[k]["nodes"])]
     if any(t["comments"]["totalCount"] > len(t["comments"]["nodes"]) for t in pr["reviewThreads"]["nodes"]):
         out.append("reviewThreads.comments")
     if any(
@@ -330,6 +393,12 @@ def _truncated(pr: dict[str, Any]) -> list[str]:
     ):
         out.append("commits.contexts")
     return out
+
+
+def _is_doc(link: str) -> bool:
+    parts = urlsplit(link)
+    path, host = parts.path.lower(), (parts.hostname or "")
+    return path.endswith(".md") or "/wiki/" in path or any(host == h or host.endswith(f".{h}") for h in DOC_HOSTS)
 
 
 def _login(node: dict[str, Any]) -> str | None:

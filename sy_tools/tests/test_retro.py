@@ -819,7 +819,7 @@ def _pr_row(n: int, **extra: object) -> dict:
         {"path": "pixi.lock", "additions": 300, "deletions": 100},
     ]
     row = {"repo": "acme/widgets", "number": n, "created_at": f"2026-11-0{n}T00:00:00Z", "state": "MERGED"}
-    return {**row, "truncated": [], "additions": 362, "deletions": 102, "files": files, **extra}
+    return {**row, "truncated": [], "additions": 362, "deletions": 102, "changed_files": 3, "files": files, **extra}
 
 
 def test_draft_discovery_v3_names_how_each_pr_was_planned_and_sizes_it_without_generated_files(
@@ -829,7 +829,7 @@ def test_draft_discovery_v3_names_how_each_pr_was_planned_and_sizes_it_without_g
     (clone / "src").mkdir(parents=True)
     git = ["git", "-C", str(clone)]
     retro.subprocess.run([*git, "init", "-q"], check=True)
-    retro.subprocess.run([*git, "remote", "add", "origin", "https://github.com/acme/widgets.git"], check=True)
+    retro.subprocess.run([*git, "remote", "add", "origin", "https://example.com/acme/widgets.git"], check=True)
     (clone / ".gitattributes").write_text("gen/** linguist-generated\n")
     retro.subprocess.run([*git, "add", "-A"], check=True)
     ident = ["-c", "user.name=t", "-c", "user.email=t@t"]

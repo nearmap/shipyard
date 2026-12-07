@@ -1560,10 +1560,10 @@ def ship_gate_round(
     entry missing `reviewed_sha`, `verdict` or `findings`, or with non-list `findings`, is refused and writes
     nothing, and a re-send of the last recorded round changes nothing. Every call returns the budget against
     `ship.escalation.max_gate_rounds` (substantive rounds only), each root cause's count of rounds that
-    accepted it, the breaking recurrences in the last round, the `recurrence_deferred` keys (those whose latest
-    finding is a recurrence deferral: accepted non-breaking, two earlier rounds accepted it, recorded `deferred` with
-    `reason: recurrence`), and whether the next pass is terminal. A transition the contract forbids is logged in
-    `transition_log` and still applied.
+    accepted it, the breaking recurrences in the last round, the `recurrence_deferred` keys (those whose accepting
+    findings, in the latest round that accepted them, are all recurrence deferrals: accepted non-breaking, two
+    earlier rounds accepted it, recorded `deferred` with `reason: recurrence`), and whether the next pass is
+    terminal. A transition the contract forbids is logged in `transition_log` and still applied.
     """
     if sum(x is not None for x in (entry, findings, human_thread_fix)) > 1:
         raise ToolError(

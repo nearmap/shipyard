@@ -226,7 +226,8 @@ def derive(state: dict[str, Any], cap: int) -> dict[str, Any]:
     human-thread fix, numbered past `gate_rounds_budget_base` by its own integer `round`, else its log position. A
     round not yet finished counts, so an interrupted round never frees budget. The pass after a round that accepted
     only non-breaking findings is terminal; a terminal pass that fixed some is followed by one more, which fixes
-    none (`terminal_may_fix`). `recurrence_deferred` lists the keys whose latest finding is a recurrence deferral.
+    none (`terminal_may_fix`). `recurrence_deferred` lists the keys whose accepting findings, in the latest round
+    that accepted them, are all recurrence deferrals.
     """
     raw = _log(state)
     log = [e for e in raw if isinstance(e, dict)]
@@ -235,11 +236,6 @@ def derive(state: dict[str, Any], cap: int) -> dict[str, Any]:
     last = log[-1] if log else {}
     prev = log[-2] if len(log) > 1 else {}
     earlier = _accept_rounds(log[:-1])
-    latest = {
-        f["root_cause_key"]: f.get("disposition") == "deferred" and f.get("reason") == RECURRENCE
-        for e in log
-        for f in _findings(e)
-    }
     breaking_recurrences = sorted(
         {
             f["root_cause_key"]
@@ -252,7 +248,7 @@ def derive(state: dict[str, Any], cap: int) -> dict[str, Any]:
         "budget": {"used": used, "cap": cap, "left": max(cap - used, 0), "base": base},
         "prior_accepts": dict(_accept_rounds(log).most_common()),
         "breaking_recurrences": breaking_recurrences,
-        "recurrence_deferred": sorted(k for k, deferred in latest.items() if deferred),
+        "recurrence_deferred": _recurrence_deferred(log),
         "next_pass_terminal": _all_low(last) and not (last.get("terminal_pass") and prev.get("terminal_pass")),
         "terminal_may_fix": not last.get("terminal_pass"),
     }
@@ -281,6 +277,18 @@ def _accept_rounds(log: list[Any]) -> Counter[str]:
         if isinstance(e, dict):
             counts.update({f["root_cause_key"] for f in _findings(e) if f.get("disposition") in ACCEPTS})
     return counts
+
+
+def _recurrence_deferred(log: list[dict[str, Any]]) -> list[str]:
+    capped: dict[str, bool] = {}
+    for e in log:
+        accepting: dict[str, list[dict[str, Any]]] = {}
+        for f in _findings(e):
+            if f.get("disposition") in ACCEPTS:
+                accepting.setdefault(f["root_cause_key"], []).append(f)
+        for key, found in accepting.items():
+            capped[key] = all(f["disposition"] == "deferred" and f.get("reason") == RECURRENCE for f in found)
+    return sorted(k for k, deferred in capped.items() if deferred)
 
 
 def _cap_recurrences(findings: list[Any], earlier: Counter[str]) -> None:

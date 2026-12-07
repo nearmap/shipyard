@@ -73,12 +73,16 @@ def test_an_unfinished_round_still_spends_budget_and_a_raise_moves_the_floor():
 def test_a_breaking_recurrence_needs_two_earlier_accepting_rounds():
     log = [
         {"round": 1, "human_thread_fix": False, **_round(_finding("k"), _finding("r", "rejected"))},
-        {"round": 2, "human_thread_fix": False, **_round(_finding("k", "deferred"), _finding("r", "rejected"))},
-        {"round": 3, **_round(_finding("k", "rejected"), _finding("r"), _finding("k2"))},
+        {
+            "round": 2,
+            "human_thread_fix": False,
+            **_round(_finding("k", "deferred"), _finding("r", "rejected"), _finding("o")),
+        },
+        {"round": 3, **_round(_finding("k", "rejected"), _finding("r"), _finding("k2"), _finding("o"))},
     ]
     derived = ship_events.derive({"gate_round_log": log}, cap=5)
-    assert derived["breaking_recurrences"] == ["k"], "r was only ever rejected before; k2 is new"
-    assert derived["prior_accepts"] == {"k": 2, "r": 1, "k2": 1}
+    assert derived["breaking_recurrences"] == ["k"], "r was only ever rejected before; k2 is new; o has one earlier"
+    assert derived["prior_accepts"] == {"k": 2, "o": 2, "r": 1, "k2": 1}
 
 
 def _twice_accepted(*findings: dict[str, Any]) -> dict[str, Any]:
@@ -88,6 +92,8 @@ def _twice_accepted(*findings: dict[str, Any]) -> dict[str, Any]:
 
 NB = _finding("nb", impact="non-breaking")
 NO_IMPACT = {k: v for k, v in _finding("ni").items() if k != "impact"}
+K = _finding("k", impact="non-breaking")
+K_REJECTED = _finding("k", "rejected", impact="non-breaking")
 
 
 def test_a_non_breaking_key_two_earlier_rounds_accepted_is_deferred_and_still_counted():
@@ -121,8 +127,20 @@ def test_the_cap_holds_on_fill_in_late_findings_and_re_send():
     assert ship_events.record_round(state, _round(NB), None, None) == {}, "a re-send of the capped round matches"
     state |= ship_events.add_findings(state, [_finding("late", impact="non-breaking")])
     assert ship_events.derive(state, cap=5)["recurrence_deferred"] == ["late", "nb"]
-    round_two = {**state, "gate_rounds_total": 2, "gate_round_log": [state["gate_round_log"][0], _round(NB)]}
-    assert ship_events.record_round(round_two, _round(NB), None, None) == {}, "a re-send counts only rounds before it"
+    a, b = _finding("a", impact="non-breaking"), _finding("b", impact="non-breaking")
+    log = [
+        {"round": 1, "human_thread_fix": False, **_round(a, b)},
+        {"round": 2, "human_thread_fix": False, **_round(a)},
+    ]
+    mixed = {"phase_active": "GATE", "gate_rounds_total": 2, "gate_round_log": log}
+    mixed |= ship_events.record_round(mixed, _round(a, b), None, None)
+    assert ship_events.record_round(mixed, _round(a, b), None, None) == {}, "a re-send counts only rounds before it"
+    assert mixed["gate_rounds_total"] == 3
+    first = {"round": 1, "human_thread_fix": False, **_round(K)}
+    once = {"phase_active": "GATE", "gate_rounds_total": 1, "gate_round_log": [first]}
+    once |= ship_events.record_round(once, _round(K), None, None)
+    late = ship_events.add_findings(once, [K])["gate_round_log"][-1]["findings"][-1]
+    assert late["disposition"] == "accepted" and "reason" not in late, "late findings count only rounds before theirs"
 
 
 def test_a_round_saved_before_the_cap_still_matches_its_re_send():
@@ -132,7 +150,7 @@ def test_a_round_saved_before_the_cap_still_matches_its_re_send():
     assert ship_events.record_round(state, _round(NB), None, None) == {}, "an uncapped saved round matches as sent"
 
 
-def test_recurrence_deferred_lists_each_key_whose_latest_finding_is_a_recurrence_deferral():
+def test_recurrence_deferred_lists_each_key_its_last_accepting_round_deferred_for_recurrence():
     k = _finding("k", impact="non-breaking")
     state = _twice_accepted(NB, k)
     stray = {**_finding("r", "rejected"), "reason": "recurrence"}
@@ -144,6 +162,30 @@ def test_recurrence_deferred_lists_each_key_whose_latest_finding_is_a_recurrence
     derived = ship_events.derive(state, cap=5)
     assert derived["recurrence_deferred"] == ["nb"], "nb stays capped past a round without it; k is re-recorded"
     assert derived["breaking_recurrences"] == ["k"], derived
+
+
+@pytest.mark.parametrize("third", [(K, K_REJECTED), (K_REJECTED, K)], ids=["capped-first", "rejected-first"])
+def test_a_rejected_finding_beside_a_recurrence_deferral_leaves_its_key_deferred(third):
+    state = _twice_accepted(K)
+    state |= ship_events.record_round(state, _round(*third), None, None)
+    assert ship_events.derive(state, cap=5)["recurrence_deferred"] == ["k"]
+
+
+def test_a_later_rejection_of_a_deferred_key_leaves_it_deferred():
+    state = _twice_accepted(K)
+    state |= ship_events.record_round(state, _round(K), None, None)
+    late = state | ship_events.add_findings(state, [K_REJECTED])
+    assert ship_events.derive(late, cap=5)["recurrence_deferred"] == ["k"], "a late rejection in the same round"
+    state |= ship_events.finish_round(state, False, ["gate-finding"])
+    state |= ship_events.record_round(state, _round(K_REJECTED), None, None)
+    assert ship_events.derive(state, cap=5)["recurrence_deferred"] == ["k"], "a rejection in a later round"
+
+
+def test_a_breaking_finding_beside_a_capped_one_keeps_its_key_off_the_deferred_list():
+    state = _twice_accepted(K)
+    state |= ship_events.record_round(state, _round(_finding("k"), K), None, None)
+    derived = ship_events.derive(state, cap=5)
+    assert derived["recurrence_deferred"] == [] and derived["breaking_recurrences"] == ["k"], derived
 
 
 def test_an_illegal_transition_is_logged_and_still_applied(state):

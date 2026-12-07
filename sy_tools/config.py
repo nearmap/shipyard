@@ -551,13 +551,8 @@ def scratch_dir(identifier: str) -> Path:
     and it must be absolute. An identifier that does not stay inside the resolved root is refused.
     """
     root = Path(str(get("scratch.dir")))
-    if not root.is_absolute():
-        raise ConfigError(
-            f"scratch.dir resolved to {str(root)!r}, which is not absolute. A relative scratch.dir "
-            "resolves against whatever directory happens to be the current process's cwd, which can "
-            "put the write sandbox this backs inside the very checkout it must stay outside of. Set "
-            "scratch.dir to an absolute path, or leave it unset to use the shipped default."
-        )
+    if relative := _relative_scratch_root(root):
+        raise ConfigError(relative)
     refusal = ConfigError(
         f"refusing to create a scratch directory for {identifier!r}: an identifier must be a "
         "relative name that stays inside the resolved scratch root."
@@ -857,9 +852,23 @@ def _post_resolution_violations(values: dict, provenance: dict[str, str]) -> lis
             f"tracker {tracker!r} (from {provenance.get('tracker')}) has no adapter under skills/tracker/. "
             f"Known trackers: {', '.join(_known_trackers()) or 'none'}."
         )
+    if relative := _relative_scratch_root(Path(str(flat.get("scratch.dir")))):
+        errors.append(f"{relative} (from {provenance.get('scratch.dir')})")
     errors.extend(_tracker_violations(flat))
     errors.extend(_validate_models(values, provenance))
     return errors
+
+
+def _relative_scratch_root(root: Path) -> str | None:
+    """Why `root` cannot be the scratch root, or None when it is absolute."""
+    if root.is_absolute():
+        return None
+    return (
+        f"scratch.dir resolved to {str(root)!r}, which is not absolute. A relative scratch.dir "
+        "resolves against whatever directory happens to be the current process's cwd, which can "
+        "put the write sandbox this backs inside the very checkout it must stay outside of. Set "
+        "scratch.dir to an absolute path, or leave it unset to use the shipped default."
+    )
 
 
 def _tracker_violations(flat: dict[str, object]) -> list[str]:

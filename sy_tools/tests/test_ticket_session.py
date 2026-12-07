@@ -1,0 +1,61 @@
+"""`ticket_session`: the UserPromptSubmit hook that names a session after its ticket, and the lookup tool."""
+from __future__ import annotations
+
+import io
+import json
+from pathlib import Path
+import sys
+
+import pytest
+
+from sy_tools import config, server, ticket_session
+
+SESSION = "0b8f2c1e-3d4a-4f5b-9c6d-7e8f9a0b1c2d"
+
+
+@pytest.fixture
+def scratch(tmp_path, monkeypatch) -> Path:
+    root = tmp_path / "scratch"
+    root.mkdir()
+    real_get = config.get
+    monkeypatch.setattr(config, "get", lambda key, **kw: str(root) if key == "scratch.dir" else real_get(key, **kw))
+    return root
+
+
+def _hook(monkeypatch, capsys, prompt: str, title: str | None = None) -> tuple[int, str]:
+    event = {"hook_event_name": "UserPromptSubmit", "prompt": prompt, "session_id": SESSION, "cwd": "/repo"}
+    if title is not None:
+        event["session_title"] = title
+    monkeypatch.setattr(sys, "argv", ["ticket_session", "hook"])
+    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(event)))
+    code = ticket_session.main()
+    return code, capsys.readouterr().out
+
+
+def test_a_ticket_prompt_names_the_session_and_the_tool_finds_it(scratch, monkeypatch, capsys):
+    code, out = _hook(monkeypatch, capsys, "/sy:ship AM-12 now please")
+    assert code == 0
+    assert json.loads(out)["hookSpecificOutput"]["sessionTitle"] == "AM-12 sy:ship"
+    found = server.ticket_session(ticket="AM-12")["session"]
+    assert (found["name"], found["session_id"], found["workflow"]) == ("AM-12 sy:ship", SESSION, "ship")
+
+
+def test_a_later_workflow_renames_a_title_this_hook_wrote(scratch, monkeypatch, capsys):
+    _, out = _hook(monkeypatch, capsys, "/sy:ship AM-12", title="AM-12 sy:spec")
+    assert json.loads(out)["hookSpecificOutput"]["sessionTitle"] == "AM-12 sy:ship"
+
+
+def test_a_title_the_user_chose_is_kept_and_recorded_as_the_address(scratch, monkeypatch, capsys):
+    code, out = _hook(monkeypatch, capsys, "/sy:ship AM-12", title="my glossary work")
+    assert (code, out) == (0, ""), "a user's own title must never be overwritten"
+    assert server.ticket_session(ticket="AM-12")["session"]["name"] == "my glossary work"
+
+
+@pytest.mark.parametrize("prompt", ["/sy:pr", "please /sy:ship AM-12", "/ship AM-12", "/sy:ship AM-12x"])
+def test_a_prompt_that_starts_no_ticket_run_writes_nothing(scratch, monkeypatch, capsys, prompt):
+    assert _hook(monkeypatch, capsys, prompt) == (0, "")
+    assert not list(scratch.rglob(ticket_session.FILENAME))
+
+
+def test_an_unknown_ticket_has_no_session(scratch):
+    assert server.ticket_session(ticket="AM-99") == {"session": None}

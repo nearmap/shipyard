@@ -62,6 +62,7 @@ TOOL_NAMES = {
     "retro_report",
     "review_bundle",
     "run_state",
+    "ticket_session",
     "scratch_dir",
     "set-status",
     "ship_gate_round",

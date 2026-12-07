@@ -46,6 +46,7 @@ from . import SERVER_NAME, SERVER_VERSION, config, memory, retro, secrets, ship_
 from . import preflight as preflight_cache  # aliased: the `preflight` tool below shadows the module name
 from . import review_bundle as review_bundle_module  # aliased: the `review_bundle` tool below shadows the module name
 from . import run_state as run_states  # aliased: the `run_state` tool below shadows the module name
+from . import ticket_session as ticket_sessions  # aliased: the tool below shadows the module name
 from .atomic import atomic_write
 from .pr import comment as pr_comments
 from .ship_metrics import SCHEMA_ID, ShipMetricsV1
@@ -1515,6 +1516,21 @@ def run_state(
             if not fields:
                 return {"path": str(path), "state": run_states.load(path) if path.is_file() else None}
             return {"path": str(path), "state": run_states.write(directory, ticket, fields)}
+    except (ValueError, config.ConfigError) as exc:
+        raise ToolError(str(exc)) from None
+
+
+@tool("ticket_session", writes=False)
+def ticket_session(ticket: Annotated[str, Field(description="The ticket key, e.g. PROJ-123.")]) -> dict[str, Any]:
+    """The session that last started a `/sy:<workflow> <ticket>` run, so another session can message it.
+
+    Returns `{"session": null}` when no session has. Otherwise `session` holds `name`, the address `SendMessage`
+    takes once `ListAgents` lists it as live, plus `session_id`, `workflow`, `cwd` and `updated_at`. A name
+    `ListAgents` does not list is a session that has ended: say so, and never message its `session_id`.
+    """
+    _required(ticket=ticket)
+    try:
+        return {"session": ticket_sessions.load(ticket)}
     except (ValueError, config.ConfigError) as exc:
         raise ToolError(str(exc)) from None
 

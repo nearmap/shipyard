@@ -17,8 +17,6 @@ Classify:
 - ready PR → inspect coverage freshness;
 - merged PR → set the task `done` if needed via the `tracker` skill and clean only recorded paths.
 
-Suggest, as a single optional aside (not an `## Action needed` block, per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/user-interaction.md`), that the user run `/rename ship <task> <slug>` once loaded.
-
 ## Resolve start model
 
 Parent-owned, resolved once before START is dispatched (this worker never picks its own model or effort), from the plan's ship profile through the resolver, live:

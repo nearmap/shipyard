@@ -8,7 +8,7 @@ Reconstruct the delta, not total history:
 4. inspect current non-terminal leaves, statuses, and blockers;
 5. open older PRs/comments only when a current shape decision cannot be settled from durable summaries.
 
-Use `sy:sweep` for large tails; direct-read small cohesive ticket text. Suggest, as a single optional aside (not a gate), that the user run `/rename plan <epic> <slug>` once loaded.
+Use `sy:sweep` for large tails; direct-read small cohesive ticket text.
 
 ## Reconcile leaves
 

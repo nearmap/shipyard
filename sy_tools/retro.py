@@ -543,9 +543,17 @@ def record(out: Path, updates: dict[str, Any]) -> dict[str, Any]:
     assert not unknown, f"retro_record does not write {sorted(unknown)}; it writes {sorted(allowed)}"
     removable = {*RECORD_UPSERT, *RECORD_MERGE}
     remove = updates.get("remove") or {}
+    assert isinstance(remove, dict) and all(
+        isinstance(v, list) and all(isinstance(x, str) for x in v) for v in remove.values()
+    ), f"retro_record's remove is {{field: [id, name or key]}}, not {remove!r}"
     assert set(remove) <= removable, f"retro_record removes only from {sorted(removable)}, not {sorted(remove)}"
     path = out / "discovery.json"
     disc = json.loads(path.read_text(encoding="utf-8"))
+    for field_name, named in remove.items():
+        entries = disc.get(field_name) or []
+        held = {e[RECORD_UPSERT[field_name]] for e in entries} if field_name in RECORD_UPSERT else set(entries)
+        missing = sorted(set(named) - held)
+        assert not missing, f"retro_record cannot remove {missing} from {field_name}: no such entry"
     for field_name, gone in remove.items():
         if field_name in RECORD_UPSERT:
             key = RECORD_UPSERT[field_name]
@@ -578,7 +586,7 @@ def record(out: Path, updates: dict[str, Any]) -> dict[str, Any]:
         approval["approved_at"] = datetime.now(UTC).isoformat(timespec="seconds")
     if approval.get("status") == "approved" and "approval" in updates:
         approval["sha256"] = _approval_hashes(out, disc)
-    jsonschema.validate(disc, _read_json(SCHEMA))
+    _STRICT_VALIDATOR(_read_json(SCHEMA)).validate(disc)
     atomic_write(path, json.dumps(disc, indent=1) + "\n")
     return {"discovery": str(path), "written": sorted(updates), "patterns": len(disc["patterns"])}
 
@@ -1920,7 +1928,7 @@ def _seed_cache(
     ended = {r["session_id"]: r.get("ended_at") for r in _read_jsonl(seed / "sessions.jsonl")}
     facets = seed / LOCAL_FACETS if (seed / LOCAL_FACETS).is_file() else seed / "facets.jsonl"
     old = {f["session_id"]: f for f in _read_jsonl(facets)}
-    valid = jsonschema.Draft202012Validator(facet_schema).is_valid
+    valid = _STRICT_VALIDATOR(facet_schema).is_valid
     added = 0
     for r in rows:
         s = r["session_id"]

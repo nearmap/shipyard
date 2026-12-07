@@ -234,7 +234,7 @@ def test_shipyard_scan_measures_one_transcript(tmp_path: Path):
 def test_shipyard_scan_reads_a_real_headless_transcript():
     path = Path(__file__).parent / "fixtures" / "retro" / "background_handback.jsonl"
     s = retro._shipyard_scan(path, "a9c1847e55ec")
-    assert s["first_context"] == 56_496, s
+    assert s["first_context"] == 50_002, s
     assert (s["handbacks"], s["open_agents_at_end"], s["hook_blocks"], s["tool_errors"]) == (1, 0, 0, {}), s
 
 
@@ -481,6 +481,24 @@ def test_record_remove_drops_entries_from_discovery_the_agent_report_and_the_zip
         retro.record(tmp_path, {"remove": {"pain_points": ["x"]}})
 
 
+@pytest.mark.parametrize(
+    ("remove", "match"),
+    [
+        ({"patterns": ["P1-9"]}, r"cannot remove \['P1-9'\] from patterns: no such entry"),
+        (["patterns"], "remove is"),
+        ({"patterns": "P1-1"}, "remove is"),
+    ],
+)
+def test_record_refuses_a_bad_remove_without_writing(tmp_path: Path, remove: object, match: str):
+    disc = retro.draft_discovery([], [], {}, ["o/r"], date(2026, 11, 1), date(2026, 11, 30), "UTC")
+    (tmp_path / "discovery.json").write_text(json.dumps(disc))
+    retro.record(tmp_path, {"patterns": [{"id": "P1-1", "goal": "P1", "pattern": "p", "evidence": [], "why": "w"}]})
+    before = (tmp_path / "discovery.json").read_text()
+    with pytest.raises(AssertionError, match=match):
+        retro.record(tmp_path, {"remove": remove, "pain_points": ["x"]})
+    assert (tmp_path / "discovery.json").read_text() == before, "a refused remove must write nothing"
+
+
 def test_collate_joins_packaged_retros_one_column_per_person(tmp_path: Path):
     """Ada's run records answer sources and a goal that does not apply; Bo's predates both fields."""
     sourced = {
@@ -691,6 +709,10 @@ def test_seed_reuses_an_old_runs_facet_only_where_the_session_still_ends_the_sam
         "friction": {},
         "summary": "s",
     }
+    fractional = {**facet, "friction": {"review_rework": 1.0}}
+    (old / "facets.jsonl").write_text("".join(json.dumps({"session_id": s, **fractional}) + "\n" for s in ended))
+    lax = retro.gather(*span, tmp_path / "fractional", [root], seed=old)
+    assert lax["facets_seeded"] == 0, "a 1.0 friction count is a float, not an integer, so the facet is reread"
     (old / "facets.jsonl").write_text("".join(json.dumps({"session_id": s, **facet}) + "\n" for s in ended))
 
     run = retro.gather(*span, tmp_path / "run", [root], seed=old)

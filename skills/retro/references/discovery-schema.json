@@ -575,6 +575,9 @@
                   "session": {
                     "type": "string"
                   },
+                  "chat": {
+                    "type": "string"
+                  },
                   "skills": {
                     "type": "array",
                     "items": {

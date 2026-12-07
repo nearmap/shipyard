@@ -226,7 +226,8 @@ def test_collate_folds_a_fork_into_its_parents_chat_and_reads_a_v3_file_without_
     sig: dict = {"first_context": 1, "peak_context": 2, "compactions": 0, "clears": [], "tool_errors": {}}
     sig |= dict.fromkeys(("validation_errors", "hook_blocks", "classifier_denials", "handbacks", "handback_chars"), 0)
     sig |= {"ask_wait_minutes": [], "pointers": {}}
-    sessions = [{"session": s, "skills": [k], **sig} for s, k in (("p1000000", "sy:spec"), ("f1000000", "sy:ship"))]
+    pairs = (("p1000000", "sy:spec"), ("f1000000", "sy:ship"))
+    sessions = [{"session": s, "chat": "p1000000", "skills": [k], **sig} for s, k in pairs]
     v3["shipyard_feedback"] = {"summary": "s", "signals": {"sessions": sessions, "totals": {}}, "findings": []}
     parent = _facet("p1000000", human_turns={"steering": 2}, friction={"tool_or_env": 1}, outputs=["plan"])
     fork = _facet(
@@ -426,3 +427,94 @@ def test_collate_refuses_a_zip_holding_two_people_and_reports_a_missing_key_as_a
     drift = collate(tmp_path, tmp_path / "out")["drift"]
     absent = {"file": "team/discovery.json", "kind": "absent", "path": "$.generated_at", "detail": "collate reads it"}
     assert absent in drift, drift
+
+
+SIGNAL = {"session": "s1", "skills": ["sy:ship"]}
+OWN = {"runs": 1, "kind": "skill", "source_found": True}
+PATTERN = {"id": "P1-1", "goal": "P1", "pattern": "p", "evidence": [], "why": "w"}
+OFF_SCHEMA = {
+    "forks as a list": ({"sessions": {"count": 1, "forks": ["a"]}}, None, "$.sessions.forks"),
+    "forks as a string": ({"sessions": {"count": 1, "forks": "a"}}, None, "$.sessions.forks"),
+    "a signal without a session": (
+        {
+            "sessions": {"count": 1, "shipyard": {"level": "regular"}},
+            "shipyard_feedback": {"signals": {"sessions": [{"skills": ["sy:ship"]}, SIGNAL]}},
+        },
+        None,
+        "$.shipyard_feedback.signals.sessions[0]",
+    ),
+    "an approach of objects": ({}, {"approach": [{"kind": "planned"}]}, "L1.approach"),
+    "closest of mixed types": (
+        {"own_skills": [{"name": "a", "closest": 3, **OWN}, {"name": "b", "closest": "x", **OWN}]},
+        None,
+        "$.own_skills[0].closest",
+    ),
+    "a source as a list": ({"patterns": [{**PATTERN, "source": ["own_words"]}]}, None, "$.patterns[0].source"),
+    "approval status as an object": ({"approval": {"status": {"ok": True}}}, None, "$.approval.status"),
+}
+
+
+@pytest.mark.parametrize("disc_extra,facet_extra,path", OFF_SCHEMA.values(), ids=OFF_SCHEMA.keys())
+def test_collate_reports_an_off_schema_value_as_drift_instead_of_raising(
+    tmp_path: Path, disc_extra: dict, facet_extra: dict | None, path: str
+):
+    _run(tmp_path, "w1", "ada", _disc(**disc_extra), [_facet("s1", **(facet_extra or {}))])
+    summary = collate(tmp_path, tmp_path / "out")
+    assert (tmp_path / "out" / "collation.json").is_file()
+    assert ("schema_error", path) in {(d["kind"], d["path"]) for d in summary["drift"]}, summary["drift"]
+
+
+def test_collate_reports_an_unreadable_zip_and_pools_the_rest(tmp_path: Path):
+    _run(tmp_path, "w1", "ada", _disc())
+    (tmp_path / "bo").mkdir()
+    (tmp_path / "bo" / "retro-bo-2026-11-28.zip").write_bytes(b"not a zip")
+    summary = collate(tmp_path, tmp_path / "out")
+    assert [p["name"] for p in summary["people"]] == ["ada"], summary
+    bad = [d for d in summary["drift"] if d["file"] == "bo/retro-bo-2026-11-28.zip"]
+    assert [d["kind"] for d in bad] == ["schema_error"], summary["drift"]
+
+
+def test_collate_leaves_unmeasured_rework_and_unsized_prs_out_of_shares_medians_and_pairs(tmp_path: Path):
+    """#1 is reworked and #2 is not in a window measuring rework; #3's window does not measure it; #2 has no size."""
+    unsized = {**_pr("acme/widgets#2", 0), "size": {}}
+    measured = {"goals": {"T1": {"prs_reworked_after_review": ["acme/widgets#1"]}}}
+    _run(
+        tmp_path,
+        "w48",
+        "ada",
+        _disc("2026-11-23", "2026-11-29", prs=[_pr("acme/widgets#1", 10), unsized], analysis=measured),
+    )
+    _run(tmp_path, "w47", "ada", _disc("2026-11-16", "2026-11-22", prs=[_pr("acme/widgets#3", 30)]))
+    collate(tmp_path, tmp_path / "out")
+    body = json.loads((tmp_path / "out" / "collation.json").read_text())
+    outcomes = body["people"][0]["outcomes"]
+    assert (outcomes["rework_share"], outcomes["median_size"]) == (0.5, 20), outcomes
+    est = body["team_estimates"]
+    assert (est["reworked"]["people"]["ada"]["n"], est["review_rounds"]["people"]["ada"]["n"]) == (1, 2), est
+
+
+def test_collate_flags_facets_short_of_the_session_count_and_bounds_overlapping_windows(tmp_path: Path):
+    _run(tmp_path, "w1", "ada", _disc(sessions={"count": 3, "shipyard": {"level": "none"}}), [_facet("s1")])
+    for folder, since, until in (("w1", "2026-11-01", "2026-11-28"), ("w2", "2026-11-15", "2026-12-12")):
+        _run(tmp_path, folder, "bo", _disc(since, until, sessions={"count": 2, "shipyard": {"level": "none"}}))
+    summary = collate(tmp_path, tmp_path / "out")
+    caveat = {"file": "w1/ada-facets.jsonl", "kind": "caveat", "path": "$", "detail": "facets cover 1/3 sessions"}
+    assert caveat in summary["drift"], summary["drift"]
+    _, bo = json.loads((tmp_path / "out" / "collation.json").read_text())["people"]
+    assert bo["sessions"]["without_facets"] == "4 (overlapping windows, upper bound)", bo["sessions"]
+
+
+def test_collate_folds_two_forks_of_an_unpooled_parent_into_one_chat_led_by_the_earlier(tmp_path: Path):
+    forks = {"f1": "p0", "f2": "p0"}
+    early = _facet("f2", work_type="debug", start="2026-11-02T00:00:00Z")
+    late = _facet("f1", start="2026-11-03T00:00:00Z")
+    _run(
+        tmp_path,
+        "w1",
+        "ada",
+        _disc(sessions={"count": 2, "forks": forks, "shipyard": {"level": "none"}}),
+        [late, early],
+    )
+    collate(tmp_path, tmp_path / "out")
+    (ada,) = json.loads((tmp_path / "out" / "collation.json").read_text())["people"]
+    assert (ada["sessions"]["chats"], ada["work_types"]) == (1, {"debug": 1}), ada

@@ -96,7 +96,7 @@ def collate(src: Path, out: Path) -> dict[str, Any]:
     drift: list[dict[str, Any]] = []
     redactions: Counter = Counter()
     by_name: dict[str, list[dict[str, Any]]] = {}
-    for name, label, raw, facets_label, facets_raw in _retros(src):
+    for name, label, raw, facets_label, facets_raw in _retros(src, drift):
         window = _window(label, raw, facets_label, facets_raw, schema, drift)
         by_name.setdefault(name, []).append(window)
     assert by_name, f"no retro under {src}"
@@ -127,8 +127,11 @@ def collate(src: Path, out: Path) -> dict[str, Any]:
     }
 
 
-def _retros(src: Path) -> list[tuple[str, str, bytes, str, bytes | None]]:
-    """`(person, discovery label, discovery bytes, facets label, facets bytes or None)` per retro under `src`."""
+def _retros(src: Path, drift: list[dict[str, Any]]) -> list[tuple[str, str, bytes, str, bytes | None]]:
+    """`(person, discovery label, discovery bytes, facets label, facets bytes or None)` per retro under `src`.
+
+    An unreadable zip is reported in `drift` and skipped.
+    """
     found = []
 
     def kept(path: Path) -> bool:
@@ -142,26 +145,32 @@ def _retros(src: Path) -> list[tuple[str, str, bytes, str, bytes | None]]:
 
     zips = sorted(filter(kept, src.rglob("*.zip")))
     for z in zips:
-        with zipfile.ZipFile(z) as zf:
-            files = [n for n in zf.namelist() if not appledouble(n) and not n.endswith("/")]
-            base, count = Counter(Path(n).name for n in files).most_common(1)[0] if files else ("", 0)
-            assert count < 2, f"{z} holds two files named {base}: send one zip per person"
-            for member in files:
-                base = Path(member).name
-                if base.endswith("discovery.json"):
-                    prefix = base[: -len("discovery.json")]
-                    owner = named(prefix.strip("-") or (z.parent.name if z.parent != src else z.stem), z)
-                    facets = str(Path(member).with_name(f"{prefix}facets.jsonl").as_posix())
-                    label = str(z.relative_to(src))
-                    found.append(
-                        (
-                            owner,
-                            f"{label}:{member}",
-                            zf.read(member),
-                            f"{label}:{facets}",
-                            zf.read(facets) if facets in files else None,
+        label = str(z.relative_to(src))
+        here = []
+        try:
+            with zipfile.ZipFile(z) as zf:
+                files = [n for n in zf.namelist() if not appledouble(n) and not n.endswith("/")]
+                base, count = Counter(Path(n).name for n in files).most_common(1)[0] if files else ("", 0)
+                assert count < 2, f"{z} holds two files named {base}: send one zip per person"
+                for member in files:
+                    base = Path(member).name
+                    if base.endswith("discovery.json"):
+                        prefix = base[: -len("discovery.json")]
+                        owner = named(prefix.strip("-") or (z.parent.name if z.parent != src else z.stem), z)
+                        facets = str(Path(member).with_name(f"{prefix}facets.jsonl").as_posix())
+                        here.append(
+                            (
+                                owner,
+                                f"{label}:{member}",
+                                zf.read(member),
+                                f"{label}:{facets}",
+                                zf.read(facets) if facets in files else None,
+                            )
                         )
-                    )
+        except zipfile.BadZipFile as e:
+            drift.append(_drift(label, "schema_error", "$", f"not a readable zip: {e}"))
+            continue
+        found += here
     packaged = {z.parent for z in zips}
     for d in sorted(d for d in src.rglob("*discovery.json") if kept(d) and not appledouble(d.name)):
         prefix = d.name[: -len("discovery.json")]
@@ -226,7 +235,13 @@ def _window(
             if not isinstance(f.get("session_id"), str):
                 drift.append(_drift(facets_label, "absent", f"L{n}.session_id", "collate reads it"))
                 continue
+            approach = f.get("approach")
+            if not (approach is None or isinstance(approach, str) or _strings(approach)):
+                drift.append(_drift(facets_label, "schema_error", f"L{n}.approach", "not a string or strings"))
             facets.append(f)
+        count = _dig(disc, "sessions", "count")
+        if isinstance(count, int) and len(facets) < count:
+            drift.append(_drift(facets_label, "caveat", "$", f"facets cover {len(facets)}/{count} sessions"))
     return {"file": label, "disc": disc, "facets": facets}
 
 
@@ -241,7 +256,8 @@ def _person(name: str, windows: list[dict[str, Any]], redactions: Counter) -> di
                 facets[f["session_id"]], origin[f["session_id"]] = f, w
     forks: dict[str, str] = {}
     for w in reversed(windows):
-        forks.update({k: v for k, v in (_dig(w["disc"], "sessions", "forks") or {}).items() if isinstance(v, str)})
+        found = _dig(w["disc"], "sessions", "forks")
+        forks.update({k: v for k, v in found.items() if isinstance(v, str)} if isinstance(found, dict) else {})
     routes = {id(w): _routes(w["disc"]) for w in windows}
     chats = _chats(facets, forks, {s: routes[id(w)] for s, w in origin.items()})
     prs: dict[str, dict[str, Any]] = {}
@@ -255,15 +271,26 @@ def _person(name: str, windows: list[dict[str, Any]], redactions: Counter) -> di
         for r in _list(_dig(w["disc"], "analysis", "goals", "T1", "prs_reworked_after_review"))
         if isinstance(r, str)
     }
+    measured = {
+        p["ref"]
+        for w in windows
+        if isinstance(_dig(w["disc"], "analysis", "goals", "T1", "prs_reworked_after_review"), list)
+        for p in _dicts(w["disc"].get("prs"))
+        if isinstance(p.get("ref"), str)
+    }
+    reworked = {r: True if r in rework else False if r in measured else None for r in prs}
     merged = [p for p in prs.values() if str(_dig(p, "outcome", "state") or "").upper() == "MERGED"]
     signals: dict[str, dict[str, Any]] = {}
     for w in windows:
         for s in _dicts(_dig(w["disc"], "shipyard_feedback", "signals", "sessions")):
             if isinstance(s.get("session"), str):
                 signals.setdefault(s["session"], s)
-    without_facets = sum(
-        n for w in windows if w["facets"] is None and isinstance(n := _dig(w["disc"], "sessions", "count"), int)
-    )
+    bare = [
+        (w, n) for w in windows if w["facets"] is None and isinstance(n := _dig(w["disc"], "sessions", "count"), int)
+    ]
+    without_facets: int | str = sum(n for _, n in bare)
+    if any(_overlap(a, b) for i, (a, _) in enumerate(bare) for b, _ in bare[:i]):
+        without_facets = f"{without_facets} (overlapping windows, upper bound)"
     return {
         "name": name,
         "windows": [_window_row(w) for w in windows],
@@ -275,7 +302,7 @@ def _person(name: str, windows: list[dict[str, Any]], redactions: Counter) -> di
             "subagent_share": _weighted(windows, ("analysis", "goals", "T3", "subagent_share")),
             "median_peak_context": _weighted(windows, ("analysis", "goals", "T3", "median_peak_context")),
         },
-        "outcomes": _outcomes(merged, rework, any("prs" in w["disc"] for w in windows)),
+        "outcomes": _outcomes(merged, reworked, any("prs" in w["disc"] for w in windows)),
         "shipyard_signals": _signal_rates(list(signals.values())),
         "answer_sources": _by_source(s for w in windows for _, s in _answers(w["disc"])),
         "unknown": sorted({u for w in windows for u in _still_unknown(w["disc"])}),
@@ -283,7 +310,7 @@ def _person(name: str, windows: list[dict[str, Any]], redactions: Counter) -> di
         "own_skills": _redact(_own_skills(windows), redactions),
         "shipyard_findings": _redact(_findings(windows), redactions),
         "_chats": chats,
-        "_merged": [(_size(p)[0], p.get("outcome") or {}, p["ref"] in rework) for p in merged],
+        "_merged": [(s[0] if (s := _size(p)) else None, p.get("outcome") or {}, reworked[p["ref"]]) for p in merged],
     }
 
 
@@ -294,7 +321,7 @@ def _window_row(w: dict[str, Any]) -> dict[str, Any]:
         "since": _dig(d, "window", "since"),
         "until": _dig(d, "window", "until"),
         "generated_at": d.get("generated_at"),
-        "approval": _dig(d, "approval", "status") or ABSENT,
+        "approval": a if isinstance(a := _dig(d, "approval", "status"), str) and a else ABSENT,
         "schema": d.get("schema"),
         "shipyard_version": d.get("shipyard_version"),
         "sessions": _dig(d, "sessions", "count"),
@@ -310,27 +337,35 @@ def _routes(disc: dict[str, Any]) -> dict[str, list[str]] | str:
     sessions = _dig(disc, "shipyard_feedback", "signals", "sessions")
     if not isinstance(sessions, list):
         return UNKNOWN
-    return {s["session"]: [k for k in _list(s.get("skills")) if isinstance(k, str)] for s in _dicts(sessions)}
+    return {
+        s["session"]: [k for k in _list(s.get("skills")) if isinstance(k, str)]
+        for s in _dicts(sessions)
+        if isinstance(s.get("session"), str)
+    }
 
 
 def _chats(
     facets: dict[str, dict[str, Any]], forks: dict[str, str], routes: dict[str, dict[str, list[str]] | str]
 ) -> list[dict[str, Any]]:
-    """One chat per session, a fork whose parent is pooled folding into its parent's chat."""
+    """One chat per root session: a fork folds into its root's chat, led by the root's facet or the earliest one."""
 
     def root(sid: str) -> str:
         seen = {sid}
-        while (parent := forks.get(sid)) in facets and parent not in seen:
+        while (parent := forks.get(sid)) is not None and parent not in seen:
             sid = parent
             seen.add(sid)
         return sid
+
+    def started(sid: str) -> tuple[bool, str]:
+        start = facets[sid].get("start")
+        return not isinstance(start, str), str(start)
 
     members: dict[str, list[str]] = {}
     for sid in facets:
         members.setdefault(root(sid), []).append(sid)
     chats = []
     for head, sids in members.items():
-        f = facets[head]
+        f = facets[head] if head in facets else facets[min(sids, key=started)]
         turns: Counter = Counter()
         friction: Counter = Counter()
         outputs: dict[str, None] = {}
@@ -354,7 +389,9 @@ def _chats(
                 "id": head,
                 "sessions": sids,
                 "work_type": f.get("work_type"),
-                "approach": [approach] if isinstance(approach, str) else [a for a in _list(approach) if a],
+                "approach": [approach]
+                if isinstance(approach, str)
+                else [a for a in _list(approach) if isinstance(a, str) and a],
                 "outcome": f.get("outcome"),
                 "planning_layer": f.get("planning_layer"),
                 "outputs": list(outputs),
@@ -423,13 +460,14 @@ def _weighted(windows: list[dict[str, Any]], path: tuple[str, ...]) -> Any:
     return {k: round(sum(n * v[k] for n, v in dicts if _number(v.get(k))) / whole, 3) for k in keys}
 
 
-def _outcomes(merged: list[dict[str, Any]], rework: set[str], carried: bool) -> dict[str, Any]:
+def _outcomes(merged: list[dict[str, Any]], reworked: dict[str, bool | None], carried: bool) -> dict[str, Any]:
     keys = ("merged_prs", "size_basis", "median_size", "median_review_rounds", "median_hours_to_merge")
     keys += ("median_ci_failed_commits", "rework_share", "planned_share")
     if not carried:
         return dict.fromkeys(keys, ABSENT)
-    sizes = [_size(p) for p in merged]
+    sizes = [s for p in merged if (s := _size(p))]
     bases = {b for _, b in sizes}
+    known = [rw for p in merged if (rw := reworked[p["ref"]]) is not None]
     planned = [p for p in merged if "planned_by" in p]
 
     def med(key: str) -> float | None:
@@ -442,17 +480,18 @@ def _outcomes(merged: list[dict[str, Any]], rework: set[str], carried: bool) -> 
         "median_review_rounds": med("review_rounds"),
         "median_hours_to_merge": med("hours_to_merge"),
         "median_ci_failed_commits": med("ci_failed_commits"),
-        "rework_share": round(sum(p["ref"] in rework for p in merged) / len(merged), 2) if merged else None,
+        "rework_share": round(sum(known) / len(known), 2) if known else ABSENT,
         "planned_share": round(sum(bool(p["planned_by"]) for p in planned) / len(planned), 2) if planned else None,
     }
 
 
-def _size(p: dict[str, Any]) -> tuple[int, str]:
+def _size(p: dict[str, Any]) -> tuple[int, str] | None:
     size = p.get("size")
     size = size if isinstance(size, dict) else {}
     if isinstance(size.get("code_lines"), int):
         return size["code_lines"], "code_lines"
-    return sum(v for k in ("additions", "deletions") if isinstance(v := size.get(k), int)), "additions+deletions"
+    parts = [v for k in ("additions", "deletions") if isinstance(v := size.get(k), int)]
+    return (sum(parts), "additions+deletions") if parts else None
 
 
 def _estimate(people: list[dict[str, Any]], outcome: str) -> dict[str, Any]:
@@ -463,7 +502,7 @@ def _estimate(people: list[dict[str, Any]], outcome: str) -> dict[str, Any]:
         pairs = [
             (x, float(rw) if outcome == "reworked" else o.get(outcome))
             for x, o, rw in p["_merged"]
-            if outcome == "reworked" or _number(o.get(outcome))
+            if x is not None and (rw is not None if outcome == "reworked" else _number(o.get(outcome)))
         ]
         xs, ys = [float(x) for x, _ in pairs], [float(y) for _, y in pairs]
         if len(pairs) < MIN_PAIRS:
@@ -650,9 +689,11 @@ def _collation_md(
         lines.append(
             row(
                 "team without this person",
-                lambda p, e=e: _estimate_text(e["leave_one_out"][p["name"]])
-                if p["name"] in e["leave_one_out"]
-                else "not in the estimate",
+                lambda p, e=e: (
+                    _estimate_text(e["leave_one_out"][p["name"]])
+                    if p["name"] in e["leave_one_out"]
+                    else "not in the estimate"
+                ),
             )
         )
     lines += ["", "## Signatures"]
@@ -743,7 +784,9 @@ def _own_skills_md(people: list[dict[str, Any]]) -> list[str]:
     groups: dict[str, list[tuple[str, dict[str, Any]]]] = {}
     for p in people:
         for x in p["own_skills"]:
-            groups.setdefault(x.get("closest") or "unknown", []).append((p["name"], x))
+            groups.setdefault(c if isinstance(c := x.get("closest"), str) and c else "unknown", []).append(
+                (p["name"], x)
+            )
     lines = ["", "## Own skills, by closest Shipyard path", ""]
     for closest, items in sorted(groups.items(), key=lambda g: (-len({n for n, _ in g[1]}), g[0])):
         seen: set[str] = set()
@@ -897,7 +940,7 @@ def _still_unknown(disc: dict[str, Any]) -> list[str]:
 
 
 def _by_source(sources: Iterable[str | None]) -> dict[str, int]:
-    counts = Counter(s or "unmarked" for s in sources)
+    counts = Counter(s if isinstance(s, str) and s else "unmarked" for s in sources)
     return {k: counts[k] for k in ("own_words", "both", "option", "unmarked") if counts[k]}
 
 
@@ -937,6 +980,14 @@ def _shares(counts: Counter) -> dict[str, float]:
     return {k: round(v / whole, 2) for k, v in counts.most_common()}
 
 
+def _overlap(a: dict[str, Any], b: dict[str, Any]) -> bool:
+    """Whether windows `a` and `b` share a day of `[since, until)`; a window without both dates may overlap any."""
+    (s1, u1), (s2, u2) = ((_dig(w["disc"], "window", "since"), _dig(w["disc"], "window", "until")) for w in (a, b))
+    if not all(isinstance(x, str) for x in (s1, u1, s2, u2)):
+        return True
+    return s1 < u2 and s2 < u1
+
+
 def _newness(w: dict[str, Any]) -> tuple[str, str]:
     return str(_dig(w["disc"], "window", "until") or ""), str(w["disc"].get("generated_at") or "")
 
@@ -968,6 +1019,10 @@ def _list(v: Any) -> list[Any]:
 
 def _dicts(v: Any) -> list[dict[str, Any]]:
     return [x for x in _list(v) if isinstance(x, dict)]
+
+
+def _strings(v: Any) -> bool:
+    return isinstance(v, list) and all(isinstance(x, str) for x in v)
 
 
 def _counts(v: Any) -> dict[str, int]:

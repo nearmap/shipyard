@@ -1,5 +1,5 @@
 {
-  "base": "37fc31aa2ad76776138821e11fbf918c25b78616",
+  "base": "256118020844db40498da014b96b06b310eeec25",
   "core_workflow_names": 95,
   "phases": {
     "agent:comment-tag": {
@@ -58,9 +58,9 @@
       "total": 1323
     },
     "agent:session-read": {
-      "own": 838,
+      "own": 810,
       "refs": 700,
-      "total": 1538
+      "total": 1510
     },
     "agent:ship-build": {
       "own": 494,
@@ -149,8 +149,8 @@
     },
     "skill:retro": {
       "own": 210,
-      "refs": 3302,
-      "total": 3512
+      "refs": 3298,
+      "total": 3508
     },
     "skill:ship": {
       "own": 2787,

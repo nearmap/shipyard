@@ -1303,9 +1303,10 @@ def run_state(
     try:
         directory = config.scratch_dir(ticket)
         path = directory / run_states.FILENAME
-        if not fields:
-            return {"path": str(path), "state": run_states.load(path) if path.is_file() else None}
-        return {"path": str(path), "state": run_states.write(directory, ticket, fields)}
+        with locked(path):
+            if not fields:
+                return {"path": str(path), "state": run_states.load(path) if path.is_file() else None}
+            return {"path": str(path), "state": run_states.write(directory, ticket, fields)}
     except (ValueError, config.ConfigError) as exc:
         raise ToolError(str(exc)) from None
 

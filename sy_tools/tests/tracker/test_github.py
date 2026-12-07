@@ -1092,6 +1092,17 @@ async def test_find_issues_filters_on_board_values_and_reports_is_last_honestly(
 
 
 @pytest.mark.anyio
+async def test_find_issues_for_an_unset_optional_status_returns_its_stand_in_column(monkeypatch, board):
+    _install(monkeypatch, _repo_view(), _json(_items(status="Backlog")), *_resolution(), _json(_list_row()))
+
+    found = await adapter.GithubAdapter().find_issues(status="ready-to-spec")
+
+    assert [item["url"] for item in found["issues"]] == [ISSUE_URL], (
+        f"with columns.ready_to_spec unset, a ready-to-spec search reads the Backlog column: {found}"
+    )
+
+
+@pytest.mark.anyio
 async def test_find_issues_accepts_a_page_token_and_still_reports_no_cursor(monkeypatch, board):
     """The canonical signature carries a cursor, and this adapter has none to resume.
 

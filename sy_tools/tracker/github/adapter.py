@@ -445,10 +445,11 @@ class GithubAdapter:
                     context=" This search is refused rather than answered with an empty page: no card can "
                     "carry a board value the board does not offer.",
                 )
+        wanted_status = canonical_status(wanted[STATUS_FIELD])
         candidates = [
             (url, item)
             for url, item in index.items()
-            if (status is None or item["status"] == status)
+            if (status is None or item["status"] == wanted_status)
             and (issue_type is None or item["type"] == issue_type)
             and _in_repo(url, repo)
             and _is_issue_card(url, item)

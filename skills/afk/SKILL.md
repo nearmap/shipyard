@@ -9,7 +9,7 @@ argument-hint: "[all]"
 disable-model-invocation: true
 ---
 
-After an hour idle the prompt cache expires, and the first turn back rewrites the whole context; resuming a fresh session from durable state costs far less. A skill cannot run `/clear`, so this one makes clearing safe and names the resume command. It applies `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/context-recycle.md` on demand, whatever the context size.
+A skill cannot run `/clear`, so this one makes clearing safe and names the resume command. It applies `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/context-recycle.md` on demand, whatever the context size.
 
 $ARGUMENTS
 
@@ -29,11 +29,11 @@ With a ship open, dispatch in the background whatever does not depend on the use
 
 ## 4. Make resume state durable
 
-Write the run-state its Recycle section names. Post a tracker record only when a decision changed since the last one. A pending owner decision goes there too, never only in chat.
+Write the checkpoint its Recycle section names, only at or past its boundary. Post a tracker record only when a decision changed since the last one. A pending owner decision goes there too, never only in chat.
 
 ## 5. Close
 
-Ask any pending user decision via `AskUserQuestion` first, after step 4. Then end with exactly one last line: "Safe to `/clear`. Resume with `<command>`." when nothing is in flight, or "Still working: <what>. When it stops or needs you, it saves its state and says it is safe to `/clear`." otherwise.
+Ask any pending user decision via `AskUserQuestion` first, after step 4. Then end with exactly one last line: "Safe to `/clear`. Resume with `<command>`." when nothing is in flight; "Not safe to `/clear` until <boundary>: <what would be lost>." when the workflow is short of its Recycle boundary; or "Still working: <what>. When it stops or needs you, it saves its state and says it is safe to `/clear`." otherwise.
 
 ## 6. `all`
 

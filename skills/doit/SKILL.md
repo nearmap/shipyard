@@ -27,13 +27,14 @@ Stop and route to `/sy:spec` when any of these holds:
 - an open decision changes scope, design or acceptance, and it cannot be put as named candidates without more research;
 - the work does not fit one PR.
 
-An open question that a cheap read-only check can settle in minutes, such as sampling more cases or reading more logs, is not a route: run the check, or ask through `AskUserQuestion` with running it as one option. A lens in the standards contract's `LENSES` is not a route: write each one into the plan as a verification obligation. An owner choice between named candidates is not a route either: ask it in §4's sign-off. Doit runs a narrowed `sy:debate` pass and skips the `sy:spec-gate` review, and these conditions are what keep that safe. Send a status update that names the condition and the evidence, then end with `/sy:spec <the same argument>`. Write nothing else to the tracker on this path.
+An open question that a cheap read-only check can settle in minutes, such as sampling more cases or reading more logs, is not a route: run the check, or ask through `AskUserQuestion` with running it as one option. A lens in the standards contract's `LENSES` is not a route: write each one into the plan as a verification obligation. An owner choice between named candidates is not a route either: ask it in §4's sign-off. Doit runs its `sy:debate` pass and `sy:spec-gate` review with `scale: small`, and these routes keep the work at that scale. Send a status update that names the condition and the evidence, then end with `/sy:spec <the same argument>`. Write nothing else to the tracker on this path.
 
 ## 3. Draft the short plan
 
-Draft both halves `/sy:spec` §7 defines, with every field it requires: `/sy:ship` and its workers read those fields by name. §7's requirement that spec-gate runs first, and its `reviewer orientation` question, do not apply here: this section replaces them. Write each one as short as the task allows, under `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/context-economy.md`.
+Draft both halves `/sy:spec` §7 defines, with every field it requires: `/sy:ship` and its workers read those fields by name. §7's `reviewer orientation` question does not apply here: the bullet below replaces it. Write each one as short as the task allows, under `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/context-economy.md`.
 
 - Before the sign-off, run the `sy:debate` pass over the core decision unconditionally, with `scale: small` (`${CLAUDE_PLUGIN_ROOT}/skills/shared/references/debate.md`), except for a text-or-metadata-only ticket, which takes `/sy:spec` §3's minimum-change path. The strongest rejected alternative comes from it, as in `/sy:spec` §7. A `CONTESTED` item that needs research beyond a direct read routes as §2 does.
+- After drafting and any debate, confirm the working tree is at `PLAN_BASE_SHA`, then dispatch `sy:spec-gate` with `scale: small`, seeded as `/sy:spec` §3's spec-gate bullet seeds it, including `PLAN_BASE_SHA` and the repo path. Disposition every finding before the sign-off, as that bullet does. The re-dispatch rule and the cap-denial question are in `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/spec-gate.md`.
 - A Bug keeps `/sy:spec` §3's standing regression obligation.
 - `pre-gate checkpoint` is `none` unless the user asks for one.
 - For UI work, ask through `AskUserQuestion` before the sign-off how the change will be checked in a real browser: the flows to exercise, who opens it, and whether the agent runs a browser smoke test itself. Write the answer as an acceptance criterion.
@@ -48,7 +49,7 @@ Run `/sy:tighten` over the sign-off half before it is shown, with the `/sy:ship`
 
 Send the sign-off summary as direct text first: what this builds, why this way, the risks, and what it leaves out. Then close the turn with one `AskUserQuestion` (`${CLAUDE_PLUGIN_ROOT}/skills/shared/references/user-interaction.md`): approve and ship / request changes / take it to `/sy:spec` / other. A debate `values-call` replaces approve and ship with one approve option per candidate. Name what approval authorizes: create the Task under its Epic when the goal is new, post the plan as one new `# Execution Plan v<N>` comment, set the Task `ready`, then ship here (§5); `/sy:ship` branches, pushes, opens a draft PR and moves the Task through its statuses. Do not infer approval from a reply that does not answer the question.
 
-Request changes revises the draft and returns to this step. Take it to `/sy:spec` stops as §2 does.
+Request changes revises the draft and returns to this step, re-running `sy:spec-gate` only when the revision is material, per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/spec-gate.md`. Take it to `/sy:spec` stops as §2 does.
 
 ## 5. Post and ship
 

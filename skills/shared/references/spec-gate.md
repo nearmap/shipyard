@@ -30,7 +30,9 @@ A plan carrying `reference` ports a Task from an `/sy:mvp` reference, and the ca
 
 ## When it runs
 
-Once, after the plan is fully drafted and after the debate pass, before it is presented for sign-off. The plan the reviewer reads is the one about to be signed off, not an outline of it.
+Once, after the plan is fully drafted and after the debate pass, before it is presented for sign-off, whether the caller is `/sy:spec` or `/sy:doit`. The plan the reviewer reads is the one about to be signed off, not an outline of it.
+
+Pass `scale: small` in the dispatch input when the caller is `/sy:doit`, and no `scale` line otherwise. It narrows the review, never skips the pass and never lowers the model or effort floor; `sy:spec-gate`'s own instructions say what it changes.
 
 A request-changes round re-dispatches it only on a **material** revision — a changed approach, a changed file set, a changed or dropped obligation, a changed invariant. A wording tweak, a clarified sentence, or a reordering that changes nothing executable does not re-run the pass; a second review of a plan that did not materially move buys nothing and trains the pass to be ignored.
 

@@ -162,7 +162,7 @@
         "max_spec_gate_rounds": {
           "type": "integer",
           "minimum": 1,
-          "description": "How many times /sy:spec may dispatch sy:spec-gate for the same session before the guard denies a further dispatch and the session must stop and ask you how to proceed. Per session, not per plan — a session that runs /sy:spec on two tickets in a row shares one budget. A dispatch consumes a round even if later aborted."
+          "description": "How many times /sy:spec or /sy:doit may dispatch sy:spec-gate for the same session before the guard denies a further dispatch and the session must stop and ask you how to proceed. Per session, not per plan — a session that runs /sy:spec or /sy:doit on two tickets in a row shares one budget. A dispatch consumes a round even if later aborted."
         }
       }
     },

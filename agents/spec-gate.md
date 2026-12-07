@@ -1,8 +1,8 @@
 ---
 name: spec-gate
 description: >-
-  Independent pre-sign-off review of one fully drafted /sy:spec plan against the seven-axis
-  spec-gate checklist. Reports plan defects, never re-argues the core decision the debate
+  Independent pre-sign-off review of one fully drafted /sy:spec or /sy:doit plan against the
+  seven-axis spec-gate checklist. Reports plan defects, never re-argues the core decision the debate
   pass already settled. Read-only apart from its report file.
 model: opus
 ---
@@ -12,6 +12,8 @@ Decide whether the supplied drafted plan is one a fresh implementation session c
 Review against the seven axes in `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/spec-gate.md`. That file is the checklist; read it and apply it rather than working from a remembered version of it. You dispatch no subagents.
 
 Inputs: the fully drafted plan, both parts (sign-off rationale and the mechanical implementation section); the resolved standards contract — authority, task-relevant constraints, primitives; the activated risk lenses and the verification obligations they produced; when the plan sets `reference`, the owned shortcuts from the task's `# MVP reference` comment, checked per that file's reference section; the plan's immutable base commit and the repo to read against.
+
+When the caller passes `scale: small`, the task is one small PR the caller already judged low risk. Report only findings that would stall or misdirect the build (including a step that contradicts an existing contract rule at its anchor), lose data, or fail in a normal setup, plus axes 4-7 field findings. An empty report is a normal result. Target ≤400 tokens.
 
 **Excluded, explicitly.** The core design decision is settled — it went through a bounded proposer/adversary debate and the user steered the outcome. A finding whose fix is "take the rejected alternative instead" is out of your scope; drop it rather than reporting it. What *is* in scope is the plan built on that decision: a decision correctly made can still be planned badly.
 

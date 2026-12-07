@@ -421,3 +421,35 @@ def test_the_server_loads_where_fcntl_does_not_exist():
     )
     done = subprocess.run([sys.executable, "-I", "-P", "-c", run, str(ROOT)], capture_output=True, text=True)
     assert done.returncode == 0, done.stderr
+
+
+def test_a_gate_stop_without_pyyaml_records_its_round_under_the_plugin_env(tmp_path):
+    project, root, bin_dir = tmp_path / "repo", tmp_path / "scratch", tmp_path / "bin"
+    state = root / "TASK-1" / "ship-state.yaml"
+    for d in (project / ".shipyard", state.parent, bin_dir):
+        d.mkdir(parents=True)
+    subprocess.run(["git", "init", "-q", str(project)], check=True)
+    (project / ".shipyard" / "config.json").write_text(json.dumps({"scratch": {"dir": str(root)}}))
+    state.write_text(yaml.safe_dump({"phase_active": "GATE", "gate_rounds_total": 0, "gate_round_log": []}))
+    pixi = bin_dir / "pixi"  # stands in for `pixi run --manifest-path <m> python ...`, cwd reset included
+    pixi.write_text(f'#!/bin/sh\ncd "$(dirname "$3")"\nshift 4\nexec "{sys.executable}" "$@"\n')
+    pixi.chmod(0o755)
+    transcript = tmp_path / "gate.jsonl"
+    ret = {"type": "text", "text": "REVIEWED_SHA: abc\nVERDICT_FILE: /v/1"}
+    rows = [
+        {"type": "user", "message": {"content": f"Review. Plan: {root}/TASK-1/plan-v1.md"}},
+        {"type": "assistant", "message": {"content": [ret]}},
+    ]
+    transcript.write_text("\n".join(json.dumps(r) for r in rows))
+    run = (
+        "import runpy, sys; sys.path.insert(0, sys.argv[1]); sys.modules['yaml'] = None; "
+        "sys.argv = ['gate_stop', 'hook']; runpy.run_module('sy_tools.gate_stop', run_name='__main__')"
+    )
+    env = {"PATH": f"{bin_dir}:/usr/bin:/bin", "HOME": str(tmp_path), "CLAUDE_PLUGIN_ROOT": str(ROOT)}
+    event = json.dumps({"agent_type": "sy:gate", "agent_transcript_path": str(transcript)})
+    done = subprocess.run(
+        [sys.executable, "-I", "-P", "-c", run, str(ROOT)],
+        input=event, capture_output=True, text=True, cwd=project, env=env,
+    )
+    assert done.returncode == 0 and not done.stderr, done.stderr
+    assert yaml.safe_load(state.read_text())["gate_rounds_total"] == 1, "the plugin env opened the round"

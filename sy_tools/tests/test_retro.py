@@ -27,6 +27,16 @@ UNIT_PRICES = {
 }
 
 
+WELL_FORMED = {
+    "work_type": "build_feature",
+    "approach": "planned",
+    "approach_own_words": "x",
+    "outcome": "fully_achieved",
+    "human_turns": {"factual": 3},
+    "friction": {"review_rework": 2},
+}
+
+
 @pytest.fixture(autouse=True)
 def _no_fill_ledger(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(retro.config, "scratch_dir", lambda identifier: tmp_path / "scratch" / identifier)
@@ -285,8 +295,7 @@ def test_cached_facets_skip_batches_and_merge_reconciles_against_the_run(
     words = {"approach_own_words": "said 'ship it'", "friction_detail": "retried s1:L4"}
     finding = {"class": "rework", "skill": "sy:ship", "what": "w", "evidence": ['s1:L4 "again"'], "fix": "f"}
     facets = [
-        {"session_id": s, "approach": "planned", "summary": s, **words, "shipyard_findings": [finding]}
-        for s in ("s0", "s1")
+        {"session_id": s, **WELL_FORMED, "summary": s, **words, "shipyard_findings": [finding]} for s in ("s0", "s1")
     ]
     facets_out.write_text(json.dumps(facets))
     assert retro.merge_facets(tmp_path / "run1")["from_cache"] == 0
@@ -307,7 +316,11 @@ def test_cached_facets_skip_batches_and_merge_reconciles_against_the_run(
         "start": "2026-01-05T10:00:00+00:00",
         "cwd": None,
         "repo": None,
+        "work_type": "build_feature",
         "approach": ["planned"],
+        "outcome": "fully_achieved",
+        "human_turns": {"factual": 3},
+        "friction": {"review_rework": 2},
         "summary": "s1",
         "approach_own_words": "",
         "friction_detail": "",
@@ -319,6 +332,27 @@ def test_cached_facets_skip_batches_and_merge_reconciles_against_the_run(
     retro.SCHEMA.write_text(json.dumps(schema))
     third = retro.gather(*span, tmp_path / "run3", [root])
     assert (third["facets_cached"], len(third["batches"])) == (0, 1), "a facet read against an older schema is reread"
+
+
+@pytest.mark.parametrize("count", ["2", 2.0], ids=["string", "float"])
+def test_merge_facets_refuses_a_count_that_is_not_a_whole_number_before_writing(tmp_path: Path, count: object):
+    out = tmp_path / "run"
+    (out / "facets").mkdir(parents=True)
+    (out / "sessions.jsonl").write_text(json.dumps({"session_id": "a", "started_at": None, "cwd": None}) + "\n")
+    (out / "facets" / "run.json").write_text(
+        json.dumps({"sessions": [{"session_id": "a", "size": 1, "mtime": 1, "facet_schema": "k"}]})
+    )
+    (out / "facets" / "cached.json").write_text("[]")
+    cache = tmp_path / retro.FACETS_CACHE
+    cache.write_text('{"session_id": "old"}\n')
+    facet = {"session_id": "a", **WELL_FORMED, "summary": "s"}
+    (out / "facets" / "facets-1.json").write_text(json.dumps([{**facet, "friction": {"review_rework": count}}]))
+    with pytest.raises(ValueError, match=r"\['a'\] do not match the facet schema; rerun sy:session-read"):
+        retro.merge_facets(out)
+    assert cache.read_text() == '{"session_id": "old"}\n', "a refused merge must leave the facet cache untouched"
+    assert not (out / retro.LOCAL_FACETS).exists(), "a refused merge writes nothing"
+    (out / "facets" / "facets-1.json").write_text(json.dumps([facet]))
+    assert retro.merge_facets(out)["sessions"] == 1
 
 
 def test_fold_tags_refuses_tags_that_do_not_match_the_batches(tmp_path: Path):
@@ -405,6 +439,46 @@ def test_package_refuses_a_file_rewritten_after_approval(tmp_path: Path):
     retro.report(tmp_path)
     with pytest.raises(AssertionError, match=r"analysis-agents\.md changed after approval"):
         retro.package(tmp_path, "Ada")
+
+
+def test_record_remove_drops_entries_from_discovery_the_agent_report_and_the_zip(tmp_path: Path):
+    (tmp_path / "sessions.jsonl").write_text(json.dumps(_row("a", 4)) + "\n")
+    meta = {"key": {"version": retro.SESSION_TABLE_VERSION}, "headless_left_out": 0}
+    (tmp_path / "sessions.meta.json").write_text(json.dumps(meta))
+    disc = retro.draft_discovery([], [], {}, ["o/r"], date(2026, 11, 1), date(2026, 11, 30), "UTC")
+    (tmp_path / "discovery.json").write_text(json.dumps(disc))
+    (tmp_path / retro.LOCAL_FACETS).write_text(json.dumps({"session_id": "a", "outcome": "fully_achieved"}) + "\n")
+    (tmp_path / "facets.jsonl").write_text((tmp_path / retro.LOCAL_FACETS).read_text())
+    (tmp_path / "prs.jsonl").write_text("")
+    (tmp_path / "analysis.md").write_text("summary\n")
+    retro.analyze(tmp_path)
+    kept = {"id": "P1-1", "goal": "P1", "pattern": "kept", "evidence": [], "why": "no time", "source": "own_words"}
+    misread = {"id": "P5-9", "goal": "P5", "pattern": "MISREAD-PATTERN", "evidence": [], "why": "unknown"}
+    retro.record(
+        tmp_path,
+        {"patterns": [kept, misread], "not_applicable": {"P5": {"why": "RETRACTED-GOAL", "source": "own_words"}}},
+    )
+    retro.report(tmp_path)
+    agents = tmp_path / "analysis-agents.md"
+    assert "MISREAD-PATTERN" in agents.read_text() and "RETRACTED-GOAL" in agents.read_text(), "fixture must show both"
+
+    retro.record(tmp_path, {"remove": {"patterns": ["P5-9"], "not_applicable": ["P5"]}})
+    retro.record(tmp_path, {"patterns": [{"id": "P1-1", "why": "unknown"}]})
+    retro.report(tmp_path)
+    retro.record(tmp_path, {"approval": {"status": "approved", "redactions": 0}})
+    zipped = zipfile.ZipFile(retro.package(tmp_path, "Ada")["zip"])
+
+    out = json.loads((tmp_path / "discovery.json").read_text())
+    assert [p["id"] for p in out["patterns"]] == ["P1-1"] and out["not_applicable"] == {}, out
+    assert "source" not in out["patterns"][0], "a why reset to unknown must not keep the old answer's source"
+    for name, text in (
+        ("discovery.json", (tmp_path / "discovery.json").read_text()),
+        ("analysis-agents.md", agents.read_text()),
+        ("zip", "".join(zipped.read(n).decode() for n in zipped.namelist())),
+    ):
+        assert "MISREAD-PATTERN" not in text and "RETRACTED-GOAL" not in text, f"{name} still holds a removed entry"
+    with pytest.raises(AssertionError, match="removes only from"):
+        retro.record(tmp_path, {"remove": {"pain_points": ["x"]}})
 
 
 def test_collate_joins_packaged_retros_one_column_per_person(tmp_path: Path):

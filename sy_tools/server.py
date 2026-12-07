@@ -1296,8 +1296,8 @@ def retro_facets(out: RunFolder) -> dict[str, Any]:
     """Merge new and cached session facets into `<out>/facets-local.jsonl`, never shared, and its scrubbed form
     `<out>/facets.jsonl`, which is shared, and update the facet cache.
 
-    Fails on a missing, extra or duplicated session. Returns `{facets_path, local_facets_path, sessions,
-    from_cache}`."""
+    Fails, writing nothing, on a missing, extra or duplicated session or a facet off the schema. Returns
+    `{facets_path, local_facets_path, sessions, from_cache}`."""
     try:
         return retro.merge_facets(_run_folder("retro_facets", out))
     except RETRO_REFUSALS as exc:
@@ -1313,7 +1313,8 @@ def retro_record(
         Field(
             description="Fields to write: `patterns` and `own_skills` (merged by `id` / `name`), `shipyard_feedback` "
             "and `not_applicable` (merged by key), `vision_closeness`, `control`, `shipyard_usage`, `pain_points`, "
-            "`suggestions`, `approval` (replaced)."
+            "`suggestions`, `approval` (replaced); `remove` `{field: [id, name or key]}` drops entries from the four "
+            "merged fields first."
         ),
     ],
 ) -> dict[str, Any]:

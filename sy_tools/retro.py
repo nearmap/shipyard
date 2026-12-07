@@ -158,8 +158,9 @@ def merge_facets(out: Path) -> dict[str, Any]:
     """Join the new `facets/facets-*.json` and the cached facets, one line per session in order, into
     `facets-local.jsonl`, which is never shared, and its `shared_facet` form `facets.jsonl`, which is.
 
-    The two must cover exactly the run's sessions, each once. Each line gains `start`, `cwd` and `repo` from the
-    session table, and every new facet is added to the facet cache beside the run folder.
+    The two must cover exactly the run's sessions, each once, and every line must match the facet schema, its
+    counts whole numbers, before anything is written. Each line gains `start`, `cwd` and `repo` from the session
+    table, and every new facet is added to the facet cache beside the run folder.
     """
     keys = {s["session_id"]: s for s in _read_json(out / "facets" / "run.json")["sessions"]}
     cached = _read_json(out / "facets" / "cached.json")
@@ -168,6 +169,10 @@ def merge_facets(out: Path) -> dict[str, Any]:
     rows = {r["session_id"]: r for r in _read_jsonl(out / "sessions.jsonl")}
     facets = {f["session_id"]: f for f in [*new, *cached]}
     local = [_consumer_facet(facets[s], rows[s]) for s in keys]
+    validator = _STRICT_VALIDATOR(_read_json(SCHEMA)["$defs"]["facet"])
+    bad = [f["session_id"] for f in local if not validator.is_valid(f)]
+    if bad:
+        raise ValueError(f"facets for {bad} do not match the facet schema; rerun sy:session-read over their batch")
     _write_jsonl(out / LOCAL_FACETS, local)
     _write_jsonl(out / "facets.jsonl", [shared_facet(f) for f in local])
     cache_path = out.parent / FACETS_CACHE
@@ -527,22 +532,37 @@ def record(out: Path, updates: dict[str, Any]) -> dict[str, Any]:
     """Write steps 4 to 7's fields into `discovery.json`, checked against the schema before anything is written.
 
     `patterns` and `own_skills` entries merge into the entry with the same `id` or `name`, or are added.
-    `shipyard_feedback` and `not_applicable` merge key by key. Every other field replaces the old value. An
-    `approval` of `approved` without `approved_at` is stamped now; writing one records the sha256 of each shared
-    file it approves.
+    `shipyard_feedback` and `not_applicable` merge key by key. `remove`, `{field: [id, name or key]}` over those
+    four, drops entries before anything merges. An upsert that resets `why` to `unknown` drops the entry's
+    `source`. Every other field replaces the old value. An `approval` of `approved` without `approved_at` is stamped
+    now; writing one records the sha256 of each shared file it approves.
     A tracked field stays in `unknown` until it holds an answer; an explicit empty `[]` or `{}` is one.
     """
-    allowed = {*RECORD_UPSERT, *RECORD_MERGE, *RECORD_REPLACE}
+    allowed = {*RECORD_UPSERT, *RECORD_MERGE, *RECORD_REPLACE, "remove"}
     unknown = set(updates) - allowed
     assert not unknown, f"retro_record does not write {sorted(unknown)}; it writes {sorted(allowed)}"
+    removable = {*RECORD_UPSERT, *RECORD_MERGE}
+    remove = updates.get("remove") or {}
+    assert set(remove) <= removable, f"retro_record removes only from {sorted(removable)}, not {sorted(remove)}"
     path = out / "discovery.json"
     disc = json.loads(path.read_text(encoding="utf-8"))
+    for field_name, gone in remove.items():
+        if field_name in RECORD_UPSERT:
+            key = RECORD_UPSERT[field_name]
+            disc[field_name] = [e for e in disc.get(field_name) or [] if e[key] not in gone]
+        else:
+            disc[field_name] = {k: v for k, v in (disc.get(field_name) or {}).items() if k not in gone}
     for field_name, value in updates.items():
+        if field_name == "remove":
+            continue
         if field_name in RECORD_UPSERT:
             key = RECORD_UPSERT[field_name]
             entries = {e[key]: e for e in disc.get(field_name) or []}
             for e in value:
-                entries[e[key]] = {**entries.get(e[key], {}), **e}
+                merged = {**entries.get(e[key], {}), **e}
+                if e.get("why") == "unknown" and "source" not in e:
+                    merged.pop("source", None)
+                entries[e[key]] = merged
             disc[field_name] = list(entries.values())
         elif field_name in RECORD_MERGE:
             disc[field_name] = {**(disc.get(field_name) or {}), **value}
@@ -1870,6 +1890,14 @@ def _window(since: date, until: date, tz: str) -> tuple[datetime, datetime]:
     """Local days `since`..`until` in `tz` as `[start, end)`."""
     zone = ZoneInfo(tz)
     return datetime.combine(since, time.min, zone), datetime.combine(until + timedelta(days=1), time.min, zone)
+
+
+_STRICT_VALIDATOR = jsonschema.validators.extend(
+    jsonschema.Draft202012Validator,
+    type_checker=jsonschema.Draft202012Validator.TYPE_CHECKER.redefine(
+        "integer", lambda _, x: isinstance(x, int) and not isinstance(x, bool)
+    ),
+)
 
 
 def _transcript_key(r: dict[str, Any], facet_schema: str) -> dict[str, int | str]:

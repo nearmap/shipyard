@@ -10,6 +10,7 @@
 from collections import Counter, defaultdict
 from collections.abc import Iterable
 from datetime import UTC, date, datetime, time, timedelta
+from fnmatch import fnmatch
 from functools import cache
 import hashlib
 import json
@@ -24,7 +25,7 @@ from zoneinfo import ZoneInfo
 
 import jsonschema
 
-from . import config, sessions
+from . import config, review_bundle, sessions
 from .atomic import atomic_write
 from .pr import outcomes as pr_outcomes
 from .usage import claude_config_dir, context_tokens
@@ -78,7 +79,7 @@ _COMMAND_NAME = re.compile(r"<command-name>/?([^<]*)</command-name>")
 BUILTIN_AGENTS = {"general-purpose", "Explore", "Plan", "statusline-setup", "claude-code-guide", "claude", "fork"}
 OWN_SKILLS = 8
 OWN_SKILL_SOURCES = "own-skills-sources.json"
-SESSION_TABLE_VERSION = 8
+SESSION_TABLE_VERSION = 9
 HEADLESS = frozenset({"sdk-cli", "sdk-ts", "sdk-py"})
 REUSED_COMMENTS = "reused-comments.json"
 LINK_URL_KEYS = ("pr_urls_created", "pr_urls_linked")
@@ -177,7 +178,7 @@ def merge_facets(out: Path) -> dict[str, Any]:
     cache_path = out.parent / FACETS_CACHE
     cache = _read_cache(cache_path)
     for f in new:
-        k = {x: keys[f["session_id"]][x] for x in ("size", "mtime", "facet_schema")}
+        k = {x: v for x, v in keys[f["session_id"]].items() if x != "session_id"}
         cache[f["session_id"]] = {"session_id": f["session_id"], **k, "facet": f}
     atomic_write(cache_path, "".join(json.dumps(e) + "\n" for e in cache.values()))
     return {
@@ -399,7 +400,8 @@ def link(rows: list[dict[str, Any]], prs: list[dict[str, Any]]) -> dict[str, dic
 def write_digests(rows: list[dict[str, Any]], out: Path, skip: frozenset[str] = frozenset()) -> list[Path]:
     """One text digest per session under `digests/`, and `facets/batch-NNN.json` lists for `sy:session-read`.
 
-    Sessions in `skip` get a digest but no batch entry. Digests, batches and facets left by an earlier run are
+    Sessions in `skip` get a digest but no batch entry. A fork's digest opens with a line naming the session it was
+    forked from and leaves out the records it copied from it. Digests, batches and facets left by an earlier run are
     removed first, so a narrower rerun cannot mix them in.
 
     A digest keeps every human turn, answer, error and skill or agent call. Over DIGEST_CHARS it drops the other
@@ -410,8 +412,12 @@ def write_digests(rows: list[dict[str, Any]], out: Path, skip: frozenset[str] = 
     batches: list[list[dict[str, Any]]] = [[]]
     size = 0
     for r in rows:
-        events = _events(Path(r["projects_root"]) / r["project_dir"] / f"{r['session_id']}.jsonl")
+        parent = r.get("forked_from_transcript")
+        copied = sessions.record_uuids(Path(parent)) if parent else frozenset()
+        events = _events(Path(r["projects_root"]) / r["project_dir"] / f"{r['session_id']}.jsonl", copied)
         text = _digest([line for _, line in events])
+        if parent:
+            text = f"FORKED FROM {r['forked_from']}: the history copied from it is left out\n{text}"
         path = out / "digests" / f"{r['session_id']}.txt"
         path.write_text(text, encoding="utf-8")
         if r["session_id"] in skip:
@@ -778,12 +784,14 @@ def report(out: Path) -> dict[str, Any]:
         if isinstance(p, dict)
     ]
     classes = list(analysis["friction"])
-    md += ["", "## Weekly trend (week of last activity; friction is instances per session)"]
-    md += ["| week | sessions | achieved | usd | " + " | ".join(classes) + " |", "|---" * (4 + len(classes)) + "|"]
+    md += ["", "## Weekly trend (week of last activity; friction is instances per chat)"]
+    md += ["| week | sessions | chats | achieved | usd | " + " | ".join(classes) + " |"]
+    md.append("|---" * (5 + len(classes)) + "|")
     for w in analysis.get("weekly") or []:
-        fr = [str(w["friction_per_session"].get(c, 0)) for c in classes]
+        fr = [str(w["friction_per_chat"].get(c, 0)) for c in classes]
         md.append(
-            f"| {w['week']} | {w['sessions']} | {w['achieved_share']} | {w['usd_estimate']:.0f} | {' | '.join(fr)} |"
+            f"| {w['week']} | {w['sessions']} | {w['chats']} | {w['achieved_share']} | {w['usd_estimate']:.0f} "
+            f"| {' | '.join(fr)} |"
         )
     md += ["", "## Costliest 25 sessions", "| session | usd | work_type | approach | outcome | friction | summary |"]
     md.append("|---|---|---|---|---|---|---|")
@@ -810,7 +818,7 @@ def report(out: Path) -> dict[str, Any]:
     merged = [p for p in disc["prs"] if p["outcome"]["state"] == "MERGED"]
     for p in sorted(merged, key=lambda p: -(p["outcome"].get("review_rounds") or 0)):
         o = p["outcome"]
-        plan = "Y" if p.get("approach_marker") or plan_sessions & set(p["sessions"]) else "N"
+        plan = "Y" if p.get("approach_marker") or p.get("planned_by") or plan_sessions & set(p["sessions"]) else "N"
         flags = "".join(f for f, k in (("R", "reverted"), ("F", "followed_up"), ("T", "truncated")) if o.get(k))
         rules = ",".join(f"{k}:{n}" for k, n in (o.get("rules_hit") or {}).items() if k != "no rule")
         comments = sum((o.get("comments_by_kind") or {}).values())
@@ -849,7 +857,14 @@ def draft_discovery(
     until: date,
     tz: str,
 ) -> dict[str, Any]:
-    """discovery.json with every measured field filled and every interview field `unknown`."""
+    """discovery.json with every measured field filled and every interview field `unknown`.
+
+    Each PR's `size` adds `code_lines`, its changed lines outside generated files: those `review_bundle.SKIP` names
+    and, when a session ran in a clone of the PR's repository, those its `HEAD` marks `linguist-generated`
+    (`generated_rule` `attributes`; `names` without a clone). `planned_by` names each planning layer the PR shows:
+    a tracker key in its title, branch or body link (`ticket`), a linked doc (`doc`), an approach marker (`marker`),
+    a linked session that ran a planning skill (`skill`).
+    """
     totals: dict[str, Counter] = {k: Counter() for k in ("skills", "agents", "interventions", "tool_errors")}
     for r in rows:
         totals["skills"].update(_skill_names(r))
@@ -861,6 +876,7 @@ def draft_discovery(
     prices = _prices()
     shares = Counter(sid for by_sid in links.values() for sid in by_sid)
     by_sid = {r["session_id"]: r for r in rows}
+    clones = {repo: _clone(repo, rows) for repo in {p["repo"] for p in prs}}
     pr_items = []
     for p in sorted(prs, key=lambda p: p["created_at"]):
         ref, sids = _ref(p), links.get(_ref(p), {})
@@ -870,7 +886,8 @@ def draft_discovery(
                 "ref": ref,
                 "sessions": sorted(sids),
                 "link_evidence": {s: sorted(ks) for s, ks in sorted(sids.items())},
-                "size": {k: p.get(k) for k in ("additions", "deletions", "changed_files")},
+                "size": {k: p.get(k) for k in ("additions", "deletions", "changed_files")} | _code_size(p, clones),
+                "planned_by": _planned_by(p, [by_sid[s] for s in sids if s in by_sid]),
                 "outcome": {
                     "state": p["state"],
                     "review_rounds": p.get("review_rounds", 0),
@@ -888,12 +905,15 @@ def draft_discovery(
             }
         )
     return {
-        "schema": "shipyard.discovery.v2",
+        "schema": "shipyard.discovery.v3",
         "generated_at": datetime.now(UTC).isoformat(timespec="seconds"),
+        "shipyard_version": _read_json(config.plugin_root() / ".claude-plugin" / "plugin.json")["version"],
         "window": {"since": since.isoformat(), "until": until.isoformat(), "tz": tz},
         "repos": repos,
         "sessions": {
             "count": len(rows),
+            "chats": _chats(rows),
+            "forks": {r["session_id"]: r["forked_from"] for r in rows if r.get("forked_from")},
             "linked_to_prs": len(linked),
             "active_hours": round(sum(r.get("active_minutes") or 0 for r in rows) / 60, 1),
             "shipyard": {"sessions": sy_sessions, "level": shipyard_level(sy_sessions, len(rows))},
@@ -970,6 +990,7 @@ def shipyard_signals(out: Path) -> dict[str, Any] | None:
         per.append(
             {
                 "session": r["session_id"][:8],
+                "chat": (r.get("forked_from") or r["session_id"])[:8],
                 "skills": sorted(k for k in _skill_names(r) if k.startswith("sy:")),
                 "peak_context": (r.get("cache") or {}).get("peak_context"),
                 "compactions": r.get("compactions", 0),
@@ -993,6 +1014,50 @@ def shipyard_signals(out: Path) -> dict[str, Any] | None:
     }
     disc_path.write_text(json.dumps(disc, indent=1) + "\n", encoding="utf-8")
     return disc["shipyard_feedback"]
+
+
+def _chats(rows: list[dict[str, Any]]) -> int:
+    """Conversations among `rows`: a fork folds into the session it was forked from."""
+    return len({r.get("forked_from") or r["session_id"] for r in rows})
+
+
+def _clone(repo: str, rows: list[dict[str, Any]]) -> Path | None:
+    """The top of a local clone of `repo`, from the first session `cwd` whose `origin` is it."""
+    for cwd in dict.fromkeys(r.get("cwd") for r in rows):
+        if _remote_slug(cwd) == repo:
+            args = ["git", "-C", str(cwd), "rev-parse", "--show-toplevel"]
+            top = subprocess.run(args, capture_output=True, text=True)
+            if top.returncode == 0:
+                return Path(top.stdout.strip())
+    return None
+
+
+def _code_size(p: dict[str, Any], clones: dict[str, Path | None]) -> dict[str, Any]:
+    """`code_lines`, `generated_files` and `generated_rule` for one PR row; empty when the row carries no files."""
+    files = p.get("files")
+    if files is None:
+        return {}
+    clone = clones.get(p["repo"])
+    paths = [f["path"] for f in files]
+    marked = review_bundle.generated_paths(clone, paths, source="HEAD") if clone else set()
+    generated = {
+        x for x in paths if x in marked or any(fnmatch(Path(x).name, g) for g in review_bundle.SKIP)
+    }
+    return {
+        "code_lines": sum(f["additions"] + f["deletions"] for f in files if f["path"] not in generated),
+        "generated_files": len(generated),
+        "generated_rule": "attributes" if clone else "names",
+    }
+
+
+def _planned_by(p: dict[str, Any], linked: list[dict[str, Any]]) -> list[str]:
+    layers = {
+        "ticket": bool(p.get("issue_keys")),
+        "doc": bool(p.get("doc_links")),
+        "marker": bool(p.get("approach_marker")),
+        "skill": any(k in PLANNING_SKILLS for r in linked for k in _skill_names(r)),
+    }
+    return [k for k, v in layers.items() if v]
 
 
 def _definitions(name: str, kind: str, dirs: list[Path]) -> list[Path]:
@@ -1042,6 +1107,8 @@ def _goal_metrics(
         return round(median(vals), 2) if vals else None
 
     shares = Counter(s for p in disc["prs"] for s in p["sessions"])
+    chats = {s: r.get("forked_from") or s for s, r in by_sid.items()}
+    facet_chats = len({chats.get(s, s) for s in facets}) or 1
 
     def human_turns(p: dict[str, Any]) -> float:
         return sum(by_sid[s]["interventions"]["user_turns"] / shares[s] for s in p["sessions"] if s in by_sid)
@@ -1055,12 +1122,12 @@ def _goal_metrics(
     plan_runs = sum(
         (Counter({k: n for k, n in _skill_names(r).items() if k in PLANNING_SKILLS}) for r in rows), Counter()
     )
-    planned = {
+    with_skill = {
         p["ref"]
         for p in merged
-        if p.get("approach_marker")
-        or any(k in PLANNING_SKILLS for s in p["sessions"] if s in by_sid for k in _skill_names(by_sid[s]))
+        if any(k in PLANNING_SKILLS for s in p["sessions"] if s in by_sid for k in _skill_names(by_sid[s]))
     }
+    planned = with_skill | {p["ref"] for p in merged if p.get("approach_marker") or p.get("planned_by")}
     lines = {p["ref"]: _lines(p) for p in merged}
     unlinked = {p["ref"] for p in merged if not any(s in by_sid for s in p["sessions"]) and p["ref"] not in planned}
     unplanned = sorted((r for r in lines if r not in planned | unlinked), key=lambda r: -lines[r])
@@ -1076,12 +1143,14 @@ def _goal_metrics(
     comments = [sum(p["outcome"].get("comments_by_kind", {}).values()) for p in merged]
     return {
         "sessions": len(rows),
+        "chats": _chats(rows),
         "sessions_with_facets": len(facets),
         "goals": {
             "P1": {
                 "planning_layers": tally("planning_layer"),
                 "planning_skill_runs": dict(plan_runs.most_common()),
                 "merged_prs_with_a_plan": f"{len(planned)}/{len(merged) - len(unlinked)}",
+                "merged_prs_planned_with_skill": f"{len(with_skill)}/{len(merged) - len(unlinked)}",
                 "merged_prs_unknown": len(unlinked),
                 "transcripts_from": min(starts) if starts else None,
                 "median_changed_lines": {
@@ -1104,6 +1173,7 @@ def _goal_metrics(
             "P4": {
                 "human_turns_by_class": turns,
                 "factual_share": round(turns.get("factual", 0) / (sum(turns.values()) or 1), 2),
+                "human_turns_per_chat": round(sum(turns.values()) / facet_chats, 2),
                 "asks": sum(r["interventions"].get("ask_user_question", 0) for r in rows),
                 "interventions_by_skill": {
                     k: dict(v) for k, v in sorted(interventions.items(), key=lambda kv: -sum(kv[1].values()))[:8]
@@ -1112,7 +1182,7 @@ def _goal_metrics(
             },
             "P5": {
                 "merged_prs": len(merged),
-                "median_sessions_per_pr": per_pr(lambda p: len(p["sessions"]) or None),
+                "median_chats_per_pr": per_pr(lambda p: len({chats.get(s, s) for s in p["sessions"]}) or None),
                 "median_human_turns_per_pr": per_pr(human_turns),
                 "median_hours_to_merge": per_pr(lambda p: p["outcome"].get("hours_to_merge")),
                 "median_ci_failed_commits": per_pr(lambda p: p["outcome"].get("ci_failed_commits")),
@@ -1146,6 +1216,7 @@ def _goal_metrics(
             },
         },
         "friction": {k: {"count": v, "evidence": where("friction", k, 3)} for k, v in tally("friction").items()},
+        "friction_per_chat": {k: round(v / facet_chats, 2) for k, v in tally("friction").items()},
         "weekly": _weekly(rows, facets, disc["window"]["tz"]),
         "friction_details": [f["friction_detail"] for f in facets.values() if f.get("friction_detail")][:20],
     }
@@ -1278,8 +1349,8 @@ def _below_default(
 
 
 def _weekly(rows: list[dict[str, Any]], facets: dict[str, dict[str, Any]], tz: str) -> list[dict[str, Any]]:
-    """Per local week in `tz` of each session's last activity: sessions, achieved share, cost, and friction per
-    session."""
+    """Per local week in `tz` of each session's last activity: sessions, chats, achieved share, cost, and friction per
+    chat (a fork folds into the session it was forked from)."""
     weeks: dict[date, list[dict[str, Any]]] = {}
     for r in rows:
         if r["session_id"] in facets and r.get("ended_at"):
@@ -1293,15 +1364,17 @@ def _weekly(rows: list[dict[str, Any]], facets: dict[str, dict[str, Any]], tz: s
         friction: Counter = Counter()
         for f in fs:
             friction.update({k: n for k, n in (f.get("friction") or {}).items() if isinstance(n, int)})
+        chats = _chats(rs)
         out.append(
             {
                 "week": wk.isoformat(),
                 "sessions": len(rs),
+                "chats": chats,
                 "achieved_share": round(sum(o in ("fully_achieved", "mostly_achieved") for o in rated) / len(rated), 2)
                 if rated
                 else None,
                 "usd_estimate": session_costs(rs, prices)["usd_estimate"],
-                "friction_per_session": {k: round(n / len(rs), 2) for k, n in friction.most_common()},
+                "friction_per_chat": {k: round(n / chats, 2) for k, n in friction.most_common()},
             }
         )
     return out
@@ -1430,6 +1503,7 @@ def _signal_totals(per: list[dict[str, Any]]) -> dict[str, Any]:
     handbacks = sum(s["handbacks"] for s in per)
     return {
         "sessions": len(per),
+        "chats": len({s.get("chat", s["session"]) for s in per}),
         "median_first_context": _median([s["first_context"] for s in per if s["first_context"] is not None]),
         "median_peak_context": _median([s["peak_context"] for s in per if s["peak_context"] is not None]),
         "compactions": sum(s["compactions"] for s in per),
@@ -1795,6 +1869,8 @@ def _cell(text: str | None) -> str:
 
 def _lines(p: dict[str, Any]) -> int:
     size = p.get("size") or {}
+    if size.get("code_lines") is not None:
+        return size["code_lines"]
     return (size.get("additions") or 0) + (size.get("deletions") or 0)
 
 
@@ -1916,15 +1992,18 @@ _STRICT_VALIDATOR = jsonschema.validators.extend(
 )
 
 
-def _transcript_key(r: dict[str, Any], facet_schema: str) -> dict[str, int | str]:
+def _transcript_key(r: dict[str, Any], facet_schema: str) -> dict[str, int | str | None]:
     st = (Path(r["projects_root"]) / r["project_dir"] / f"{r['session_id']}.jsonl").stat()
-    return {"size": st.st_size, "mtime": st.st_mtime_ns, "facet_schema": facet_schema}
+    return {
+        "size": st.st_size, "mtime": st.st_mtime_ns, "facet_schema": facet_schema,
+        "forked_from": r.get("forked_from"),
+    }
 
 
 def _seed_cache(
     seed: Path,
     rows: list[dict[str, Any]],
-    keys: dict[str, dict[str, int | str]],
+    keys: dict[str, dict[str, int | str | None]],
     cache: dict[str, Any],
     path: Path,
     facet_schema: dict[str, Any],
@@ -1979,7 +2058,7 @@ def _earlier_tags(runs: Iterable[Path]) -> dict[str, tuple[str, dict[str, Any]]]
     return known
 
 
-def _same_key(entry: dict[str, Any], key: dict[str, int | str]) -> bool:
+def _same_key(entry: dict[str, Any], key: dict[str, int | str | None]) -> bool:
     return all(entry.get(k) == v for k, v in key.items())
 
 
@@ -2001,7 +2080,7 @@ def _newness(person: dict[str, Any]) -> tuple[str, str]:
     return person["window"]["until"], person["generated_at"]
 
 
-def _events(main: Path) -> list[tuple[int, str]]:
+def _events(main: Path, skip_uuids: frozenset[str] = frozenset()) -> list[tuple[int, str]]:
     events: list[tuple[int, str]] = []
     names: dict[str, str] = {}
     for n, line in enumerate(main.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
@@ -2010,6 +2089,8 @@ def _events(main: Path) -> list[tuple[int, str]]:
         except json.JSONDecodeError:
             continue
         if rec.get("type") not in ("user", "assistant") or not rec.get("timestamp") or rec.get("isMeta"):
+            continue
+        if rec.get("uuid") in skip_uuids:
             continue
         content = (rec.get("message") or {}).get("content")
         blocks = [{"type": "text", "text": content}] if isinstance(content, str) else content or []

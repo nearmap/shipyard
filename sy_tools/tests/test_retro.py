@@ -124,7 +124,7 @@ def test_link_needs_repo_and_time_for_branches_and_never_links_a_mention(monkeyp
 
 def test_analyze_folds_facets_into_goal_sections(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     (tmp_path / "sessions.jsonl").write_text("".join(json.dumps(_row(s, n)) + "\n" for s, n in (("a", 4), ("b", 2))))
-    meta = {"key": {"version": 7}, "headless_left_out": 0}
+    meta = {"key": {"version": 8}, "headless_left_out": 0}
     (tmp_path / "sessions.meta.json").write_text(json.dumps(meta))
     pr = {
         "ref": "o/r#1",
@@ -162,9 +162,9 @@ def test_analyze_folds_facets_into_goal_sections(tmp_path: Path, monkeypatch: py
         {"session_id": "b", "approach": "planned", "outcome": "not_achieved", "human_turns": {"approval": 2}},
     ]
     (tmp_path / retro.LOCAL_FACETS).write_text("".join(json.dumps(f) + "\n" for f in facets))
-    with pytest.raises(ValueError, match=r"version 7 session table.*new `out`"):
+    with pytest.raises(ValueError, match=r"version 8 session table.*new `out`"):
         retro.analyze(tmp_path)
-    meta["key"]["version"] = 8
+    meta["key"]["version"] = 9
     (tmp_path / "sessions.meta.json").write_text(json.dumps(meta))
     shipped = retro._prices()
     monkeypatch.setattr(retro, "PRICING", tmp_path / "pricing.json")
@@ -185,7 +185,7 @@ def test_analyze_folds_facets_into_goal_sections(tmp_path: Path, monkeypatch: py
     assert out["prs"][0]["approach"] == "planned" and out["unknown"] == []
     assert goals["P1"]["unplanned_prs"] == [] and goals["P1"]["median_changed_lines"]["planned"] == 40
     assert out["analysis"]["weekly"][0]["week"] == "2026-11-02", "bucketed by the Monday of the last activity"
-    assert out["analysis"]["weekly"][0]["friction_per_session"] == {"review_rework": 0.5}
+    assert out["analysis"]["weekly"][0]["friction_per_chat"] == {"review_rework": 0.5}
     (tmp_path / "prs.jsonl").write_text(json.dumps({"repo": "o/r", "number": 1, "title": "t"}) + "\n")
     retro.report(tmp_path)
     agents = (tmp_path / "analysis-agents.md").read_text()
@@ -991,3 +991,81 @@ def test_a_dispatch_repeating_a_recorded_round_adds_to_it_without_opening_anothe
         1,
     )
     assert out["by_round"]["2"]["usd"] == 4.0, out["by_round"]
+
+
+def _pr_row(n: int, **extra: object) -> dict:
+    files = [
+        {"path": "src/a.py", "additions": 10, "deletions": 2},
+        {"path": "gen/b.py", "additions": 50, "deletions": 0},
+        {"path": "pixi.lock", "additions": 300, "deletions": 100},
+    ]
+    row = {"repo": "acme/widgets", "number": n, "created_at": f"2026-11-0{n}T00:00:00Z", "state": "MERGED"}
+    return {**row, "truncated": [], "additions": 362, "deletions": 102, "files": files, **extra}
+
+
+def test_draft_discovery_v3_names_how_each_pr_was_planned_and_sizes_it_without_generated_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    clone = tmp_path / "widgets"
+    (clone / "src").mkdir(parents=True)
+    git = ["git", "-C", str(clone)]
+    retro.subprocess.run([*git, "init", "-q"], check=True)
+    retro.subprocess.run([*git, "remote", "add", "origin", "https://github.com/acme/widgets.git"], check=True)
+    (clone / ".gitattributes").write_text("gen/** linguist-generated\n")
+    retro.subprocess.run([*git, "add", "-A"], check=True)
+    ident = ["-c", "user.name=t", "-c", "user.email=t@t"]
+    retro.subprocess.run([*git, *ident, "commit", "-qm", "base"], check=True)
+    retro._remote_slug.cache_clear()
+    measured = {"agents": {"spawned": {}}, "tool_errors": {}, "warnings": 0, "usage": {"warnings": []}}
+    planner = {**_row("a", 1), **measured, "cwd": str(clone / "src"), "forked_from": None}
+    fork = {**_row("f", 1), **measured, "skills": {"slash": {}, "tool": {}}, "cwd": None, "forked_from": "a"}
+    prs = [
+        _pr_row(1, issue_keys=["ABC-1"], doc_links=[], approach_marker=None),
+        _pr_row(2, issue_keys=[], doc_links=["https://example.com/wiki/x"], approach_marker="ship"),
+        _pr_row(3, issue_keys=[], doc_links=[], approach_marker=None),
+    ]
+    links = {"acme/widgets#1": {"a": ["branch"]}, "acme/widgets#3": {"f": ["branch"]}}
+    window = (date(2026, 11, 1), date(2026, 11, 30), "UTC")
+
+    disc = retro.draft_discovery([planner, fork], prs, links, ["acme/widgets"], *window)
+
+    assert disc["schema"] == "shipyard.discovery.v3" and disc["shipyard_version"], disc["shipyard_version"]
+    assert (disc["sessions"]["chats"], disc["sessions"]["forks"]) == (1, {"f": "a"}), disc["sessions"]
+    assert [p["planned_by"] for p in disc["prs"]] == [["ticket", "skill"], ["doc", "marker"], []]
+    size = disc["prs"][0]["size"]
+    assert (size["code_lines"], size["generated_files"], size["generated_rule"]) == (12, 2, "attributes"), size
+    names_only = retro.draft_discovery([fork], prs[:1], {}, ["acme/widgets"], *window)["prs"][0]["size"]
+    assert (names_only["code_lines"], names_only["generated_rule"]) == (62, "names"), "no clone: SKIP globs only"
+    (tmp_path / "run").mkdir()
+    (tmp_path / "run" / "discovery.json").write_text(json.dumps(disc))
+    retro.record(tmp_path / "run", {"control": []})
+    p1 = retro._goal_metrics([planner, fork], {}, disc)["goals"]["P1"]
+    assert (p1["merged_prs_with_a_plan"], p1["merged_prs_planned_with_skill"]) == ("2/3", "1/3"), p1
+    assert p1["median_changed_lines"]["unplanned"] == 12, "size excludes generated files"
+
+
+def test_a_forks_digest_names_its_parent_and_leaves_out_the_history_it_copied(tmp_path: Path):
+    project = tmp_path / "projects" / "-work"
+    project.mkdir(parents=True)
+
+    def rec(uuid: str, ts: str, text: str) -> str:
+        message = {"role": "user", "content": text}
+        return json.dumps({"type": "user", "uuid": uuid, "timestamp": f"2026-11-04T{ts}Z", "message": message})
+
+    copied = [rec("u1", "10:00:00", "parent question"), rec("u2", "10:01:00", "parent follow-up")]
+    (project / "p.jsonl").write_text("\n".join(copied) + "\n")
+    (project / "f.jsonl").write_text("\n".join([*copied, rec("u3", "11:00:00", "fork question")]) + "\n")
+    row = {
+        "session_id": "f",
+        "projects_root": str(tmp_path / "projects"),
+        "project_dir": "-work",
+        "forked_from": "p",
+        "forked_from_transcript": str(project / "p.jsonl"),
+        "skills": {},
+    }
+
+    retro.write_digests([row], tmp_path / "out")
+
+    digest = (tmp_path / "out" / "digests" / "f.txt").read_text()
+    assert digest.startswith("FORKED FROM p:") and "fork question" in digest, digest
+    assert "parent" not in digest.split("\n", 1)[1], "copied history counts once, in the parent"

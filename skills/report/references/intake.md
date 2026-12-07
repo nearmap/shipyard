@@ -25,7 +25,7 @@ Test each definition and target for a second reading (a count or a mean, per ite
 
 ## 3. Post the brief
 
-**Task given.** Post the brief as the first `# Report ledger` entry via `post-comment`. `human` is the brief above, tightened with `/sy:tighten`. `agent_detail` is the ledger snapshot (`review.md` § Ledger). Never rewrite a body the user wrote: the brief completes it.
+**Task given.** Show the drafted brief, then one `AskUserQuestion` to approve it, naming the mutations below. On approval, post it as the first `# Report ledger` entry via `post-comment`. `human` is the brief above, tightened with `/sy:tighten`. `agent_detail` is the ledger snapshot (`review.md` § Ledger). Never rewrite a body the user wrote: the brief completes it.
 
 **Free-text goal.** Choose the parent Epic with `find-issues` and `AskUserQuestion`, show the drafted brief, and create the Task only on explicit approval: `create-issue` with `parent`, the brief as its body.
 

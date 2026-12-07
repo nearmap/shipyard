@@ -4,7 +4,7 @@ A plan on a board costs a drag to change. The same change after the build costs 
 
 ## The board
 
-The board is an artifact the person can comment on, kept in `scratch_dir {"identifier": "<task>"}/board/` as `cards.md` (the source) and the published page. List the artifact types the account offers. When a Whiteboard type is listed, create the board from it, one element per card, and write only the elements that change. When none is listed, publish `cards.md` as a private page with one block per card, each block its own comment anchor. Either way, every turn starts by reading every comment and reply on the board, and answers each one before anything else.
+The board is an artifact the person can comment on, kept in `scratch_dir {"identifier": "<task>"}/board/` as `cards.md` (the source) and the published page. Before the first publish, read the artifact guide's page and design topics. List the artifact types the account offers. When a Whiteboard type is listed, create the board from it, one element per card, and write only the elements that change. Otherwise, render `cards.md` to an HTML page with one `<section id="card-<n>">` per card, so that each card takes its own comments, and publish it privately (a Docs-type artifact also serves when the guide points there). When the publish tool cannot read the scratch directory, send the HTML inline. Post a ledger entry with the board URL on its first publish. A private publish is not the person seeing it: that happens when you tell them it is ready. Either way, every turn starts by reading every comment and reply on the board, and answers each one before anything else.
 
 Lay it out in lanes:
 
@@ -19,19 +19,19 @@ Lay it out in lanes:
 - **Data contract**, only when the analysis extracts data: the row key, the columns each section needs, the sample rule, the asserts, and the measured cost of the pilot run.
 - **Open questions**: each question for the person on its own card, with the agent's current guess in grey. The person answers each one in its own comment.
 - **Decisions**: each decision with its reason, as the person gives it.
+- **Assumptions**: each one the agent settled, with its reason, so the person can overturn it.
 
 ## Before the person sees it
 
-Run the readability and the bias readers (`review.md` § Readers) over `cards.md`. Their tests here are:
+Run all three readers (`review.md` § Readers) over `cards.md`, each on its own tests:
 
-- would the reader at the brief's depth learn each goal from the evidence named;
-- is any section's claim stronger than its evidence;
-- is any baseline or reading direction biased, for example treating an older method as ground truth;
-- does every model-judge prompt avoid leaking the answer, such as dates, order words or which item is newer.
+- readability: would the reader at the brief's depth learn each goal from the evidence named;
+- claims: is any section's claim stronger than its evidence, and is every rule ("higher", "holds") given a threshold;
+- bias: is any baseline or reading direction biased, for example treating an older method as ground truth, and does every model-judge prompt avoid leaking the answer, such as dates, order words or which item is newer.
 
-Fold what they find into the cards before the person sees the board.
+Fold what they find into the cards, then run the readers again on the changed cards as `review.md` § Readers says, before the person sees the board.
 
-To fill the data contract's cost, pilot the load as `build.md` § Background jobs says, on its slice only. Nothing runs beyond a pilot slice before sign-off.
+To fill the data contract's cost, run steps 1 and 2 of `build.md` § Background jobs (pilot and measure), with the pilot code in `board/pilot/`. Nothing computes over more than the pilot slice before sign-off; reading a whole file to cut the slice from it is fine.
 
 ## Holds and sign-off
 

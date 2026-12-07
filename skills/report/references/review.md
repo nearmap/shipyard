@@ -49,4 +49,4 @@ data:
 head: <sha>
 ```
 
-Post an entry at a phase change, a decision, a hold change or a dataset landing. A posted entry is never edited: a correction is the next entry.
+Post an entry at a phase change, a decision, a hold change, a dataset landing, or an artifact's first publish. A posted entry is never edited: a correction is the next entry.

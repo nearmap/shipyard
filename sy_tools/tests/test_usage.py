@@ -517,3 +517,20 @@ def _usage(kind: str | None, read: int) -> dict:
 )
 def test_context_tokens_reads_the_request_s_own_iteration(usage_block, expected):
     assert usage.context_tokens(usage_block) == expected
+
+
+def test_only_a_long_prompt_by_transcript_carries_the_long_key(tmp_path, monkeypatch):
+    def request(msg: str, read: int) -> dict:
+        usage_block = {"input_tokens": 1, "cache_read_input_tokens": read, "output_tokens": 2}
+        message = {"id": msg, "model": "claude-haiku-5-5", "content": [], "usage": usage_block}
+        return {"type": "assistant", "message": {**message, "stop_reason": "end_turn"}}
+
+    main = _write_session(tmp_path, monkeypatch, [request("r1", 100_000), request("r2", 99_999)])
+    plain = usage.summarize(main, phase="ship", task=None, by_transcript=True)
+    long = usage.summarize(main, phase="ship", task=None, by_transcript=True, long_prompt=True)
+    assert "long:" not in json.dumps(plain), plain
+    assert long["by_agent"] == plain["by_agent"] and long["totals"] == plain["totals"], long
+    assert {m: c["cache_read_input_tokens"] for m, c in long["by_transcript"][str(main.resolve())].items()} == {
+        "long:claude-haiku-5-5": 100_000,
+        "claude-haiku-5-5": 99_999,
+    }, long["by_transcript"]

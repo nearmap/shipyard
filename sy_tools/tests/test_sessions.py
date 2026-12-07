@@ -198,6 +198,33 @@ def test_an_advisor_call_counts_the_requests_own_context_not_the_sum_of_its_iter
     assert sessions.session_row(path)["cache"]["peak_context"] == 101_000
 
 
+def test_a_long_context_haiku_request_is_tallied_under_its_long_key(tmp_path):
+    """Haiku 5.5 bills a context over 100,000 tokens at its long tier; exactly 100,000 is still the base tier."""
+
+    def reply(msg: str, minute: int, read: int) -> dict:
+        usage = {"input_tokens": 1, "cache_read_input_tokens": read, "cache_creation_input_tokens": 1_000}
+        message = {"id": msg, "model": "claude-haiku-5-5", "content": [], "usage": usage}
+        return {"type": "assistant", "timestamp": f"2026-11-20T01:{minute:02d}:00Z", "message": message}
+
+    main = tmp_path / "s.jsonl"
+    _jsonl(main, reply("m1", 0, 0), reply("m2", 10, 99_000), reply("m3", 20, 98_999))
+    row = sessions.session_row(main)
+    tokens = row["tokens"]
+    assert {m: c["cache_read_input_tokens"] for m, c in tokens["main"].items()} == {
+        "claude-haiku-5-5": 98_999,
+        "long:claude-haiku-5-5": 99_000,
+    }, tokens["main"]
+    assert {m: c["cache_read_input_tokens"] for m, c in tokens["by_skill"]["none"].items()} == {
+        "claude-haiku-5-5": 98_999,
+        "long:claude-haiku-5-5": 99_000,
+    }, tokens["by_skill"]
+    assert row["cache"]["gt_5m"]["write_tokens"] == {
+        "long:claude-haiku-5-5": {"5m": 1_000, "1h": 0},
+        "claude-haiku-5-5": {"5m": 1_000, "1h": 0},
+    }, row["cache"]
+    assert list(row["usage"]["by_model"]) == ["claude-haiku-5-5"], "usage totals stay keyed by the plain model"
+
+
 def test_an_unreadable_subagent_dir_raises_rather_than_dropping_its_usage(monkeypatch):
     def denied_walk(top, onerror=None, **kwargs):
         assert onerror is not None

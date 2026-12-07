@@ -18,7 +18,7 @@ import re
 from typing import Any, NoReturn
 
 from . import gate_stop
-from .usage import Usage, context_tokens, summarize
+from .usage import Usage, context_tokens, price_key, summarize
 
 ACTIVE_GAP = timedelta(minutes=15)
 # Host-neutral: any `https://<host>/<owner>/<repo>/pull/<n>`, so an enterprise host links the same way.
@@ -83,7 +83,7 @@ def session_row(main: Path) -> dict[str, Any]:
         spawned[meta["agentType"]] += 1
         max_depth = max(max_depth, int(meta.get("spawnDepth") or 0))
 
-    usage = summarize(main, phase="retro", task=None, agent_ledger=False, by_transcript=True)
+    usage = summarize(main, phase="retro", task=None, agent_ledger=False, by_transcript=True, long_prompt=True)
     by_model: dict[str, Counter[str]] = {}
     for item in usage["by_agent"]:
         tokens = by_model.setdefault(item["model"], Counter())
@@ -336,7 +336,7 @@ class _Scan:
     def cache_profile(self) -> dict[str, Any]:
         """Peak main-session context, and the cache writes on the first main request after each idle gap.
 
-        `write_tokens` is per model and cache TTL (`5m`, `1h`); a write the API did not split by TTL counts as `5m`.
+        `write_tokens` is per `price_key` and TTL (`5m`, `1h`); a write the API did not split by TTL counts as `5m`.
         """
         requests = sorted(self.main_requests.values(), key=lambda r: r.at)
         peak = max((context_tokens(r.usage) for r in requests), default=0)
@@ -347,7 +347,9 @@ class _Scan:
                     idle[key]["gaps"] += 1
                     c = after.counts()
                     w1 = c["cache_write_1h_input_tokens"]
-                    ttl = idle[key]["write_tokens"].setdefault(after.model, Counter())
+                    ttl = idle[key]["write_tokens"].setdefault(
+                        price_key(after.model, context_tokens(after.usage)), Counter()
+                    )
                     ttl.update({"5m": max(c["cache_creation_input_tokens"] - w1, 0), "1h": w1})
         return {
             "peak_context": peak,
@@ -370,9 +372,8 @@ def _token_split(main: Path, by_transcript: dict[str, dict[str, dict[str, int]]]
     for path, models in by_transcript.items():
         if path == main_resolved:
             for request in scan.main_requests.values():
-                out["by_skill"].setdefault(request.skill, {}).setdefault(request.model, Counter()).update(
-                    request.counts()
-                )
+                model = price_key(request.model, context_tokens(request.usage))
+                out["by_skill"].setdefault(request.skill, {}).setdefault(model, Counter()).update(request.counts())
             skill, agent_type, side = None, None, "main"
         else:
             agent_id = Path(path).name.removesuffix(".jsonl").removeprefix("agent-")

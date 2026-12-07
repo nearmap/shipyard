@@ -496,6 +496,14 @@ def test_scratch_dir_refuses_a_non_absolute_root(fixture_repo):
         config.repo_scratch_dir(fixture_repo)
 
 
+def test_validate_reports_a_non_absolute_scratch_root_as_more_than_a_tracker_error(fixture_repo):
+    assert not [e for e in config.validate() if "not absolute" in e], "the default scratch.dir is absolute"
+    layer = {**FIXTURE_LAYER, "scratch": {"dir": ".."}}
+    (fixture_repo / ".shipyard" / "config.json").write_text(json.dumps(layer), encoding="utf-8")
+    config.reload()
+    refused = [e for e in config.validate() if "not absolute" in e]
+    assert refused and not set(refused) & set(config.tracker_errors()), refused
+
 def test_same_directory_identifies_a_symlinked_alias_portably(tmp_path):
     """`_same_directory` identifies a symlinked alias by device+inode though the paths differ as strings.
 

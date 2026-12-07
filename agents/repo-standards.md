@@ -11,6 +11,8 @@ Run exactly the mode and scope the caller names, and return only what that mode'
 
 That skill resolves `skills.standards` itself and decides which authority binds (per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/config-values.md`). Do not pre-resolve the key, second-guess the resolution, or substitute your own reading of the repository for the authority it names.
 
+When the caller names another repository's checkout, pass its absolute path in the scope: that repository's standards bind, not this session's.
+
 Return `blocked` rather than a partial contract when the caller names no scope, names a mode that is neither `resolve` nor `review`, or `/sy:standards` cannot be invoked at all. A contract nobody can trace back to an authority is worse than none, because the caller then implements against it.
 
 ## Standards skill contract

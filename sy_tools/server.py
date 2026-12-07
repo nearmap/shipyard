@@ -1090,6 +1090,13 @@ def get_config(
         bool,
         Field(description="Return `default` (empty unless given) for an unconfigured key instead of failing."),
     ] = False,
+    repo: Annotated[
+        str,
+        Field(
+            description="Absolute path of another git checkout to resolve against instead of this session's "
+            "repository. Refused when it names no checkout."
+        ),
+    ] = "",
 ) -> dict[str, Any]:
     """Read resolved configuration values by dotted key.
 
@@ -1103,9 +1110,9 @@ def get_config(
         raise ToolError("give either `key` or `keys`, not both and not neither")
     names = list(keys) or [key]
     _required(keys=names)
-    fallback = optional or bool(default)
+    fallback = {"default": default} if optional or default else {}
     try:
-        values = {k: config.get(k, default=default) if fallback else config.get(k) for k in names}
+        values = {k: config.get(k, repo=repo, **fallback) for k in names}
     except config.ConfigError as exc:
         raise ToolError(str(exc)) from None
     return {"values": values} if keys else {"key": key, "value": values[key]}

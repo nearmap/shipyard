@@ -1894,13 +1894,10 @@ def _session_table(
                 f"{table} was built for another {', '.join(changed)} than this call's: pass retro_gather a new `out`"
             )
         return _read_jsonl(table), built["headless_left_out"]
-    by_id: dict[str, dict[str, Any]] = {}
-    for root in roots:
-        for r in sessions.collect(root, start, end):
-            by_id.setdefault(r["session_id"], {**r, "projects_root": str(root)})
-    rows = sorted((r for r in by_id.values() if r.get("entrypoint") not in HEADLESS), key=lambda r: r["started_at"])
+    collected = sessions.collect(roots, start, end)
+    rows = sorted((r for r in collected if r.get("entrypoint") not in HEADLESS), key=lambda r: r["started_at"])
     _write_jsonl(table, rows)
-    headless = len(by_id) - len(rows)
+    headless = len(collected) - len(rows)
     meta.write_text(json.dumps({"key": key, "headless_left_out": headless}) + "\n", encoding="utf-8")
     return rows, headless
 

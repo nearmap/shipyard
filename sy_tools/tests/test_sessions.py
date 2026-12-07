@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 import json
+import os
 from pathlib import Path
 from typing import Any
 
@@ -15,7 +16,7 @@ FIXTURES = Path(__file__).parent / "fixtures" / "sessions"
 
 
 def test_row_folds_subagents_and_extracts_links_and_interventions():
-    rows = sessions.collect(FIXTURES, since=datetime(2026, 1, 1, tzinfo=UTC))
+    rows = sessions.collect([FIXTURES], since=datetime(2026, 1, 1, tzinfo=UTC))
     assert [r["session_id"] for r in rows] == ["s1"], "s0 ended before `since` and must be skipped"
     row = rows[0]
     assert (row["started_at"], row["ended_at"], row["active_minutes"]) == (
@@ -260,7 +261,60 @@ def test_an_unreadable_project_dir_raises_rather_than_dropping_its_sessions(monk
 
     monkeypatch.setattr(sessions.Path, "iterdir", denied_iterdir)
     with pytest.raises(PermissionError):
-        sessions.collect(FIXTURES)
+        sessions.collect([FIXTURES])
+
+
+@pytest.mark.parametrize("parent_in_window", [True, False])
+def test_a_forked_chat_counts_only_what_it_added_to_its_parent(tmp_path, parent_in_window):
+    def user(uuid: str, at: str, text: str) -> dict:
+        return {"type": "user", "uuid": uuid, "timestamp": at, "cwd": "/work/app", "message": {"content": text}}
+
+    def reply(uuid: str, at: str, msg: str, n: int) -> dict:
+        message = {"id": msg, "model": "model-big", "content": [], "usage": {"input_tokens": n, "output_tokens": 1}}
+        return {"type": "assistant", "uuid": uuid, "timestamp": at, "requestId": f"q-{msg}", "message": message}
+
+    history = [
+        user("p1", "2026-03-01T10:00:00Z", "start"),
+        reply("p2", "2026-03-01T10:00:05Z", "m1", 100),
+        user("p3", "2026-03-01T10:01:00Z", "next"),
+        reply("p4", "2026-03-01T10:01:05Z", "m2", 200),
+    ]
+    queued = {"type": "queue-operation", "operation": "enqueue", "timestamp": "2026-03-02T09:00:00Z"}
+    added = [
+        user("f1", "2026-03-02T09:00:10Z", "fork one"),
+        reply("f2", "2026-03-02T09:00:15Z", "m3", 7),
+        user("f3", "2026-03-02T09:01:00Z", "fork two"),
+    ]
+    parent, fork = tmp_path / "-work-app" / "parent.jsonl", tmp_path / "-work-app" / "fork.jsonl"
+    _jsonl(parent, *history)
+    _jsonl(fork, queued, *history, *added)
+    since = None
+    if not parent_in_window:
+        old = datetime(2026, 3, 1, 11, tzinfo=UTC).timestamp()
+        os.utime(parent, (old, old))
+        since = datetime(2026, 3, 1, 12, tzinfo=UTC)
+
+    rows = {r["session_id"]: r for r in sessions.collect([tmp_path], since=since)}
+    assert sorted(rows) == (["fork", "parent"] if parent_in_window else ["fork"])
+    row = rows["fork"]
+    assert (row["forked_from"], row["forked_from_transcript"], row["copied_records"]) == (
+        "parent",
+        str(parent.resolve()),
+        4,
+    )
+    assert row["interventions"]["user_turns"] == 2, "the parent's two turns are copied history"
+    assert (row["usage"]["totals"]["input_tokens"], row["usage"]["totals"]["output_tokens"]) == (7, 1)
+    assert row["tokens"]["main"]["model-big"]["input_tokens"] == 7
+    assert (row["started_at"], row["first_prompt"]) == ("2026-03-02T09:00:00Z", "fork one")
+    assert row["projects_root"] == str(tmp_path)
+    if parent_in_window:
+        alone = sessions.session_row(parent)
+        assert rows["parent"] == {**alone, "projects_root": str(tmp_path)}, "the fork read later changes nothing"
+        assert (alone["usage"]["totals"]["input_tokens"], alone["forked_from"], alone["copied_records"]) == (
+            300,
+            None,
+            0,
+        )
 
 
 FINDING = {"root_cause_key": "k", "disposition": "accepted", "impact": "breaking", "source": "gate", "kind": "spec_gap"}

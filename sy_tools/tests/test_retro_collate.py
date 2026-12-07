@@ -546,7 +546,7 @@ def test_collate_pools_a_retro_seen_twice_once_and_reports_each_copy(tmp_path: P
 
     first = "inbox/retro-ada-2026-11-28.zip:ada-discovery.json"
     dupes = [(d["file"], d["detail"]) for d in summary["drift"] if d["kind"] == "duplicate"]
-    assert dupes == [(f, f"same window as {first}") for f in ("ada/ada-discovery.json", "copy/ada-discovery.json")]
+    assert dupes == [(f, f"superseded by {first}") for f in ("ada/ada-discovery.json", "copy/ada-discovery.json")]
     (ada,) = json.loads((tmp_path / "out" / "collation.json").read_text())["people"]
     assert (len(ada["windows"]), ada["own_skills"][0]["runs"], len(ada["patterns"])) == (1, 3, 1), ada
 
@@ -574,3 +574,76 @@ def test_collate_redacts_text_it_copies_from_facets_and_window_fields(tmp_path: 
     assert "/home/" not in body and "/home/" not in Path(summary["collation_md"]).read_text(), body
     assert json.loads(body)["redactions"]["path"] == 2, "one in the approach, one in the window's version"
     assert summary["people"][0]["windows"][0]["shipyard_version"] == "[redacted path]", summary
+
+
+@pytest.mark.parametrize(
+    ("a", "kept"),
+    [
+        ({"approval": {"status": "draft"}}, "b"),
+        ({"approval": {"status": "approved", "approved_at": "2026-11-29T09:00:00Z"}}, "a"),
+        ({"approval": {"status": "draft"}, "pain_points": [{"what": "x"}]}, "b"),
+    ],
+)
+def test_collate_keeps_the_approved_then_latest_copy_of_a_window(tmp_path: Path, a, kept):
+    _run(tmp_path, "a", "ada", _disc(**a))
+    _run(tmp_path, "b", "ada", _disc(approval={"status": "approved", "approved_at": "2026-11-28T09:00:00Z"}))
+    summary = collate(tmp_path, tmp_path / "out")
+    dropped = "b" if kept == "a" else "a"
+    dupes = [(d["file"], d["detail"]) for d in summary["drift"] if d["kind"] == "duplicate"]
+    assert dupes == [(f"{dropped}/ada-discovery.json", f"differing revision superseded by {kept}/ada-discovery.json")]
+    (ada,) = json.loads((tmp_path / "out" / "collation.json").read_text())["people"]
+    assert [w["file"] for w in ada["windows"]] == [f"{kept}/ada-discovery.json"], ada["windows"]
+
+
+def test_collate_keeps_the_copy_with_facets_and_reads_a_run_folder_beside_its_zip(tmp_path: Path):
+    _run(tmp_path, "a", "ada", _disc())
+    _run(tmp_path, "b", "ada", _disc(), [_facet("s1")])
+    for folder, zipped, beside in (
+        ("2026-10-01_2026-10-31", ("2026-10-01", "2026-10-31"), ("2026-10-01", "2026-10-31")),
+        ("2026-12-01_2026-12-31", ("2026-12-01", "2026-12-31"), ("2027-01-01", "2027-01-31")),
+    ):
+        (tmp_path / folder).mkdir()
+        with zipfile.ZipFile(tmp_path / folder / f"retro-ada-{zipped[1]}.zip", "w") as zf:
+            zf.writestr("ada-discovery.json", json.dumps(_disc(*zipped)))
+        (tmp_path / folder / "discovery.json").write_text(json.dumps(_disc(*beside)))
+
+    summary = collate(tmp_path, tmp_path / "out")
+
+    dupes = sorted(d["file"] for d in summary["drift"] if d["kind"] == "duplicate")
+    assert dupes == ["2026-10-01_2026-10-31/discovery.json", "a/ada-discovery.json"], dupes
+    (ada,) = json.loads((tmp_path / "out" / "collation.json").read_text())["people"]
+    windows = sorted((w["since"], w["facets"]) for w in ada["windows"])
+    assert windows == [("2026-10-01", False), ("2026-11-01", True), ("2026-12-01", False), ("2027-01-01", False)]
+    assert ada["sessions"]["chats"] == 1, "the kept November copy brings its facets"
+
+
+def test_collate_redacts_each_window_as_it_is_read_so_counts_pool_on_redacted_text(tmp_path: Path):
+    facets = [
+        _facet("s1", approach=["edit /home/x/a"], friction={"tool /home/z/q": 1}),
+        _facet("s2", approach=["edit /home/y/b"]),
+        _facet("s3", approach=["edit /home/y/b"]),
+    ]
+    _run(tmp_path, "w1", "ada", _disc(sessions={"count": 3, "shipyard": {"level": "none"}}), facets)
+    _run(tmp_path, "w2", "bob", _disc(**{"/home/w/k": 1}))
+    collate(tmp_path, tmp_path / "out")
+    body = (tmp_path / "out" / "collation.json").read_text()
+    assert "/home/" not in body, body
+    ada = next(p for p in json.loads(body)["people"] if p["name"] == "ada")
+    assert ada["approaches"] == {"edit [redacted path]": 3}, ada["approaches"]
+    assert ada["friction_per_chat"] == {"tool [redacted path]": 0.33}, ada["friction_per_chat"]
+
+
+@pytest.mark.parametrize(
+    ("windows", "facets", "without"),
+    [
+        ((("2026-10-01", "2026-10-31", 3),), 1, 2),
+        ((("2026-10-01", "2026-10-31", 1), ("2026-10-31", "2026-11-30", 1)), 0, "2 (overlapping windows, upper bound)"),
+    ],
+)
+def test_collate_counts_the_sessions_a_window_s_facets_leave_out(tmp_path: Path, windows, facets, without):
+    for i, (since, until, count) in enumerate(windows):
+        disc = _disc(since, until, sessions={"count": count, "shipyard": {"level": "none"}})
+        _run(tmp_path, f"w{i}", "ada", disc, [_facet(f"s{n}") for n in range(facets)] if facets else None)
+    collate(tmp_path, tmp_path / "out")
+    (ada,) = json.loads((tmp_path / "out" / "collation.json").read_text())["people"]
+    assert (ada["sessions"]["with_facets"], ada["sessions"]["without_facets"]) == (facets, without), ada["sessions"]

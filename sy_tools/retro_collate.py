@@ -82,14 +82,15 @@ def collate(src: Path, out: Path) -> dict[str, Any]:
     """Pool every retro window under `src` per person into `<out>/collation.json` and `<out>/collation.md`.
 
     A retro is a `retro-<name>-<date>.zip` from `package`, or a folder holding `[<name>-]discovery.json` with its
-    `[<name>-]facets.jsonl`; anything under a directory whose name starts with `_` is skipped, and so is an
-    unprefixed `discovery.json` beside a zip holding a discovery file, which is that zip's run folder. Each
-    `anonymous` retro is its own person, named by its path. Every window is pooled and listed: sessions by id, PRs by
-    ref, the newest window's row winning on overlap; forks fold into their parent's chat. A person's retro seen twice,
-    by its bytes or by its dates and `generated_at`, is pooled once and reported as `duplicate` drift. Raises only
-    when `src` holds no retro, a zip holds two files of one name, or a run folder names no one; every other defect is
-    reported as `drift`. Free text is redacted before it is copied, and `collation.md` and any `themes.md` in `out`
-    are scanned for `leaks`.
+    `[<name>-]facets.jsonl`; anything under a directory whose name starts with `_` is skipped. An unprefixed
+    `discovery.json` beside zips that all belong to one person is read as that person's. Each `anonymous` retro is
+    its own person, named by its path. Every window is pooled and listed: sessions by id, PRs by ref, the newest
+    window's row winning on overlap; forks fold into their parent's chat. Copies of one person's retro, matched by
+    their bytes or by their dates and `generated_at`, are pooled once from the kept copy: approved first, then the one
+    with facets, then the latest `approved_at`. Each other copy is reported as `duplicate` drift, a differing one as a
+    differing revision. Raises only when `src` holds no retro, a zip holds two files of one name, or a run folder
+    names no one; every other defect is reported as `drift`. Free text is redacted as it is read, and `collation.md`
+    and any `themes.md` in `out` are scanned for `leaks`.
 
     Returns `{collation_md, people: [{name, windows: [{since, until, approval, schema, shipyard_version}]}], drift,
     leaks, themes_recipe}`.
@@ -98,31 +99,21 @@ def collate(src: Path, out: Path) -> dict[str, Any]:
     drift: list[dict[str, Any]] = []
     redactions: Counter = Counter()
     by_name: dict[str, list[dict[str, Any]]] = {}
-    seen: dict[tuple[str, bytes | str], str] = {}
-    for name, label, raw, facets_label, facets_raw in _retros(src, drift):
-        found: list[dict[str, Any]] = []
-        window = _window(label, raw, facets_label, facets_raw, schema, found)
-        d = window["disc"]
-        keys: list[tuple[str, bytes | str]] = [(name, raw)]
-        if isinstance(made := d.get("generated_at"), str) and made:
-            keys.append((name, repr((_dig(d, "window", "since"), _dig(d, "window", "until"), made))))
-        if first := next((seen[k] for k in keys if k in seen), None):
-            drift.append(_drift(label, "duplicate", "$", f"same window as {first}"))
-            continue
-        seen |= dict.fromkeys(keys, label)
-        drift += found
-        by_name.setdefault(name, []).append(window)
+    for copies in _copies(src, schema, drift):
+        kept = max(copies, key=_rank)
+        for c in copies:
+            if c is not kept:
+                same = c["window"]["disc"] == kept["window"]["disc"]
+                what = "superseded" if same else "differing revision superseded"
+                drift.append(_drift(c["label"], "duplicate", "$", f"{what} by {kept['label']}"))
+        drift += kept["found"]
+        redactions.update(kept["redactions"])
+        by_name.setdefault(kept["name"], []).append(kept["window"])
     assert by_name, f"no retro under {src}"
     people = [_person(name, by_name[name]) for name in sorted(by_name)]
-    people = [
-        {k: v if k == "name" or k.startswith("_") else _redact(v, redactions) for k, v in p.items()} for p in people
-    ]
-    drift = [{**d, "detail": _redact(d["detail"], redactions)} for d in drift]
+    drift = [_redact(d, redactions) for d in drift]
     estimates = {o: _estimate(people, o) for o in OUTCOMES}
-    signatures = {
-        kind: [{**r, "signature": _redact(r["signature"], redactions)} for r in rows]
-        for kind, rows in _signatures(people).items()
-    }
+    signatures = _signatures(people)
     out.mkdir(parents=True, exist_ok=True)
     atomic_write(out / "collation.md", _collation_md(people, estimates, signatures, drift))
     leaks = _leaks(out, [p["name"] for p in people])
@@ -146,6 +137,39 @@ def collate(src: Path, out: Path) -> dict[str, Any]:
     }
 
 
+def _copies(src: Path, schema: dict[str, Any], drift: list[dict[str, Any]]) -> list[list[dict[str, Any]]]:
+    """Every retro under `src` read as a window, grouped into the copies of one person's window."""
+    groups: list[tuple[set[tuple[str, bytes | str]], list[dict[str, Any]]]] = []
+    for name, label, raw, facets_label, facets_raw in _retros(src, drift):
+        found: list[dict[str, Any]] = []
+        counts: Counter = Counter()
+        window = _window(label, raw, facets_label, facets_raw, schema, found, counts)
+        d = window["disc"]
+        keys: set[tuple[str, bytes | str]] = {(name, raw)}
+        if isinstance(made := d.get("generated_at"), str) and made:
+            keys.add((name, repr((_dig(d, "window", "since"), _dig(d, "window", "until"), made))))
+        copy = {"name": name, "label": label, "window": window, "found": found, "redactions": counts}
+        hit = [i for i, (k, _) in enumerate(groups) if k & keys]
+        if not hit:
+            groups.append((keys, [copy]))
+            continue
+        into_keys, into = groups[hit[0]]
+        for i in reversed(hit[1:]):
+            more_keys, more = groups.pop(i)
+            into_keys |= more_keys
+            into += more
+        into_keys |= keys
+        into.append(copy)
+    return [copies for _, copies in groups]
+
+
+def _rank(copy: dict[str, Any]) -> tuple[bool, bool, str, str]:
+    d = copy["window"]["disc"]
+    at = _dig(d, "approval", "approved_at")
+    approved = _dig(d, "approval", "status") == "approved"
+    return approved, copy["window"]["facets"] is not None, at if isinstance(at, str) else "", copy["label"]
+
+
 def _retros(src: Path, drift: list[dict[str, Any]]) -> list[tuple[str, str, bytes, str, bytes | None]]:
     """`(person, discovery label, discovery bytes, facets label, facets bytes or None)` per retro under `src`.
 
@@ -162,7 +186,7 @@ def _retros(src: Path, drift: list[dict[str, Any]]) -> list[tuple[str, str, byte
     def named(name: str, source: Path) -> str:
         return f"anonymous ({source.relative_to(src)})" if name == "anonymous" else name
 
-    packaged: set[Path] = set()
+    packaged: dict[Path, set[str]] = {}
     for z in sorted(filter(kept, src.rglob("*.zip"))):
         label = str(z.relative_to(src))
         here = []
@@ -190,16 +214,17 @@ def _retros(src: Path, drift: list[dict[str, Any]]) -> list[tuple[str, str, byte
             drift.append(_drift(label, "schema_error", "$", f"not a readable zip: {e}"))
             continue
         found += here
-        if here:
-            packaged.add(z.parent)
+        packaged.setdefault(z.parent, set()).update(owner for owner, *_ in here)
     for d in sorted(d for d in src.rglob("*discovery.json") if kept(d) and not appledouble(d.name)):
         prefix = d.name[: -len("discovery.json")]
-        if not prefix and d.parent in packaged:
-            continue
-        assert prefix or not _WINDOW_FOLDER.fullmatch(d.parent.name), (
-            f"{d} names no person: package the run, or rename its folder to the person's name"
-        )
-        owner = named(prefix.strip("-") or d.parent.name, d.parent)
+        owners = packaged.get(d.parent, set())
+        if not prefix and len(owners) == 1:
+            owner = next(iter(owners))
+        else:
+            assert prefix or not _WINDOW_FOLDER.fullmatch(d.parent.name), (
+                f"{d} names no person: package the run, or rename its folder to the person's name"
+            )
+            owner = named(prefix.strip("-") or d.parent.name, d.parent)
         facets = d.with_name(f"{prefix}facets.jsonl")
         found.append(
             (
@@ -220,8 +245,9 @@ def _window(
     facets_raw: bytes | None,
     schema: dict[str, Any],
     drift: list[dict[str, Any]],
+    redactions: Counter,
 ) -> dict[str, Any]:
-    """One window: its discovery document and facets, with every defect appended to `drift`."""
+    """One window: its discovery document and facets, redacted, with every defect appended to `drift`."""
     try:
         disc = json.loads(raw)
     except (json.JSONDecodeError, UnicodeDecodeError) as e:
@@ -233,6 +259,7 @@ def _window(
     errors = sorted(retro._STRICT_VALIDATOR(schema).iter_errors(disc), key=lambda e: e.json_path)
     drift += [_drift(label, "schema_error", e.json_path, e.message) for e in errors]
     drift += [_drift(label, "undeclared", p, "not in the discovery schema") for p in _undeclared(disc, schema, schema)]
+    disc = _redact(disc, redactions)
     drift += [_drift(label, "absent", f"$.{k}", "collate reads it") for k in READ_KEYS if _missing(disc, k)]
     level = _dig(disc, "sessions", "shipyard", "level")
     if level in ("light", "regular") and not isinstance(disc.get("shipyard_feedback"), dict):
@@ -263,6 +290,7 @@ def _window(
         count = _dig(disc, "sessions", "count")
         if isinstance(count, int) and len(facets) < count:
             drift.append(_drift(facets_label, "caveat", "$", f"facets cover {len(facets)}/{count} sessions"))
+    facets = None if facets is None else [_redact(f, redactions) for f in facets]
     return {"file": label, "disc": disc, "facets": facets, "version": version}
 
 
@@ -306,11 +334,14 @@ def _person(name: str, windows: list[dict[str, Any]]) -> dict[str, Any]:
         for s in _dicts(_dig(w["disc"], "shipyard_feedback", "signals", "sessions")):
             if isinstance(s.get("session"), str):
                 signals.setdefault(s["session"], s)
-    bare = [(w, _dig(w["disc"], "sessions", "count")) for w in windows if w["facets"] is None]
-    counts = [n for _, n in bare]
-    without_facets: int | str = sum(counts) if all(isinstance(n, int) for n in counts) else ABSENT
-    if without_facets != ABSENT and any(_overlap(a, b) for i, (a, _) in enumerate(bare) for b, _ in bare[:i]):
-        without_facets = f"{without_facets} (overlapping windows, upper bound)"
+    counts = [(w, _dig(w["disc"], "sessions", "count")) for w in windows]
+    without_facets: int | str = ABSENT
+    if all(isinstance(n, int) for _, n in counts):
+        uncovered = [(w, max(n - len({f["session_id"] for f in w["facets"] or []}), 0)) for w, n in counts]
+        without_facets = sum(n for _, n in uncovered)
+        bare = [w for w, n in uncovered if n]
+        if any(_overlap(a, b) for i, a in enumerate(bare) for b in bare[:i]):
+            without_facets = f"{without_facets} (overlapping windows, upper bound)"
     return {
         "name": name,
         "windows": [_window_row(w) for w in windows],
@@ -906,7 +937,11 @@ def _redact(value: Any, counts: Counter) -> Any:
             counts[kind] += n
         return value
     if isinstance(value, dict):
-        return {_redact(k, counts): _redact(v, counts) for k, v in value.items()}
+        out: dict[Any, Any] = {}
+        for k, v in value.items():
+            k, v = _redact(k, counts), _redact(v, counts)
+            out[k] = out[k] + v if _number(out.get(k)) and _number(v) else v
+        return out
     if isinstance(value, list):
         return [_redact(v, counts) for v in value]
     return value
@@ -1009,11 +1044,11 @@ def _shares(counts: Counter) -> dict[str, float]:
 
 
 def _overlap(a: dict[str, Any], b: dict[str, Any]) -> bool:
-    """Whether windows `a` and `b` share a day of `[since, until)`; a window without both dates may overlap any."""
+    """Whether windows `a` and `b` share a day of `[since, until]`; a window without both dates may overlap any."""
     (s1, u1), (s2, u2) = ((_dig(w["disc"], "window", "since"), _dig(w["disc"], "window", "until")) for w in (a, b))
     if not all(isinstance(x, str) for x in (s1, u1, s2, u2)):
         return True
-    return s1 < u2 and s2 < u1
+    return s1 <= u2 and s2 <= u1
 
 
 def _newness(w: dict[str, Any]) -> tuple[str, str]:

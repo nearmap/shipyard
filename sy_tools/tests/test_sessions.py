@@ -297,9 +297,9 @@ def test_a_forked_chat_counts_only_what_it_added_to_its_parent(tmp_path, parent_
     rows = {r["session_id"]: r for r in sessions.collect([tmp_path], since=since)}
     assert sorted(rows) == (["fork", "parent"] if parent_in_window else ["fork"])
     row = rows["fork"]
-    assert (row["forked_from"], row["forked_from_transcript"], row["copied_records"]) == (
+    assert (row["forked_from"], row["copied_from_transcripts"], row["copied_records"]) == (
         "parent",
-        str(parent.resolve()),
+        [str(parent.resolve())],
         4,
     )
     assert row["interventions"]["user_turns"] == 2, "the parent's two turns are copied history"

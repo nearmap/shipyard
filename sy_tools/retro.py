@@ -79,6 +79,7 @@ BUILTIN_AGENTS = {"general-purpose", "Explore", "Plan", "statusline-setup", "cla
 OWN_SKILLS = 8
 OWN_SKILL_SOURCES = "own-skills-sources.json"
 SESSION_TABLE_VERSION = 9
+OLD_GIT = "git is older than 2.40, so code_lines skips only generated file names, not linguist-generated attributes"
 HEADLESS = frozenset({"sdk-cli", "sdk-ts", "sdk-py"})
 REUSED_COMMENTS = "reused-comments.json"
 LINK_URL_KEYS = ("pr_urls_created", "pr_urls_linked")
@@ -101,11 +102,12 @@ def gather(
     digest per session, writes comment batches and facet batches, and drafts `discovery.json`. A session whose facet
     is in `<out>/../facets-cache.jsonl` for its transcript's current size and mtime, read against the current
     `$defs.facet` of `discovery-schema.json`, is left out of every batch.
-    `seed`, an older run folder, first adds to that cache each of its facets whose session still ends where its
-    `sessions.jsonl` says and that validates against `$defs.facet`, so a run whose table predates the current schema
-    is not read again. Headless sessions (`claude -p`, the Agent SDK) have no person in them and are left out of
-    `sessions.jsonl` and everything after it, counted in `headless_left_out`. `warned_sessions` counts the sessions
-    the collectors could not read in full and `prs_truncated` the PRs whose rows undercount a connection. An `out`
+    `seed`, an older run folder, first adds to that cache each of its facets whose session still ends, and forks from
+    the same session, where its `sessions.jsonl` says and that validates against `$defs.facet`, so a run whose table
+    predates the current schema is not read again. Headless sessions (`claude -p`, the Agent SDK) have no person in
+    them and are left out of `sessions.jsonl` and everything after it, counted in `headless_left_out`.
+    `warned_sessions` counts the sessions the collectors could not read in full and `prs_truncated` the PRs whose rows
+    undercount a connection; `warnings` says when git is too old to read `linguist-generated` from a commit. An `out`
     whose table was built for another window, `projects` or table version raises ValueError: pass a new `out`.
     """
     assert since <= until, f"since {since} is after until {until}"
@@ -149,6 +151,7 @@ def gather(
         "prs_truncated": draft["sessions"]["prs_truncated"],
         "facets_cached": len(cached),
         **({"facets_seeded": seeded} if seed else {}),
+        **({} if _git_reads_commit_attributes() else {"warnings": [OLD_GIT]}),
         "comments": comments,
     }
 
@@ -353,8 +356,8 @@ def link(rows: list[dict[str, Any]], prs: list[dict[str, Any]]) -> dict[str, dic
 def write_digests(rows: list[dict[str, Any]], out: Path, skip: frozenset[str] = frozenset()) -> list[Path]:
     """One text digest per session under `digests/`, and `facets/batch-NNN.json` lists for `sy:session-read`.
 
-    Sessions in `skip` get a digest but no batch entry. A fork's digest opens with a line naming the session it was
-    forked from and leaves out the records it copied from it. Digests, batches and facets left by an earlier run are
+    Sessions in `skip` get a digest but no batch entry. A fork's digest opens with a line naming every session it
+    copied records from and leaves those records out. Digests, batches and facets left by an earlier run are
     removed first, so a narrower rerun cannot mix them in.
 
     A digest keeps every human turn, answer, error and skill or agent call. Over DIGEST_CHARS it drops the other
@@ -365,12 +368,12 @@ def write_digests(rows: list[dict[str, Any]], out: Path, skip: frozenset[str] = 
     batches: list[list[dict[str, Any]]] = [[]]
     size = 0
     for r in rows:
-        parent = r.get("forked_from_transcript")
-        copied = sessions.record_uuids(Path(parent)) if parent else frozenset()
+        owners = [Path(t) for t in r.get("copied_from_transcripts") or []]
+        copied = frozenset().union(*(sessions.record_uuids(t) for t in owners))
         events = _events(Path(r["projects_root"]) / r["project_dir"] / f"{r['session_id']}.jsonl", copied)
         text = _digest([line for _, line in events])
-        if parent:
-            text = f"FORKED FROM {r['forked_from']}: the history copied from it is left out\n{text}"
+        if owners:
+            text = f"FORKED FROM {', '.join(t.stem for t in owners)}: the history it copied is left out\n{text}"
         path = out / "digests" / f"{r['session_id']}.txt"
         path.write_text(text, encoding="utf-8")
         if r["session_id"] in skip:
@@ -814,9 +817,9 @@ def draft_discovery(
 
     Each PR's `size` adds `code_lines`, its changed lines outside generated files: those `review_bundle.SKIP` names
     and, when a session ran in a clone of the PR's repository, those its `HEAD` marks `linguist-generated`
-    (`generated_rule` `attributes`; `names` without a clone). `planned_by` names each planning layer the PR shows:
-    a tracker key in its title, branch or body link (`ticket`), a linked doc (`doc`), an approach marker (`marker`),
-    a linked session that ran a planning skill (`skill`).
+    (`generated_rule` `attributes`; `names` without a clone, or below git 2.40, which lacks `check-attr --source`).
+    `planned_by` names each planning layer the PR shows: a tracker key in its title, branch or body link (`ticket`), a
+    linked doc (`doc`), an approach marker (`marker`), a linked session that ran a planning skill (`skill`).
     """
     totals: dict[str, Counter] = {k: Counter() for k in ("skills", "agents", "interventions", "tool_errors")}
     for r in rows:
@@ -829,7 +832,7 @@ def draft_discovery(
     prices = _prices()
     shares = Counter(sid for by_sid in links.values() for sid in by_sid)
     by_sid = {r["session_id"]: r for r in rows}
-    clones = {repo: _clone(repo, rows) for repo in {p["repo"] for p in prs}}
+    clones = {repo: _clone(repo, rows) for repo in {p["repo"] for p in prs}} if _git_reads_commit_attributes() else {}
     pr_items = []
     for p in sorted(prs, key=lambda p: p["created_at"]):
         ref, sids = _ref(p), links.get(_ref(p), {})
@@ -985,10 +988,19 @@ def _clone(repo: str, rows: list[dict[str, Any]]) -> Path | None:
     return None
 
 
+@cache
+def _git_reads_commit_attributes() -> bool:
+    """Whether the local git is 2.40 or later, so `check-attr --source` reads a commit's `.gitattributes`."""
+    out = subprocess.run(["git", "version"], capture_output=True, text=True, check=True).stdout
+    found = re.match(r"git version (\d+)\.(\d+)", out)
+    assert found, f"unrecognised `git version` output: {out!r}"
+    return (int(found[1]), int(found[2])) >= (2, 40)
+
+
 def _code_size(p: dict[str, Any], clones: dict[str, Path | None]) -> dict[str, Any]:
-    """`code_lines`, `generated_files` and `generated_rule` for one PR row; empty when the row carries no files."""
+    """`code_lines`, `generated_files` and `generated_rule` for one PR row; empty when its files are absent or cut."""
     files = p.get("files")
-    if files is None:
+    if files is None or "files" in (p.get("truncated") or []):
         return {}
     clone = clones.get(p["repo"])
     paths = [f["path"] for f in files]
@@ -1082,7 +1094,8 @@ def _goal_metrics(
     }
     planned = with_skill | {p["ref"] for p in merged if p.get("approach_marker") or p.get("planned_by")}
     lines = {p["ref"]: _lines(p) for p in merged}
-    unlinked = {p["ref"] for p in merged if not any(s in by_sid for s in p["sessions"]) and p["ref"] not in planned}
+    with_session = {p["ref"] for p in merged if any(s in by_sid for s in p["sessions"])}
+    unlinked = {p["ref"] for p in merged if p["ref"] not in with_session | planned}
     unplanned = sorted((r for r in lines if r not in planned | unlinked), key=lambda r: -lines[r])
     starts = [r["started_at"] for r in rows if r.get("started_at")]
     rework = [
@@ -1103,7 +1116,7 @@ def _goal_metrics(
                 "planning_layers": tally("planning_layer"),
                 "planning_skill_runs": dict(plan_runs.most_common()),
                 "merged_prs_with_a_plan": f"{len(planned)}/{len(merged) - len(unlinked)}",
-                "merged_prs_planned_with_skill": f"{len(with_skill)}/{len(merged) - len(unlinked)}",
+                "merged_prs_planned_with_skill": f"{len(with_skill)}/{len(with_session)}",
                 "merged_prs_unknown": len(unlinked),
                 "transcripts_from": min(starts) if starts else None,
                 "median_changed_lines": {
@@ -1693,11 +1706,12 @@ def _seed_cache(
     path: Path,
     facet_schema: dict[str, Any],
 ) -> int:
-    """Add `seed`'s facets for sessions that still end where its table says to `cache` and `path`; return how many.
+    """Add `seed`'s facets for sessions that still end, and fork, where its table says to `cache` and `path`; return
+    how many.
 
     A facet that, with its defaults filled, does not validate against `facet_schema` is left for `sy:session-read`.
     """
-    ended = {r["session_id"]: r.get("ended_at") for r in _read_jsonl(seed / "sessions.jsonl")}
+    seeded = {r["session_id"]: r for r in _read_jsonl(seed / "sessions.jsonl")}
     facets = seed / LOCAL_FACETS if (seed / LOCAL_FACETS).is_file() else seed / "facets.jsonl"
     old = {f["session_id"]: f for f in _read_jsonl(facets)}
     valid = _STRICT_VALIDATOR(facet_schema).is_valid
@@ -1707,7 +1721,8 @@ def _seed_cache(
         facet = {"approach_own_words": "unknown", **old.get(s, {})}
         if (
             s in old
-            and ended.get(s) == r.get("ended_at")
+            and s in seeded
+            and all(seeded[s].get(k) == r.get(k) for k in ("ended_at", "forked_from"))
             and not (s in cache and _same_key(cache[s], keys[s]))
             and valid(facet)
         ):

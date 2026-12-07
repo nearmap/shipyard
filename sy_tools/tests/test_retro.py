@@ -859,11 +859,63 @@ def test_draft_discovery_v3_names_how_each_pr_was_planned_and_sizes_it_without_g
     (tmp_path / "run" / "discovery.json").write_text(json.dumps(disc))
     retro.record(tmp_path / "run", {"control": []})
     p1 = retro._goal_metrics([planner, fork], {}, disc)["goals"]["P1"]
-    assert (p1["merged_prs_with_a_plan"], p1["merged_prs_planned_with_skill"]) == ("2/3", "1/3"), p1
+    assert (p1["merged_prs_with_a_plan"], p1["merged_prs_planned_with_skill"]) == ("2/3", "1/2"), (
+        "#2 has no linked session, so it is outside the skill rate's denominator"
+    )
     assert p1["median_changed_lines"]["unplanned"] == 12, "size excludes generated files"
 
 
-def test_a_forks_digest_names_its_parent_and_leaves_out_the_history_it_copied(tmp_path: Path):
+def test_code_size_falls_back_to_names_below_git_2_40_and_is_absent_when_files_are_cut(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    def no_source_flag(*a: object, **k: object) -> set[str]:
+        raise retro.subprocess.CalledProcessError(129, ["git", "check-attr", "--source"])
+
+    monkeypatch.setattr(retro, "_clone", lambda repo, rows: tmp_path)
+    monkeypatch.setattr(retro.review_bundle, "generated_paths", no_source_flag)
+    monkeypatch.setattr(retro, "_git_reads_commit_attributes", lambda: False)
+    window = (date(2026, 11, 1), date(2026, 11, 30), "UTC")
+    prs = [_pr_row(1), _pr_row(2, truncated=["files"])]
+
+    sizes = [p["size"] for p in retro.draft_discovery([], prs, {}, ["acme/widgets"], *window)["prs"]]
+
+    assert (sizes[0]["code_lines"], sizes[0]["generated_rule"]) == (62, "names"), sizes[0]
+    assert "code_lines" not in sizes[1], "a cut file list would undercount the PR"
+
+
+def test_seed_reuses_no_facet_whose_session_now_forks_from_another(tmp_path: Path):
+    ended = "2026-11-04T10:00:00Z"
+    (tmp_path / "sessions.jsonl").write_text(
+        "".join(json.dumps({"session_id": s, "ended_at": ended}) + "\n" for s in ("plain", "fork"))
+    )
+    facet = {
+        "start": None,
+        "cwd": None,
+        "repo": None,
+        "work_type": "feature",
+        "approach": ["incremental"],
+        "outcome": "fully_achieved",
+        "human_turns": {},
+        "friction": {},
+        "summary": "s",
+    }
+    (tmp_path / "facets.jsonl").write_text(
+        "".join(json.dumps({"session_id": s, **facet}) + "\n" for s in ("plain", "fork"))
+    )
+    rows = [
+        {"session_id": "plain", "ended_at": ended, "forked_from": None},
+        {"session_id": "fork", "ended_at": ended, "forked_from": "plain"},
+    ]
+    keys = {r["session_id"]: {"size": 1} for r in rows}
+    cache: dict = {}
+    schema = retro._read_json(retro.SCHEMA)["$defs"]["facet"]
+
+    added = retro._seed_cache(tmp_path, rows, keys, cache, tmp_path / "cache.jsonl", schema)
+
+    assert (added, list(cache)) == (1, ["plain"]), "the seed read the fork's copied history as its own"
+
+
+def test_a_fork_of_a_fork_leaves_out_every_ancestors_history_and_counts_one_chat(tmp_path: Path):
     project = tmp_path / "projects" / "-work"
     project.mkdir(parents=True)
 
@@ -871,20 +923,16 @@ def test_a_forks_digest_names_its_parent_and_leaves_out_the_history_it_copied(tm
         message = {"role": "user", "content": text}
         return json.dumps({"type": "user", "uuid": uuid, "timestamp": f"2026-11-04T{ts}Z", "message": message})
 
-    copied = [rec("u1", "10:00:00", "parent question"), rec("u2", "10:01:00", "parent follow-up")]
-    (project / "p.jsonl").write_text("\n".join(copied) + "\n")
-    (project / "f.jsonl").write_text("\n".join([*copied, rec("u3", "11:00:00", "fork question")]) + "\n")
-    row = {
-        "session_id": "f",
-        "projects_root": str(tmp_path / "projects"),
-        "project_dir": "-work",
-        "forked_from": "p",
-        "forked_from_transcript": str(project / "p.jsonl"),
-        "skills": {},
-    }
+    root = [rec("a1", "10:00:00", "root question"), rec("a2", "10:01:00", "root follow-up")]
+    middle = [*root, rec("b1", "11:00:00", "middle question")]
+    (project / "a.jsonl").write_text("\n".join(root) + "\n")
+    (project / "b.jsonl").write_text("\n".join(middle) + "\n")
+    (project / "c.jsonl").write_text("\n".join([*middle, rec("c1", "12:00:00", "leaf question")]) + "\n")
+    rows = retro.sessions.collect([tmp_path / "projects"])
 
-    retro.write_digests([row], tmp_path / "out")
+    retro.write_digests(rows, tmp_path / "out")
 
-    digest = (tmp_path / "out" / "digests" / "f.txt").read_text()
-    assert digest.startswith("FORKED FROM p:") and "fork question" in digest, digest
-    assert "parent" not in digest.split("\n", 1)[1], "copied history counts once, in the parent"
+    header, body = (tmp_path / "out" / "digests" / "c.txt").read_text().split("\n", 1)
+    assert header.startswith("FORKED FROM a, b:"), header
+    assert "leaf question" in body and "root" not in body and "middle" not in body, body
+    assert retro._chats(rows) == 1, [(r["session_id"], r["forked_from"]) for r in rows]

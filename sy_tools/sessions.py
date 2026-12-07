@@ -169,8 +169,8 @@ def session_row(main: Path, registry: Registry | None = None) -> dict[str, Any]:
             "issue_keys": sorted({key for b in branches for key in ISSUE_KEY.findall(b)}),
         },
         "warnings": scan.warnings,
-        "forked_from": Path(scan.forked_from).stem if scan.forked_from else None,
-        "forked_from_transcript": scan.forked_from,
+        "forked_from": Path(scan.copied_from[0]).stem if scan.copied_from else None,
+        "copied_from_transcripts": scan.copied_from,
         "copied_records": scan.copied_records,
     }
 
@@ -233,7 +233,7 @@ class _Scan:
     gate_entries: dict[str, dict[Any, dict[str, Any]]] = field(default_factory=dict)
     copied_records: int = 0
     copied_requests: set[str] = field(default_factory=set)
-    forked_from: str | None = None
+    copied_from: list[str] = field(default_factory=list)
     bindings: Counter[tuple[str, str, str]] = field(default_factory=Counter)
     started: dict[str, str] = field(default_factory=dict)
     _path: str = ""
@@ -275,7 +275,8 @@ class _Scan:
                 self._user(record, tool_uses, is_main=is_main)
 
     def _copied(self, record: dict[str, Any], owner: str, *, is_main: bool) -> None:
-        self.forked_from = self.forked_from or owner
+        if owner not in self.copied_from:
+            self.copied_from.append(owner)
         self.copied_records += int(is_main)
         message = record.get("message")
         if isinstance(message, dict) and isinstance(message.get("usage"), dict):

@@ -60,4 +60,5 @@ root = ["."]
 [tool.pytest.ini_options]
 testpaths = ["sy_tools"]
 python_files = ["test_*.py"]
-addopts = "-q"
+addopts = '-q --strict-markers -m "not live"'
+markers = ["live: reads a live code host through gh; deselected by default, run with -m live"]

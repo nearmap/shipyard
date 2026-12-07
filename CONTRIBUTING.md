@@ -74,6 +74,7 @@ Pull requests are not tracker objects: they live on the code host whichever trac
 ## Before every PR
 
 - Run `pixi run validate`, `pixi run pytest`, `pixi run ruff check sy_tools/`, and `pixi run ty check sy_tools/`, and make sure all four pass.
+- A change under `sy_tools/pr/` also runs `pixi run pytest -m live`, which reads the code host through `gh` and needs it authenticated.
 - `docs/smoke_mcp.py` exercises every canonical verb live, against the tracker `.shipyard/config.local.json` configures (Dev loop step 6), through the real MCP server (it creates real issues on a real board — read its header first and point it at a scratch project).
 - Keep PR descriptions short: the diff shows *what* changed; the description explains *why*.
 - If the change is consumer-visible, bump the plugin version per `docs/standards/SY-012-version-bump.md`.

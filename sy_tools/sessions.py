@@ -1,0 +1,548 @@
+"""Build one row per Claude Code session from local transcripts: the session table `/sy:retro` discovery reads.
+
+Each row folds the session's subagent tree into the main transcript's row and keeps the raw link evidence
+(branches, commit SHAs, PR URLs, issue keys) a later step joins to PR outcomes. Nothing here calls a remote host.
+"""
+
+from __future__ import annotations
+
+from collections import Counter
+from collections.abc import Iterable, Iterator
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
+from itertools import pairwise
+import json
+import os
+from pathlib import Path
+import re
+from typing import Any, NoReturn
+
+from . import gate_stop
+from .usage import Usage, context_tokens, summarize
+
+ACTIVE_GAP = timedelta(minutes=15)
+# Host-neutral: any `https://<host>/<owner>/<repo>/pull/<n>`, so an enterprise host links the same way.
+PR_URL = re.compile(r"https://[\w.-]+/[\w.-]+/[\w.-]+/pull/\d+")
+PR_CREATE = re.compile(r"\bpr create\b")
+ISSUE_KEY = re.compile(r"[A-Z][A-Z0-9]+-\d+")
+# `git commit` prints `[branch sha] subject`, or `[branch (root-commit) sha] subject` for a first commit.
+COMMIT_BRACKET = re.compile(r"^\[[^\]\n]*?\b([0-9a-f]{7,40})\]", re.M)
+LEADING_SHA = re.compile(r"^([0-9a-f]{7,40})(?:\s|$)", re.M)
+WRAPPER = re.compile(r"<(local-command-[\w-]+|command-[\w-]+|system-reminder|task-notification)>.*?</\1>", re.S)
+INTERRUPT = "[Request interrupted by user"
+USER_DENIAL = "The user doesn't want to"
+AGENT_TOOLS = {"Agent", "Task"}
+NO_SKILL = "none"
+# Slash commands that run between skills rather than starting one; `clear` ends the current one.
+HOUSEKEEPING = {"compact", "clear", "model", "effort", "config", "login", "mcp", "resume", "plain", "export", "list"}
+IDLE_GAPS = {"gt_5m": timedelta(minutes=5), "gt_1h": timedelta(hours=1)}
+ERROR_CLASSES = (
+    ("user_denied", (USER_DENIAL,)),
+    ("hook_blocked", ("hook",)),
+    ("edit_conflict", ("String to replace not found", "has not been read", "modified since read", "File has been")),
+    ("not_found", ("does not exist", "No such file", "ENOENT", "not found")),
+    ("bad_input", ("InputValidationError", "validation error", "Invalid input")),
+    ("timeout", ("timed out", "Timeout", "timeout")),
+    ("permission", ("permission", "not allowed", "denied", "Permission")),
+    ("nonzero_exit", ("Exit code", "exit code")),
+)
+_ToolUses = dict[str, tuple[str, dict[str, Any]]]
+
+
+def collect(projects_root: Path, since: datetime | None = None, until: datetime | None = None) -> list[dict[str, Any]]:
+    """One row per main transcript `<projects_root>/<project-dir>/<session-id>.jsonl`, oldest first.
+
+    A session whose last record is before `since`, or whose first is at or after `until`, is left out; its file
+    mtime is checked before it is read.
+    """
+    rows = []
+    for main in _main_transcripts(projects_root):
+        if since is not None and datetime.fromtimestamp(main.stat().st_mtime, UTC) < since:
+            continue
+        row = session_row(main)
+        if row["ended_at"] is None or (since is not None and parse_ts(row["ended_at"]) < since):
+            continue
+        if until is not None and parse_ts(row["started_at"]) >= until:
+            continue
+        rows.append(row)
+    rows.sort(key=lambda r: r["started_at"])
+    return rows
+
+
+def session_row(main: Path) -> dict[str, Any]:
+    """The session-table row for one main transcript and the subagent tree under `<session-id>/`."""
+    scan = _Scan()
+    scan.read(main, is_main=True)
+    session_dir = main.with_suffix("")
+    for path in _tree_files(session_dir, ".jsonl"):
+        scan.read(path, is_main=False)
+    spawned: Counter[str] = Counter()
+    max_depth = 0
+    for meta_path in _tree_files(session_dir, ".meta.json"):
+        meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        spawned[meta["agentType"]] += 1
+        max_depth = max(max_depth, int(meta.get("spawnDepth") or 0))
+
+    usage = summarize(main, phase="retro", task=None, agent_ledger=False, by_transcript=True)
+    by_model: dict[str, Counter[str]] = {}
+    for item in usage["by_agent"]:
+        tokens = by_model.setdefault(item["model"], Counter())
+        tokens.update({k: item[k] for k in usage["totals"]})
+    tokens_split = _token_split(main, usage["by_transcript"], scan)
+    gate_rounds = _gate_dispatches(main, usage["by_transcript"], scan)
+
+    stamps = sorted(scan.timestamps)
+    active = sum((b - a for a, b in pairwise(stamps) if b - a < ACTIVE_GAP), timedelta())
+    branches = sorted(scan.branches - {"HEAD", ""})
+    created = sorted(scan.pr_created)
+    return {
+        "session_id": main.stem,
+        "project_dir": main.parent.name,
+        "cwd": scan.cwd,
+        "entrypoint": scan.entrypoint,
+        "started_at": _iso(stamps[0]) if stamps else None,
+        "ended_at": _iso(stamps[-1]) if stamps else None,
+        "active_minutes": round(active.total_seconds() / 60, 1),
+        "usage": {
+            "totals": usage["totals"],
+            "by_model": {m: dict(t) for m, t in sorted(by_model.items())},
+            "warnings": usage["warnings"],
+        },
+        "tokens": tokens_split,
+        "cache": scan.cache_profile(),
+        "first_prompt": scan.first_prompt,
+        "skills": {"slash": dict(scan.slash), "tool": dict(scan.skill_tool), "tool_nested": dict(scan.skill_nested)},
+        "agents": {"dispatched": dict(scan.dispatched), "spawned": dict(spawned), "max_spawn_depth": max_depth},
+        "interventions": {
+            "user_turns": scan.user_turns,
+            "interrupts": scan.interrupts,
+            "ask_user_question": scan.asks,
+            "ask_answers": scan.ask_answers,
+            "permission_denials": scan.denials,
+        },
+        "tool_errors": dict(scan.tool_errors),
+        "tool_error_classes": dict(scan.error_classes),
+        "by_skill": {k: dict(v) for k, v in scan.by_skill.items()},
+        "compactions": scan.compactions,
+        "gate_dispatches": gate_rounds,
+        "dispatch_bindings": [
+            {"agent": a, "model": m or None, "effort": e or None, "count": n}
+            for (a, m, e), n in sorted(scan.bindings.items())
+        ],
+        "links": {
+            "branches": branches,
+            "commits": sorted(scan.commits),
+            "pr_urls_created": created,
+            "pr_urls_mentioned": sorted(scan.pr_mentioned - scan.pr_created),
+            "pr_urls_linked": sorted(scan.pr_linked),
+            "issue_keys": sorted({key for b in branches for key in ISSUE_KEY.findall(b)}),
+        },
+        "warnings": scan.warnings,
+    }
+
+
+def parse_ts(value: str) -> datetime:
+    """A transcript `timestamp`, ISO 8601 with an offset or `Z`, as a UTC-aware datetime."""
+    return datetime.fromisoformat(value).astimezone(UTC)
+
+
+@dataclass
+class _Scan:
+    timestamps: list[datetime] = field(default_factory=list)
+    cwd: str | None = None
+    entrypoint: str | None = None
+    branches: set[str] = field(default_factory=set)
+    slash: Counter[str] = field(default_factory=Counter)
+    skill_tool: Counter[str] = field(default_factory=Counter)
+    skill_nested: Counter[str] = field(default_factory=Counter)
+    error_classes: Counter[str] = field(default_factory=Counter)
+    by_skill: dict[str, Counter[str]] = field(default_factory=dict)
+    skill: str = NO_SKILL
+    tool_skill: dict[str, str] = field(default_factory=dict)
+    main_requests: dict[str, _MainRequest] = field(default_factory=dict)
+    first_prompt: str | None = None
+    dispatched: Counter[str] = field(default_factory=Counter)
+    tool_errors: Counter[str] = field(default_factory=Counter)
+    user_turns: int = 0
+    interrupts: int = 0
+    asks: int = 0
+    ask_answers: int = 0
+    denials: int = 0
+    compactions: int = 0
+    commits: set[str] = field(default_factory=set)
+    pr_created: set[str] = field(default_factory=set)
+    pr_mentioned: set[str] = field(default_factory=set)
+    pr_linked: set[str] = field(default_factory=set)
+    warnings: int = 0
+    gate_entries: dict[str, dict[Any, dict[str, Any]]] = field(default_factory=dict)
+    seen_records: set[str] = field(default_factory=set)
+    seen_tool_uses: set[str] = field(default_factory=set)
+    seen_results: set[str] = field(default_factory=set)
+    bindings: Counter[tuple[str, str, str]] = field(default_factory=Counter)
+    started: dict[str, str] = field(default_factory=dict)
+    _path: str = ""
+
+    def read(self, path: Path, *, is_main: bool) -> None:
+        # A tool result pairs with a tool use in its own transcript, so this id -> (tool, input) map is per read.
+        tool_uses: _ToolUses = {}
+        self._path = str(path.resolve())
+        for record in self._records(path):
+            if uuid := record.get("uuid"):
+                if uuid in self.seen_records:
+                    continue
+                self.seen_records.add(uuid)
+            self.started.setdefault(self._path, record["timestamp"])
+            if is_main:
+                self.timestamps.append(parse_ts(record["timestamp"]))
+                self.cwd = self.cwd or record.get("cwd")
+                self.entrypoint = self.entrypoint or record.get("entrypoint")
+            if record.get("gitBranch"):
+                self.branches.add(record["gitBranch"])
+            kind = record["type"]
+            if kind == "pr-link":
+                self.pr_linked.add(record["prUrl"])
+            elif kind == "assistant":
+                message = record["message"]
+                if is_main and isinstance(message.get("usage"), dict):
+                    key = str(message.get("id") or record.get("requestId") or record.get("uuid"))
+                    request = self.main_requests.setdefault(
+                        key,
+                        _MainRequest(
+                            parse_ts(record["timestamp"]), str(message.get("model")), message["usage"], self.skill
+                        ),
+                    )
+                    request.output = max(request.output, _int(message["usage"].get("output_tokens")))
+                self._assistant(message["content"], tool_uses, is_main=is_main)
+            elif kind == "user":
+                self._user(record, tool_uses, is_main=is_main)
+
+    def _records(self, path: Path) -> Iterator[dict[str, Any]]:
+        with path.open("rb") as fh:
+            for raw in fh:
+                if not raw.strip():
+                    continue
+                try:
+                    record = json.loads(raw)
+                except (json.JSONDecodeError, UnicodeDecodeError):
+                    self.warnings += 1
+                    continue
+                if record.get("type") == "api-request-blob" or "timestamp" not in record:
+                    continue
+                yield record
+
+    def _assistant(self, content: Any, tool_uses: _ToolUses, *, is_main: bool) -> None:
+        for block in _blocks(content):
+            if block.get("type") != "tool_use":
+                continue
+            name, tool_input = block["name"], block.get("input") or {}
+            tool_uses[block["id"]] = (name, tool_input)
+            if block["id"] in self.seen_tool_uses:
+                continue
+            self.seen_tool_uses.add(block["id"])
+            if is_main:
+                self.tool_skill[block["id"]] = self.skill
+            self.pr_mentioned.update(url for s in _strings(tool_input) for url in PR_URL.findall(s))
+            if name == "Skill" and tool_input.get("skill"):
+                (self.skill_tool if is_main else self.skill_nested)[tool_input["skill"]] += 1
+                if is_main:
+                    self.skill = tool_input["skill"]
+            elif name in AGENT_TOOLS:
+                agent = str(tool_input.get("subagent_type") or "general-purpose")
+                self.bindings[(agent, str(tool_input.get("model") or ""), str(tool_input.get("effort") or ""))] += 1
+                if is_main:
+                    self.dispatched[agent] += 1
+            elif name == "AskUserQuestion" and is_main:
+                self.asks += 1
+                self._tally("asks")
+
+    def _user(self, record: dict[str, Any], tool_uses: _ToolUses, *, is_main: bool) -> None:
+        content = record["message"]["content"]
+        texts: list[str] = [content] if isinstance(content, str) else []
+        for block in _blocks(content):
+            if block.get("type") == "text":
+                texts.append(block["text"])
+            elif block.get("type") == "tool_result":
+                self._tool_result(block, tool_uses, is_main=is_main)
+        if not is_main:
+            return
+        if record.get("isCompactSummary"):
+            self.compactions += 1
+            return
+        text = "\n".join(texts)
+        for name in (n.lstrip("/") for n in re.findall(r"<command-name>([^<]*)</command-name>", text)):
+            self.slash[name] += 1
+            if name == "clear":
+                self.skill = NO_SKILL
+            elif name not in HOUSEKEEPING:
+                self.skill = name
+        if INTERRUPT in text:
+            self.interrupts += 1
+            self._tally("interrupts")
+            return
+        origin = record.get("origin")
+        machine_origin = isinstance(origin, dict) and origin.get("kind") not in (None, "human")
+        human = WRAPPER.sub("", text).strip()
+        if not record.get("isMeta") and not machine_origin and human:
+            self.user_turns += 1
+            self._tally("user_turns")
+            self.first_prompt = self.first_prompt or human[:300]
+
+    def _tool_result(self, block: dict[str, Any], tool_uses: _ToolUses, *, is_main: bool) -> None:
+        if block["tool_use_id"] in self.seen_results:
+            return
+        self.seen_results.add(block["tool_use_id"])
+        name, tool_input = tool_uses.get(block["tool_use_id"], ("unknown", {}))
+        text = _result_text(block.get("content"))
+        urls = set(PR_URL.findall(text))
+        self.pr_mentioned.update(urls)
+        if block.get("is_error"):
+            self.tool_errors[name] += 1
+            self.error_classes[_error_class(text)] += 1
+            issued_under = self.tool_skill.get(block["tool_use_id"], self.skill)
+            if is_main:
+                self._tally("tool_errors", issued_under)
+            if is_main and text.startswith(USER_DENIAL):
+                self.denials += 1
+                self._tally("permission_denials", issued_under)
+        elif name == "AskUserQuestion" and is_main:
+            self.ask_answers += 1
+        elif name.endswith("ship_gate_round") and tool_input.get("entry"):
+            self._put_round(_gate_entry(tool_input["entry"], text))
+        elif name.endswith("ship_gate_round") and tool_input.get("findings"):
+            number = _round_number(text)
+            rounds = self.gate_entries.setdefault(self._path, {})
+            rounds.setdefault(number, {"round": number, "findings": []})["findings"] += _labels(tool_input["findings"])
+        elif name.endswith("ship_state_update") and (legacy := _legacy_round(tool_input)):
+            self._put_round(legacy)
+        if name != "Bash":
+            return
+        command = str(tool_input.get("command", ""))
+        if PR_CREATE.search(command) and not block.get("is_error"):
+            self.pr_created.update(urls)
+        if "git commit" in command and not block.get("is_error"):
+            shas = COMMIT_BRACKET.findall(text)
+            # `git commit -q && git log --oneline -1` prints no bracket; its first line-leading SHA is the commit.
+            leading = LEADING_SHA.search(text)
+            self.commits.update(shas or ([leading.group(1)] if leading else []))
+
+    def _put_round(self, entry: dict[str, Any]) -> None:
+        # A resent entry or a repeated legacy snapshot carries the same number, so it replaces rather than adds.
+        rounds = self.gate_entries.setdefault(self._path, {})
+        rounds[entry["round"] if entry["round"] is not None else ("unnumbered", len(rounds))] = entry
+
+    def _tally(self, what: str, skill: str | None = None) -> None:
+        self.by_skill.setdefault(skill or self.skill, Counter())[what] += 1
+
+    def cache_profile(self) -> dict[str, Any]:
+        """Peak main-session context, and the cache writes on the first main request after each idle gap.
+
+        `write_tokens` is per model and cache TTL (`5m`, `1h`); a write the API did not split by TTL counts as `5m`.
+        """
+        requests = sorted(self.main_requests.values(), key=lambda r: r.at)
+        peak = max((context_tokens(r.usage) for r in requests), default=0)
+        idle: dict[str, Any] = {k: {"gaps": 0, "write_tokens": {}} for k in IDLE_GAPS}
+        for before, after in pairwise(requests):
+            for key, gap in IDLE_GAPS.items():
+                if after.at - before.at > gap:
+                    idle[key]["gaps"] += 1
+                    c = after.counts()
+                    w1 = c["cache_write_1h_input_tokens"]
+                    ttl = idle[key]["write_tokens"].setdefault(after.model, Counter())
+                    ttl.update({"5m": max(c["cache_creation_input_tokens"] - w1, 0), "1h": w1})
+        return {
+            "peak_context": peak,
+            **{k: {**v, "write_tokens": {m: dict(t) for m, t in v["write_tokens"].items()}} for k, v in idle.items()},
+        }
+
+
+def _token_split(main: Path, by_transcript: dict[str, dict[str, dict[str, int]]], scan: _Scan) -> dict[str, Any]:
+    """Tokens per model for the main transcript, for subagents, and by the skill and agent type each ran under.
+
+    A subagent's tokens go to the skill that was current when the main session dispatched its root ancestor.
+    """
+    metas: dict[str, dict[str, Any]] = {}
+    for meta_path in _tree_files(main.with_suffix(""), ".meta.json"):
+        metas[meta_path.name.removesuffix(".meta.json").removeprefix("agent-")] = json.loads(
+            meta_path.read_text(encoding="utf-8")
+        )
+    out: dict[str, Any] = {"main": {}, "subagents": {}, "by_skill": {}, "by_agent_type": {}}
+    main_resolved = str(main.resolve())
+    for path, models in by_transcript.items():
+        if path == main_resolved:
+            for request in scan.main_requests.values():
+                out["by_skill"].setdefault(request.skill, {}).setdefault(request.model, Counter()).update(
+                    request.counts()
+                )
+            skill, agent_type, side = None, None, "main"
+        else:
+            agent_id = Path(path).name.removesuffix(".jsonl").removeprefix("agent-")
+            meta, seen = metas.get(agent_id) or {}, {agent_id}
+            agent_type = meta.get("agentType") or "unknown"
+            while meta.get("parentAgentId") in metas and meta["parentAgentId"] not in seen:
+                seen.add(meta["parentAgentId"])
+                meta = metas[meta["parentAgentId"]]
+            skill, side = scan.tool_skill.get(meta.get("toolUseId") or "", NO_SKILL), "subagents"
+        for model, counts in models.items():
+            buckets = [out[side]]
+            if agent_type:
+                buckets.append(out["by_agent_type"].setdefault(agent_type, {}))
+            if skill:
+                buckets.append(out["by_skill"].setdefault(skill, {}))
+            for bucket in buckets:
+                bucket.setdefault(model, Counter()).update(counts)
+    return {
+        k: {name: {m: dict(c) for m, c in models.items()} for name, models in v.items()}
+        if k.startswith("by_")
+        else {m: dict(c) for m, c in v.items()}
+        for k, v in out.items()
+    }
+
+
+def _gate_dispatches(
+    main: Path, by_transcript: dict[str, dict[str, dict[str, int]]], scan: _Scan
+) -> list[dict[str, Any]]:
+    """Each `ship-gate` worker dispatch: the rounds it recorded, the distinct `REVIEWED_SHA`s its finished `sy:gate`
+    verdicts covered, and the tokens of its whole agent tree, per model.
+
+    One dispatch is one GATE round, and the tree holds the `sy:gate`, triage, hunt and fix agents it ran.
+    """
+    metas = {
+        p.name.removesuffix(".meta.json").removeprefix("agent-"): json.loads(p.read_text(encoding="utf-8"))
+        for p in _tree_files(main.with_suffix(""), ".meta.json")
+    }
+    roots = {a for a, m in metas.items() if str(m.get("agentType") or "").split(":")[-1] == "ship-gate"}
+
+    def root_of(agent_id: str) -> str | None:
+        seen = set()
+        while agent_id in metas and agent_id not in seen:
+            if agent_id in roots:
+                return agent_id
+            seen.add(agent_id)
+            agent_id = metas[agent_id].get("parentAgentId") or ""
+        return None
+
+    out: dict[str, dict[str, Any]] = {
+        a: {"agent_id": a, "started_at": None, "rounds": [], "verdicts": [], "tokens": {}} for a in roots
+    }
+    for path, models in by_transcript.items():
+        agent_id = Path(path).name.removesuffix(".jsonl").removeprefix("agent-")
+        if (root := root_of(agent_id)) is None:
+            continue
+        if str(metas.get(agent_id, {}).get("agentType") or "").split(":")[-1] == "gate":
+            fields = gate_stop.finished_verdict(gate_stop.brief_and_verdict(Path(path))[1])
+            if fields and fields["REVIEWED_SHA"] not in out[root]["verdicts"]:
+                out[root]["verdicts"].append(fields["REVIEWED_SHA"])
+        for model, counts in models.items():
+            bucket = out[root]["tokens"].setdefault(model, Counter())
+            bucket.update(counts)
+        if agent_id == root:
+            rounds = scan.gate_entries.get(path, {}).values()
+            out[root]["rounds"] = sorted(rounds, key=lambda r: (r["round"] is None, r["round"] or 0))
+            out[root]["started_at"] = scan.started.get(path)
+    ordered = sorted(out.values(), key=lambda d: (d["started_at"] or "", d["agent_id"]))
+    return [{**d, "tokens": {m: dict(c) for m, c in d["tokens"].items()}} for d in ordered]
+
+
+def _legacy_round(tool_input: dict[str, Any]) -> dict[str, Any] | None:
+    """The newest `gate_round_log` entry an older build wrote via `ship_state_update`, as `_gate_entry` reads one."""
+    fields = tool_input.get("fields") or tool_input.get("updates") or tool_input.get("patch")
+    if isinstance(fields, str):
+        try:
+            fields = json.loads(fields)
+        except json.JSONDecodeError:
+            return None
+    log = fields.get("gate_round_log") if isinstance(fields, dict) else None
+    if not isinstance(log, list) or not log or not isinstance(log[-1], dict):
+        return None
+    number = log[-1].get("round")
+    return _gate_entry(log[-1], json.dumps({"rounds_total": number if isinstance(number, int) else len(log)}))
+
+
+def _gate_entry(entry: Any, result: str) -> dict[str, Any]:
+    """One recorded GATE round: the number the tool gave it, and each finding's grading labels."""
+    if isinstance(entry, str):
+        try:
+            entry = json.loads(entry)
+        except json.JSONDecodeError:
+            entry = {}
+    findings = entry.get("findings") if isinstance(entry, dict) else None
+    return {"round": _round_number(result), "findings": _labels(findings)}
+
+
+def _round_number(result: str) -> int | None:
+    try:
+        return json.loads(result).get("rounds_total")
+    except (json.JSONDecodeError, AttributeError):
+        return None
+
+
+def _labels(findings: Any) -> list[dict[str, Any]]:
+    keep = ("disposition", "impact", "source", "kind")
+    return [{k: f.get(k) for k in keep} for f in findings if isinstance(f, dict)] if isinstance(findings, list) else []
+
+
+@dataclass
+class _MainRequest:
+    at: datetime
+    model: str
+    usage: dict[str, Any]
+    skill: str
+    output: int = 0
+
+    def counts(self) -> dict[str, int]:
+        item = Usage()
+        item.add_mapping(self.usage)
+        item.output_tokens = self.output
+        return item.as_dict()
+
+
+def _int(value: Any) -> int:
+    return value if isinstance(value, int) and value > 0 else 0
+
+
+def _error_class(text: str) -> str:
+    return next((name for name, needles in ERROR_CLASSES if any(n in text for n in needles)), "other")
+
+
+def _blocks(content: Any) -> Iterable[dict[str, Any]]:
+    if isinstance(content, list):
+        yield from (block for block in content if isinstance(block, dict))
+
+
+def _result_text(content: Any) -> str:
+    if isinstance(content, str):
+        return content
+    return "\n".join(block.get("text", "") for block in _blocks(content))
+
+
+def _strings(value: Any) -> Iterator[str]:
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, dict):
+        for item in value.values():
+            yield from _strings(item)
+    elif isinstance(value, list):
+        for item in value:
+            yield from _strings(item)
+
+
+def _tree_files(root: Path, suffix: str) -> list[Path]:
+    if not root.is_dir():
+        return []
+    return sorted(
+        Path(d, n) for d, _, names in os.walk(root, onerror=_raise_walk_error) for n in names if n.endswith(suffix)
+    )
+
+
+def _main_transcripts(projects_root: Path) -> list[Path]:
+    # `Path.glob` swallows scandir errors, which would drop an unreadable project's sessions without a word.
+    dirs = [d for d in projects_root.iterdir() if d.is_dir()]
+    return sorted(f for d in dirs for f in d.iterdir() if f.name.endswith(".jsonl") and f.is_file())
+
+
+def _raise_walk_error(error: OSError) -> NoReturn:
+    raise error
+
+
+def _iso(value: datetime) -> str:
+    return value.strftime("%Y-%m-%dT%H:%M:%SZ")

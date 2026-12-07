@@ -147,3 +147,18 @@ def test_stop_reports_an_unwritable_marker_root(tmp_path, monkeypatch):
     monkeypatch.setattr(context_watch, "MARKER_ROOT", blocker / "markers")
     out = context_watch.hook_output(_stop(_transcript(tmp_path, _request(0, 120_000))))
     assert out and "cannot write" in out["systemMessage"], out
+
+
+def test_an_advisor_call_counts_the_requests_own_context_not_the_sum_of_its_iterations(tmp_path):
+    """Top-level usage sums the two `message` iterations (201k); the context is the last one's 101k."""
+
+    def it(kind: str, read: int) -> dict:
+        return {"type": kind, "input_tokens": 10, "cache_read_input_tokens": read, "cache_creation_input_tokens": 990}
+
+    iterations = [it("message", 99_000), it("advisor_message", 99_000), it("message", 100_000)]
+    usage = {"input_tokens": 20, "cache_read_input_tokens": 199_000, "cache_creation_input_tokens": 1980,
+             "iterations": iterations}
+    path = _transcript(tmp_path, [json.dumps({"type": "assistant", "requestId": "r1",
+                                               "message": {"model": "claude-opus-5-5", "usage": usage}})])
+    requests, problem = context_watch.recent_requests(Path(path))
+    assert problem is None and [r.context for r in requests] == [101_000], (problem, requests)

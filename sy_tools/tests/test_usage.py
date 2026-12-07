@@ -494,3 +494,26 @@ def test_observed_effort_ceiling_reads_past_a_full_newest_directory(tmp_path):
     os.utime(tmp_path / "-repo" / "new" / "subagents", (3_000, 3_000))
     found = usage.observed_effort_ceiling(("low", "medium", "high", "xhigh", "max"), projects=tmp_path, limit=2)
     assert found is not None and found[0] == "xhigh", found
+
+
+def _usage(kind: str | None, read: int) -> dict:
+    entry = {"input_tokens": 10, "cache_read_input_tokens": read, "cache_creation_input_tokens": 990}
+    return {"type": kind, **entry} if kind else entry
+
+
+@pytest.mark.parametrize(
+    ("usage_block", "expected"),
+    [
+        (_usage(None, 5_000), 6_000),
+        (
+            {**_usage(None, 298_000), "iterations": [
+                _usage("message", 99_000), _usage("advisor_message", 99_000), _usage("message", 100_000)]},
+            101_000,
+        ),
+        ({**_usage(None, 5_000), "iterations": [_usage("advisor_message", 99_000)]}, 6_000),
+        ({"input_tokens": 2, "cache_read_tokens": 299_000, "cache_creation_tokens": 1000}, 300_002),
+    ],
+    ids=["top-level", "last-message-iteration", "no-message-iteration", "short-spellings"],
+)
+def test_context_tokens_reads_the_request_s_own_iteration(usage_block, expected):
+    assert usage.context_tokens(usage_block) == expected

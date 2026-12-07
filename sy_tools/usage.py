@@ -34,6 +34,8 @@ TOKEN_KEYS = (
     "output_tokens",
     "cache_read_input_tokens",
     "cache_creation_input_tokens",
+    "cache_write_5m_input_tokens",
+    "cache_write_1h_input_tokens",
     "output_tokens_estimated",
     "output_unfinalized_requests",
 )
@@ -47,6 +49,8 @@ class Usage:
     output_tokens: int = 0
     cache_read_input_tokens: int = 0
     cache_creation_input_tokens: int = 0
+    cache_write_5m_input_tokens: int = 0
+    cache_write_1h_input_tokens: int = 0
     output_tokens_estimated: int = 0
     output_unfinalized_requests: int = 0
 
@@ -60,6 +64,11 @@ class Usage:
         self.cache_creation_input_tokens += _nonnegative_int(
             usage.get("cache_creation_input_tokens", usage.get("cache_creation_tokens", 0))
         )
+        # The TTL split prices a write: 1.25x input for 5 minutes, 2x for an hour. Older records lack it.
+        ttl = usage.get("cache_creation")
+        ttl = ttl if isinstance(ttl, dict) else {}
+        self.cache_write_5m_input_tokens += _nonnegative_int(ttl.get("ephemeral_5m_input_tokens", 0))
+        self.cache_write_1h_input_tokens += _nonnegative_int(ttl.get("ephemeral_1h_input_tokens", 0))
 
     def add(self, other: Usage) -> None:
         for key in TOKEN_KEYS:
@@ -67,6 +76,26 @@ class Usage:
 
     def as_dict(self) -> dict[str, int]:
         return {key: getattr(self, key) for key in TOKEN_KEYS}
+
+
+def context_tokens(usage: dict[str, Any]) -> int:
+    """The tokens in one request's context window: input plus cache reads and cache writes.
+
+    An advisor call sums every `usage.iterations` entry into the top-level usage, so the last `message` iteration is
+    the request's own; without iterations the top level is.
+    """
+    iterations = usage.get("iterations")
+    messages = (
+        [i for i in iterations if isinstance(i, dict) and i.get("type") == "message"]
+        if isinstance(iterations, list)
+        else []
+    )
+    own = messages[-1] if messages else usage
+    return (
+        _nonnegative_int(own.get("input_tokens"))
+        + _nonnegative_int(own.get("cache_read_input_tokens", own.get("cache_read_tokens")))
+        + _nonnegative_int(own.get("cache_creation_input_tokens", own.get("cache_creation_tokens")))
+    )
 
 
 def _nonnegative_int(value: Any) -> int:
@@ -459,6 +488,8 @@ def summarize(
     *,
     phase: str,
     task: str | None,
+    agent_ledger: bool = True,
+    by_transcript: bool = False,
 ) -> dict[str, Any]:
     """The `shipyard.claude_usage.v1` roll-up for one session: totals plus a row per agent and model.
 
@@ -466,12 +497,14 @@ def summarize(
     one request counts once: its largest recorded output, and, when no copy carries a final
     `stop_reason`, an `output_tokens_estimated` share that is never folded into `output_tokens`. Each row
     carries the `efforts` its requests ran at. A transcript that cannot be read, or a line that will not
-    parse, becomes a `warnings` entry, never a failure.
+    parse, becomes a `warnings` entry, never a failure. `agent_ledger=False` skips the hook ledger that names
+    subagent rows, which costs seconds per call; totals and per-model sums do not depend on it.
+    `by_transcript=True` adds `by_transcript`: transcript path -> model -> token counts.
     """
     session_id = _session_id_from_path(main)
     warnings: list[str] = []
     transcripts = _discover_transcripts(main, warnings)
-    by_path, by_id = _load_agent_map(session_id)
+    by_path, by_id = _load_agent_map(session_id) if agent_ledger else ({}, {})
     requests: dict[str, _Request] = {}
     agent_of: dict[Path, str] = {}
 
@@ -492,9 +525,11 @@ def summarize(
     grouped: dict[tuple[str, str], Usage] = defaultdict(Usage)
     invocations: dict[tuple[str, str], set[Path]] = defaultdict(set)
     efforts: dict[tuple[str, str], set[str]] = defaultdict(set)
+    per_path: dict[Path, dict[str, Usage]] = defaultdict(lambda: defaultdict(Usage))
     for request in requests.values():
         key = (agent_of[request.path], request.model)
         item = request.counted()
+        per_path[request.path][request.model].add(item)
         total.add(item)
         grouped[key].add(item)
         invocations[key].add(request.path)
@@ -527,6 +562,10 @@ def summarize(
         "totals": total.as_dict(),
         "by_agent": by_agent,
     }
+    if by_transcript:
+        result["by_transcript"] = {
+            str(path): {model: usage.as_dict() for model, usage in models.items()} for path, models in per_path.items()
+        }
     if task:
         result["task"] = task
     # Always present: an absent key once made an unreadable tree look like a healthy zero.

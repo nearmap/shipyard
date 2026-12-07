@@ -8,17 +8,20 @@ what slipped through.
 from collections import Counter
 from collections.abc import Iterable
 import json
+import lzma
 import math
 from pathlib import Path
 import re
 from statistics import median
 from typing import Any, TypeGuard
 import zipfile
+import zlib
 
 from . import retro
 from .atomic import atomic_write
 
 V3 = "shipyard.discovery.v3"
+UNREADABLE_ZIP = (zipfile.BadZipFile, zlib.error, lzma.LZMAError, EOFError, RuntimeError, NotImplementedError, OSError)
 MIN_PAIRS = 8
 OUTCOMES = ("review_rounds", "hours_to_merge", "ci_failed_commits", "reworked")
 ROUTES = (
@@ -83,14 +86,14 @@ def collate(src: Path, out: Path) -> dict[str, Any]:
 
     A retro is a `retro-<name>-<date>.zip` from `package`, or a folder holding `[<name>-]discovery.json` with its
     `[<name>-]facets.jsonl`; anything under a directory whose name starts with `_` is skipped. An unprefixed
-    `discovery.json` beside zips that all belong to one person is read as that person's. Each `anonymous` retro is
-    its own person, named by its path. Every window is pooled and listed: sessions by id, PRs by ref, the newest
-    window's row winning on overlap; forks fold into their parent's chat. Copies of one person's retro, matched by
-    their bytes or by their dates and `generated_at`, are pooled once from the kept copy: approved first, then the one
-    with facets, then the latest `approved_at`. Each other copy is reported as `duplicate` drift, a differing one as a
-    differing revision. Raises only when `src` holds no retro, a zip holds two files of one name, or a run folder
-    names no one; every other defect is reported as `drift`. Free text is redacted as it is read, and `collation.md`
-    and any `themes.md` in `out` are scanned for `leaks`.
+    `discovery.json` beside zips that all belong to one person is read as that person's. A name is matched in the form
+    `package` gives it. Each `anonymous` retro is its own person, named by its path. Every window is pooled and listed:
+    sessions by id, PRs by ref, the newest window's row winning on overlap; forks fold into their parent's chat. Copies
+    of one person's retro, matched by their bytes or by their dates and `generated_at`, are pooled once from the kept
+    copy: approved first, then the one with facets, then the latest `approved_at`. Each other copy is reported as
+    `duplicate` drift, a differing one as a differing revision. Raises only when `src` holds no retro, a zip holds two
+    retro files of one name, or a run folder names no one; every other defect is reported as `drift`. Free text is
+    redacted as it is read, and `collation.md` and any `themes.md` in `out` are scanned for `leaks`.
 
     Returns `{collation_md, people: [{name, windows: [{since, until, approval, schema, shipyard_version}]}], drift,
     leaks, themes_recipe}`.
@@ -184,16 +187,19 @@ def _retros(src: Path, drift: list[dict[str, Any]]) -> list[tuple[str, str, byte
         return "__MACOSX" in Path(name).parts or Path(name).name.startswith("._")
 
     def named(name: str, source: Path) -> str:
+        name = retro.slug(name) or name
         return f"anonymous ({source.relative_to(src)})" if name == "anonymous" else name
 
     packaged: dict[Path, set[str]] = {}
-    for z in sorted(filter(kept, src.rglob("*.zip"))):
+    for z in sorted(z for z in src.rglob("*.zip") if z.is_file() and kept(z)):
         label = str(z.relative_to(src))
         here = []
         try:
             with zipfile.ZipFile(z) as zf:
                 files = [n for n in zf.namelist() if not appledouble(n) and not n.endswith("/")]
-                base, count = Counter(Path(n).name for n in files).most_common(1)[0] if files else ("", 0)
+                retro_files = [n for n in files if Path(n).name.endswith(("discovery.json", "facets.jsonl"))]
+                names = Counter(Path(n).name for n in retro_files)
+                base, count = names.most_common(1)[0] if names else ("", 0)
                 assert count < 2, f"{z} holds two files named {base}: send one zip per person"
                 for member in files:
                     base = Path(member).name
@@ -210,12 +216,12 @@ def _retros(src: Path, drift: list[dict[str, Any]]) -> list[tuple[str, str, byte
                                 zf.read(facets) if facets in files else None,
                             )
                         )
-        except zipfile.BadZipFile as e:
+        except UNREADABLE_ZIP as e:
             drift.append(_drift(label, "schema_error", "$", f"not a readable zip: {e}"))
             continue
         found += here
         packaged.setdefault(z.parent, set()).update(owner for owner, *_ in here)
-    for d in sorted(d for d in src.rglob("*discovery.json") if kept(d) and not appledouble(d.name)):
+    for d in sorted(d for d in src.rglob("*discovery.json") if d.is_file() and kept(d) and not appledouble(d.name)):
         prefix = d.name[: -len("discovery.json")]
         owners = packaged.get(d.parent, set())
         if not prefix and len(owners) == 1:
@@ -272,6 +278,7 @@ def _window(
     facets = None
     if facets_raw is not None:
         facets = []
+        seen: set[str] = set()
         for n, line in enumerate(facets_raw.decode("utf-8", errors="replace").splitlines(), 1):
             if not line.strip():
                 continue
@@ -286,6 +293,10 @@ def _window(
             approach = f.get("approach")
             if not (approach is None or isinstance(approach, str) or _strings(approach)):
                 drift.append(_drift(facets_label, "schema_error", f"L{n}.approach", "not a string or strings"))
+            if f["session_id"] in seen:
+                drift.append(_drift(facets_label, "duplicate", f"L{n}", "session already read; first kept"))
+                continue
+            seen.add(f["session_id"])
             facets.append(f)
         count = _dig(disc, "sessions", "count")
         if isinstance(count, int) and len(facets) < count:
@@ -340,7 +351,7 @@ def _person(name: str, windows: list[dict[str, Any]]) -> dict[str, Any]:
         uncovered = [(w, max(n - len({f["session_id"] for f in w["facets"] or []}), 0)) for w, n in counts]
         without_facets = sum(n for _, n in uncovered)
         bare = [w for w, n in uncovered if n]
-        if any(_overlap(a, b) for i, a in enumerate(bare) for b in bare[:i]):
+        if any(_overlap(a, b) for a in bare for b in windows if b is not a):
             without_facets = f"{without_facets} (overlapping windows, upper bound)"
     return {
         "name": name,

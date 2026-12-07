@@ -647,3 +647,68 @@ def test_collate_counts_the_sessions_a_window_s_facets_leave_out(tmp_path: Path,
     collate(tmp_path, tmp_path / "out")
     (ada,) = json.loads((tmp_path / "out" / "collation.json").read_text())["people"]
     assert (ada["sessions"]["with_facets"], ada["sessions"]["without_facets"]) == (facets, without), ada["sessions"]
+
+
+def test_collate_reports_a_zip_whose_member_fails_to_inflate_and_pools_the_rest(tmp_path: Path):
+    _run(tmp_path, "w1", "ada", _disc())
+    (tmp_path / "kai").mkdir()
+    bad = tmp_path / "kai" / "retro-kai-2026-11-28.zip"
+    with zipfile.ZipFile(bad, "w", zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("kai-discovery.json", json.dumps(_disc()))
+        info = zf.getinfo("kai-discovery.json")
+    raw = bytearray(bad.read_bytes())
+    raw[info.header_offset + 30 + len(info.filename)] = 0xFF  # deflate block type 3 is reserved: zlib.error
+    bad.write_bytes(bytes(raw))
+    summary = collate(tmp_path, tmp_path / "out")
+    assert [p["name"] for p in summary["people"]] == ["ada"], summary
+    kinds = [d["kind"] for d in summary["drift"] if d["file"] == "kai/retro-kai-2026-11-28.zip"]
+    assert kinds == ["schema_error"], summary["drift"]
+
+
+def test_collate_ignores_same_named_files_in_a_zip_that_holds_no_retro(tmp_path: Path):
+    (tmp_path / "kai").mkdir()
+    (tmp_path / "kai" / "discovery.json").write_text(json.dumps(_disc()))
+    with zipfile.ZipFile(tmp_path / "kai" / "notes.zip", "w") as zf:
+        zf.writestr("a/README.md", "a")
+        zf.writestr("b/README.md", "b")
+    assert [p["name"] for p in collate(tmp_path, tmp_path / "out")["people"]] == ["kai"]
+
+
+def test_collate_bounds_an_unfaceted_window_that_overlaps_a_faceted_one(tmp_path: Path):
+    faceted = _disc("2026-11-01", "2026-11-28", sessions={"count": 2, "shipyard": {"level": "none"}})
+    _run(tmp_path, "w1", "ada", faceted, [_facet("s1"), _facet("s2")])
+    _run(tmp_path, "w2", "ada", _disc("2026-11-15", "2026-12-12", sessions={"count": 3, "shipyard": {"level": "none"}}))
+    collate(tmp_path, tmp_path / "out")
+    (ada,) = json.loads((tmp_path / "out" / "collation.json").read_text())["people"]
+    assert ada["sessions"]["without_facets"] == "3 (overlapping windows, upper bound)", ada["sessions"]
+
+
+def test_collate_matches_a_person_s_folder_to_their_packaged_name(tmp_path: Path):
+    disc = json.dumps(_disc())
+    (tmp_path / "Ada").mkdir()
+    (tmp_path / "Ada" / "discovery.json").write_text(disc)
+    (tmp_path / "inbox").mkdir()
+    with zipfile.ZipFile(tmp_path / "inbox" / "retro-ada-2026-11-28.zip", "w") as zf:
+        zf.writestr("ada-discovery.json", disc)
+    summary = collate(tmp_path, tmp_path / "out")
+    assert [p["name"] for p in summary["people"]] == ["ada"], summary
+    assert [d["kind"] for d in summary["drift"]].count("duplicate") == 1, summary["drift"]
+    (tmp_path / "inbox" / "retro-ada-2026-11-28.zip").unlink()
+    _run(tmp_path, "w2", "ada", _disc("2026-10-01", "2026-10-31"))
+    (ada,) = collate(tmp_path, tmp_path / "out")["people"]
+    assert (ada["name"], len(ada["windows"])) == ("ada", 2), ada
+
+
+def test_collate_reads_a_session_repeated_in_facets_once_and_flags_the_gap(tmp_path: Path):
+    _run(tmp_path, "w1", "ada", _disc(sessions={"count": 2, "shipyard": {"level": "none"}}), [_facet("s1")] * 2)
+    drift = collate(tmp_path, tmp_path / "out")["drift"]
+    mine = [(d["kind"], d["path"], d["detail"]) for d in drift if d["file"] == "w1/ada-facets.jsonl"]
+    expected = [("duplicate", "L2", "session already read; first kept"), ("caveat", "$", "facets cover 1/2 sessions")]
+    assert mine == expected, drift
+
+
+def test_collate_skips_directories_named_like_a_retro(tmp_path: Path):
+    _run(tmp_path, "w1", "ada", _disc())
+    (tmp_path / "x-discovery.json").mkdir()
+    (tmp_path / "y.zip").mkdir()
+    assert [p["name"] for p in collate(tmp_path, tmp_path / "out")["people"]] == ["ada"]

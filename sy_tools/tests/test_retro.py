@@ -2,8 +2,10 @@
 
 from collections import Counter
 from datetime import date
+import inspect
 import json
 from pathlib import Path
+import re
 import zipfile
 
 import pytest
@@ -582,7 +584,21 @@ def test_a_merged_pr_with_no_linked_session_is_unknown_not_unplanned_even_with_a
     assert p1["median_changed_lines"] == {"planned": 10, "unplanned": 20}, "sessionless PRs are in neither median"
     assert p1["unknown_prs"] == ["o/r#3", "o/r#4"], "no transcript says how they were made"
     assert [r["ref"] for r in p1["unplanned_prs"]] == ["o/r#2"], p1["unplanned_prs"]
-    assert goals["P5"]["median_human_turns_per_pr"] == 0.5, "the fork's turns are not credited to #4 via its parent"
+    assert goals["P5"]["median_human_turns_per_pr"] == 2.5, "sessionless PRs are not zero turns"
+
+
+def test_no_per_pr_measure_counts_a_merged_pr_that_no_session_is_linked_to():
+    """Every `per_pr` input reads None for a PR with no linked session, unless it is one of the PR's own outcomes."""
+    measures = re.findall(r'"(\w+)": per_pr\(', inspect.getsource(retro._goal_metrics))
+    assert len(measures) >= 6, measures
+    prs = [
+        {"ref": f"o/r#{n}", "sessions": sids, "planned_by": [], "size": {}, "outcome": {"state": "MERGED"}}
+        for n, sids in ((1, []), (2, ["gone"]))
+    ]
+    disc = {"prs": prs, "sessions": {"shipyard": {"level": "light"}}, "window": {"tz": "UTC"}}
+    goals = retro._goal_metrics([_row("a", 4)], {}, disc)["goals"]
+    found = {k: v for g in goals.values() if isinstance(g, dict) for k, v in g.items() if k in measures}
+    assert found == dict.fromkeys(measures), found
 
 
 def test_comment_batches_drop_bot_overviews_and_reuse_an_earlier_runs_tag_by_id(tmp_path: Path):
@@ -958,6 +974,21 @@ def test_a_fork_of_a_fork_leaves_out_every_ancestors_history_and_counts_one_chat
     assert header.startswith("FORKED FROM a, b:"), header
     assert "leaf question" in body and "root" not in body and "middle" not in body, body
     assert retro._chats(rows) == 1, [(r["session_id"], r["forked_from"]) for r in rows]
+
+
+@pytest.mark.parametrize(
+    ("tokens", "interventions", "counts"),
+    [({"sy:ship": {}}, {}, True), ({"review": {}}, {"review": {"user_turns": 1}}, False), ({}, {}, False)],
+    ids=["own requests under it", "own records under another skill", "no own records"],
+)
+def test_a_fork_counts_as_shipyard_only_when_it_continued_the_sy_skill_it_inherited(tokens, interventions, counts):
+    fork = {
+        "skills": {"slash": {}, "tool": {}},
+        "inherited_skill": "sy:ship",
+        "tokens": {"main": {}, "subagents": {}, "by_skill": tokens, "by_agent_type": {}},
+        "by_skill": interventions,
+    }
+    assert retro._ran_shipyard(fork) is counts, fork
 
 
 def test_signals_read_a_fork_that_continues_a_sy_skill_without_its_copied_history(tmp_path: Path):

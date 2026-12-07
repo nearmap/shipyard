@@ -245,9 +245,9 @@ def package(out: Path, name: str) -> dict[str, str]:
     approved = disc["approval"].get("sha256") or {}
     for f, digest in _approval_hashes(out, disc).items():
         assert approved.get(f) == digest, f"{f} changed after approval: show it again and re-approve in step 7"
-    slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
-    assert slug, f"name {name!r} needs at least one ASCII letter or digit (a-z, 0-9): pass a Latin-letter form of it"
-    path = out / f"retro-{slug}-{disc['window']['until']}.zip"
+    person = slug(name)
+    assert person, f"name {name!r} needs at least one ASCII letter or digit (a-z, 0-9): pass a Latin-letter form of it"
+    path = out / f"retro-{person}-{disc['window']['until']}.zip"
     with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
         for f in SHARED_FILES:
             if f == FEEDBACK_FILE and not (out / f).is_file():
@@ -255,10 +255,15 @@ def package(out: Path, name: str) -> dict[str, str]:
                 continue
             if f == "facets.jsonl":
                 shared = [shared_facet(x) for x in _read_jsonl(out / f)]
-                z.writestr(f"{slug}-{f}", "".join(json.dumps(x) + "\n" for x in shared))
+                z.writestr(f"{person}-{f}", "".join(json.dumps(x) + "\n" for x in shared))
             else:
-                z.write(out / f, f"{slug}-{f}")
+                z.write(out / f, f"{person}-{f}")
     return {"zip": str(path)}
+
+
+def slug(name: str) -> str:
+    """`name` lower-cased, each run of characters outside a-z and 0-9 made one `-`; empty if none is left."""
+    return re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
 
 
 def own_skills(out: Path) -> dict[str, Any]:
@@ -1045,7 +1050,11 @@ def _copied_uuids(r: dict[str, Any]) -> frozenset[str]:
 
 def _ran_shipyard(r: dict[str, Any]) -> bool:
     """Whether session row `r` ran a `sy:` skill, or is a fork that continued under one."""
-    return any(k.startswith("sy:") for k in [*_skill_names(r), r.get("inherited_skill") or ""])
+    inherited = r.get("inherited_skill")
+    own = {*(r.get("tokens") or {}).get("by_skill", {}), *(r.get("by_skill") or {})}
+    return any(k.startswith("sy:") for k in _skill_names(r)) or (
+        bool(inherited) and inherited.startswith("sy:") and inherited in own
+    )
 
 
 def _skill_names(r: dict[str, Any]) -> dict[str, int]:
@@ -1096,8 +1105,8 @@ def _goal_metrics(
     shares = Counter(c for p in disc["prs"] for c in pr_chats(p))
     chat_turns = {c: sum(by_sid[s]["interventions"]["user_turns"] for s in ss) for c, ss in members.items()}
 
-    def human_turns(p: dict[str, Any]) -> float:
-        return sum(chat_turns.get(c, 0) / shares[c] for c in pr_chats(p))
+    def human_turns(p: dict[str, Any]) -> float | None:
+        return sum(chat_turns.get(c, 0) / shares[c] for c in pr_chats(p)) if pr_chats(p) else None
 
     interventions: dict[str, Counter] = {}
     for r in rows:

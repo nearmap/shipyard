@@ -1,0 +1,869 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "shipyard.discovery.v2",
+  "description": "One person's discovery record. Measured fields and the analysis come from code and session facets; patterns' `why`, control and shipyard usage come from the interview and stay \"unknown\" until answered.",
+  "type": "object",
+  "required": [
+    "schema",
+    "generated_at",
+    "window",
+    "repos",
+    "sessions",
+    "prs",
+    "shipyard_usage",
+    "vision_closeness",
+    "control",
+    "pain_points",
+    "unknown",
+    "approval",
+    "analysis",
+    "patterns"
+  ],
+  "properties": {
+    "schema": {
+      "const": "shipyard.discovery.v2"
+    },
+    "generated_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "window": {
+      "type": "object",
+      "required": [
+        "since",
+        "until"
+      ],
+      "properties": {
+        "since": {
+          "type": "string"
+        },
+        "until": {
+          "type": "string"
+        },
+        "tz": {
+          "type": "string"
+        }
+      },
+      "description": "Local days, both inclusive, in time zone `tz` (UTC when absent)."
+    },
+    "repos": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "sessions": {
+      "description": "Measured. Totals over every session in the window.",
+      "type": "object",
+      "required": [
+        "count",
+        "linked_to_prs",
+        "active_hours",
+        "skills",
+        "agents",
+        "interventions",
+        "tool_errors"
+      ],
+      "properties": {
+        "count": {
+          "type": "integer"
+        },
+        "linked_to_prs": {
+          "type": "integer"
+        },
+        "active_hours": {
+          "type": "number"
+        },
+        "skills": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer"
+          },
+          "description": "Skills the main session ran: slash commands and Skill tool calls."
+        },
+        "agents": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer"
+          }
+        },
+        "interventions": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer"
+          }
+        },
+        "tool_errors": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer"
+          }
+        },
+        "shipyard": {
+          "type": "object",
+          "required": [
+            "sessions",
+            "level"
+          ],
+          "properties": {
+            "sessions": {
+              "type": "integer"
+            },
+            "level": {
+              "enum": [
+                "none",
+                "light",
+                "regular"
+              ]
+            }
+          }
+        },
+        "skills_nested": {
+          "description": "Skills a subagent loaded, counted apart from the main session.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer"
+          }
+        },
+        "tool_error_classes": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer"
+          }
+        },
+        "cost": {
+          "description": "List-price estimate over every session: by token class (cache reads and 5m/1h writes apart), subagent share, rewrites after idle gaps, by skill and agent type. Compare shares, not dollars.",
+          "type": "object"
+        }
+      }
+    },
+    "prs": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "ref",
+          "sessions",
+          "link_evidence",
+          "size",
+          "outcome",
+          "approach"
+        ],
+        "properties": {
+          "ref": {
+            "description": "owner/name#number",
+            "type": "string"
+          },
+          "sessions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "link_evidence": {
+            "description": "Per linked session, its evidence kinds.",
+            "type": "object",
+            "additionalProperties": {
+              "type": "array",
+              "items": {
+                "enum": [
+                  "pr_url",
+                  "session_trailer",
+                  "branch",
+                  "commit"
+                ]
+              }
+            }
+          },
+          "size": {
+            "type": "object",
+            "properties": {
+              "additions": {
+                "type": "integer"
+              },
+              "deletions": {
+                "type": "integer"
+              },
+              "changed_files": {
+                "type": "integer"
+              }
+            }
+          },
+          "outcome": {
+            "description": "Measured from git and GitHub.",
+            "type": "object",
+            "properties": {
+              "state": {
+                "type": "string"
+              },
+              "review_rounds": {
+                "type": "integer"
+              },
+              "comments_by_kind": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "integer"
+                }
+              },
+              "rules_hit": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "integer"
+                }
+              },
+              "hours_to_merge": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "ci_failed_commits": {
+                "type": "integer"
+              },
+              "reverted": {
+                "type": "boolean"
+              },
+              "followed_up": {
+                "type": "boolean"
+              }
+            }
+          },
+          "tokens": {
+            "description": "This PR's share of its sessions' tokens and cost: a session linked to n PRs gives each 1/n; `usd_estimate` null if any model is unpriced.",
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "approach_marker": {
+            "description": "Measured: the PR description's `Approach:` ID as written; null when absent.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "approach": {
+            "description": "The most common approach stage of its sessions' facets, or \"unknown\".",
+            "type": "string"
+          },
+          "approach_source": {
+            "enum": [
+              "session_facets",
+              "interview"
+            ]
+          }
+        }
+      }
+    },
+    "analysis": {
+      "description": "From `retro_analyze`: one section of metrics per goal in docs/vision.md, each with the sessions or PRs it rests on; null until facets are folded in.",
+      "type": [
+        "object",
+        "null"
+      ]
+    },
+    "patterns": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "goal",
+          "pattern",
+          "evidence",
+          "why"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "goal": {
+            "type": "string"
+          },
+          "pattern": {
+            "type": "string"
+          },
+          "evidence": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "why": {
+            "description": "Interview: the answer as given, a picked option or the person's own words (see `source`), or \"unknown\".",
+            "type": "string"
+          },
+          "source": {
+            "description": "Interview: `option` when the person only picked an offered option, `own_words` when they wrote it, `both` when they picked and added words. Absent in older runs.",
+            "enum": [
+              "option",
+              "own_words",
+              "both"
+            ]
+          }
+        }
+      }
+    },
+    "not_applicable": {
+      "description": "Interview: goals from docs/vision.md the person says do not fit their work, keyed by goal id. The goal's metrics stay in `analysis`. Absent in older runs.",
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "required": [
+          "why",
+          "source"
+        ],
+        "properties": {
+          "why": {
+            "type": "string"
+          },
+          "source": {
+            "description": "Interview: `option` when the person only picked an offered option, `own_words` when they wrote it, `both` when they picked and added words. Absent in older runs.",
+            "enum": [
+              "option",
+              "own_words",
+              "both"
+            ]
+          },
+          "planned_path": {
+            "description": "A planned Shipyard path this work fits, e.g. a spike evidence record, named only when a doc in the Shipyard repository names it.",
+            "type": "string"
+          }
+        }
+      }
+    },
+    "shipyard_usage": {
+      "type": "object",
+      "properties": {
+        "tried": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "skill",
+              "why"
+            ],
+            "properties": {
+              "skill": {
+                "type": "string"
+              },
+              "why": {
+                "type": "string"
+              },
+              "source": {
+                "description": "Interview: `option` when the person only picked an offered option, `own_words` when they wrote it, `both` when they picked and added words. Absent in older runs.",
+                "enum": [
+                  "option",
+                  "own_words",
+                  "both"
+                ]
+              }
+            }
+          }
+        },
+        "skipped": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "skill",
+              "why"
+            ],
+            "properties": {
+              "skill": {
+                "type": "string"
+              },
+              "why": {
+                "type": "string"
+              },
+              "source": {
+                "description": "Interview: `option` when the person only picked an offered option, `own_words` when they wrote it, `both` when they picked and added words. Absent in older runs.",
+                "enum": [
+                  "option",
+                  "own_words",
+                  "both"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "vision_closeness": {
+      "description": "Interview: how close the person feels agentic coding is to the vision for their own work, and why, in their words.",
+      "type": "object",
+      "required": [
+        "rating",
+        "why"
+      ],
+      "properties": {
+        "rating": {
+          "enum": [
+            "there",
+            "close",
+            "halfway",
+            "far",
+            "not_yet_useful",
+            "unknown"
+          ]
+        },
+        "why": {
+          "type": "string"
+        },
+        "source": {
+          "description": "Interview: `option` when the person only picked an offered option, `own_words` when they wrote it, `both` when they picked and added words. Absent in older runs.",
+          "enum": [
+            "option",
+            "own_words",
+            "both"
+          ]
+        }
+      }
+    },
+    "control": {
+      "description": "Interview: where the person wants to decide rather than delegate.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "stage",
+          "wants"
+        ],
+        "properties": {
+          "stage": {
+            "type": "string"
+          },
+          "wants": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "pain_points": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "what",
+          "evidence",
+          "source"
+        ],
+        "properties": {
+          "what": {
+            "type": "string"
+          },
+          "evidence": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "source": {
+            "enum": [
+              "interview",
+              "session_facets",
+              "measured"
+            ]
+          },
+          "answer_source": {
+            "description": "For `source: interview`: how the person gave it, as in `patterns[].source`. Absent in older runs.",
+            "enum": [
+              "option",
+              "own_words",
+              "both"
+            ]
+          }
+        }
+      }
+    },
+    "shipyard_feedback": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "description": "Facts about Shipyard, never about the person; null at Shipyard level none. `signals` is measured over the sessions that ran a sy: skill; `findings` start as the facets' shipyard_findings and are consolidated in step 4b.",
+      "required": [
+        "summary",
+        "signals",
+        "findings"
+      ],
+      "properties": {
+        "summary": {
+          "type": "string",
+          "description": "Two to four sentences for people, or \"unknown\" until step 4b."
+        },
+        "signals": {
+          "type": "object",
+          "required": [
+            "sessions",
+            "totals"
+          ],
+          "properties": {
+            "sessions": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "session",
+                  "skills",
+                  "first_context",
+                  "peak_context",
+                  "compactions",
+                  "clears",
+                  "tool_errors",
+                  "validation_errors",
+                  "hook_blocks",
+                  "classifier_denials",
+                  "ask_wait_minutes",
+                  "handbacks",
+                  "handback_chars",
+                  "pointers"
+                ],
+                "properties": {
+                  "session": {
+                    "type": "string"
+                  },
+                  "skills": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "first_context": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  },
+                  "peak_context": {
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  },
+                  "compactions": {
+                    "type": "integer"
+                  },
+                  "clears": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "required": [
+                        "line",
+                        "at",
+                        "agents_in_flight",
+                        "skill"
+                      ],
+                      "properties": {
+                        "line": {
+                          "type": "integer"
+                        },
+                        "at": {
+                          "type": "string"
+                        },
+                        "agents_in_flight": {
+                          "type": [
+                            "integer",
+                            "null"
+                          ]
+                        },
+                        "skill": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  },
+                  "tool_errors": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": "integer"
+                    }
+                  },
+                  "validation_errors": {
+                    "type": "integer"
+                  },
+                  "hook_blocks": {
+                    "type": "integer"
+                  },
+                  "classifier_denials": {
+                    "type": "integer"
+                  },
+                  "ask_wait_minutes": {
+                    "type": "array",
+                    "items": {
+                      "type": "number"
+                    }
+                  },
+                  "handbacks": {
+                    "type": "integer"
+                  },
+                  "handback_chars": {
+                    "type": "integer"
+                  },
+                  "pointers": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            "totals": {
+              "type": "object"
+            }
+          }
+        },
+        "findings": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "class",
+              "skill",
+              "what",
+              "evidence",
+              "fix"
+            ],
+            "properties": {
+              "class": {
+                "enum": [
+                  "wrong_route",
+                  "user_correction",
+                  "overclaim",
+                  "scope_dropped",
+                  "thin_handback",
+                  "restart_loss",
+                  "tool_error",
+                  "hook_block",
+                  "classifier_denial",
+                  "idle_wait",
+                  "context_bloat",
+                  "rework",
+                  "other"
+                ]
+              },
+              "skill": {
+                "type": "string",
+                "description": "The sy: skill or agent it happened in."
+              },
+              "what": {
+                "type": "string",
+                "description": "One sentence of fact."
+              },
+              "evidence": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "`<session8>:L<n> HH:MM:SS` plus the quote or number."
+              },
+              "fix": {
+                "type": "string",
+                "description": "A concrete Shipyard change."
+              }
+            }
+          }
+        }
+      }
+    },
+    "unknown": {
+      "description": "Paths of fields left unknown.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "approval": {
+      "type": "object",
+      "required": [
+        "status"
+      ],
+      "properties": {
+        "status": {
+          "enum": [
+            "draft",
+            "approved"
+          ]
+        },
+        "approved_at": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "redactions": {
+          "type": "integer"
+        }
+      }
+    },
+    "suggestions": {
+      "type": "array",
+      "description": "Two things to try, built on the person's own usage.",
+      "items": {
+        "type": "object",
+        "required": [
+          "try",
+          "why",
+          "evidence",
+          "catch"
+        ],
+        "properties": {
+          "try": {
+            "type": "string"
+          },
+          "why": {
+            "type": "string"
+          },
+          "evidence": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "catch": {
+            "type": "string"
+          },
+          "targets": {
+            "description": "What it answers: `friction:<class>` from the facets, `pattern:<id>`, or `usage`. Absent in older runs.",
+            "type": "string",
+            "pattern": "^(friction:.+|pattern:.+|usage)$"
+          }
+        }
+      }
+    },
+    "own_skills": {
+      "type": "array",
+      "description": "The person's own (non-Shipyard) skills and agents most run in the window. `retro_own_skills` fills name, runs, kind and source_found; the agent fills the rest in plain words from each definition file, and the person approves it with the run. Absent in older runs.",
+      "items": {
+        "type": "object",
+        "required": [
+          "name",
+          "runs",
+          "kind",
+          "source_found"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "runs": {
+            "type": "integer"
+          },
+          "kind": {
+            "enum": [
+              "skill",
+              "agent"
+            ]
+          },
+          "purpose": {
+            "type": "string",
+            "description": "What it is for, in one plain sentence."
+          },
+          "ending": {
+            "type": "string",
+            "description": "What it ends in: an answer, a doc, a ticket, a PR."
+          },
+          "approval_points": {
+            "type": "string",
+            "description": "Where it stops for the person to decide, or none."
+          },
+          "writes": {
+            "type": "string",
+            "description": "What it changes: none, files, tracker, git, or several."
+          },
+          "records": {
+            "type": "string",
+            "description": "What it saves and where, or none."
+          },
+          "closest": {
+            "type": "string",
+            "description": "The closest Shipyard skill or planned path in docs/roadmap.md, or none."
+          },
+          "source_found": {
+            "type": "boolean",
+            "description": "Whether a definition file was found."
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "facet": {
+      "description": "One line of facets.jsonl. These fields are stable for other consumers; values as agents/session-read.md defines them, except that the shared file sets `cwd` to null and `approach_own_words` to \"\". facets-local.jsonl, never shared, keeps them.",
+      "type": "object",
+      "required": [
+        "session_id",
+        "start",
+        "cwd",
+        "repo",
+        "work_type",
+        "approach",
+        "approach_own_words",
+        "outcome",
+        "human_turns",
+        "friction",
+        "summary"
+      ],
+      "properties": {
+        "session_id": {
+          "type": "string"
+        },
+        "start": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "format": "date-time",
+          "description": "UTC, with offset."
+        },
+        "cwd": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "repo": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "owner/name of the cwd's origin."
+        },
+        "work_type": {
+          "type": "string"
+        },
+        "approach": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "approach_own_words": {
+          "type": "string"
+        },
+        "outcome": {
+          "type": "string"
+        },
+        "human_turns": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer"
+          }
+        },
+        "friction": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer"
+          }
+        },
+        "summary": {
+          "type": "string"
+        }
+      }
+    }
+  }
+}

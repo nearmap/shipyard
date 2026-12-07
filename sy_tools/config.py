@@ -500,6 +500,15 @@ def record_dispatch_fill(session_id: str, agent: str, model: str | None, effort:
         ledger.write(json.dumps(entry) + "\n")
 
 
+def dispatch_fills() -> dict[str, list[dict]]:
+    """Every logged guard fill, by session id, shaped like a session row's `dispatch_bindings`."""
+    path, out = _fill_ledger(), {}
+    for line in path.read_text(encoding="utf-8").splitlines() if path.is_file() else []:
+        entry = json.loads(line)
+        out.setdefault(entry.pop("session_id"), []).append(entry)
+    return out
+
+
 def effort_ceiling() -> tuple[str, str]:
     """The highest effort this runtime grants a subagent, and where that answer came from.
 

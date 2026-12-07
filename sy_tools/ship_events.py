@@ -18,7 +18,6 @@ NEXT_ROUND_CAUSES = frozenset({"gate-finding", "ci-fix", "automated-reviewer", "
 ROUND_KEYS = ("reviewed_sha", "verdict", "findings")
 SOURCES = frozenset({"gate", "repo-review", "automated-reviewer", "human"})
 KINDS = frozenset({"spec_gap", "build_defect", "taste"})
-LOW_GRADES = frozenset({"LOW", "NIT"})
 RULES = {
     "SHIP-S01": "A GATE round entry carries reviewed_sha, verdict and findings.",
     "SHIP-S02": "A GATE round is recorded only while phase_active is GATE.",
@@ -77,7 +76,7 @@ EVENT_OWNED = {
 def record_round(
     state: dict[str, Any],
     entry: dict[str, Any],
-    phase_checkpoint: Any,
+    phase_checkpoint: dict[str, Any] | None,
     standards_reviewed_sha: str | None,
 ) -> dict[str, Any]:
     """Fields for one GATE pass: its log entry appended and `gate_rounds_total` bumped in the same write.
@@ -206,13 +205,15 @@ def derive(state: dict[str, Any], cap: int) -> dict[str, Any]:
     """What the next GATE decision reads: budget, recurring root causes, and whether the next pass is terminal.
 
     Only substantive rounds count against the cap: one that accepted a breaking finding or pushed a
-    human-thread fix. A round not yet finished counts, so an interrupted round never frees budget. The pass after
-    a round that accepted only non-breaking or LOW/NIT findings is terminal; a terminal pass that fixed some is
-    followed by one more, which fixes none (`terminal_may_fix`).
+    human-thread fix, numbered past `gate_rounds_budget_base` by its own integer `round`, else its log position. A
+    round not yet finished counts, so an interrupted round never frees budget. The pass after a round that accepted
+    only non-breaking findings is terminal; a terminal pass that fixed some is followed by one more, which fixes
+    none (`terminal_may_fix`).
     """
-    log = [e for e in _log(state) if isinstance(e, dict)]
+    raw = _log(state)
+    log = [e for e in raw if isinstance(e, dict)]
     base = int(state.get("gate_rounds_budget_base") or 0)
-    used = sum(1 for n, e in enumerate(log, 1) if n > base and _substantive(e))
+    used = sum(1 for n, e in enumerate(raw, 1) if isinstance(e, dict) and _round_no(e, n) > base and _substantive(e))
     last = log[-1] if log else {}
     prev = log[-2] if len(log) > 1 else {}
     earlier = _accept_rounds(log[:-1])
@@ -245,7 +246,7 @@ def _all_low(entry: dict[str, Any]) -> bool:
     return bool(
         accepted
         and not entry.get("human_thread_fix", True)
-        and all(f.get("impact", "breaking") == "non-breaking" or f.get("severity") in LOW_GRADES for f in accepted)
+        and all(f.get("impact", "breaking") == "non-breaking" for f in accepted)
     )
 
 
@@ -272,12 +273,25 @@ def _opened_for(log: list[Any], reviewed_sha: Any) -> bool:
 
 
 def _resent(log: list[Any], entry: dict[str, Any]) -> bool:
-    """Whether `entry` repeats the last round, already recorded and not finished, on every `ROUND_KEYS` value."""
+    """Whether `entry` repeats the last round, already recorded and not finished: the same `reviewed_sha` and
+    `verdict`, and its findings the head of the round's, which late `add_findings` only extend."""
     last = log[-1] if log and isinstance(log[-1], dict) else {}
     recorded = last.get("recorded") or last.get("opened_by") != "gate_stop"
-    return bool(last) and recorded and "human_thread_fix" not in last and all(
-        last.get(k) == entry[k] for k in ROUND_KEYS
+    sent, held = entry["findings"], last.get("findings")
+    if isinstance(sent, list) and isinstance(held, list):
+        held = held[: len(sent)]
+    return (
+        bool(last)
+        and recorded
+        and "human_thread_fix" not in last
+        and all(last.get(k) == entry[k] for k in ("reviewed_sha", "verdict"))
+        and held == sent
     )
+
+
+def _round_no(entry: dict[str, Any], position: int) -> int:
+    n = entry.get("round")
+    return n if isinstance(n, int) and not isinstance(n, bool) else position
 
 
 def _findings(entry: dict[str, Any], keyed: bool = True) -> list[dict[str, Any]]:

@@ -1325,7 +1325,9 @@ def ship_gate_round(
         ),
     ] = None,
     phase_checkpoint: Annotated[
-        Any, Field(description="With `entry`: dispositioned vs pending findings and the pushed SHA; omitted keeps it.")
+        dict[str, Any] | None,
+        BeforeValidator(_json_object),
+        Field(description="With `entry`: dispositioned vs pending findings and the pushed SHA; omitted keeps it."),
     ] = None,
     standards_reviewed_sha: Annotated[
         str, Field(description="With `entry`: the pass's REVIEWED_SHA when its STANDARDS_SCOPE was full or since.")
@@ -1357,6 +1359,12 @@ def ship_gate_round(
             "'ship_gate_round' takes one of 'entry' to record a pass, 'findings' to add to it, or "
             "'human_thread_fix' to finish it"
         )
+    if next_round_causes is not None and human_thread_fix is None:
+        raise ToolError("'next_round_causes' needs 'human_thread_fix'; nothing was written")
+    if entry is None and phase_checkpoint is not None:
+        raise ToolError("'phase_checkpoint' needs 'entry'; nothing was written")
+    if entry is None and standards_reviewed_sha:
+        raise ToolError("'standards_reviewed_sha' needs 'entry'; nothing was written")
     state = _state_path("ship_gate_round", path, task)
     with locked(state):
         loaded = _load_state(state)

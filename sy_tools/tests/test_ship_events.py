@@ -43,21 +43,21 @@ def state(tmp_path: Path, monkeypatch) -> Path:
 
 def test_rounds_append_with_their_total_and_only_substantive_ones_spend_budget(state):
     p = str(state)
-    server.ship_gate_round(p, entry=_round(_finding("a")), phase_checkpoint="c1")
+    server.ship_gate_round(p, entry=_round(_finding("a")), phase_checkpoint={"pushed": "c1"})
     server.ship_gate_round(p, human_thread_fix=False, next_round_causes=["gate-finding"])
-    server.ship_gate_round(p, entry=_round(_finding("low", impact="non-breaking")), phase_checkpoint="c2")
+    server.ship_gate_round(p, entry=_round(_finding("low", impact="non-breaking")), phase_checkpoint={"pushed": "c2"})
     out = server.ship_gate_round(p, human_thread_fix=False, next_round_causes=["gate-finding"])
     saved = yaml.safe_load(state.read_text())
     assert [e["round"] for e in saved["gate_round_log"]] == [1, 2] and saved["gate_rounds_total"] == 2
-    assert saved["phase_checkpoint"] == "c2"
+    assert saved["phase_checkpoint"] == {"pushed": "c2"}
     assert out["budget"] == {"used": 1, "cap": 3, "left": 2, "base": 0}, "a LOW-only round spends no budget"
-    assert out["next_pass_terminal"] is True, "the pass after an all-LOW round is terminal"
+    assert out["next_pass_terminal"] is True, "the pass after a non-breaking round is terminal"
     assert out["illegal"] == []
     nb = {**_round(_finding("med", impact="non-breaking")), "terminal_pass": True}
-    server.ship_gate_round(p, entry=nb, phase_checkpoint="c3")
+    server.ship_gate_round(p, entry=nb, phase_checkpoint={"pushed": "c3"})
     out = server.ship_gate_round(p, human_thread_fix=False, next_round_causes=["gate-finding"])
     assert out["next_pass_terminal"] and not out["terminal_may_fix"], "one check of a terminal pass's fixes"
-    server.ship_gate_round(p, entry=nb, phase_checkpoint="c4")
+    server.ship_gate_round(p, entry=nb, phase_checkpoint={"pushed": "c4"})
     out = server.ship_gate_round(p, human_thread_fix=False, next_round_causes=[])
     assert not out["next_pass_terminal"], "never a third terminal pass in a row"
     before = state.read_text()
@@ -156,13 +156,13 @@ def test_every_rule_is_either_observed_or_marked_prose_only():
 def test_a_round_entry_missing_a_round_key_is_refused_whole(state):
     before = state.read_text()
     with pytest.raises(server.ToolError, match="SHIP-S01 round entry missing verdict, findings"):
-        server.ship_gate_round(str(state), entry={"reviewed_sha": "abc"}, phase_checkpoint="c")
+        server.ship_gate_round(str(state), entry={"reviewed_sha": "abc"}, phase_checkpoint={"pushed": "c"})
     assert state.read_text() == before, "a refused entry writes nothing, not even its checkpoint"
 
 
 def test_the_tool_owns_the_round_number_and_logs_a_generic_write_to_an_event_field(state):
     p = str(state)
-    server.ship_gate_round(p, entry={**_round(), "round": 99, "legacy_note": "kept"}, phase_checkpoint="c")
+    server.ship_gate_round(p, entry={**_round(), "round": 99, "legacy_note": "kept"}, phase_checkpoint={"pushed": "c"})
     server.ship_gate_round(p, findings=[_finding("late")])
     entry = yaml.safe_load(state.read_text())["gate_round_log"][0]
     assert entry["round"] == 1 and entry["legacy_note"] == "kept", "the tool numbers; extra keys survive"
@@ -188,12 +188,24 @@ def test_a_pending_question_is_kept_for_a_resume_only_when_it_can_be_re_asked(st
     assert yaml.safe_load(state.read_text())["pending_question"] is None, "an answer clears it"
 
 
-def test_a_round_of_only_low_and_nit_findings_makes_the_next_pass_terminal_whatever_their_impact():
-    low = [{**_finding("doc"), "severity": "LOW"}, {**_finding("nit"), "severity": "NIT"}]
-    log: list[dict[str, Any]] = [{"round": 1, "human_thread_fix": False, **_round(*low)}]
+def test_a_breaking_finding_at_any_grade_keeps_the_next_pass_from_being_terminal():
+    low = {**_finding("doc", impact="non-breaking"), "severity": "LOW"}
+    log: list[dict[str, Any]] = [{"round": 1, "human_thread_fix": False, **_round(low)}]
     assert ship_events.derive({"gate_round_log": log}, cap=3)["next_pass_terminal"]
-    log[0]["findings"].append(_finding("med"))
-    assert not ship_events.derive({"gate_round_log": log}, cap=3)["next_pass_terminal"], "a breaking MED is not"
+    log[0]["findings"].append({**_finding("nit"), "severity": "LOW"})
+    assert not ship_events.derive({"gate_round_log": log}, cap=3)["next_pass_terminal"], "a breaking LOW is not"
+
+
+def test_budget_counts_rounds_numbered_past_the_base_even_when_the_log_is_shorter(state):
+    seed = {"phase_active": "GATE", "gate_rounds_total": 6, "gate_rounds_budget_base": 5}
+    log = [{"round": "1-4", "human_thread_fix": False}, {"round": "5", "human_thread_fix": False}]
+    state.write_text(yaml.safe_dump({**seed, "gate_round_log": log}))
+    p = str(state)
+    server.ship_gate_round(p, entry=_round(_finding("a")))
+    server.ship_gate_round(p, human_thread_fix=False, next_round_causes=["gate-finding"])
+    out = server.ship_gate_round(p, entry={**_round(_finding("b")), "reviewed_sha": "def"})
+    assert [e["round"] for e in yaml.safe_load(state.read_text())["gate_round_log"]][2:] == [7, 8]
+    assert out["budget"] == {"used": 2, "cap": 3, "left": 1, "base": 5}, out["budget"]
 
 
 LEGACY = yaml.safe_load((Path(__file__).parent / "fixtures" / "ship_state" / "mid-gate-d98b090.yaml").read_text())
@@ -218,7 +230,7 @@ def test_a_state_file_from_an_older_build_loads_and_keeps_every_field(seed, tmp_
     server.ship_state_update(p, fields={"head_sha": "4" * 40})
     assert yaml.safe_load(path.read_text()) == {**seed, "head_sha": "4" * 40}, "a merge touches only its field"
     server.ship_gate_round(p, human_thread_fix=False, next_round_causes=["gate-finding"])
-    out = server.ship_gate_round(p, entry=_round(_finding("late")), phase_checkpoint="c3")
+    out = server.ship_gate_round(p, entry=_round(_finding("late")), phase_checkpoint={"pushed": "c3"})
     saved = yaml.safe_load(path.read_text())
     assert saved["gate_round_log"][0] == seed["gate_round_log"][0] and saved["gate_round_log"][2]["round"] == 3
     assert list(saved)[: len(seed)] == list(seed), "no field is renamed, dropped or reordered"
@@ -246,12 +258,12 @@ def test_a_finished_gate_opens_its_round_once_and_the_worker_entry_fills_it(tmp_
     assert stop("abc", "v1") == state
     assert stop("abc", "v1") is None, "the same verdict is counted once"
     stop("abc", "v2")
-    server.ship_gate_round(str(state), entry=_round(_finding("a")), phase_checkpoint="c1")
+    server.ship_gate_round(str(state), entry=_round(_finding("a")), phase_checkpoint={"pushed": "c1"})
     log = yaml.safe_load(state.read_text())["gate_round_log"]
     assert len(log) == 1 and log[0]["round"] == 1, log
     assert log[0]["verdict_files"] == ["/v/v1", "/v/v2"] and log[0]["findings"][0]["root_cause_key"] == "a"
-    server.ship_gate_round(str(state), entry=_round(_finding("b")), phase_checkpoint="c2")
-    server.ship_gate_round(str(state), entry=_round(_finding("b")), phase_checkpoint="c3")
+    server.ship_gate_round(str(state), entry=_round(_finding("b")), phase_checkpoint={"pushed": "c2"})
+    server.ship_gate_round(str(state), entry=_round(_finding("b")), phase_checkpoint={"pushed": "c3"})
     assert yaml.safe_load(state.read_text())["gate_rounds_total"] == 2, "a different entry is a round; a re-send is not"
     server.ship_gate_round(str(state), human_thread_fix=False, next_round_causes=["gate-finding"])
     stop("def", "v3")
@@ -299,13 +311,23 @@ def test_a_re_sent_round_entry_never_adds_a_round(tmp_path, monkeypatch):
     with pytest.raises(server.ToolError, match="SHIP-S01 round entry missing verdict"):
         server.ship_gate_round(str(state), entry={"reviewed_sha": "abc", "findings": []})
     assert state.read_text() == before, "a refused entry writes nothing"
-    server.ship_gate_round(str(state), entry=_round(_finding("a")), phase_checkpoint="c1")
+    server.ship_gate_round(str(state), entry=_round(_finding("a")), phase_checkpoint={"pushed": "c1"})
     saved = yaml.safe_load(state.read_text())
     assert saved["gate_rounds_total"] == 1 and saved["gate_round_log"][0]["findings"] == [_finding("a")]
-    out = server.ship_gate_round(str(state), entry=_round(_finding("a")), phase_checkpoint="c2")
+    out = server.ship_gate_round(str(state), entry=_round(_finding("a")), phase_checkpoint={"pushed": "c2"})
     saved = yaml.safe_load(state.read_text())
     assert saved["gate_rounds_total"] == 1 and len(saved["gate_round_log"]) == 1, saved["gate_round_log"]
-    assert saved["phase_checkpoint"] == "c1" and out["rounds_total"] == 1, "a re-send writes nothing"
+    assert saved["phase_checkpoint"] == {"pushed": "c1"} and out["rounds_total"] == 1, "a re-send writes nothing"
+
+
+def test_a_re_send_after_late_findings_is_still_a_re_send(state):
+    p = str(state)
+    server.ship_gate_round(p, entry=_round(_finding("a")))
+    server.ship_gate_round(p, findings=[_finding("late")])
+    out = server.ship_gate_round(p, entry=_round(_finding("a")))
+    saved = yaml.safe_load(state.read_text())
+    assert saved["gate_rounds_total"] == 1 and len(saved["gate_round_log"]) == 1, saved["gate_round_log"]
+    assert out["rounds_total"] == 1 and saved["gate_round_log"][0]["findings"] == [_finding("a"), _finding("late")]
 
 
 def test_a_new_sha_a_different_entry_or_a_finished_round_each_append(state):
@@ -375,3 +397,12 @@ def test_a_non_gate_stop_needs_no_pyyaml(tmp_path):
         [sys.executable, "-I", "-P", "-c", run, str(ROOT)], input=event, capture_output=True, text=True
     )
     assert done.returncode == 0 and not done.stderr, done.stderr
+
+
+def test_the_server_loads_where_fcntl_does_not_exist():
+    run = (
+        "import sys; sys.path.insert(0, sys.argv[1]); import mcp.server.stdio; "  # its own import is platform-guarded
+        "sys.modules['fcntl'] = None; import sy_tools.server"
+    )
+    done = subprocess.run([sys.executable, "-I", "-P", "-c", run, str(ROOT)], capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr

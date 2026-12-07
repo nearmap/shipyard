@@ -195,7 +195,7 @@
             "repo_review": {
               "type": "string",
               "enum": ["separate", "lenses"],
-              "description": "How sy:gate uses the repository's skills.reviewer: separate dispatches sy:repo-review on each full review; lenses has sy:gate apply that skill itself as review lenses, with any step that must run something as one sy:hunt."
+              "description": "How sy:gate uses the repository's skills.reviewer: separate dispatches sy:repo-review on each full review; lenses has sy:gate apply that skill itself as review lenses, with any step that must run something as one sy:hunt; a skill lacking `## Checks` or `## Run` falls back to separate."
             }
           }
         },
@@ -216,7 +216,7 @@
             "max_gate_rounds": {
               "type": "integer",
               "minimum": 1,
-              "description": "A GATE phase whose substantive rounds for the run (a round that accepted a breaking finding or pushed a human-thread fix) have reached this many without converging returns needs-decision (tagged max_gate_rounds) rather than starting another; other rounds are logged and not counted. The count is never reset merely because a fix round pushes a new head, only by an explicit raise-budget disposition or a planned re-entry after a re-spec. The pass after an all-LOW round (every accepted finding non-breaking or LOW/NIT, no human-thread fix) is terminal and runs even past the cap; it counts only when substantive, and one that fixed findings is followed by one more terminal pass."
+              "description": "A GATE phase whose substantive rounds for the run (a round that accepted a breaking finding or pushed a human-thread fix) have reached this many without converging returns needs-decision (tagged max_gate_rounds) rather than starting another; other rounds are logged and not counted. The count is never reset merely because a fix round pushes a new head, only by an explicit raise-budget disposition or a planned re-entry after a re-spec. The pass after an non-breaking round (every accepted finding non-breaking, no human-thread fix) is terminal and runs even past the cap; it counts only when substantive, and one that fixed findings is followed by one more terminal pass."
             }
           }
         }

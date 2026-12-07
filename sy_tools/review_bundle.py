@@ -39,12 +39,10 @@ def build(tree: Path, base: str, head: str, description: str = "", state: Path |
     out = config.repo_scratch_dir(tree) / f"review-bundle-{head[:12]}"
     out.mkdir(parents=True, exist_ok=True)
     generated = _generated(tree)
-    status: dict[str, str] = {}
-    for row in _git(tree, "diff", "--name-status", "--no-renames", f"{base}..{head}").splitlines():
-        code, path = row.split("\t", 1)
-        status[path] = code
+    named = _git(tree, "diff", "-z", "--name-status", "--no-renames", f"{base}..{head}").split("\0")[:-1]
+    status = dict(zip(named[1::2], named[::2], strict=True))
     files: list[dict[str, Any]] = []
-    for row in _git(tree, "diff", "--numstat", "--no-renames", f"{base}..{head}").splitlines():
+    for row in _git(tree, "diff", "-z", "--numstat", "--no-renames", f"{base}..{head}").split("\0")[:-1]:
         added, deleted, path = row.split("\t", 2)
         skip = (
             added == "-"
@@ -64,7 +62,7 @@ def build(tree: Path, base: str, head: str, description: str = "", state: Path |
     (out / "metadata.json").write_text(json.dumps(meta, indent=2) + "\n", encoding="utf-8")
     (out / "files.txt").write_text("".join(f"{p}\n" for p in kept), encoding="utf-8")
     plain = [p for p in kept if not p.endswith(".ipynb")]
-    diff = _git(tree, "diff", "-M", f"{base}..{head}", "--", *plain) if plain else ""
+    diff = _git(tree, "--literal-pathspecs", "diff", "-M", f"{base}..{head}", "--", *plain) if plain else ""
     diff += "".join(_notebook_diff(tree, base, head, p) for p in kept if p.endswith(".ipynb"))
     (out / "diff.patch").write_text(diff + "\n", encoding="utf-8")
     if state is not None:

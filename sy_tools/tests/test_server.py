@@ -2417,3 +2417,30 @@ def test_a_list_of_mappings_round_trips_and_a_generic_gate_log_write_is_refused(
     server.ship_state_update(str(ship_state), {"plan_supersede_events": events})
     written = yaml.safe_load(ship_state.read_text(encoding="utf-8"))
     assert written["plan_supersede_events"] == events and written["gate_round_log"] == rounds, written
+
+
+@pytest.mark.parametrize(
+    ("args", "needs"),
+    [
+        ({"next_round_causes": ["gate-finding"]}, "'next_round_causes' needs 'human_thread_fix'"),
+        ({"phase_checkpoint": {"pushed": "abc"}}, "'phase_checkpoint' needs 'entry'"),
+        ({"findings": [], "standards_reviewed_sha": "abc"}, "'standards_reviewed_sha' needs 'entry'"),
+    ],
+    ids=["causes without finish", "checkpoint without entry", "standards sha without entry"],
+)
+def test_ship_gate_round_refuses_an_argument_its_shape_would_drop(ship_state, args, needs):
+    before = ship_state.read_bytes()
+    with pytest.raises(server.ToolError, match=needs):
+        server.ship_gate_round(str(ship_state), **args)
+    assert ship_state.read_bytes() == before, "a refused call writes nothing"
+
+
+@pytest.mark.anyio
+async def test_a_phase_checkpoint_sent_as_a_json_string_is_stored_as_a_mapping(ship_state, monkeypatch):
+    monkeypatch.setattr(server.config, "get", lambda key: 3)
+    entry = {"reviewed_sha": "abc", "verdict": "CHANGES", "findings": []}
+    args = {"path": str(ship_state), "entry": entry, "phase_checkpoint": '{"pushed": "abc"}'}
+    async with mcp.Client(server.mcp) as client:
+        result = await client.call_tool("ship_gate_round", args)
+    assert result.is_error is False, result.content
+    assert yaml.safe_load(ship_state.read_text(encoding="utf-8"))["phase_checkpoint"] == {"pushed": "abc"}

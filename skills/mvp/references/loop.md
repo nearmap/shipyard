@@ -32,7 +32,7 @@ The first deploy to a shared target opens a hold: write a `hold` entry naming th
 
 Scope may grow freely while the goal stands. A change of goal is a `rule` entry, never a body edit.
 
-A scope item is marked `done` in the run-state only when it is built and shown working. A bug found during the MVP becomes a ticket via `create-issue` with `parent` set to the MVP ticket's parent Epic, never the MVP Task itself (a leaf ticket takes no children on every adapter); its key goes in a `bug` ledger entry. Or the user waives it via `AskUserQuestion` and the waiver is a `decision` entry. A fix driven by a friction finding adds a smoke case when a headless run can show it.
+A scope item is marked `done` in the run-state only when it is built and shown working. A bug found during the MVP becomes a ticket via `create-issue` with `parent` set to the MVP ticket's parent Epic, never the MVP Task itself; its key goes in a `bug` ledger entry. Or the user waives it via `AskUserQuestion` and the waiver is a `decision` entry. A fix driven by a friction finding adds a smoke case when a headless run can show it.
 
 ## Ready to close
 

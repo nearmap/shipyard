@@ -32,8 +32,9 @@ that mode.
 
 The write sandbox the `SANDBOX_WRITE_MODES` subset gets is the repository's own scratch
 directory, resolved exactly as the `scratch_dir` MCP tool resolves it (see `scratch_root`).
-Resolving it is the only thing this script asks of the config resolver, and a resolution it
-cannot make fails closed. Every other review mode is purely read-only.
+Resolving it and `retro_root()` are the only things this script asks of the config resolver, and a
+resolution it cannot make fails closed. The `RETRO_WRITE_MODES` readers may write only their own output
+file shape under `retro_root()`. Every other review mode is purely read-only.
 """
 from __future__ import annotations
 
@@ -48,7 +49,7 @@ from sy_tools.guards.actor import event_agent
 
 REVIEW_MODES = {
     'gate', 'gate-triage', 'trace', 'spec-gate', 'debate', 'seam', 'hunt', 'repo-standards', 'repo-review',
-    'sweep', 'img-inspector', 'debater', 'explain-author',
+    'sweep', 'img-inspector', 'debater', 'explain-author', 'session-read', 'comment-tag',
 }
 # The subset that may write into the resolved scratch root. Everything in REVIEW_MODES but not here is
 # read-only; anything here but not in REVIEW_MODES would be unguarded entirely, which `_self_test` pins.
@@ -56,6 +57,9 @@ SANDBOX_WRITE_MODES = {
     'gate', 'gate-triage', 'trace', 'spec-gate', 'debate', 'seam', 'hunt', 'repo-standards', 'repo-review',
     'explain-author',
 }
+# The retro readers: each may write only its own output file shape under `retro_root()`, and nothing from Bash.
+RETRO_WRITE_MODES = {'session-read', 'comment-tag'}
+RETRO_WRITE_SHAPES = {'session-read': '*/facets/facets-*.json', 'comment-tag': '*/comments/tags-*.json'}
 # The agents this guard deliberately leaves unguarded: they build, so they must mutate the checkout.
 BUILD_AGENTS = frozenset({'ship-build', 'ship-gate', 'ship-start', 'slice'})
 WRAPPERS = {'sudo', 'env', 'nice', 'ionice', 'nohup', 'time', 'timeout', 'stdbuf', 'xargs', 'command'}
@@ -149,6 +153,19 @@ def scratch_root() -> Path | None:
         return None
 
 
+def retro_root() -> Path | None:
+    """The retro reader modes' writable root, `<scratch.dir>/retro`, or None when it cannot be resolved.
+
+    Keyed on `scratch.dir` rather than the repository scratch directory because a retro run spans repositories
+    and may start outside a git checkout. None denies, as it does for `scratch_root`.
+    """
+    try:
+        from sy_tools import config as sy_config
+        return Path(str(sy_config.get('scratch.dir'))) / 'retro'
+    except (SystemExit, Exception):
+        return None
+
+
 def under_scratch(path: str, cwd: str, root: Path | None) -> bool:
     if root is None:
         return False
@@ -174,6 +191,8 @@ def decision(mode: str, tool: str, args: dict, cwd: str) -> str | None:
         path = args.get('file_path') or args.get('path') or args.get('notebook_path') or ''
         if mode in SANDBOX_WRITE_MODES and path and under_scratch(path, cwd, root):
             return None
+        if mode in RETRO_WRITE_MODES:
+            return _retro_write_reason(mode, path, cwd)
         return (
             f'{mode} is source-read-only; a sandbox-write mode ({", ".join(sorted(SANDBOX_WRITE_MODES))}) may '
             f'write only under {_sandbox(root)}'
@@ -211,6 +230,15 @@ def main() -> None:
 def _mode_from_event(event: dict) -> str | None:
     name = event_agent(event)
     return name if name in REVIEW_MODES else None
+
+
+def _retro_write_reason(mode: str, path: str, cwd: str) -> str | None:
+    retro = retro_root()
+    shape = RETRO_WRITE_SHAPES[mode]
+    if path and under_scratch(path, cwd, retro) and (Path(cwd) / path).resolve(strict=False).match(shape):
+        return None
+    where = str(retro) if retro else 'the retro root, which could not be resolved'
+    return f'{mode} may write only {shape} under {where}'
 
 
 def _classify_bash(command: str, mode: str, cwd: str, root: Path | None) -> str | None:
@@ -404,18 +432,31 @@ def _self_test() -> None:
     assert SANDBOX_WRITE_MODES <= REVIEW_MODES, (
         f'{sorted(SANDBOX_WRITE_MODES - REVIEW_MODES)} may write the sandbox but is not guarded at all'
     )
+    assert RETRO_WRITE_MODES <= REVIEW_MODES, f'{sorted(RETRO_WRITE_MODES - REVIEW_MODES)} is not guarded at all'
+    assert not RETRO_WRITE_MODES & SANDBOX_WRITE_MODES, 'a retro reader must not get Bash writes into the sandbox'
+    assert set(RETRO_WRITE_SHAPES) == RETRO_WRITE_MODES, 'every retro reader needs exactly one output shape'
 
     original = globals()['scratch_root']
+    original_retro = globals()['retro_root']
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp) / 'scratch' / 'logical-repo'
         root.mkdir(parents=True)
         outside = Path(tmp) / 'outside'
         outside.mkdir()
         (root / 'link').symlink_to(outside, target_is_directory=True)
+        retro = Path(tmp) / 'scratch' / 'retro'
         globals()['scratch_root'] = lambda: root
+        globals()['retro_root'] = lambda: retro
         try:
             _run_cases(root)
+            _run_retro_cases(retro, root)
             _run_remote_cases()
+            globals()['retro_root'] = lambda: None
+            for mode in sorted(RETRO_WRITE_MODES):
+                tool_input = {'file_path': str(retro / 'run' / 'facets' / 'facets-1.json')}
+                assert decision(mode, 'Write', tool_input, cwd='/repo') is not None, (
+                    f'an unresolvable retro root must deny {mode} Write, never allow it'
+                )
             globals()['scratch_root'] = lambda: None
             for mode in sorted(SANDBOX_WRITE_MODES):
                 for tool, tool_input in (
@@ -427,6 +468,7 @@ def _self_test() -> None:
                     )
         finally:
             globals()['scratch_root'] = original
+            globals()['retro_root'] = original_retro
 
 
 def _run_remote_cases() -> None:
@@ -480,6 +522,26 @@ def _run_remote_cases() -> None:
             assert (got is not None) == want_deny, (
                 f'{mode} remote: {command!r} -> {got!r} (wanted {"deny" if want_deny else "allow"})'
             )
+
+
+def _run_retro_cases(retro: Path, root: Path) -> None:
+    run = retro / '2026-11-01_2026-11-30'
+    cases = [
+        ('session-read', 'Write', {'file_path': str(run / 'facets' / 'facets-3.json')}, False),
+        ('comment-tag', 'Write', {'file_path': str(run / 'comments' / 'tags-o__n-1.json')}, False),
+        ('session-read', 'Write', {'file_path': str(run / 'discovery.json')}, True),
+        ('session-read', 'Write', {'file_path': str(run / 'comments' / 'tags-o__n-1.json')}, True),
+        ('comment-tag', 'Write', {'file_path': str(run / 'facets' / 'facets-3.json')}, True),
+        ('session-read', 'Write', {'file_path': str(root / 'facets' / 'facets-3.json')}, True),
+        ('session-read', 'Write', {'file_path': '/tmp/facets/facets-3.json'}, True),
+        ('comment-tag', 'Write', {'file_path': 'comments/tags-o__n-1.json'}, True),
+        ('session-read', 'Bash', {'command': f'echo x > {run / "facets" / "facets-3.json"}'}, True),
+        ('comment-tag', 'Bash', {'command': f'rm {run / "comments" / "tags-o__n-1.json"}'}, True),
+        ('session-read', 'Bash', {'command': f'wc -l {run / "digests" / "s.txt"}'}, False),
+    ]
+    for mode, tool, tool_input, want_deny in cases:
+        got = decision(mode, tool, tool_input, cwd='/repo')
+        assert (got is not None) == want_deny, f'{mode} {tool} {tool_input!r} -> {got!r}'
 
 
 def _run_cases(root: Path) -> None:

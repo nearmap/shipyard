@@ -21,11 +21,12 @@ def test_the_guards_own_self_test_passes():
 
 
 def test_every_agent_is_classified_exactly_once():
-    """An agent added without a review, sandbox-write or build role is unguarded by accident, not by design."""
+    """An agent added without a review, sandbox-write, retro-write or build role is unguarded by accident."""
     stems = {p.stem for p in AGENTS_DIR.glob('*.md')}
-    read_only = review_guard.REVIEW_MODES - review_guard.SANDBOX_WRITE_MODES
-    roles = (read_only, review_guard.SANDBOX_WRITE_MODES, review_guard.BUILD_AGENTS)
+    read_only = review_guard.REVIEW_MODES - review_guard.SANDBOX_WRITE_MODES - review_guard.RETRO_WRITE_MODES
+    roles = (read_only, review_guard.SANDBOX_WRITE_MODES, review_guard.RETRO_WRITE_MODES, review_guard.BUILD_AGENTS)
     assert review_guard.SANDBOX_WRITE_MODES <= review_guard.REVIEW_MODES
+    assert review_guard.RETRO_WRITE_MODES <= review_guard.REVIEW_MODES
     assert not review_guard.REVIEW_MODES & review_guard.BUILD_AGENTS
     assert sum(len(role) for role in roles) == len(set().union(*roles)), 'an agent holds two roles'
     assert set().union(*roles) == stems, set().union(*roles) ^ stems
@@ -74,6 +75,40 @@ async def test_the_sandbox_is_the_scratch_dir_tools_root_even_when_the_event_cwd
     finally:
         monkeypatch.undo()
         config.reload()
+
+
+def test_a_retro_reader_writes_only_its_own_output_shape_under_the_retro_root(tmp_path, monkeypatch):
+    """Each reader writes one file shape under `<scratch.dir>/retro`; nothing else, and nothing from Bash."""
+    monkeypatch.setenv('HOME', str(tmp_path))
+    config.reload()
+    try:
+        run = tmp_path / '.claude' / 'shipyard' / 'scratch' / 'retro' / '2026-11-01_2026-11-30'
+        cwd = str(Path(__file__).resolve().parent)
+        cases = [
+            ('session-read', 'Write', {'file_path': str(run / 'facets' / 'facets-3.json')}, False),
+            ('comment-tag', 'Write', {'file_path': str(run / 'comments' / 'tags-o__n-1.json')}, False),
+            ('session-read', 'Write', {'file_path': str(run / 'discovery.json')}, True),
+            ('session-read', 'Write', {'file_path': str(run / 'comments' / 'tags-o__n-1.json')}, True),
+            ('session-read', 'Write', {'file_path': '/tmp/x.json'}, True),
+            ('comment-tag', 'Write', {'file_path': str(Path(cwd) / 'comments' / 'tags-o__n-1.json')}, True),
+            ('session-read', 'Bash', {'command': f'echo x > {run / "facets" / "facets-3.json"}'}, True),
+        ]
+        for mode, tool, tool_input, want_deny in cases:
+            got = review_guard.decision(mode, tool, tool_input, cwd=cwd)
+            assert (got is not None) == want_deny, f'{mode} {tool} {tool_input!r} -> {got!r}'
+    finally:
+        monkeypatch.undo()
+        config.reload()
+
+
+def test_an_unresolvable_retro_root_denies_a_retro_reader_write(tmp_path, monkeypatch):
+    """A guard that cannot say where the retro root is must not grant a write into it."""
+    def refuse(path: str, **_: object) -> object:
+        raise config.ConfigError(f'cannot resolve {path}')
+
+    monkeypatch.setattr(config, 'get', refuse)
+    facets = {'file_path': str(tmp_path / 'retro' / 'run' / 'facets' / 'facets-1.json')}
+    assert review_guard.decision('session-read', 'Write', facets, cwd=str(tmp_path)) is not None
 
 
 @pytest.mark.parametrize('mode', sorted(review_guard.SANDBOX_WRITE_MODES))

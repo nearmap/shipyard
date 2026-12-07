@@ -132,8 +132,8 @@ def _configure(monkeypatch: pytest.MonkeyPatch, **overrides: object) -> None:
     }
     original = adapter.config.get
 
-    def fake_get(path: str, **kwargs: object) -> object:
-        return values[path] if path in values else original(path, **kwargs)  # type: ignore[arg-type]
+    def fake_get(path: str, *, default: object = adapter.config._UNSET, repo: str = "") -> object:
+        return values[path] if path in values else original(path, default=default, repo=repo)
 
     monkeypatch.setattr(adapter.config, "get", fake_get)
 

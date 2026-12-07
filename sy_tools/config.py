@@ -304,8 +304,23 @@ def resolve() -> tuple[dict, dict[str, str]]:
     """The hot resolved values and each key's originating layer. Resolves once, then serves memory."""
     global _STATE
     if _STATE is None:
-        _STATE = _resolve_uncached()
+        _STATE = _resolve_uncached(repo_root())
     return _STATE.values, _STATE.provenance
+
+
+def resolve_for(repo: str) -> tuple[dict, dict[str, str]]:
+    """The values and each key's layer resolved against another checkout's layers, never memoized.
+
+    `repo` is an absolute path inside a git checkout; anything else is refused rather than answered from
+    the session's own repository, whose settings are not the other checkout's.
+    """
+    if not Path(repo).is_absolute():
+        raise ConfigError(f"repo {repo!r} is not an absolute path, so which checkout it names depends on the cwd.")
+    root = _git_toplevel(Path(repo))
+    if root is None:
+        raise ConfigError(f"repo {repo!r} is not a directory inside a git checkout, so it has no configuration.")
+    resolved = _resolve_uncached(root)
+    return resolved.values, resolved.provenance
 
 
 def reset_cache() -> None:
@@ -337,18 +352,19 @@ def reload() -> dict:
 _UNSET = object()
 
 
-def get(path: str, *, default: object = _UNSET) -> object:
+def get(path: str, *, default: object = _UNSET, repo: str = "") -> object:
     """One resolved value by dotted path. Refuses credential-shaped keys outright.
 
     An unknown key is an error unless a default is supplied, so a caller that knows a key is optional
-    says so. The sentinel default is what lets `None` itself be a legitimate default.
+    says so. The sentinel default is what lets `None` itself be a legitimate default. A non-empty `repo`
+    resolves against that checkout per `resolve_for` instead of the session's repository.
     """
     if _looks_like_secret(path.replace(".", "_")):
         raise ConfigError(
             f"refusing to read {path!r}: it is credential-shaped, and secrets are never read from "
             "a config file. Keep them in the environment."
         )
-    flat = _flatten(resolve()[0])
+    flat = _flatten((resolve_for(repo) if repo else resolve())[0])
     if path not in flat:
         if default is not _UNSET:
             return default
@@ -498,6 +514,15 @@ def record_dispatch_fill(session_id: str, agent: str, model: str | None, effort:
     entry = {"session_id": session_id, "agent": agent, "model": model, "effort": effort, "count": 1}
     with _fill_ledger().open("a", encoding="utf-8") as ledger:
         ledger.write(json.dumps(entry) + "\n")
+
+
+def dispatch_fills() -> dict[str, list[dict]]:
+    """Every logged guard fill, by session id, shaped like a session row's `dispatch_bindings`."""
+    path, out = _fill_ledger(), {}
+    for line in path.read_text(encoding="utf-8").splitlines() if path.is_file() else []:
+        entry = json.loads(line)
+        out.setdefault(entry.pop("session_id"), []).append(entry)
+    return out
 
 
 def effort_ceiling() -> tuple[str, str]:
@@ -904,8 +929,7 @@ def resolved_root() -> Path:
     return _STATE.root
 
 
-def _resolve_uncached() -> _Resolved:
-    root = repo_root()
+def _resolve_uncached(root: Path) -> _Resolved:
     values = _load_json(plugin_root() / "config" / "defaults.json")
     provenance = {key: "shipped-default" for key in _flatten(values)}
     loaded: dict[str, dict] = {}

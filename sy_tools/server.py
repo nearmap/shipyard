@@ -25,20 +25,24 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Callable
+from datetime import date, datetime
 import json
 import os
 from pathlib import Path
 import re
 import subprocess
 from typing import Annotated, Any, Literal, TypeVar
+import zipfile
+from zoneinfo import ZoneInfo
 
 from anyio import to_thread
+import jsonschema
 from mcp.server import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError as MCPToolError
 from pydantic import AliasChoices, BeforeValidator, Field, ValidationError
 import yaml
 
-from . import SERVER_NAME, SERVER_VERSION, config, memory, secrets, ship_events, tracker, usage
+from . import SERVER_NAME, SERVER_VERSION, config, memory, retro, secrets, ship_events, tracker, usage
 from . import preflight as preflight_cache  # aliased: the `preflight` tool below shadows the module name
 from . import review_bundle as review_bundle_module  # aliased: the `review_bundle` tool below shadows the module name
 from . import run_state as run_states  # aliased: the `run_state` tool below shadows the module name
@@ -1086,6 +1090,13 @@ def get_config(
         bool,
         Field(description="Return `default` (empty unless given) for an unconfigured key instead of failing."),
     ] = False,
+    repo: Annotated[
+        str,
+        Field(
+            description="Absolute path of another git checkout to resolve against instead of this session's "
+            "repository. Refused when it names no checkout."
+        ),
+    ] = "",
 ) -> dict[str, Any]:
     """Read resolved configuration values by dotted key.
 
@@ -1099,9 +1110,9 @@ def get_config(
         raise ToolError("give either `key` or `keys`, not both and not neither")
     names = list(keys) or [key]
     _required(keys=names)
-    fallback = optional or bool(default)
+    fallback = {"default": default} if optional or default else {}
     try:
-        values = {k: config.get(k, default=default) if fallback else config.get(k) for k in names}
+        values = {k: config.get(k, repo=repo, **fallback) for k in names}
     except config.ConfigError as exc:
         raise ToolError(str(exc)) from None
     return {"values": values} if keys else {"key": key, "value": values[key]}
@@ -1227,6 +1238,203 @@ def review_bundle(
         "skipped": [f["path"] for f in loaded["files"] if f["skip"]],
         "governing": [g["doc"] for g in loaded["governing"]],
     }
+
+
+RETRO_REFUSALS = (AssertionError, ValueError, KeyError, OSError, RuntimeError)
+"""What the retro steps raise for a bad argument or an incomplete run folder; `RuntimeError` covers `ConfigError`
+and a failed PR outcome query."""
+
+RunFolder = Annotated[str, Field(description="The run folder `retro_gather` returned.")]
+
+
+@tool("retro_gather", writes=True)
+async def retro_gather(
+    since: Annotated[str, Field(description="First day, YYYY-MM-DD, local to `tz`.")],
+    until: Annotated[str, Field(description="Last day, inclusive, YYYY-MM-DD. Default today in `tz`.")] = "",
+    tz: Annotated[str, Field(description="IANA time zone the days are in, e.g. Australia/Sydney.")] = "UTC",
+    repos: Annotated[
+        list[str] | None, Field(description="owner/name to keep; omit to list candidates instead.")
+    ] = None,
+    out: Annotated[
+        str, Field(description="Run folder under `<scratch_dir retro>`. Default `<scratch_dir retro>/<since>_<until>`.")
+    ] = "",
+    projects: Annotated[
+        list[str] | None, Field(description="Transcript `projects` folders, replacing the found ones.")
+    ] = None,
+    seed: Annotated[
+        str, Field(description="An older run folder whose facets are reused for sessions that still end the same.")
+    ] = "",
+) -> dict[str, Any]:
+    """`/sy:retro` steps 1-3: session table, PR outcomes, digests, comment and facet batches, draft discovery.json.
+
+    Sessions with a cached facet get no batch. An `out` outside `<scratch_dir retro>` is refused, and so is an
+    `out` whose session table was built for another window or `projects`: pass a new `out`. With `repos` it
+    returns `{out, batches: [{batch, facets_out}], sessions, headless_left_out, warned_sessions, prs_truncated,
+    facets_cached, comments}`, plus `facets_seeded` with `seed`; without, `{out, sessions, headless_left_out,
+    no_repo_sessions, warned_sessions, projects, candidate_repos: [{repo, sessions}]}`."""
+    try:
+        zone = ZoneInfo(tz)
+    except (KeyError, ValueError):
+        raise ToolError(
+            f"retro_gather refused: tz {tz!r} is not a time zone; pass an IANA zone, e.g. Australia/Sydney"
+        ) from None
+    try:
+        first = date.fromisoformat(since)
+        last = date.fromisoformat(until) if until.strip() else datetime.now(zone).date()
+    except ValueError:
+        raise ToolError(
+            f"retro_gather refused: since {since!r} and until {until!r} must be dates, YYYY-MM-DD"
+        ) from None
+    try:
+        root = config.scratch_dir("retro")
+        default = root / f"{first}_{last}"
+        folder = Path(out) if out.strip() else default
+        if root.resolve() not in folder.resolve().parents:
+            raise ToolError(f"retro_gather refused: out {out!r} is not under {root}; omit `out` to use {default}")
+        roots = [Path(p) for p in projects] if projects else None
+        old = Path(seed) if seed.strip() else None
+        return await to_thread.run_sync(lambda: retro.gather(first, last, tz, repos, folder, roots, old))
+    except RETRO_REFUSALS as exc:
+        raise _retro_refusal("retro_gather", exc) from None
+
+
+@tool("retro_facets", writes=True)
+def retro_facets(out: RunFolder) -> dict[str, Any]:
+    """Merge new and cached session facets into `<out>/facets-local.jsonl`, never shared, and its scrubbed form
+    `<out>/facets.jsonl`, which is shared, and update the facet cache.
+
+    Fails, writing nothing, on a missing, extra or duplicated session or a facet off the schema. Returns
+    `{facets_path, local_facets_path, sessions, from_cache}`."""
+    try:
+        return retro.merge_facets(_run_folder("retro_facets", out))
+    except RETRO_REFUSALS as exc:
+        raise _retro_refusal("retro_facets", exc) from None
+
+
+@tool("retro_record", writes=True)
+def retro_record(
+    out: RunFolder,
+    updates: Annotated[
+        dict[str, Any],
+        BeforeValidator(_json_object),
+        Field(
+            description="Fields to write: `patterns` and `own_skills` (merged by `id` / `name`), `shipyard_feedback` "
+            "and `not_applicable` (merged by key), `vision_closeness`, `control`, `shipyard_usage`, `pain_points`, "
+            "`suggestions`, `approval` (replaced); `remove` `{field: [id, name or key]}` drops entries from the four "
+            "merged fields first."
+        ),
+    ],
+) -> dict[str, Any]:
+    """`/sy:retro` steps 4-7: write patterns, own skills, Shipyard findings, interview answers with their `source`,
+    suggestions and approval into `<out>/discovery.json`. The result is checked against the discovery schema and
+    nothing is written when it fails. Returns `{discovery, written, patterns}`."""
+    try:
+        return retro.record(_run_folder("retro_record", out), updates)
+    except (*RETRO_REFUSALS, jsonschema.ValidationError) as exc:
+        raise _retro_refusal("retro_record", exc) from None
+
+
+@tool("retro_collate", writes=True)
+def retro_collate(
+    src: Annotated[str, Field(description="Folder of retro zips or run folders; `_`-named folders are skipped.")],
+    out: Annotated[str, Field(description="Folder for collation.json and collation.md.")],
+) -> dict[str, Any]:
+    """Join retros, newest window per person, marking any not yet approved, into `<out>/collation.json` and
+    `<out>/collation.md`. Returns `{collation_md, people, skipped_windows, themes_recipe}`."""
+    try:
+        return retro.collate(Path(src), Path(out))
+    except (*RETRO_REFUSALS, zipfile.BadZipFile) as exc:
+        raise _retro_refusal("retro_collate", exc) from None
+
+
+@tool("retro_fold_tags", writes=True)
+def retro_fold_tags(out: RunFolder) -> dict[str, Any]:
+    """Fold the `sy:comment-tag` tags under `<out>/comments` into each PR's `rules_hit` in discovery.json.
+
+    A batch whose repository's rules file is `[]` is tagged `no rule` here; one whose rules file is
+    `{"blocked": true}` is left out and its repository listed in discovery.json's `unresolved_repos`. Fails unless the
+    tags cover every other batched comment exactly once. Returns `{tagged, prs_with_tags}`."""
+    try:
+        return retro.fold_tags(_run_folder("retro_fold_tags", out))
+    except RETRO_REFUSALS as exc:
+        raise _retro_refusal("retro_fold_tags", exc) from None
+
+
+@tool("retro_analyze", writes=True)
+async def retro_analyze(out: RunFolder) -> dict[str, Any]:
+    """Score `<out>/facets-local.jsonl` against each goal into `<out>/analysis.json` and discovery.json.
+
+    Needs `retro_facets` first. Returns `{sessions_with_facets, sessions_in_scope, goals, shipyard_findings,
+    pricing_as_of, pricing_stale}`; `pricing_stale` is true when the window ends over 90 days after the price
+    table's `pricing_as_of`."""
+    try:
+        folder = _run_folder("retro_analyze", out)
+        return await to_thread.run_sync(lambda: retro.analyze(folder))
+    except RETRO_REFUSALS as exc:
+        raise _retro_refusal("retro_analyze", exc) from None
+
+
+@tool("retro_own_skills", writes=True)
+def retro_own_skills(out: RunFolder) -> dict[str, Any]:
+    """Add the person's most-run skills and agents that are neither Shipyard's nor built in to discovery.json
+    `own_skills`, and write the files defining them to `<out>/own-skills-sources.json`, which is never shared.
+
+    Returns `{own_skills: [{name, runs, kind, source_found}], sources}`, `sources` that file's path."""
+    try:
+        return retro.own_skills(_run_folder("retro_own_skills", out))
+    except RETRO_REFUSALS as exc:
+        raise _retro_refusal("retro_own_skills", exc) from None
+
+
+@tool("retro_report", writes=True)
+async def retro_report(out: RunFolder) -> dict[str, Any]:
+    """Write `<out>/analysis-agents.md`, the full evidence behind `analysis.md`, and, when the person used Shipyard,
+    `<out>/shipyard-feedback.md`.
+
+    Needs `retro_analyze` first. Returns `{path, words, feedback_path}`, `feedback_path` null when no feedback file
+    was written."""
+    try:
+        folder = _run_folder("retro_report", out)
+        return await to_thread.run_sync(lambda: retro.report(folder))
+    except RETRO_REFUSALS as exc:
+        raise _retro_refusal("retro_report", exc) from None
+
+
+@tool("retro_package", writes=True)
+def retro_package(
+    out: RunFolder,
+    name: Annotated[str, Field(description="The person's name, or `anonymous`; it prefixes every zipped file.")],
+) -> dict[str, Any]:
+    """Zip an approved run's shared files, `facets.jsonl` in its scrubbed form, into `<out>/retro-<name>-<until>.zip`.
+
+    Refuses a run not yet approved through `retro_record`, or one whose shared files changed since. Returns `{zip}`,
+    the zip's path."""
+    try:
+        return retro.package(_run_folder("retro_package", out), name)
+    except RETRO_REFUSALS as exc:
+        raise _retro_refusal("retro_package", exc) from None
+
+
+def _run_folder(tool_name: str, out: str) -> Path:
+    """The run folder `out` names, refused with the fix unless `retro_gather` drafted its discovery.json."""
+    folder = Path(out)
+    if not (folder / "discovery.json").is_file():
+        raise ToolError(
+            f"{tool_name} refused: {out!r} holds no discovery.json; pass the `out` that `retro_gather` returned "
+            "when called with `repos`"
+        )
+    return folder
+
+
+def _retro_refusal(tool_name: str, exc: Exception) -> ToolError:
+    """A `retro_*` tool's refusal; outside a git checkout, where configuration cannot resolve, it names that fix."""
+    fix = ""
+    if isinstance(exc, config.ConfigError):
+        try:
+            config.repo_root()
+        except config.ConfigError:
+            fix = " Start the session in a git checkout."
+    return ToolError(f"{tool_name} refused: {type(exc).__name__}: {str(exc)[:2000]}{fix}")
 
 
 StatePath = Annotated[

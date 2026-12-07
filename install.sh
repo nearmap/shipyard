@@ -41,7 +41,7 @@ echo "Validating Shipyard plugin..."
 # validate.py's output is for plugin maintainers; show it only when validation fails.
 VALIDATE_OUT="$(python "$PLUGIN_ROOT/scripts/validate.py" 2>&1)" || { echo "$VALIDATE_OUT" >&2; exit 1; }
 
-# Exit 2: only tracker settings are missing. /sy:help never reads the tracker, so it still works.
+# Exit 2: only tracker settings are missing. /sy:retro and /sy:help never read the tracker, so they still work.
 TRACKER_READY=1
 set +e
 _resolver '
@@ -57,7 +57,7 @@ set -e
 case "$status" in
   0) ;;
   2) TRACKER_READY=0
-     echo "NOTE: the tracker is not configured (above). /sy:help works now; configure the tracker before /sy:plan, /sy:spec, /sy:ship or /sy:doit (docs/installation.md)." >&2 ;;
+     echo "NOTE: the tracker is not configured (above). /sy:retro and /sy:help work now; configure the tracker before /sy:plan, /sy:spec, /sy:ship or /sy:doit (docs/installation.md)." >&2 ;;
   *) echo "ERROR: Shipyard configuration is invalid; fix the errors above before loading the plugin." >&2; exit 1 ;;
 esac
 TRACKER="$(_resolver 'import sys; from sy_tools.config import get; print(get(sys.argv[1]))' tracker)"
@@ -98,5 +98,5 @@ Shipyard validated (tracker: $TRACKER). To load it:
     claude plugin install sy@shipyard      # or run /plugin and enable "sy"
 
 Commands are namespaced:  /sy:plan  /sy:spec  /sy:ship  /sy:doit  /sy:spike  /sy:mvp  /sy:shutdown  /sy:pr  /sy:ci
-                          /sy:afk  /sy:explain  /sy:whiteboard  /sy:help  /sy:init-repo  /sy:config
+                          /sy:afk  /sy:retro  /sy:explain  /sy:whiteboard  /sy:help  /sy:init-repo  /sy:config
 EOF

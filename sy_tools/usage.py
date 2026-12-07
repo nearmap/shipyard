@@ -41,6 +41,7 @@ TOKEN_KEYS = (
 )
 # OLS fit on finalized subagent requests: output ~ signature bytes, visible chars, intercept.
 OUTPUT_ESTIMATE = (0.2739, 0.3321, -0.81)
+LONG_PROMPT_TOKENS = {"claude-haiku-5-5": 100_000}
 
 
 @dataclass
@@ -96,6 +97,13 @@ def context_tokens(usage: dict[str, Any]) -> int:
         + _nonnegative_int(own.get("cache_read_input_tokens", own.get("cache_read_tokens")))
         + _nonnegative_int(own.get("cache_creation_input_tokens", own.get("cache_creation_tokens")))
     )
+
+
+def price_key(model: str, context: int) -> str:
+    """The key one request's tokens are priced under: `long:<model>` when `context` exceeds the model's
+    `LONG_PROMPT_TOKENS` threshold, else `model` unchanged."""
+    threshold = LONG_PROMPT_TOKENS.get(model)
+    return f"long:{model}" if threshold is not None and context > threshold else model
 
 
 def _nonnegative_int(value: Any) -> int:
@@ -361,6 +369,7 @@ class _Request:
     path: Path
     model: str
     usage: Usage
+    context: int
     finalized: bool = False
     signature_bytes: int = 0
     visible_chars: int = 0
@@ -436,7 +445,7 @@ def _extract_file_usage(
             first = Usage()
             first.add_mapping(usage)
             model = str(message.get("model") or record.get("model") or "unknown")
-            request = requests[identity] = _Request(path=path, model=model, usage=first)
+            request = requests[identity] = _Request(path=path, model=model, usage=first, context=context_tokens(usage))
         request.add_copy(record, message)
     return inferred_agent_type, inferred_agent_id
 
@@ -490,6 +499,7 @@ def summarize(
     task: str | None,
     agent_ledger: bool = True,
     by_transcript: bool = False,
+    long_prompt: bool = False,
 ) -> dict[str, Any]:
     """The `shipyard.claude_usage.v1` roll-up for one session: totals plus a row per agent and model.
 
@@ -499,7 +509,9 @@ def summarize(
     carries the `efforts` its requests ran at. A transcript that cannot be read, or a line that will not
     parse, becomes a `warnings` entry, never a failure. `agent_ledger=False` skips the hook ledger that names
     subagent rows, which costs seconds per call; totals and per-model sums do not depend on it.
-    `by_transcript=True` adds `by_transcript`: transcript path -> model -> token counts.
+    `by_transcript=True` adds `by_transcript`: transcript path -> model -> token counts. `long_prompt=True` keys
+    `by_transcript` by `price_key`, so a long-context request sits under `long:<model>`; every other output stays
+    keyed by the plain model.
     """
     session_id = _session_id_from_path(main)
     warnings: list[str] = []
@@ -529,7 +541,7 @@ def summarize(
     for request in requests.values():
         key = (agent_of[request.path], request.model)
         item = request.counted()
-        per_path[request.path][request.model].add(item)
+        per_path[request.path][price_key(request.model, request.context) if long_prompt else request.model].add(item)
         total.add(item)
         grouped[key].add(item)
         invocations[key].add(request.path)

@@ -56,7 +56,7 @@ When review finds a real conflict between the code and what the plan mandated, a
 
 ## 4. Merge
 
-Merging needs your explicit word. When you authorize it, ship re-verifies the head still equals the CI-green and reviewed commits, checks whether the target moved since review, retargets any open PR stacked on this one so the branch delete cannot close it, and merges atomically. A stacked PR stays rebased on its blocker through `gh stack` and lands with it in one `gh stack merge`, or alone after the blocker merges. Ship then sets the ticket `done` and removes only the worktrees it created under the worktree root. What shipped feeds the next `/sy:plan` round.
+Merging needs your explicit word. When you authorize it, ship re-verifies the head still equals the CI-green and reviewed commits, checks whether the target moved since review, retargets any open PR stacked on this one so the branch delete cannot close it, and merges atomically. A stacked PR stays merged up with its blocker and lands with it in one `gh stack merge`, or alone after the blocker merges. Ship then sets the ticket `done` and removes only the worktrees it created under the worktree root. What shipped feeds the next `/sy:plan` round.
 
 ## Supporting commands
 

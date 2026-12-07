@@ -9,7 +9,7 @@ import sys
 
 import pytest
 
-from sy_tools import config, server, ticket_session
+from sy_tools import config, run_state, server, ticket_session
 
 SESSION = "0b8f2c1e-3d4a-4f5b-9c6d-7e8f9a0b1c2d"
 
@@ -74,16 +74,61 @@ def test_an_unknown_ticket_has_no_session(scratch):
     assert server.ticket_session(ticket="AM-99") == {"session": None}
 
 
-def test_a_workflow_that_records_nothing_still_titles_the_session_and_leaves_the_record(scratch, monkeypatch, capsys):
+@pytest.mark.parametrize("title", [None, "AM-12 sy:ship"])
+def test_a_workflow_that_records_nothing_names_nothing_and_leaves_the_record(scratch, monkeypatch, capsys, title):
     _hook(monkeypatch, capsys, "/sy:ship AM-12")
-    code, out = _hook(monkeypatch, capsys, "/sy:tracker AM-12", title="AM-12 sy:ship")
-    assert code == 0
-    assert json.loads(out)["hookSpecificOutput"]["sessionTitle"] == "AM-12 sy:tracker"
+    assert _hook(monkeypatch, capsys, "/sy:tracker AM-12", title=title) == (0, "")
     assert server.ticket_session(ticket="AM-12")["session"]["workflow"] == "ship", "a tracker call hijacked the record"
 
 
 def test_a_workflow_that_records_nothing_writes_no_record(scratch, monkeypatch, capsys):
     _hook(monkeypatch, capsys, "/sy:tracker AM-12")
+    assert not list(scratch.rglob(ticket_session.FILENAME))
+
+
+def _transcript(tmp_path: Path, scratch: Path, ticket: str, **state) -> str:
+    directory = scratch / ticket
+    directory.mkdir(exist_ok=True)
+    (directory / run_state.FILENAME).write_text(json.dumps({"ticket": ticket, **state}), encoding="utf-8")
+    use = {"type": "tool_use", "id": "u1", "name": "mcp__plugin_sy_sy__run_state",
+           "input": {"ticket": ticket, "fields": {"next": "x"}}}
+    done = {"type": "tool_result", "tool_use_id": "u1",
+            "content": json.dumps({"path": str(directory / run_state.FILENAME)})}
+    path = tmp_path / "t.jsonl"
+    path.write_text("".join(json.dumps({"type": kind, "message": {"content": [item]}}) + "\n"
+                            for kind, item in (("assistant", use), ("user", done))), encoding="utf-8")
+    return str(path)
+
+
+def _prompt(monkeypatch, capsys, transcript: str, title: str | None = None) -> tuple[int, str]:
+    event = {"prompt": "go on", "session_id": SESSION, "cwd": "/repo", "transcript_path": transcript}
+    if title is not None:
+        event["session_title"] = title
+    monkeypatch.setattr(sys, "argv", ["ticket_session", "hook"])
+    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(event)))
+    code = ticket_session.main()
+    return code, capsys.readouterr().out
+
+
+def test_a_goal_first_run_is_named_once_its_ticket_exists(tmp_path, scratch, monkeypatch, capsys):
+    transcript = _transcript(tmp_path, scratch, "AM-12", workflow="doit", resume_command="/sy:doit AM-12", next="x")
+    code, out = _prompt(monkeypatch, capsys, transcript)
+    assert code == 0
+    assert json.loads(out)["hookSpecificOutput"]["sessionTitle"] == "AM-12 sy:doit"
+    assert server.ticket_session(ticket="AM-12")["session"]["session_id"] == SESSION
+    assert _prompt(monkeypatch, capsys, transcript, title="AM-12 sy:doit") == (0, ""), "a named session rescans"
+
+
+def test_a_prompt_in_a_session_that_wrote_no_run_names_nothing(tmp_path, scratch, monkeypatch, capsys):
+    empty = tmp_path / "empty.jsonl"
+    empty.write_text("", encoding="utf-8")
+    assert _prompt(monkeypatch, capsys, str(empty)) == (0, "")
+    assert not list(scratch.rglob(ticket_session.FILENAME))
+
+
+def test_a_user_titled_session_is_not_named_from_its_transcript(tmp_path, scratch, monkeypatch, capsys):
+    transcript = _transcript(tmp_path, scratch, "AM-12", workflow="doit", resume_command="/sy:doit AM-12", next="x")
+    assert _prompt(monkeypatch, capsys, transcript, title="my work") == (0, "")
     assert not list(scratch.rglob(ticket_session.FILENAME))
 
 

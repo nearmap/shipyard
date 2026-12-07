@@ -7,8 +7,10 @@ ticket's branch. The record, `session.json` in the ticket's scratch directory, l
 
 Commands:
   PYTHONPATH="${CLAUDE_PLUGIN_ROOT}" python -P -m sy_tools.ticket_session hook
-      UserPromptSubmit: on a `/sy:<workflow> <TICKET>` prompt, set the session title, unless the user gave the
-      session a title of their own, and write the record when the workflow is one of `RECORDING`.
+      UserPromptSubmit: on a `/sy:<workflow> <TICKET>` prompt of a `RECORDING` workflow, set the session title,
+      unless the user gave the session a title of their own, and write the record. Any other prompt in a session
+      with no title of the user's, and no record yet, names the session after the run its transcript last wrote
+      through a state tool, so a goal-first run is named once its ticket exists.
 """
 from __future__ import annotations
 
@@ -21,7 +23,7 @@ import subprocess
 import sys
 from typing import Any
 
-from . import config
+from . import config, run_state
 from .atomic import atomic_write
 
 FILENAME = "session.json"
@@ -32,30 +34,24 @@ RECORDING = frozenset({"spec", "ship", "doit", "mvp", "plan"})
 
 
 def record(event: dict[str, Any]) -> tuple[dict[str, Any], str | None] | None:
-    """The session record a prompt event writes and the title to set, or none when the prompt starts no ticket run.
+    """The session record a prompt event writes and the title to set, or none when the prompt names no run.
 
-    The title is `None` when the session already carries it, or carries a title the user chose: a title this hook
-    did not write is never overwritten.
+    Only a `RECORDING` workflow names a session: any other `/sy:<workflow> <TICKET>` prompt names nothing and
+    records nothing. A prompt that is no ticket run names the session after the run its transcript last wrote.
+    The title is `None` when the session already carries it, or carries a title the user chose: a title this
+    hook did not write is never overwritten.
     """
     match = PROMPT.match(str(event.get("prompt") or ""))
-    if not match:
-        return None
-    workflow, ticket = match.groups()
-    summary = _summary(ticket, Path(str(event.get("cwd") or ".")))
-    title = " ".join(filter(None, (f"{ticket} sy:{workflow}", summary)))
+    if match:
+        workflow, ticket = match.groups()
+        return _entry(event, workflow, ticket) if workflow in RECORDING else None
     current = event.get("session_title") or None
-    keep = current is not None and not OWN_TITLE.fullmatch(current)
-    name = current if keep else title
-    entry = {
-        "ticket": ticket,
-        "workflow": workflow,
-        "summary": summary,
-        "name": name,
-        "session_id": str(event.get("session_id") or ""),
-        "cwd": str(event.get("cwd") or ""),
-        "updated_at": datetime.now(UTC).isoformat(timespec="seconds"),
-    }
-    return entry, None if keep or current == title else title
+    if current is not None and not OWN_TITLE.fullmatch(current):
+        return None
+    if current is not None and _recorded(current, str(event.get("session_id") or "")):
+        return None
+    found = _written_run(event)
+    return _entry(event, *found) if found else None
 
 
 def write(entry: dict[str, Any]) -> Path:
@@ -77,24 +73,58 @@ def load(ticket: str) -> dict[str, Any] | None:
 
 
 def main() -> int:
-    """Run the `hook` command: silent off a ticket prompt, the title on stdout when it changes, loud on failure."""
+    """Run the `hook` command: silent when it names nothing, the title on stdout when it changes, loud on failure."""
     if sys.argv[1:] != ["hook"]:
         print("usage: python -P -m sy_tools.ticket_session hook", file=sys.stderr)
         return 1
-    found = record(json.load(sys.stdin))
-    if found is None:
-        return 0
-    entry, title = found
     try:
-        if entry["workflow"] in RECORDING:
-            write(entry)
-    except (OSError, config.ConfigError) as exc:
+        found = record(json.load(sys.stdin))
+        if found is None:
+            return 0
+        entry, title = found
+        write(entry)
+    except (OSError, ValueError, config.ConfigError) as exc:
         # A non-zero UserPromptSubmit exit other than 2 never blocks the prompt; stderr reaches the user.
-        print(f"sy ticket_session: cannot record this session for {entry['ticket']}: {exc}", file=sys.stderr)
+        print(f"sy ticket_session: cannot name or record this session: {exc}", file=sys.stderr)
         return 1
     if title:
         print(json.dumps({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "sessionTitle": title}}))
     return 0
+
+
+def _entry(event: dict[str, Any], workflow: str, ticket: str) -> tuple[dict[str, Any], str | None]:
+    summary = _summary(ticket, Path(str(event.get("cwd") or ".")))
+    title = " ".join(filter(None, (f"{ticket} sy:{workflow}", summary)))
+    current = event.get("session_title") or None
+    keep = current is not None and not OWN_TITLE.fullmatch(current)
+    entry = {
+        "ticket": ticket,
+        "workflow": workflow,
+        "summary": summary,
+        "name": current if keep else title,
+        "session_id": str(event.get("session_id") or ""),
+        "cwd": str(event.get("cwd") or ""),
+        "updated_at": datetime.now(UTC).isoformat(timespec="seconds"),
+    }
+    return entry, None if keep or current == title else title
+
+
+def _recorded(title: str, session_id: str) -> bool:
+    """Whether `session_id` already holds the record named `title`, so its prompts need no transcript scan."""
+    held = load(title.split(" ", 1)[0])
+    return held is not None and held["session_id"] == session_id and held["name"] == title
+
+
+def _written_run(event: dict[str, Any]) -> tuple[str, str] | None:
+    """The `(workflow, ticket)` of the recording run this session's transcript last wrote, else none."""
+    transcript = event.get("transcript_path")
+    path = run_state.session_run(Path(str(transcript))) if transcript else None
+    if path is None:
+        return None
+    state = run_state.load(path)
+    workflow = "ship" if path.name == run_state.SHIP_FILENAME else str(state.get("workflow") or "")
+    ticket = str(state.get("ticket") or state.get("task") or path.parent.name)
+    return (workflow, ticket) if workflow in RECORDING and run_state.TICKET.fullmatch(ticket) else None
 
 
 def _summary(ticket: str, cwd: Path) -> str:

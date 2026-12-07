@@ -36,7 +36,7 @@ retro_analyze {"out": "<dir>"}
 
 It writes `analysis.json` (metrics per goal, each with the sessions or PRs it rests on, and a `weekly` trend) and the same analysis into `discovery.json`; at Shipyard level `light` or `regular` it also fills `shipyard_feedback` there.
 
-This is the run's checkpoint. If Shipyard's context line has appeared (`${CLAUDE_PLUGIN_ROOT}/skills/shared/references/context-recycle.md`), suggest `/clear` and `/sy:retro discover` before step 4: the run resumes from its output directory.
+This is the run's checkpoint: a later `/sy:retro discover` resumes from its output directory.
 
 In steps 2 and 3, keep at most the resolved `limits.max_depth_agents` dispatches in flight (`${CLAUDE_PLUGIN_ROOT}/skills/shared/references/config-values.md`), and dispatch each per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/model-dispatch.md`.
 

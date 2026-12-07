@@ -104,6 +104,6 @@ Once the verdict is durable, ask the person in one batched `AskUserQuestion` cal
 
 ## Recycle
 
-- Boundary: between experiments, before a Question. From 400k, start no new experiment: write the checkpoint, give one `## Action needed` block (run `/clear`, then the resume command) and close the turn with the `AskUserQuestion` that follows it.
+- Boundary: between experiments, before a Question.
 - Checkpoint: the run-state (`run_state`: `workflow: spike`, the Resume line as `resume_command`, and `next` on every write), written after every experiment: the question as `goal`, and the baseline's status and each experiment's result and artifact path in `done`. Post a `# Spike checkpoint` comment only when a load-bearing choice changed: every decision so far, each with its reason (`${CLAUDE_PLUGIN_ROOT}/skills/shared/references/context-recycle.md` § Every decision survives a resume).
 - Resume: `/sy:spike <key>`.

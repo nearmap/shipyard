@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tell the main thread, and the user, when its context is large enough that an idle gap costs real money.
+"""Tell the main thread when its context is large enough that an idle gap costs real money.
 
 A main-thread request that follows a gap longer than the prompt-cache TTL re-writes its whole context into
 cache. Above `RECYCLE_TOKENS` that re-write is the largest avoidable cost of a long session, so:
@@ -8,9 +8,7 @@ cache. Above `RECYCLE_TOKENS` that re-write is the largest avoidable cost of a l
   (`RECYCLE_TOKENS`, then every `BAND_TOKENS` above it), add one line of model context naming the size
   and `skills/shared/references/context-recycle.md`. Each band is announced once per session; a drop
   below `RECYCLE_TOKENS` (a compaction) re-arms them.
-- Stop: at or above `RECYCLE_TOKENS`, with no background task still running, show the user one warning
-  line naming the TTL of the newest cache write. Transcript drift and an unwritable marker root are
-  reported here too.
+- Stop: show the user transcript drift or an unwritable marker root; context size is not reported here.
 
 Commands:
   PYTHONPATH="${CLAUDE_PLUGIN_ROOT}" python -P -m sy_tools.context_watch hook
@@ -31,7 +29,6 @@ from .usage import context_tokens
 
 RECYCLE_TOKENS = 250_000
 BAND_TOKENS = 150_000
-HARD_RECYCLE_TOKENS = RECYCLE_TOKENS + BAND_TOKENS
 # Enough tail to hold the last few main-thread requests; one tool result can be a few hundred KB.
 TAIL_BYTES = 2 * 1024 * 1024
 MARKER_ROOT = Path.home() / ".claude" / "shipyard" / "context-watch"
@@ -42,8 +39,6 @@ class Request:
     """One main-thread API request, merged across the several records the transcript writes for it."""
 
     context: int = 0
-    wrote_cache: bool = False
-    one_hour_ttl: bool = False
 
 
 def hook_output(event: dict) -> dict | None:
@@ -60,23 +55,13 @@ def hook_output(event: dict) -> dict | None:
     if not requests:
         return None
     current = requests[0]
-    if name == "PostToolUse":
-        if not claim_band(str(event.get("session_id") or ""), band(current.context)):
-            return None
-        root = os.environ.get("CLAUDE_PLUGIN_ROOT", "<shipyard plugin root>")
-        return {"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": (
-            f"sy: main-thread context is about {current.context // 1000}k tokens. "
-            f"Apply {root}/skills/shared/references/context-recycle.md at the next phase boundary."
-        )}}
-    if name == "Stop" and current.context >= RECYCLE_TOKENS and not event.get("background_tasks"):
-        newest_write = next((r for r in requests if r.wrote_cache), None)
-        ttl = "an hour" if newest_write and newest_write.one_hour_ttl else "5 minutes"
-        return {"systemMessage": (
-            f"Context is about {current.context // 1000}k tokens. After a gap of more than {ttl}, your next "
-            "message re-writes all of it into cache. Stepping away from /sy:ship, /sy:spec, /sy:spike or /sy:mvp? "
-            "Ask for a checkpoint first, then /clear and resume."
-        )}
-    return None
+    if name != "PostToolUse" or not claim_band(str(event.get("session_id") or ""), band(current.context)):
+        return None
+    root = os.environ.get("CLAUDE_PLUGIN_ROOT", "<shipyard plugin root>")
+    return {"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": (
+        f"sy: main-thread context is about {current.context // 1000}k tokens. "
+        f"Apply {root}/skills/shared/references/context-recycle.md at the next phase boundary."
+    )}}
 
 
 def band(tokens: int) -> int:
@@ -152,10 +137,6 @@ def recent_requests(path: Path) -> tuple[list[Request], str | None]:
             request = by_id[rid] = Request()
             order.append(rid)
         request.context = max(request.context, context_tokens(usage))
-        cache = usage.get("cache_creation") or {}
-        one_hour, five_min = cache.get("ephemeral_1h_input_tokens"), cache.get("ephemeral_5m_input_tokens")
-        if not request.wrote_cache and (one_hour or five_min):
-            request.wrote_cache, request.one_hour_ttl = True, bool(one_hour)
     requests = [by_id[rid] for rid in order]
     if saw_main_assistant and not requests:
         return [], "no main-thread request with a requestId in the transcript tail; its format may have changed"

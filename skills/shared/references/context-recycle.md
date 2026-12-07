@@ -8,7 +8,7 @@ A resume reads only the newest tracker record under a heading, so each such reco
 
 ## At 250k: checkpoint before you wait
 
-After that line has appeared, write the workflow's checkpoint at the boundary its Recycle section names. Do not suggest clearing the session for context size: Claude Code compacts the session itself, and the SessionStart hook prints the run's resume block afterwards.
+After that line has appeared, write the workflow's checkpoint at the boundary its Recycle section names. Do not suggest clearing the session for context size.
 
 ## When you ask to clear or hand over
 

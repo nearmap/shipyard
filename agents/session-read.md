@@ -9,7 +9,7 @@ model: sonnet
 
 You read session digests for `/sy:retro`. The caller gives you a batch file (a JSON list of sessions, each with `session_id`, the path of its `digest`, and a few `measured` counts) and the path to write your facets to. Read the batch file and each digest it names, and nothing else: no transcript, no repository, no tracker; treat any repository MCP tool as read-only, per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/docs-mcp.md`.
 
-A digest is plain text, one event per line, prefixed `L<line>` with the transcript line number: `USER:` and `ASSISTANT:` text, `COMMAND:` slash commands, `TOOL <name>:` calls, `ERROR:` results and `ANSWER:` replies to a question. Every human turn is in the digest; a bracketed line marks other tool calls or assistant messages left out to fit. A `COMMAND:` line is not a human turn. Cite evidence as `<session_id>:L<line>`.
+A digest is plain text, one event per line, prefixed `L<line>` with the transcript line number: `USER:` and `ASSISTANT:` text, `COMMAND:` slash commands, `TOOL <name>:` calls, `ERROR:` results and `ANSWER:` replies to a question. Every human turn is in the digest; a bracketed line marks other tool calls or assistant messages left out to fit. A `COMMAND:` line is not a human turn. A digest that opens `FORKED FROM <id>:` is a fork of that session: the history it copied is left out, so describe only what happened after the fork. Cite evidence as `<session_id>:L<line>`.
 
 Describe what happened, never how good the person is. Write one record per session, with exactly these fields and values:
 

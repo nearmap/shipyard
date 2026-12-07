@@ -119,7 +119,7 @@ These are the paths Shipyard is building toward. Work that fits one of them is n
 
 ### Phase 3: Agree as a team
 
-Status: `/sy:retro collate` pools discovery files in code; grouping approaches and agreeing the practice list are planned.
+Status: `/sy:retro collate` pools every window per person in code, with forked chats deduped, outcomes and a team estimate per measure, signature head counts, drift and leak reports; grouping approaches and agreeing the practice list are planned.
 
 - Goal: pool the discovery files into one view of how the team works, and decide with the team what Phases 5 to 8 build. Serves P2, P3, T2.
 - `/sy:retro` team mode pools in code, groups approaches, names the outputs each approach produces, ranks pain points by how many people they affect, and agrees a short practice list backed by outcome data.

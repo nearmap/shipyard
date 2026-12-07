@@ -44,7 +44,7 @@ def build(tree: Path, base: str, head: str, description: str = "", state: Path |
         r.split("\t", 2)
         for r in _git(tree, "diff", "-z", "--numstat", "--no-renames", f"{base}..{head}").split("\0")[:-1]
     ]
-    generated = _generated(tree, [path for _, _, path in rows])
+    generated = generated_paths(tree, [path for _, _, path in rows])
     files: list[dict[str, Any]] = []
     for added, deleted, path in rows:
         skip = added == "-" or path in generated or any(fnmatch.fnmatch(Path(path).name, g) for g in SKIP)
@@ -70,18 +70,25 @@ def build(tree: Path, base: str, head: str, description: str = "", state: Path |
     return out
 
 
+def generated_paths(tree: Path, paths: list[str], source: str | None = None) -> set[str]:
+    """The `paths` whose `linguist-generated` attribute is set or true, as git resolves it in the checkout `tree`.
+
+    With `source`, a tree-ish such as `HEAD`, the attributes are read from that commit's `.gitattributes` rather than
+    the working tree's. Name-based skips (`SKIP`) are the caller's to apply.
+    """
+    if not paths:
+        return set()
+    flags = ["--source", source] if source else []
+    out = _git(
+        tree, "check-attr", "-z", *flags, "--stdin", "linguist-generated", strip=False, input="\0".join(paths) + "\0"
+    )
+    fields = out.split("\0")[:-1]
+    return {path for path, value in zip(fields[::3], fields[2::3], strict=True) if value in ("set", "true")}
+
+
 def _git(tree: Path, *args: str, strip: bool = True, input: str | None = None) -> str:
     run = subprocess.run(["git", "-C", str(tree), *args], input=input, capture_output=True, text=True, check=True)
     return run.stdout.strip() if strip else run.stdout
-
-
-def _generated(tree: Path, paths: list[str]) -> set[str]:
-    """The paths whose `linguist-generated` attribute is set or true, as git resolves it at `tree`."""
-    if not paths:
-        return set()
-    out = _git(tree, "check-attr", "-z", "--stdin", "linguist-generated", strip=False, input="\0".join(paths) + "\0")
-    fields = out.split("\0")[:-1]
-    return {path for path, value in zip(fields[::3], fields[2::3], strict=True) if value in ("set", "true")}
 
 
 def _notebook_diff(tree: Path, base: str, head: str, path: str) -> str:

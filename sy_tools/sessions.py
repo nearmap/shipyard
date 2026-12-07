@@ -183,7 +183,7 @@ class _Scan:
     _path: str = ""
 
     def read(self, path: Path, *, is_main: bool) -> None:
-        # Tool-use ids are per transcript, so the id -> (tool, input) map is too.
+        # A tool result pairs with a tool use in its own transcript, so this id -> (tool, input) map is per read.
         tool_uses: _ToolUses = {}
         self._path = str(path.resolve())
         for record in self._records(path):

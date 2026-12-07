@@ -137,12 +137,13 @@ def session_run(transcript: Path) -> Path | None:
 
     Reads only structured `tool_use` input and the paired `tool_result`'s JSON `path`, never message text. A
     `run_state` or `ship_gate_round` call counts only as a write (non-empty `fields`; any of `entry`, `findings`
-    or `human_thread_fix`); an error or non-JSON result is no result. An unreadable or missing transcript names
-    no run.
+    or `human_thread_fix`). An error result is no result; so is a result that is not a JSON string, which also
+    prints one stderr warning however many there are. An unreadable or missing transcript names no run.
     """
     markers = tuple(name.encode() for name in STATE_TOOLS)
     pending: dict[str, str] = {}
     newest: Path | None = None
+    drifted = False
     try:
         with transcript.open("rb") as fh:
             for raw in fh:
@@ -153,9 +154,14 @@ def session_run(transcript: Path) -> Path | None:
                     record = json.loads(raw)
                 except ValueError:
                     continue
-                newest = _paired(record, pending) or newest
+                try:
+                    newest = _paired(record, pending) or newest
+                except ValueError:
+                    drifted = True
     except OSError:
         return None
+    if drifted:
+        print("sy: transcript tool_result format may have changed; its state-tool results are ignored", file=sys.stderr)
     return newest
 
 
@@ -295,12 +301,11 @@ def _writes(tool: str, arguments: dict[str, Any]) -> bool:
 
 
 def _result_path(result: dict[str, Any]) -> Path | None:
-    if result.get("is_error") or not isinstance(result.get("content"), str):
+    if result.get("is_error"):
         return None
-    try:
-        parsed = json.loads(result["content"])
-    except ValueError:
-        return None
+    if not isinstance(result.get("content"), str):
+        raise ValueError("tool_result content is not a string")
+    parsed = json.loads(result["content"])
     path = Path(str(parsed.get("path") or "")) if isinstance(parsed, dict) else None
     return path if path and path.name in (FILENAME, SHIP_FILENAME) else None
 

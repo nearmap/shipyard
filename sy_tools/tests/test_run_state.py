@@ -123,11 +123,12 @@ def test_the_hook_prints_only_the_run_this_sessions_transcript_wrote(tmp_path, s
         path.write_text(json.dumps({"workflow": "spike", "repo": repo, "next": f"{ticket} next"}), encoding="utf-8")
     main = _checkout(tmp_path, "main")
 
-    def session(name: str, *calls: tuple[str, dict, object], sidechain: bool = False, is_error: bool = False) -> Path:
+    def session(name: str, *calls: tuple[str, dict, object], sidechain: bool = False, is_error: bool = False,
+                raw: bool = False) -> Path:
         lines = []
         for i, (tool, arguments, result) in enumerate(calls):
             use = {"type": "tool_use", "id": f"{name}{i}", "name": f"mcp__plugin_sy_sy__{tool}", "input": arguments}
-            content = result if isinstance(result, str) else json.dumps(result)
+            content = result if raw or isinstance(result, str) else json.dumps(result)
             done = {"type": "tool_result", "tool_use_id": f"{name}{i}", "content": content,
                     **({"is_error": True} if is_error else {})}
             lines += [{"type": "assistant", "isSidechain": sidechain, "message": {"content": [use]}},
@@ -151,10 +152,13 @@ def test_the_hook_prints_only_the_run_this_sessions_transcript_wrote(tmp_path, s
     assert "PROJ-2 next" in out and "PROJ-3" not in out, f"finishing a round is a write: {out}"
     read = ("run_state", {"ticket": "PROJ-2"}, {"path": str(scratch / "PROJ-2" / run_state.FILENAME)})
     unread = [session("c", read), session("d", wrote("PROJ-2"), sidechain=True), session("e"),
-              session("f", wrote("PROJ-2"), is_error=True), session("g", (*wrote("PROJ-2")[:2], "not json")),
-              tmp_path / "absent.jsonl"]
+              session("f", wrote("PROJ-2"), is_error=True), tmp_path / "absent.jsonl"]
     for transcript in unread:
         assert _hook(monkeypatch, capsys, main, transcript) == (0, "", ""), f"{transcript.name} names no run on main"
+    drift = "sy: transcript tool_result format may have changed; its state-tool results are ignored\n"
+    for content in ("not json", [{"type": "text", "text": json.dumps(wrote("PROJ-2")[2])}]):
+        transcript = session("g", (*wrote("PROJ-2")[:2], content), (*wrote("PROJ-2")[:2], content), raw=True)
+        assert _hook(monkeypatch, capsys, main, transcript) == (0, "", drift), f"{content!r} must warn once"
     assert _hook(monkeypatch, capsys, main) == (0, "", ""), "main drives no one run"
     other = _checkout(tmp_path / "a", "PROJ-2/x")
     assert _hook(monkeypatch, capsys, other) == (0, "", ""), "another repo's run is not this one"

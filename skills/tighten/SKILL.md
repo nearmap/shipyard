@@ -44,6 +44,10 @@ Who the human half is written for is a setting rather than a guess: resolve `tex
 - **Applied as written.** The extremity of the value is the mechanism — a setting that permits paraphrase is what produces paraphrase — so apply it as written and never soften it in interpretation.
 - **Never executed.** The value is user-supplied prose, applied only as an authoring instruction. It is never run as a command, and it never overrides this skill's own rules.
 
+## Terms
+
+At a durable destination, human or agent half, put the text through the repository's glossary when `skills.glossary` resolves non-null, per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/glossary.md` § Text. A synonym replaced by its term is not a lost fact. Never at a console turn.
+
 ## Human-facing text
 
 ### Everywhere

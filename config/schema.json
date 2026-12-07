@@ -239,6 +239,13 @@
           "maxLength": 100,
           "pattern": "^[a-z0-9][a-z0-9-]*(:[a-z0-9][a-z0-9-]*)?$",
           "description": "This repository's own code-review skill, as a bare name or the plugin:skill form, run by sy:gate as an additive pass. Null means there is none and no extra review runs."
+        },
+        "glossary": {
+          "type": ["string", "null"],
+          "minLength": 1,
+          "maxLength": 100,
+          "pattern": "^[a-z0-9][a-z0-9-]*(:[a-z0-9][a-z0-9-]*)?$",
+          "description": "This repository's own glossary skill, as a bare name or the plugin:skill form, with the terms and check modes of skills/shared/references/glossary.md. Null means there is none and no glossary pass runs."
         }
       }
     },

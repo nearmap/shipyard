@@ -44,7 +44,9 @@ def first_context(repo: Path, prompt: str, plugin_dir: Path | None = None) -> in
     events = [json.loads(line) for line in run.stdout.splitlines() if line.strip()]
     # A one-turn cap ends a session that wanted a tool call with exit 1; the first turn is still measured.
     result = next((e for e in events if e.get("type") == "result"), None)
-    assert result and result["subtype"] in ("success", "error_max_turns"), f"{prompt!r} failed: {run.stderr[-500:]}"
+    assert result and (
+        result["subtype"] == "error_max_turns" or (result["subtype"] == "success" and not result["is_error"])
+    ), f"{prompt!r} failed: {run.stderr[-500:]}"
     init = next(e for e in events if e.get("type") == "system" and e.get("subtype") == "init")
     sy = [p for p in init.get("plugins", []) if p.get("name") == "sy"]
     assert len(sy) == 1, f"expected one sy plugin loaded, got {sy}"

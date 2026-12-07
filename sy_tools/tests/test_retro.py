@@ -857,7 +857,9 @@ def test_draft_discovery_v3_names_how_each_pr_was_planned_and_sizes_it_without_g
 
     assert disc["schema"] == "shipyard.discovery.v3" and disc["shipyard_version"], disc["shipyard_version"]
     assert (disc["sessions"]["chats"], disc["sessions"]["forks"]) == (1, {"f": "a"}), disc["sessions"]
-    assert [p["planned_by"] for p in disc["prs"]] == [["ticket", "skill"], ["doc", "marker"], []]
+    assert [p["planned_by"] for p in disc["prs"]] == [["ticket", "skill"], ["doc", "marker"], ["skill"]], (
+        "#3 links only fork f, whose parent a ran the planning skill"
+    )
     size = disc["prs"][0]["size"]
     assert (size["code_lines"], size["generated_files"], size["generated_rule"]) == (12, 2, "attributes"), size
     names_only = retro.draft_discovery([fork], prs[:1], {}, ["acme/widgets"], *window)["prs"][0]["size"]
@@ -866,10 +868,12 @@ def test_draft_discovery_v3_names_how_each_pr_was_planned_and_sizes_it_without_g
     (tmp_path / "run" / "discovery.json").write_text(json.dumps(disc))
     retro.record(tmp_path / "run", {"control": []})
     p1 = retro._goal_metrics([planner, fork], {}, disc)["goals"]["P1"]
-    assert (p1["merged_prs_with_a_plan"], p1["merged_prs_planned_with_skill"]) == ("1/2", "1/2"), (
-        "#2 has no linked session, so it is outside both rates' denominator"
+    assert (p1["merged_prs_with_a_plan"], p1["merged_prs_planned_with_skill"]) == ("2/2", "2/2"), (
+        "#3 is planned through its fork's parent; #2 has no linked session, so it is outside both denominators"
     )
-    assert p1["median_changed_lines"]["unplanned"] == 12, "size excludes generated files"
+    p5 = retro._goal_metrics([planner, fork], {}, {**disc, "prs": disc["prs"][2:]})["goals"]["P5"]
+    assert p5["median_human_turns_per_pr"] == 2, "#3's chat holds a's turn and f's, once each"
+    assert p1["median_changed_lines"]["planned"] == 12, "size excludes generated files"
 
 
 def test_code_size_falls_back_to_names_below_git_2_40_and_is_absent_when_files_are_cut(

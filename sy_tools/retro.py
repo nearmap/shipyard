@@ -819,7 +819,8 @@ def draft_discovery(
     and, when a session ran in a clone of the PR's repository, those its `HEAD` marks `linguist-generated`
     (`generated_rule` `attributes`; `names` without a clone, or below git 2.40, which lacks `check-attr --source`).
     `planned_by` names each planning layer the PR shows: a tracker key in its title, branch or body link (`ticket`), a
-    linked doc (`doc`), an approach marker (`marker`), a linked session that ran a planning skill (`skill`).
+    linked doc (`doc`), an approach marker (`marker`), a session in a linked session's chat that ran a planning
+    skill (`skill`); a fork's chat is its `forked_from` parent's.
     """
     totals: dict[str, Counter] = {k: Counter() for k in ("skills", "agents", "interventions", "tool_errors")}
     for r in rows:
@@ -832,6 +833,9 @@ def draft_discovery(
     prices = _prices()
     shares = Counter(sid for by_sid in links.values() for sid in by_sid)
     by_sid = {r["session_id"]: r for r in rows}
+    chat_rows: dict[str, list[dict[str, Any]]] = {}
+    for r in rows:
+        chat_rows.setdefault(_chat(r), []).append(r)
     clones = {repo: _clone(repo, rows) for repo in {p["repo"] for p in prs}} if _git_reads_commit_attributes() else {}
     pr_items = []
     for p in sorted(prs, key=lambda p: p["created_at"]):
@@ -843,7 +847,9 @@ def draft_discovery(
                 "sessions": sorted(sids),
                 "link_evidence": {s: sorted(ks) for s, ks in sorted(sids.items())},
                 "size": {k: p.get(k) for k in ("additions", "deletions", "changed_files")} | _code_size(p, clones),
-                "planned_by": _planned_by(p, [by_sid[s] for s in sids if s in by_sid]),
+                "planned_by": _planned_by(
+                    p, [r for c in {_chat(by_sid[s]) for s in sids if s in by_sid} for r in chat_rows[c]]
+                ),
                 "outcome": {
                     "state": p["state"],
                     "review_rounds": p.get("review_rounds", 0),
@@ -946,7 +952,7 @@ def shipyard_signals(out: Path) -> dict[str, Any] | None:
         per.append(
             {
                 "session": r["session_id"][:8],
-                "chat": (r.get("forked_from") or r["session_id"])[:8],
+                "chat": _chat(r)[:8],
                 "skills": sorted(k for k in _skill_names(r) if k.startswith("sy:")),
                 "peak_context": (r.get("cache") or {}).get("peak_context"),
                 "compactions": r.get("compactions", 0),
@@ -974,7 +980,11 @@ def shipyard_signals(out: Path) -> dict[str, Any] | None:
 
 def _chats(rows: list[dict[str, Any]]) -> int:
     """Conversations among `rows`: a fork folds into the session it was forked from."""
-    return len({r.get("forked_from") or r["session_id"] for r in rows})
+    return len({_chat(r) for r in rows})
+
+
+def _chat(r: dict[str, Any]) -> str:
+    return r.get("forked_from") or r["session_id"]
 
 
 def _clone(repo: str, rows: list[dict[str, Any]]) -> Path | None:
@@ -1015,12 +1025,12 @@ def _code_size(p: dict[str, Any], clones: dict[str, Path | None]) -> dict[str, A
     }
 
 
-def _planned_by(p: dict[str, Any], linked: list[dict[str, Any]]) -> list[str]:
+def _planned_by(p: dict[str, Any], chat_rows: list[dict[str, Any]]) -> list[str]:
     layers = {
         "ticket": bool(p.get("issue_keys")),
         "doc": bool(p.get("doc_links")),
         "marker": bool(p.get("approach_marker")),
-        "skill": any(k in PLANNING_SKILLS for r in linked for k in _skill_names(r)),
+        "skill": any(k in PLANNING_SKILLS for r in chat_rows for k in _skill_names(r)),
     }
     return [k for k, v in layers.items() if v]
 
@@ -1071,12 +1081,20 @@ def _goal_metrics(
         vals = [v for v in vals if v is not None]
         return round(median(vals), 2) if vals else None
 
-    shares = Counter(s for p in disc["prs"] for s in p["sessions"])
-    chats = {s: r.get("forked_from") or s for s, r in by_sid.items()}
+    chats = {s: _chat(r) for s, r in by_sid.items()}
     facet_chats = len({chats.get(s, s) for s in facets}) or 1
+    members: dict[str, list[str]] = {}
+    for s, c in chats.items():
+        members.setdefault(c, []).append(s)
+
+    def pr_chats(p: dict[str, Any]) -> set[str]:
+        return {chats.get(s, s) for s in p["sessions"]}
+
+    shares = Counter(c for p in disc["prs"] for c in pr_chats(p))
+    chat_turns = {c: sum(by_sid[s]["interventions"]["user_turns"] for s in ss) for c, ss in members.items()}
 
     def human_turns(p: dict[str, Any]) -> float:
-        return sum(by_sid[s]["interventions"]["user_turns"] / shares[s] for s in p["sessions"] if s in by_sid)
+        return sum(chat_turns.get(c, 0) / shares[c] for c in pr_chats(p))
 
     interventions: dict[str, Counter] = {}
     for r in rows:
@@ -1090,7 +1108,7 @@ def _goal_metrics(
     with_skill = {
         p["ref"]
         for p in merged
-        if any(k in PLANNING_SKILLS for s in p["sessions"] if s in by_sid for k in _skill_names(by_sid[s]))
+        if any(k in PLANNING_SKILLS for c in pr_chats(p) for s in members.get(c, []) for k in _skill_names(by_sid[s]))
     }
     planned = with_skill | {p["ref"] for p in merged if p.get("approach_marker") or p.get("planned_by")}
     lines = {p["ref"]: _lines(p) for p in merged}
@@ -1148,7 +1166,7 @@ def _goal_metrics(
             },
             "P5": {
                 "merged_prs": len(merged),
-                "median_chats_per_pr": per_pr(lambda p: len({chats.get(s, s) for s in p["sessions"]}) or None),
+                "median_chats_per_pr": per_pr(lambda p: len(pr_chats(p)) or None),
                 "median_human_turns_per_pr": per_pr(human_turns),
                 "median_hours_to_merge": per_pr(lambda p: p["outcome"].get("hours_to_merge")),
                 "median_ci_failed_commits": per_pr(lambda p: p["outcome"].get("ci_failed_commits")),

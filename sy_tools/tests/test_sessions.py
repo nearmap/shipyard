@@ -370,3 +370,32 @@ def test_a_chained_fork_whose_id_sorts_before_its_parents_is_still_read_after_it
     assert rows["c-root"]["copied_records"] == 0
     assert (rows["b-fork-of-c"]["forked_from"], rows["b-fork-of-c"]["copied_records"]) == ("c-root", 1)
     assert rows["a-fork-of-b"]["copied_records"] == 2, "a's first two records are b's, not its own"
+
+
+@pytest.mark.parametrize("uuidless", [True, False])
+def test_a_parent_resumed_after_its_fork_is_ordered_by_its_first_uuidless_record(tmp_path, uuidless):
+    def user(uuid: str, at: str) -> dict:
+        return {"type": "user", "uuid": uuid, "timestamp": at, "cwd": "/w", "message": {"content": uuid}}
+
+    def mark(at: str) -> list[dict]:
+        return [{"type": "queue-operation", "operation": "enqueue", "timestamp": at}] if uuidless else []
+
+    history = [user("p1", "2026-03-01T10:00:00Z"), user("p2", "2026-03-01T10:01:00Z")]
+    _jsonl(
+        tmp_path / "-w" / "b-parent.jsonl",
+        history[0],
+        *mark("2026-03-01T10:00:30Z"),
+        history[1],
+        user("p3", "2026-03-03T10:00:00Z"),
+    )
+    _jsonl(
+        tmp_path / "-w" / "a-fork.jsonl", *history, *mark("2026-03-02T09:00:00Z"), user("f1", "2026-03-02T09:00:10Z")
+    )
+    # neither contains the other's uuids, both start at p1, and the fork's id sorts first
+    rows = {r["session_id"]: r for r in sessions.collect([tmp_path])}
+    flagged = {s for s, r in rows.items() if any("fork_order_unresolved" in w for w in r["usage"]["warnings"])}
+    if uuidless:
+        assert (rows["a-fork"]["forked_from"], rows["b-parent"]["forked_from"], flagged) == ("b-parent", None, set())
+    else:
+        assert rows["b-parent"]["forked_from"] == "a-fork", "nothing tells them apart: first-timestamp order is kept"
+        assert flagged == {"a-fork", "b-parent"}, "both rows carry the unresolved-order caveat"

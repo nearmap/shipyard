@@ -56,7 +56,8 @@ def collect(roots: list[Path], since: datetime | None = None, until: datetime | 
     mtime is checked before it is read. A session id under two roots keeps the first root's row, tagged
     `projects_root`. Transcripts are read in order of their first timestamp with one `Registry`, so a fork's
     records copied from an earlier chat count only in that chat; a parent the mtime check leaves out is still read
-    into the registry when a later transcript starts with its first record.
+    into the registry when a later transcript starts with its first record. A transcript in a group whose parent
+    cannot be told apart carries `fork_order_unresolved:<file>` in `usage.warnings`.
     """
     heads: dict[str, _Head] = {}
     for rank, root in enumerate(roots):
@@ -64,7 +65,7 @@ def collect(roots: list[Path], since: datetime | None = None, until: datetime | 
             head = _head(main, root, rank)
             if main.stem not in heads or head.order < heads[main.stem].order:
                 heads[main.stem] = head
-    ordered = _parents_first(sorted(heads.values(), key=lambda h: (h.first_at, h.main.stem)))
+    ordered, unordered = _parents_first(sorted(heads.values(), key=lambda h: (h.first_at, h.main.stem)))
     shared: set[str] = set()
     needed = [False] * len(ordered)
     for i in reversed(range(len(ordered))):
@@ -83,6 +84,8 @@ def collect(roots: list[Path], since: datetime | None = None, until: datetime | 
             continue
         if until is not None and parse_ts(row["started_at"]) >= until:
             continue
+        if head.main in unordered:
+            row["usage"]["warnings"].append(f"fork_order_unresolved:{head.main.name}")
         rows.append({**row, "projects_root": str(head.root)})
     rows.sort(key=lambda r: r["started_at"])
     return rows
@@ -555,7 +558,6 @@ class _Head:
     root: Path
     order: tuple[int, datetime, str]
     first_uuid: str | None
-    first_session_id: str | None = None
 
     @property
     def first_at(self) -> datetime:
@@ -566,39 +568,44 @@ def _head(main: Path, root: Path, rank: int) -> _Head:
     """The first timestamp in file order and the first record `uuid`: a fork's copied records keep older times."""
     first_at: datetime | None = None
     first_uuid: str | None = None
-    first_session_id: str | None = None
     for record in _Scan()._records(main):
         first_at = first_at or parse_ts(record["timestamp"])
-        first_uuid = first_uuid or record.get("uuid")
-        if first_uuid:
-            first_session_id = record.get("sessionId")
+        if first_uuid := record.get("uuid"):
             break
     order = (rank, first_at or datetime.min.replace(tzinfo=UTC), str(main))
-    return _Head(main, root, order, first_uuid, first_session_id)
+    return _Head(main, root, order, first_uuid)
 
 
-def _parents_first(ordered: list[_Head]) -> list[_Head]:
-    """Within transcripts sharing a first record `uuid`, the parent first: the one whose `uuid`s the others contain,
-    else the one whose first record's `sessionId` is its own file stem; a tie keeps first-timestamp order."""
+def _parents_first(ordered: list[_Head]) -> tuple[list[_Head], set[Path]]:
+    """Within transcripts sharing a first record `uuid`, the parent first; and the transcripts left unordered.
+
+    The parent is the one whose `uuid`s the others contain, else the one whose first `uuid`-less record is earliest:
+    a fork writes that record fresh. A transcript without one ranks first, as a fork always writes one. A tie keeps
+    first-timestamp order and its transcripts are returned as unordered.
+    """
     slots: dict[str, list[int]] = {}
     for i, head in enumerate(ordered):
         if head.first_uuid is not None:
             slots.setdefault(head.first_uuid, []).append(i)
     result = list(ordered)
+    unordered: set[Path] = set()
     for indexes in slots.values():
         if len(indexes) < 2:
             continue
         members = [ordered[i] for i in indexes]
         uuids = {h.main: record_uuids(h.main) for h in members}
-
-        for i, head in zip(indexes, sorted(members, key=lambda h: _parent_rank(h, members, uuids)), strict=True):
+        ranks = {h.main: _parent_rank(h, members, uuids) for h in members}
+        tied = Counter(ranks.values())
+        unordered |= {main for main, rank in ranks.items() if tied[rank] > 1}
+        for i, head in zip(indexes, sorted(members, key=lambda h: ranks[h.main]), strict=True):
             result[i] = head
-    return result
+    return result, unordered
 
 
-def _parent_rank(head: _Head, members: list[_Head], uuids: dict[Path, frozenset[str]]) -> tuple[int, bool]:
+def _parent_rank(head: _Head, members: list[_Head], uuids: dict[Path, frozenset[str]]) -> tuple[int, datetime]:
     held = sum(uuids[o.main] <= uuids[head.main] for o in members if o is not head)
-    return held, head.first_session_id != head.main.stem
+    uuidless = (parse_ts(r["timestamp"]) for r in _Scan()._records(head.main) if not r.get("uuid"))
+    return held, next(uuidless, datetime.min.replace(tzinfo=UTC))
 
 
 @dataclass

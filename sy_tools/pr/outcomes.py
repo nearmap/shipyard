@@ -202,12 +202,14 @@ def parse_pr(repo: str, pr: dict[str, Any]) -> dict[str, Any]:
 
 
 def issue_keys(title: str, head_ref: str, body: str) -> list[str]:
-    """Ticket keys from the title and branch, plus those inside a tracker URL in the body; deduped, in order.
+    """Ticket keys from a leading title key, the branch, and tracker URLs in the body; deduped, in order.
 
+    A title key counts only at the start, bracketed or not (`[AM-12] x`, `AM-12 - x`), so `UTF-8` in prose does not.
     A `/browse/<KEY>` path gives `<KEY>`; a code-host issue URL `https://<host>/<owner>/<repo>/issues/<n>` gives
     `<owner>/<repo>#<n>`. Bare body text is never matched.
     """
-    keys = sessions.ISSUE_KEY.findall(f"{title}\n{head_ref}")
+    lead = re.match(rf"\s*\[?({sessions.ISSUE_KEY.pattern})\]?", title)
+    keys = ([lead[1]] if lead else []) + sessions.ISSUE_KEY.findall(head_ref)
     keys += [m[1] or f"{m[2]}/{m[3]}#{m[4]}" for m in TRACKER_URL.finditer(body)]
     return list(dict.fromkeys(keys))
 

@@ -159,6 +159,21 @@
           "additionalProperties": {
             "type": "string"
           }
+        },
+        "warned_sessions": {
+          "description": "v3: sessions the collectors could not read in full.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "prs_truncated": {
+          "description": "v3: PRs whose rows undercount a connection.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "headless_left_out": {
+          "description": "v3: headless sessions (`claude -p`, the Agent SDK), left out of the session table.",
+          "type": "integer",
+          "minimum": 0
         }
       }
     },
@@ -265,6 +280,13 @@
               },
               "followed_up": {
                 "type": "boolean"
+              },
+              "truncated": {
+                "description": "v3: connections this PR's row undercounts.",
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
               }
             }
           },

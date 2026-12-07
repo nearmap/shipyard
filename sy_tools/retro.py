@@ -1095,8 +1095,8 @@ def _goal_metrics(
     planned = with_skill | {p["ref"] for p in merged if p.get("approach_marker") or p.get("planned_by")}
     lines = {p["ref"]: _lines(p) for p in merged}
     with_session = {p["ref"] for p in merged if any(s in by_sid for s in p["sessions"])}
-    unlinked = {p["ref"] for p in merged if p["ref"] not in with_session | planned}
-    unplanned = sorted((r for r in lines if r not in planned | unlinked), key=lambda r: -lines[r])
+    sessionless = {p["ref"] for p in merged if p["ref"] not in with_session}
+    unplanned = sorted((r for r in lines if r not in planned | sessionless), key=lambda r: -lines[r])
     starts = [r["started_at"] for r in rows if r.get("started_at")]
     rework = [
         p["ref"]
@@ -1115,16 +1115,16 @@ def _goal_metrics(
             "P1": {
                 "planning_layers": tally("planning_layer"),
                 "planning_skill_runs": dict(plan_runs.most_common()),
-                "merged_prs_with_a_plan": f"{len(planned)}/{len(merged) - len(unlinked)}",
+                "merged_prs_with_a_plan": f"{len(planned & with_session)}/{len(with_session)}",
                 "merged_prs_planned_with_skill": f"{len(with_skill)}/{len(with_session)}",
-                "merged_prs_unknown": len(unlinked),
+                "merged_prs_unknown": len(sessionless),
                 "transcripts_from": min(starts) if starts else None,
                 "median_changed_lines": {
                     "planned": _median([lines[r] for r in planned]),
                     "unplanned": _median([lines[r] for r in unplanned]),
                 },
                 "unplanned_prs": [{"ref": r, "changed_lines": lines[r]} for r in unplanned],
-                "unknown_prs": sorted(unlinked),
+                "unknown_prs": sorted(sessionless),
             },
             "P2": {
                 "shipyard_level": disc["sessions"]["shipyard"]["level"],

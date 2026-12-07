@@ -8,7 +8,7 @@ import zipfile
 
 import pytest
 
-from sy_tools import retro
+from sy_tools import retro, retro_collate
 
 COUNTS = {
     "input_tokens": 1_000_000,
@@ -560,16 +560,18 @@ def test_seed_reuses_an_old_runs_facet_only_where_the_session_still_ends_the_sam
     assert again["facets_cached"] == 1, "a seeded facet stays in the cache for later runs"
 
 
-def test_a_merged_pr_with_no_linked_session_is_unknown_not_unplanned():
-    def pr(ref: str, sids: list[str]) -> dict:
+def test_a_merged_pr_with_no_linked_session_is_unknown_not_unplanned_even_with_a_ticket():
+    def pr(ref: str, sids: list[str], planned_by: list[str]) -> dict:
         size = {"additions": 5, "deletions": 5}
-        return {"ref": ref, "sessions": sids, "approach_marker": None, "size": size, "outcome": {"state": "MERGED"}}
+        return {"ref": ref, "sessions": sids, "planned_by": planned_by, "size": size, "outcome": {"state": "MERGED"}}
 
-    prs = [pr("o/r#1", ["a"]), pr("o/r#2", []), pr("o/r#3", ["no-local-transcript"])]
+    prs = [pr("o/r#1", ["a"], []), pr("o/r#2", ["b"], []), pr("o/r#3", [], ["ticket"]), pr("o/r#4", ["gone"], [])]
     disc = {"prs": prs, "sessions": {"shipyard": {"level": "light"}}, "window": {"tz": "UTC"}}
-    p1 = retro._goal_metrics([_row("a", 4)], {}, disc)["goals"]["P1"]
-    assert (p1["merged_prs_with_a_plan"], p1["merged_prs_unknown"]) == ("1/1", 2), p1
-    assert (p1["unknown_prs"], p1["unplanned_prs"]) == (["o/r#2", "o/r#3"], []), "no transcript says how they were made"
+    unplanned = {**_row("b", 1), "skills": {"slash": {}, "tool": {}}}
+    p1 = retro._goal_metrics([_row("a", 4), unplanned], {}, disc)["goals"]["P1"]
+    assert (p1["merged_prs_with_a_plan"], p1["merged_prs_unknown"]) == ("1/2", 2), p1
+    assert p1["unknown_prs"] == ["o/r#3", "o/r#4"], "no transcript says how they were made"
+    assert [r["ref"] for r in p1["unplanned_prs"]] == ["o/r#2"], p1["unplanned_prs"]
 
 
 def test_comment_batches_drop_bot_overviews_and_reuse_an_earlier_runs_tag_by_id(tmp_path: Path):
@@ -765,13 +767,18 @@ def test_gather_counts_sessions_the_collectors_could_not_read_in_full(tmp_path: 
 def test_draft_discovery_carries_each_prs_truncated_connections_and_counts_them():
     def pr(n: int, truncated: list[str]) -> dict:
         created = f"2026-11-0{n}T00:00:00Z"
-        return {"repo": "o/r", "number": n, "created_at": created, "state": "MERGED", "truncated": truncated}
+        size = {"additions": 1, "deletions": 0, "changed_files": 1}
+        return {"repo": "o/r", "number": n, "created_at": created, "state": "MERGED", "truncated": truncated, **size}
 
     disc = retro.draft_discovery(
         [], [pr(1, ["commits"]), pr(2, [])], {}, ["o/r"], date(2026, 11, 1), date(2026, 11, 30), "UTC"
     )
     assert [p["outcome"]["truncated"] for p in disc["prs"]] == [["commits"], []], disc["prs"]
     assert disc["sessions"]["prs_truncated"] == 1
+    disc["sessions"]["headless_left_out"] = 0
+    schema = retro._read_json(retro.SCHEMA)
+    assert retro_collate._undeclared(disc, schema, schema) == [], "every field the writer emits is declared"
+    assert [e.message for e in retro._STRICT_VALIDATOR(schema).iter_errors(disc)] == []
 
 
 def test_weekly_buckets_by_the_local_week_of_the_window_tz():
@@ -859,8 +866,8 @@ def test_draft_discovery_v3_names_how_each_pr_was_planned_and_sizes_it_without_g
     (tmp_path / "run" / "discovery.json").write_text(json.dumps(disc))
     retro.record(tmp_path / "run", {"control": []})
     p1 = retro._goal_metrics([planner, fork], {}, disc)["goals"]["P1"]
-    assert (p1["merged_prs_with_a_plan"], p1["merged_prs_planned_with_skill"]) == ("2/3", "1/2"), (
-        "#2 has no linked session, so it is outside the skill rate's denominator"
+    assert (p1["merged_prs_with_a_plan"], p1["merged_prs_planned_with_skill"]) == ("1/2", "1/2"), (
+        "#2 has no linked session, so it is outside both rates' denominator"
     )
     assert p1["median_changed_lines"]["unplanned"] == 12, "size excludes generated files"
 

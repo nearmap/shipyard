@@ -388,6 +388,8 @@ def test_collate_names_a_mac_rezipped_retro_by_its_folder_and_skips_appledouble(
     unzipped = tmp_path / "kai"
     unzipped.mkdir()
     (unzipped / "discovery.json").write_text(json.dumps(disc))
+    with zipfile.ZipFile(unzipped / "notes.zip", "w") as zf:
+        zf.writestr("notes.txt", "a zip that holds no retro")
     (unzipped / "._discovery.json").write_bytes(b"\x00\x05\x16\x07binary")
 
     summary = collate(tmp_path, tmp_path / "_out")
@@ -432,6 +434,7 @@ def test_collate_refuses_a_zip_holding_two_people_and_reports_a_missing_key_as_a
 SIGNAL = {"session": "s1", "skills": ["sy:ship"]}
 OWN = {"runs": 1, "kind": "skill", "source_found": True}
 PATTERN = {"id": "P1-1", "goal": "P1", "pattern": "p", "evidence": [], "why": "w"}
+FINDING = {"skill": "sy:ship", "class": "overclaim", "what": "w", "evidence": [], "fix": "f"}
 OFF_SCHEMA = {
     "forks as a list": ({"sessions": {"count": 1, "forks": ["a"]}}, None, "$.sessions.forks"),
     "forks as a string": ({"sessions": {"count": 1, "forks": "a"}}, None, "$.sessions.forks"),
@@ -451,6 +454,15 @@ OFF_SCHEMA = {
     ),
     "a source as a list": ({"patterns": [{**PATTERN, "source": ["own_words"]}]}, None, "$.patterns[0].source"),
     "approval status as an object": ({"approval": {"status": {"ok": True}}}, None, "$.approval.status"),
+    **{
+        f"a finding under shipyard_version {v!r}": (
+            {"shipyard_version": v, "shipyard_feedback": {"findings": [FINDING]}},
+            None,
+            "$.shipyard_version",
+        )
+        for v in (1.5, ["x"], {"k": 1})
+    },
+    "an unknown entry as a number": ({"unknown": [1.5]}, None, "$.unknown[0]"),
 }
 
 
@@ -518,3 +530,47 @@ def test_collate_folds_two_forks_of_an_unpooled_parent_into_one_chat_led_by_the_
     collate(tmp_path, tmp_path / "out")
     (ada,) = json.loads((tmp_path / "out" / "collation.json").read_text())["people"]
     assert (ada["sessions"]["chats"], ada["work_types"]) == (1, {"debug": 1}), ada
+
+
+def test_collate_pools_a_retro_seen_twice_once_and_reports_each_copy(tmp_path: Path):
+    """The zip, its extracted copy, and a re-serialised copy with the same window and `generated_at`."""
+    disc = _disc(own_skills=[{**OWN, "name": "rq", "runs": 3}], patterns=[PATTERN])
+    (tmp_path / "inbox").mkdir()
+    with zipfile.ZipFile(tmp_path / "inbox" / "retro-ada-2026-11-28.zip", "w") as zf:
+        zf.writestr("ada-discovery.json", json.dumps(disc))
+    _run(tmp_path, "ada", "ada", disc)
+    (tmp_path / "copy").mkdir()
+    (tmp_path / "copy" / "ada-discovery.json").write_text(json.dumps(disc, indent=2))
+
+    summary = collate(tmp_path, tmp_path / "out")
+
+    first = "inbox/retro-ada-2026-11-28.zip:ada-discovery.json"
+    dupes = [(d["file"], d["detail"]) for d in summary["drift"] if d["kind"] == "duplicate"]
+    assert dupes == [(f, f"same window as {first}") for f in ("ada/ada-discovery.json", "copy/ada-discovery.json")]
+    (ada,) = json.loads((tmp_path / "out" / "collation.json").read_text())["people"]
+    assert (len(ada["windows"]), ada["own_skills"][0]["runs"], len(ada["patterns"])) == (1, 3, 1), ada
+
+
+def test_collate_renders_a_count_no_window_carries_absent_never_zero(tmp_path: Path):
+    signals = [{"session": "s1", "skills": ["sy:ship"]}, {"session": "s2", "skills": [], "hook_blocks": 4}]
+    disc = _disc(
+        sessions={"shipyard": {"level": "regular"}},
+        own_skills=[{"name": "rq", "kind": "skill", "source_found": True}],
+        shipyard_feedback={"signals": {"sessions": signals}},
+        unknown="patterns[].why",
+    )
+    _run(tmp_path, "w1", "ada", disc)
+    collate(tmp_path, tmp_path / "out")
+    (ada,) = json.loads((tmp_path / "out" / "collation.json").read_text())["people"]
+    assert (ada["own_skills"][0]["runs"], ada["sessions"]["without_facets"], ada["unknown"]) == ("absent", "absent", [])
+    rates = ada["shipyard_signals"]
+    assert (rates["hook_blocks_per_session"], rates["compactions_per_session"]) == (4.0, "absent"), rates
+
+
+def test_collate_redacts_text_it_copies_from_facets_and_window_fields(tmp_path: Path):
+    _run(tmp_path, "w1", "ada", _disc(shipyard_version="/home/x/y"), [_facet("s1", approach=["/home/x/y"])])
+    summary = collate(tmp_path, tmp_path / "out")
+    body = (tmp_path / "out" / "collation.json").read_text()
+    assert "/home/" not in body and "/home/" not in Path(summary["collation_md"]).read_text(), body
+    assert json.loads(body)["redactions"]["path"] == 2, "one in the approach, one in the window's version"
+    assert summary["people"][0]["windows"][0]["shipyard_version"] == "[redacted path]", summary

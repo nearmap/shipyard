@@ -83,6 +83,7 @@ def test_a_breaking_recurrence_needs_two_earlier_accepting_rounds():
     derived = ship_events.derive({"gate_round_log": log}, cap=5)
     assert derived["breaking_recurrences"] == ["k"], "r was only ever rejected before; k2 is new; o has one earlier"
     assert derived["prior_accepts"] == {"k": 2, "o": 2, "r": 1, "k2": 1}
+    assert derived["recurrence_deferred"] == [], "a ride-along deferral without reason: recurrence is not capped"
 
 
 def _twice_accepted(*findings: dict[str, Any]) -> dict[str, Any]:

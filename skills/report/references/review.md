@@ -4,7 +4,7 @@ Each layer is read by agents who are told to find fault before the person sees i
 
 ## Readers
 
-Dispatch each reader as a fresh agent with the layer, the brief and the style contract. Brief it: do not praise; for each section, state its claim in one sentence; name each word or step you could not follow; return PASS or FIX per section, with the fix. Dispatch them in parallel. Resolve the model and effort from config (`${CLAUDE_PLUGIN_ROOT}/skills/shared/references/model-dispatch.md`).
+Dispatch each reader as a fresh `general-purpose` agent at this session's model, with the paths of what it reads (`cards.md` at PLAN, `report.md` and `out/*.json` at a layer), the brief and the style contract. Brief it: do not praise; for each section, state its claim in one sentence; name each word or step you could not follow; return PASS or FIX per section, with the fix. Dispatch them in parallel.
 
 - **Readability and explainability** runs on every layer and every plan. It reads as the brief's audience at the brief's depth. It flags any term not in the glossary or not standard in the field, any method a reader could not reproduce from the text, any number without its denominator, and any step in an argument that is assumed.
 - **Claims** runs on every layer. It checks four things:
@@ -35,8 +35,8 @@ Each `# Report ledger` entry is a `post-comment` whose `human` half says what ch
 
 ```text
 phase: <INTAKE | PLAN | BUILD layer n | REVIEW layer n | HANDOVER>
-brief: <comment id>
-style_contract: <board element id or path>
+brief: <comment id | none yet>
+style_contract: <path in board/ | none yet>
 record_extras: <the sections this output type adds>
 decisions:
 - <decision>: <reason>

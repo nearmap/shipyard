@@ -4,7 +4,7 @@ A plan on a board costs a drag to change. The same change after the build costs 
 
 ## The board
 
-Open a board from the Whiteboard Artifact type as `${CLAUDE_PLUGIN_ROOT}/skills/whiteboard/references/board.md` § Open layout does, and work it every turn as § Every turn does: read the elements and comments, answer every change and comment, write only what changes. Its folder is `scratch_dir {"identifier": "<task>"}/board/`.
+The board is an artifact the person can comment on, kept in `scratch_dir {"identifier": "<task>"}/board/` as `cards.md` (the source) and the published page. List the artifact types the account offers. When a Whiteboard type is listed, create the board from it, one element per card, and write only the elements that change. When none is listed, publish `cards.md` as a private page with one block per card, each block its own comment anchor. Either way, every turn starts by reading every comment and reply on the board, and answers each one before anything else.
 
 Lay it out in lanes:
 
@@ -22,14 +22,16 @@ Lay it out in lanes:
 
 ## Before the person sees it
 
-Run the plan reader (`review.md` § Readers) over the cards. Its tests are:
+Run the readability and the bias readers (`review.md` § Readers) over `cards.md`. Their tests here are:
 
 - would the reader at the brief's depth learn each goal from the evidence named;
 - is any section's claim stronger than its evidence;
 - is any baseline or reading direction biased, for example treating an older method as ground truth;
 - does every model-judge prompt avoid leaking the answer, such as dates, order words or which item is newer.
 
-Fold what it finds into the cards before the first question.
+Fold what they find into the cards before the person sees the board.
+
+To fill the data contract's cost, pilot the load as `build.md` § Background jobs says, on its slice only. Nothing runs beyond a pilot slice before sign-off.
 
 ## Holds and sign-off
 

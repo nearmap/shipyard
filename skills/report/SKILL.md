@@ -19,7 +19,7 @@ $ARGUMENTS
 
 On every invocation, and after any compaction or resume, before other work:
 
-1. `run_state {"ticket": "<task>"}`. It holds the phase, the open questions, the artifact URLs and versions, the head SHA and the next step.
+1. `run_state {"ticket": "<task>"}`; with none, this is INTAKE. It holds the phase, the open questions, the artifact URLs and versions, the head SHA and the next step.
 2. `get-issue` with `latest_comment_heading: "# Report ledger"` and read that entry's `agent_detail`: the brief, the style contract, the record's extra sections, every decision. The newest entry is a full snapshot.
 3. Re-read the reference for the current phase. A reference read earlier in this session is only a summary after compaction.
 
@@ -54,7 +54,7 @@ Load only the reference for the current phase. BUILD and REVIEW alternate once p
 
 ## Status line
 
-Every status turn opens with one line:
+Every status turn opens with one line, leaving out each field that does not exist yet:
 
 ```text
 <task> · <phase> · layer <n>/3 · artifact v<N> · open questions <k> · jobs <name p% ETA> · head <sha>

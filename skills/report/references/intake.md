@@ -21,7 +21,7 @@ Draft every answer from the Task, its links and the prior work first. Ask only f
 - **glossary source**: the host repo's glossary or term index (a docs corpus, a `glossary.md`, a terminology tool), found by searching the host repo first. When none exists, the plan's format lane starts one;
 - **done when**: the deliverable and who signs it off.
 
-Ask for the missing items in batched `AskUserQuestion` calls of up to four (`${CLAUDE_PLUGIN_ROOT}/skills/shared/references/user-interaction.md`). Put a definition or an audience question first: those are the answers that most often reset a plan later.
+Test each definition and target for a second reading (a count or a mean, per item or overall, which population) and ask the person to pick when one exists. Ask for the missing items in batched `AskUserQuestion` calls of up to four (`${CLAUDE_PLUGIN_ROOT}/skills/shared/references/user-interaction.md`). Put a definition or an audience question first: those are the answers that most often reset a plan later.
 
 ## 3. Post the brief
 

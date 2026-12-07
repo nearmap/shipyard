@@ -323,7 +323,7 @@ def _remote_reason(cmd: str, rest: list[str]) -> str | None:
 
 def _removes_only_inside(segment: str, cwd: str, root: Path | None) -> bool:
     """An `rm` whose every operand is strictly inside the sandbox root: how a sandbox mode clears build outputs."""
-    tokens = _tokens(segment)
+    tokens = _tokens(re.sub(r'(?:^|\s)(?:\d*>>?[&|]?|&>>?)(?:\s*[`)]*[^\s;&|)`]+)?', ' ', segment))
     operands = [t for t in tokens[1:] if not t.startswith('-')]
     return (
         root is not None
@@ -497,6 +497,10 @@ def _run_cases(root: Path) -> None:
                 (mode, 'Bash', {'command': f'rm -rf {root / "build" / "target"}'}, False),
                 (mode, 'Bash', {'command': f'rm -rf {root}'}, True),
                 (mode, 'Bash', {'command': f'rm -rf {root / "build"} src'}, True),
+                (mode, 'Bash', {'command': f'rm -rf {root / "build"} > /dev/null'}, False),
+                (mode, 'Bash', {'command': f'rm -rf {root / "build"} >/dev/null 2>&1'}, False),
+                (mode, 'Bash', {'command': f'rm -rf {root / "build"} > src/out.txt'}, True),
+                (mode, 'Bash', {'command': f"rm -rf {root / 'build'} '>' src"}, True),
                 (mode, 'Bash', {'command': f'rm -rf {root / ".." / "other"}'}, True),
                 (mode, 'Bash', {'command': f'rm -rf {root / "link"}'}, True),
             )

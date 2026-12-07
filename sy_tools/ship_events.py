@@ -61,7 +61,7 @@ class EventOwnedWrite(ValueError):
 
 class MalformedField(ValueError):
     """Input a resume or the round count could not use, refused whole: a `ship_state_update` write whose
-    `pending_question` a resume could not re-ask, or a GATE round entry missing one of `ROUND_KEYS`."""
+    `pending_question` a resume could not re-ask, or a GATE round entry missing one of `ROUND_KEYS` or with non-list `findings`."""
 
 
 EVENT_OWNED = {
@@ -84,12 +84,14 @@ def record_round(
     When the last round is one `open_round` opened for the same `reviewed_sha` and nothing has finished it,
     the entry fills that round in instead, so the worker's record and the hook's never count one pass twice.
     A re-send of the last recorded, unfinished round, equal on every `ROUND_KEYS` value, returns no fields.
-    An entry missing one of `ROUND_KEYS` raises `MalformedField`. A None `phase_checkpoint` or
+    An entry missing one of `ROUND_KEYS`, or whose `findings` is not a list, raises `MalformedField`. A None `phase_checkpoint` or
     `standards_reviewed_sha` leaves the saved value as it is.
     """
     missing = [k for k in ROUND_KEYS if k not in entry]
     if missing:
         raise MalformedField(f"SHIP-S01 round entry missing {', '.join(missing)}. Nothing was written.")
+    if not isinstance(entry["findings"], list):
+        raise MalformedField("SHIP-S01 round entry findings must be a list. Nothing was written.")
     log = _log(state)
     if _resent(log, entry):
         return {}

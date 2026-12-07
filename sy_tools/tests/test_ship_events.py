@@ -160,6 +160,13 @@ def test_a_round_entry_missing_a_round_key_is_refused_whole(state):
     assert state.read_text() == before, "a refused entry writes nothing, not even its checkpoint"
 
 
+def test_a_round_entry_with_non_list_findings_is_refused_whole(state):
+    before = state.read_text()
+    with pytest.raises(server.ToolError, match="findings must be a list"):
+        server.ship_gate_round(str(state), entry={**_round(), "findings": 1}, phase_checkpoint={"pushed": "c"})
+    assert state.read_text() == before
+
+
 def test_the_tool_owns_the_round_number_and_logs_a_generic_write_to_an_event_field(state):
     p = str(state)
     server.ship_gate_round(p, entry={**_round(), "round": 99, "legacy_note": "kept"}, phase_checkpoint={"pushed": "c"})

@@ -8,7 +8,7 @@ Resolve in order:
 2. repository docs/rules such as `CLAUDE.md`, `CONTRIBUTING.md`, `AUTHORING.md`, `.claude/rules/`, standards directories, language guides, and documents explicitly referenced by them;
 3. `fallback-risk.md` only when no applicable repo authority exists.
 
-When the caller names another repository's checkout, resolve for it: `get_config` with `repo` set to that checkout's absolute path, and tier 2 read from that checkout. Return `blocked` rather than fall to tier 3 when it has neither.
+When the caller names another repository's checkout, resolve for it: `get_config` with `repo` set to that checkout's absolute path, tier 1 read from disk (`<checkout>/.claude/skills/<name>/SKILL.md` and the references it names, which counts as invoking the skill; a missing file returns `blocked`), and tier 2 read from that checkout. Return `blocked` rather than fall to tier 3 when it has neither.
 
 Do not blend contradictions into a compromise; name and follow the higher authority.
 

@@ -44,6 +44,7 @@ import yaml
 
 from . import SERVER_NAME, SERVER_VERSION, config, memory, retro, secrets, ship_events, tracker, usage
 from . import preflight as preflight_cache  # aliased: the `preflight` tool below shadows the module name
+from . import retro_collate as retro_collate_module  # aliased: the `retro_collate` tool below shadows the module name
 from . import review_bundle as review_bundle_module  # aliased: the `review_bundle` tool below shadows the module name
 from . import run_state as run_states  # aliased: the `run_state` tool below shadows the module name
 from .atomic import atomic_write
@@ -1339,10 +1340,13 @@ def retro_collate(
     src: Annotated[str, Field(description="Folder of retro zips or run folders; `_`-named folders are skipped.")],
     out: Annotated[str, Field(description="Folder for collation.json and collation.md.")],
 ) -> dict[str, Any]:
-    """Join retros, newest window per person, marking any not yet approved, into `<out>/collation.json` and
-    `<out>/collation.md`. Returns `{collation_md, people, skipped_windows, themes_recipe}`."""
+    """Pool every retro window per person into `<out>/collation.json` and `<out>/collation.md`: sessions by id and
+    PRs by ref, the newest window winning on overlap, forks folded into their parent's chat, no window skipped.
+    Schema drift (errors, undeclared and absent keys, v2 caveats) and leaks left in `collation.md` or `themes.md`
+    are reported, never raised. Returns `{collation_md, people: [{name, windows: [{since, until, approval, schema,
+    shipyard_version}]}], drift, leaks, themes_recipe}`."""
     try:
-        return retro.collate(Path(src), Path(out))
+        return retro_collate_module.collate(Path(src), Path(out))
     except (*RETRO_REFUSALS, zipfile.BadZipFile) as exc:
         raise _retro_refusal("retro_collate", exc) from None
 

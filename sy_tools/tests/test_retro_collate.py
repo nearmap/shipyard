@@ -1,0 +1,428 @@
+"""`/sy:retro collate`: every window pooled per person, drift and leaks reported, team estimates computed in code."""
+
+import json
+from pathlib import Path
+import zipfile
+
+import pytest
+
+from sy_tools import retro
+from sy_tools.retro_collate import collate
+
+WINDOW = "2026-11-01..2026-11-28"
+
+
+def _disc(since: str = "2026-11-01", until: str = "2026-11-28", **extra: object) -> dict:
+    return {
+        "generated_at": f"{until}T00:00:00+00:00",
+        "approval": {"status": "approved"},
+        "window": {"since": since, "until": until},
+        "sessions": {"count": 1, "shipyard": {"level": "none"}},
+        **extra,
+    }
+
+
+def _facet(sid: str, **kw: object) -> dict:
+    return {
+        "session_id": sid,
+        "work_type": "build_feature",
+        "approach": ["planned"],
+        "outcome": "fully_achieved",
+        "outputs": [],
+        "human_turns": {},
+        "friction": {},
+        **kw,
+    }
+
+
+def _pr(ref: str, size: int, rounds: int = 0, hours: float | None = 1.0) -> dict:
+    return {
+        "ref": ref,
+        "sessions": [],
+        "link_evidence": {},
+        "size": {"additions": size, "deletions": 0},
+        "outcome": {"state": "MERGED", "review_rounds": rounds, "hours_to_merge": hours, "ci_failed_commits": 0},
+        "approach": "unknown",
+    }
+
+
+def _run(root: Path, folder: str, name: str, disc: dict, facets: list[dict] | None = None) -> None:
+    d = root / folder
+    d.mkdir(parents=True, exist_ok=True)
+    (d / f"{name}-discovery.json").write_text(json.dumps(disc))
+    if facets is not None:
+        (d / f"{name}-facets.jsonl").write_text("".join(json.dumps(f) + "\n" for f in facets))
+
+
+def _v2() -> dict:
+    """A discovery file valid against the schema at v2."""
+    return {
+        **_disc(),
+        "schema": "shipyard.discovery.v2",
+        "repos": ["acme/widgets"],
+        "sessions": {
+            "count": 1,
+            "linked_to_prs": 1,
+            "active_hours": 1.0,
+            "skills": {},
+            "agents": {},
+            "interventions": {},
+            "tool_errors": {},
+            "shipyard": {"sessions": 0, "level": "none"},
+        },
+        "prs": [{**_pr("acme/widgets#1", 10), "link_evidence": {"s1": ["pr_url"]}}],
+        "shipyard_usage": {},
+        "vision_closeness": {"rating": "close", "why": "w"},
+        "control": [],
+        "pain_points": [],
+        "unknown": [],
+        "analysis": {
+            "goals": {
+                "T1": {"prs_reworked_after_review": []},
+                "T3": {"by_class_share": {"output": 1.0}, "subagent_share": 0.5, "median_peak_context": 1000},
+            }
+        },
+        "patterns": [],
+    }
+
+
+def test_collate_joins_packaged_retros_one_column_per_person(tmp_path: Path):
+    """Ada's run records answer sources and a goal that does not apply; Bo's predates both fields."""
+    sourced = {
+        "vision_closeness": {"rating": "close", "why": "Ada says so", "source": "own_words"},
+        "patterns": [
+            {"id": "P4-1", "goal": "P4", "pattern": "acts early", "evidence": ["x:L1"], "why": "w"},
+            {"id": "P5-1", "goal": "P5", "pattern": "few PRs", "evidence": [], "why": "picked", "source": "option"},
+        ],
+        "not_applicable": {"P5": {"why": "research ends in documents", "source": "both", "planned_path": "spike"}},
+    }
+    for name, rating in (("Ada", "close"), ("Bo", "far")):
+        run = tmp_path / name
+        run.mkdir()
+        sid = f"s-{name.lower()}-1"
+        signal = {"skills": ["sy:doit"], "first_context": 100_000, "hook_blocks": 4, "clears": [], "handbacks": 0}
+        disc = _disc(
+            sessions={"count": 2, "shipyard": {"level": "light"}},
+            vision_closeness={"rating": rating, "why": f"{name} says so"},
+            patterns=[{"id": "P4-1", "goal": "P4", "pattern": "acts early", "evidence": ["x:L1"], "why": "w"}],
+            shipyard_feedback={
+                "signals": {"sessions": [{"session": sid[:8], **signal}, {"session": "other000", "hook_blocks": 0}]},
+                "findings": [
+                    {"skill": "sy:doit", "class": "wrong_route", "what": "w", "evidence": ["a:L1"], "fix": "f"},
+                    *(
+                        [{"skill": "sy:ship", "class": "overclaim", "what": "o", "evidence": [], "fix": "g"}]
+                        * (name == "Bo")
+                    ),
+                ],
+            },
+        )
+        disc |= sourced if name == "Ada" else {}
+        facet = _facet(sid, human_turns={"steering": 3, "factual": 1}, friction={"tool_or_env": 2}, outputs=["pr"])
+        (run / "facets.jsonl").write_text(json.dumps(facet) + "\n")
+        for f in ("analysis.md", "analysis-agents.md", retro.FEEDBACK_FILE):
+            (run / f).write_text("x")
+        disc["approval"] = {"status": "approved", "sha256": retro._approval_hashes(run, disc)}
+        (run / "discovery.json").write_text(json.dumps(disc))
+        retro.package(run, name)
+
+    summary = collate(tmp_path, tmp_path / "out")
+
+    assert [p["name"] for p in summary["people"]] == ["ada", "bo"], summary
+    md = (tmp_path / "out" / "collation.md").read_text()
+    assert "| steering | 0.75 | 0.75 |" in md and f"- bo [{WINDOW}] (far): Bo says so" in md and "Why: w" in md, md
+    assert "| tool_or_env | 2.0 | 2.0 |" in md, md
+    assert "| sy:doit / wrong_route | 1 | 1 | yes | unrecorded |" in md, md
+    assert "| sy:ship / overclaim |  | 1 |  | unrecorded |" in md, md
+    assert "| hook_blocks_per_session | 2.0 | 2.0 |" in md, md
+    assert f'- ada [{WINDOW}] (close): "Ada says so"' in md and md.index("- ada [") < md.index("- bo ["), md
+    assert "| answers by source | own_words 1, both 1, option 1, unmarked 1 | unmarked 2 |" in md, md
+    assert "Why: picked (pick)" in md and "- does not apply for 1 of 2:" in md, md
+    assert f'  - ada [{WINDOW}]: "research ends in documents" (with a pick) (planned path: spike)' in md, md
+    route = json.loads((tmp_path / "out" / "collation.json").read_text())["signatures"]["route_ending"]
+    assert [(r["signature"], r["head_count"]) for r in route] == [("ship -> pr", 2)], route
+
+
+def test_collate_groups_own_skills_by_closest_path_and_sums_runs_across_windows(tmp_path: Path):
+    rq = {"name": "rq", "kind": "skill", "runs": 3, "purpose": "answers a question", "closest": "research question"}
+    _run(tmp_path, "w1", "ada", _disc(own_skills=[rq]))
+    _run(tmp_path, "w2", "ada", _disc("2026-10-01", "2026-10-28", own_skills=[{**rq, "runs": 2}]))
+    _run(tmp_path, "w1", "bo", _disc(own_skills=[{**rq, "runs": 5}]))
+    _run(tmp_path, "w1", "cy", _disc())
+    collate(tmp_path, tmp_path / "out")
+    md = (tmp_path / "out" / "collation.md").read_text()
+    assert "### research question: 2 people, 1 independent\n" in md, md
+    assert "- ada rq (skill, 5 runs): answers a question" in md and "Possibly one origin with: bo." in md, md
+
+
+def test_collate_pools_every_window_counting_overlapping_sessions_and_prs_once(tmp_path: Path):
+    """Session s2 and PR #2 sit in both windows: the newer window's facet and row win; `_` folders are skipped."""
+    _run(
+        tmp_path,
+        "w48",
+        "ada",
+        _disc(
+            "2026-11-23",
+            "2026-11-29",
+            prs=[_pr("acme/widgets#1", 10, rounds=1), _pr("acme/widgets#2", 20, rounds=2)],
+            analysis={"goals": {"T1": {"prs_reworked_after_review": ["acme/widgets#1"]}}},
+        ),
+        [_facet("s1"), _facet("s2", outcome="mostly_achieved")],
+    )
+    _run(
+        tmp_path,
+        "w47",
+        "ada",
+        _disc(
+            "2026-11-16",
+            "2026-11-22",
+            prs=[_pr("acme/widgets#2", 20, rounds=9), _pr("acme/widgets#3", 30, rounds=4)],
+            analysis={"goals": {"T1": {"prs_reworked_after_review": ["acme/widgets#3"]}}},
+        ),
+        [_facet("s2", outcome="not_achieved"), _facet("s3", outcome="unclear")],
+    )
+    _run(tmp_path, "w49/_draft", "ada", _disc("2026-11-30", "2026-12-06"))
+
+    summary = collate(tmp_path, tmp_path / "out")
+
+    windows = [{"since": s, "until": u, "approval": "approved", "schema": None, "shipyard_version": None}
+               for s, u in (("2026-11-23", "2026-11-29"), ("2026-11-16", "2026-11-22"))]  # fmt: skip
+    assert summary["people"] == [{"name": "ada", "windows": windows}], summary
+    (ada,) = json.loads((tmp_path / "out" / "collation.json").read_text())["people"]
+    assert ada["sessions"] == {"with_facets": 3, "without_facets": 0, "chats": 3}, ada["sessions"]
+    assert ada["achieved_share"] == 1.0, "s2's newer facet (mostly_achieved) wins; s3 is unclear"
+    outcomes = ada["outcomes"]
+    assert (outcomes["merged_prs"], outcomes["median_review_rounds"]) == (3, 2), outcomes
+    assert (outcomes["size_basis"], outcomes["median_size"], outcomes["rework_share"]) == (
+        "additions+deletions",
+        20,
+        0.67,
+    ), outcomes
+    md = Path(summary["collation_md"]).read_text()
+    assert "- ada: 2026-11-16 to 2026-11-22, approved" in md and "- ada: 2026-11-23 to 2026-11-29" in md, md
+    assert Path(summary["themes_recipe"]).is_file()
+
+
+def test_collate_folds_a_fork_into_its_parents_chat_and_reads_a_v3_file_without_drift(tmp_path: Path):
+    v3 = {
+        **_v2(),
+        "schema": "shipyard.discovery.v3",
+        "shipyard_version": "1.51.0",
+        "prs": [
+            {
+                **_pr("acme/widgets#1", 10),
+                "planned_by": ["ticket", "skill"],
+                "size": {"additions": 400, "deletions": 0, "code_lines": 40, "generated_files": 2}
+                | {"generated_rule": "attributes"},
+            }
+        ],
+    }
+    v3["sessions"] = {
+        **v3["sessions"],
+        "count": 2,
+        "chats": 1,
+        "forks": {"f1000000": "p1000000"},
+        "shipyard": {"sessions": 2, "level": "regular"},
+    }
+    sig: dict = {"first_context": 1, "peak_context": 2, "compactions": 0, "clears": [], "tool_errors": {}}
+    sig |= dict.fromkeys(("validation_errors", "hook_blocks", "classifier_denials", "handbacks", "handback_chars"), 0)
+    sig |= {"ask_wait_minutes": [], "pointers": {}}
+    sessions = [{"session": s, "skills": [k], **sig} for s, k in (("p1000000", "sy:spec"), ("f1000000", "sy:ship"))]
+    v3["shipyard_feedback"] = {"summary": "s", "signals": {"sessions": sessions, "totals": {}}, "findings": []}
+    parent = _facet("p1000000", human_turns={"steering": 2}, friction={"tool_or_env": 1}, outputs=["plan"])
+    fork = _facet(
+        "f1000000",
+        work_type="debug",
+        outcome="not_achieved",
+        human_turns={"steering": 1, "factual": 1},
+        friction={"tool_or_env": 2},
+        outputs=["pr"],
+    )
+    _run(tmp_path, "w1", "ada", v3, [parent, fork])
+
+    summary = collate(tmp_path, tmp_path / "out")
+
+    assert summary["drift"] == [], summary["drift"]
+    (ada,) = json.loads((tmp_path / "out" / "collation.json").read_text())["people"]
+    assert ada["sessions"]["chats"] == 1 and ada["friction_per_chat"] == {"tool_or_env": 3.0}, ada
+    assert (ada["work_types"], ada["achieved_share"]) == ({"build_feature": 1}, 1.0), "the parent's facet leads"
+    assert ada["human_turn_share"] == {"steering": 0.75, "factual": 0.25}, ada
+    assert (ada["outcomes"]["size_basis"], ada["outcomes"]["median_size"]) == ("code_lines", 40), ada["outcomes"]
+    assert ada["outcomes"]["planned_share"] == 1.0, ada["outcomes"]
+    route = json.loads((tmp_path / "out" / "collation.json").read_text())["signatures"]["route_ending"]
+    assert [(r["signature"], r["people"]["ada"]) for r in route] == [("ship -> pr", {"n": 1, "N": 1})], route
+
+
+def test_collate_reports_drift_and_redacts_instead_of_refusing_a_v2_file(tmp_path: Path):
+    disc = _v2()
+    disc["prs"][0]["link_evidence"] = ["pr_url"]
+    disc["pains"] = disc.pop("pain_points")
+    disc["patterns"] = [{"id": "P1-1", "goal": "P1", "pattern": "p", "evidence": [], "why": "it cost $12.50"}]
+    disc["control"] = [{"stage": "plan", "wants": "see /home/someone/x, mail a@example.com, ask @someone"}]
+    _run(tmp_path, "w1", "ada", disc)
+
+    summary = collate(tmp_path, tmp_path / "out")
+
+    drift = {(d["kind"], d["path"], d["detail"]) for d in summary["drift"]}
+    assert {d["file"] for d in summary["drift"]} == {"w1/ada-discovery.json"}, summary["drift"]
+    assert {(k, p) for k, p, _ in drift if k == "schema_error"} == {
+        ("schema_error", "$"),
+        ("schema_error", "$.prs[0].link_evidence"),
+    }, drift
+    assert ("undeclared", "$.pains", "not in the discovery schema") in drift, drift
+    assert ("absent", "$.pain_points", "collate reads it") in drift, drift
+    assert {d for k, _, d in drift if k == "caveat"} == {
+        "forks not deduped",
+        "size includes generated files",
+        "findings untagged",
+    }, drift
+    body = json.loads((tmp_path / "out" / "collation.json").read_text())
+    assert body["redactions"] == {"dollar": 1, "path": 1, "email": 1, "handle": 1}, body["redactions"]
+    md = Path(summary["collation_md"]).read_text()
+    assert "it cost [redacted dollar]" in md and "$12.50" not in md, md
+    assert "see [redacted path], mail [redacted email], ask [redacted handle]" in md, md
+    assert summary["leaks"] == [] and body["leaks"] == [], body["leaks"]
+    assert body["people"][0]["outcomes"]["merged_prs"] == 1, "a window with drift is still pooled"
+
+
+def test_collate_flags_a_window_without_facets_and_renders_its_chat_measures_absent(tmp_path: Path):
+    _run(tmp_path, "w1", "ada", _disc(sessions={"count": 20, "shipyard": {"level": "none"}}))
+    _run(tmp_path, "w1", "bo", _disc(), [_facet("s1", friction={"tool_or_env": 1})])
+    collate(tmp_path, tmp_path / "out")
+    ada, bo = json.loads((tmp_path / "out" / "collation.json").read_text())["people"]
+    assert ada["windows"][0]["facets"] is False and ada["sessions"]["without_facets"] == 20, ada
+    assert (ada["friction_per_chat"], bo["friction_per_chat"]) == ("absent", {"tool_or_env": 1.0}), (ada, bo)
+    assert "| tool_or_env | absent | 1.0 |" in (tmp_path / "out" / "collation.md").read_text()
+
+
+def test_collate_estimates_size_against_outcomes_across_people_and_keeps_a_person_with_three_prs(tmp_path: Path):
+    """Expected rho, intervals and leave-one-out values computed once with scipy (`spearmanr`, `t.ppf`)."""
+    sizes = {
+        "ada": [10, 20, 30, 40, 50, 60, 70, 80],
+        "bo": [5, 15, 25, 35, 45, 55, 65, 75, 85],
+        "cy": [100, 90, 80, 70, 60, 50, 40, 30],
+        "di": [12, 24, 36, 48, 60, 72, 84, 96, 108, 120],
+        "ed": [10, 20, 30],
+    }
+    rounds = {
+        "ada": [0, 1, 1, 2, 2, 3, 4, 5],
+        "bo": [1, 2, 3, 4, 5, 6, 7, 8, 9],
+        "cy": [1, 0, 2, 1, 3, 0, 2, 1],
+        "di": [2, 2, 1, 3, 0, 4, 1, 5, 2, 3],
+        "ed": [1, 2, 3],
+    }
+    hours = {
+        "ada": [5.0, 3.5, 8.0, 2.0, 12.0, 6.5, 9.0, 20.0],
+        "bo": [1, 2, 1.5, 4, 3, 6, 5, 8, 7],
+        "cy": [24, 2, 5, 30, 1, 7, 3, 9],
+        "di": [None, 4, 6, 2, 10, 3, 12, 8, 15, 5],
+        "ed": [1, 2, 3],
+    }
+    for name, xs in sizes.items():
+        prs = [
+            _pr(f"acme/widgets#{name}{i}", x, r, h)
+            for i, (x, r, h) in enumerate(zip(xs, rounds[name], hours[name], strict=True))
+        ]
+        _run(tmp_path, "w1", name, _disc(prs=prs), [_facet(f"{name}-1", friction={"tool_or_env": 1})])
+
+    collate(tmp_path, tmp_path / "out")
+
+    body = json.loads((tmp_path / "out" / "collation.json").read_text())
+    est = body["team_estimates"]
+    h = est["hours_to_merge"]
+    assert h["estimate"] == {"k": 4, "rho": 0.654, "lo": -0.304, "hi": 0.954}, h["estimate"]
+    assert {k: (v.get("rho"), v["n"]) for k, v in h["people"].items()} == {
+        "ada": (0.69, 8),
+        "bo": (0.933, 9),
+        "cy": (0.071, 8),
+        "di": (0.45, 9),
+        "ed": (None, 3),
+    }, h["people"]
+    assert {k: (v["rho"], v["lo"], v["hi"]) for k, v in h["leave_one_out"].items()} == {
+        "ada": (0.639, -0.868, 0.993),
+        "bo": (0.438, -0.435, 0.886),
+        "cy": (0.766, -0.49, 0.988),
+        "di": (0.707, -0.811, 0.994),
+    }, h["leave_one_out"]
+    r = est["review_rounds"]
+    assert r["people"]["bo"] == {"n": 9, "rho": 1.0}, r["people"]
+    assert r["people"]["ed"] == {"n": 3, "note": "too few PRs for an estimate"}, r["people"]
+    assert r["estimate"] == {"k": 4, "rho": 0.926, "lo": -0.873, "hi": 1.0}, r["estimate"]
+    assert r["leave_one_out"]["bo"] == {"k": 3, "rho": 0.717, "lo": -0.991, "hi": 1.0}, r["leave_one_out"]
+    assert est["reworked"]["estimate"] == {"k": 0, "note": "fewer than 3 people"}, est["reworked"]
+    (friction,) = body["signatures"]["friction"]
+    assert friction["people"]["ed"] == {"n": 1, "N": 1} and friction["head_count"] == 5, friction
+    assert friction["three_or_more"] is True, friction
+    assert all("ed" in row["people"] for rows in body["signatures"].values() for row in rows), body["signatures"]
+    md = (tmp_path / "out" / "collation.md").read_text()
+    assert "too few PRs for an estimate (3)" in md and "| tool_or_env | 1/1 | 1/1 | 1/1 | 1/1 | 1/1 | 5 | yes |" in md
+
+
+def test_collate_scans_themes_for_leaks_and_names_under_proposed_changes(tmp_path: Path):
+    _run(tmp_path, "w1", "ada", _disc())
+    _run(tmp_path, "w1", "bo", _disc())
+    out = tmp_path / "out"
+    out.mkdir()
+    (out / "themes.md").write_text(
+        "# Themes\n\nbo and ada agree; it cost $12.50\n\n## Proposed changes\n\n- route plans, as Ada asked\n"
+        "- write to a@example.com\n\n## Retro fixes\n\n- bo saw a gap\n"
+    )
+    leaks = collate(tmp_path, out)["leaks"]
+    assert leaks == [
+        {"file": "themes.md", "kind": "dollar", "line": 3},
+        {"file": "themes.md", "kind": "email", "line": 8},
+        {"file": "themes.md", "kind": "name", "line": 7},
+    ], leaks
+    (out / "themes.md").write_text("# Themes\n\n## Changes\n\n- route plans\n")
+    assert collate(tmp_path, out)["leaks"] == [{"file": "themes.md", "kind": "no_section", "line": None}]
+
+
+def test_collate_names_a_mac_rezipped_retro_by_its_folder_and_skips_appledouble(tmp_path: Path):
+    """A retro unzipped and re-zipped on a Mac: no name prefix, a share folder, and `__MACOSX/._*` members."""
+    disc = _disc(until="2026-11-27")
+    (tmp_path / "wei").mkdir()
+    with zipfile.ZipFile(tmp_path / "wei" / "2026-11-29.zip", "w") as zf:
+        zf.writestr("retro-share-2026-11-27/discovery.json", json.dumps({**disc, "approval": {"status": "draft"}}))
+        zf.writestr("retro-share-2026-11-27/facets.jsonl", "")
+        zf.writestr("__MACOSX/retro-share-2026-11-27/._discovery.json", b"\x00\x05\x16\x07binary")
+    unzipped = tmp_path / "kai"
+    unzipped.mkdir()
+    (unzipped / "discovery.json").write_text(json.dumps(disc))
+    (unzipped / "._discovery.json").write_bytes(b"\x00\x05\x16\x07binary")
+
+    summary = collate(tmp_path, tmp_path / "_out")
+
+    approvals = [(p["name"], [w["approval"] for w in p["windows"]]) for p in summary["people"]]
+    assert approvals == [("kai", ["approved"]), ("wei", ["draft"])], summary
+    assert "| | kai | wei (draft) |" in (tmp_path / "_out" / "collation.md").read_text(), "a draft must be marked"
+
+
+def test_collate_keeps_two_anonymous_people_apart_and_refuses_a_run_folder_that_names_no_one(tmp_path: Path):
+    for folder in ("x", "y"):
+        (tmp_path / folder).mkdir()
+        with zipfile.ZipFile(tmp_path / folder / "retro-anonymous-2026-11-28.zip", "w") as zf:
+            zf.writestr("anonymous-discovery.json", json.dumps(_disc()))
+    summary = collate(tmp_path, tmp_path / "out")
+    names = [p["name"] for p in summary["people"]]
+    assert names == ["anonymous (x/retro-anonymous-2026-11-28.zip)", "anonymous (y/retro-anonymous-2026-11-28.zip)"]
+    (tmp_path / "2026-11-01_2026-11-28").mkdir()
+    (tmp_path / "2026-11-01_2026-11-28" / "discovery.json").write_text(json.dumps(_disc()))
+    with pytest.raises(AssertionError, match="names no person"):
+        collate(tmp_path, tmp_path / "out")
+    (tmp_path / "2026-11-01_2026-11-28").rename(tmp_path / "2026-11-01_2026-11-28-2")
+    with pytest.raises(AssertionError, match="names no person"):
+        collate(tmp_path, tmp_path / "out")
+
+
+def test_collate_refuses_a_zip_holding_two_people_and_reports_a_missing_key_as_absent(tmp_path: Path):
+    disc = {k: v for k, v in _disc().items() if k != "generated_at"}
+    (tmp_path / "team").mkdir()
+    with zipfile.ZipFile(tmp_path / "team" / "all.zip", "w") as zf:
+        zf.writestr("a/discovery.json", json.dumps(disc))
+        zf.writestr("b/discovery.json", json.dumps(disc))
+    with pytest.raises(AssertionError, match=r"holds two files named discovery\.json"):
+        collate(tmp_path, tmp_path / "out")
+    (tmp_path / "team" / "all.zip").unlink()
+    (tmp_path / "team" / "discovery.json").write_text(json.dumps(disc))
+    drift = collate(tmp_path, tmp_path / "out")["drift"]
+    absent = {"file": "team/discovery.json", "kind": "absent", "path": "$.generated_at", "detail": "collate reads it"}
+    assert absent in drift, drift

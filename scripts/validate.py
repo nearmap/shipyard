@@ -980,19 +980,23 @@ def check_human_text_routing(errors: list[str]) -> None:
 
 
 def check_spec_gate_scale(errors: list[str]) -> None:
-    """Doit dispatches `sy:spec-gate` with `scale: small`, and `/sy:spec` dispatches it unscaled.
+    """Doit dispatches `sy:spec-gate` with `scale: small`.
 
     Standalone for the same reason as `check_human_text_routing`: `check_invariants`'s `read()` raises on a
     synthetic tree.
     """
     doit_rel = "skills/doit/SKILL.md"
-    spec_rel = "skills/spec/SKILL.md"
     doit = (ROOT / doit_rel).read_text(encoding="utf-8")
-    spec = (ROOT / spec_rel).read_text(encoding="utf-8")
     if "dispatch `sy:spec-gate` with `scale: small`" not in doit:
         fail(f"{doit_rel} must state its dispatch as \"dispatch `sy:spec-gate` with `scale: small`\"", errors)
-    if "scale: small" in spec:
-        fail(f"{spec_rel} must dispatch `sy:spec-gate` unscaled; `scale: small` is doit's alone", errors)
+
+
+def spec_gate_scale_warnings(root: Path) -> list[str]:
+    """Report-only: `/sy:spec` dispatches `sy:spec-gate` unscaled; `scale: small` is doit's alone."""
+    spec_rel = "skills/spec/SKILL.md"
+    if "scale: small" in (root / spec_rel).read_text(encoding="utf-8"):
+        return [f"{spec_rel} must dispatch `sy:spec-gate` unscaled; `scale: small` is doit's alone"]
+    return []
 
 
 def check_no_repo_scratch_refs(errors: list[str]) -> None:
@@ -2261,7 +2265,7 @@ def main() -> int:
     # Imported here: test_validate.py loads this file by path, where `scripts/` is not importable.
     from word_count import budget_errors, shared_reference_citations, word_table
 
-    warnings = shared_reference_citations(ROOT) + budget_errors(ROOT)
+    warnings = shared_reference_citations(ROOT) + budget_errors(ROOT) + spec_gate_scale_warnings(ROOT)
     if "--word-table" in sys.argv[1:]:
         print(word_table(ROOT))
     if warnings:

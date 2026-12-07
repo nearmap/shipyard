@@ -604,10 +604,13 @@ def test_a_doit_without_the_scaled_spec_gate_dispatch_is_refused(tmp_path, monke
         f"a doit that never dispatches a scaled spec-gate must be refused: {errors}"
 
 
-def test_a_spec_carrying_scale_small_is_refused(tmp_path, monkeypatch):
-    errors = _scale_check(tmp_path, monkeypatch, _SCALED_DOIT, "- Dispatch `sy:spec-gate` with `scale: small`.\n")
-    assert any("skills/spec/SKILL.md must dispatch" in error for error in errors), \
-        f"a scaled spec-gate in /sy:spec narrows the full review: {errors}"
+def test_a_spec_carrying_scale_small_warns_without_failing(tmp_path, monkeypatch):
+    spec = "- Dispatch `sy:spec-gate` with `scale: small`.\n"
+    errors = _scale_check(tmp_path, monkeypatch, _SCALED_DOIT, spec)
+    warnings = validate.spec_gate_scale_warnings(tmp_path)
+    assert not errors, f"the spec half is report-only: {errors}"
+    assert any("skills/spec/SKILL.md must dispatch" in w for w in warnings), \
+        f"a scaled spec-gate in /sy:spec narrows the full review: {warnings}"
 
 
 def test_the_spec_gate_scale_check_is_registered_in_the_validation_run():

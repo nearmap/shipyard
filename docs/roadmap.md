@@ -110,7 +110,7 @@ These are the paths Shipyard is building toward. Work that fits one of them is n
 ### Phase 2: Learn how each of us works
 
 - Goal: get evidence of how each person works, linked to PR outcomes, so the standard outputs come from the team. Serves P2, T2.
-- `/sy:retro` discovery mode runs on each person's machine. Code builds the session table, links sessions to PRs, and pulls PR outcomes from git and GitHub. The model reads only flagged sessions, within a budget.
+- `/sy:retro` discovery mode runs on each person's machine. Code builds the session table, links sessions to PRs, and pulls PR outcomes from git and GitHub. A cheap model classifies every session from its digest.
 - An interview after the analysis fills a fixed schema. Unknown fields stay unknown. Nothing leaves the machine before the person approves it.
 - Approaches are recorded in the person's own words first, beside a label, and a session may have more than one stage. The team names them in Phase 3.
 - Links from a session to a PR need the repo, and the session must overlap the PR's lifetime. A PR URL that is only mentioned is not a link. Unpriced or unlinked work is reported as unknown, not as zero.
@@ -119,7 +119,7 @@ These are the paths Shipyard is building toward. Work that fits one of them is n
 
 ### Phase 3: Agree as a team
 
-Status: planned.
+Status: `/sy:retro collate` pools discovery files in code; grouping approaches and agreeing the practice list are planned.
 
 - Goal: pool the discovery files into one view of how the team works, and decide with the team what Phases 5 to 8 build. Serves P2, P3, T2.
 - `/sy:retro` team mode pools in code, groups approaches, names the outputs each approach produces, ranks pain points by how many people they affect, and agrees a short practice list backed by outcome data.

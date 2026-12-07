@@ -2,6 +2,7 @@
 
 import json
 from pathlib import Path
+import struct
 import zipfile
 
 import pytest
@@ -210,6 +211,7 @@ def test_collate_folds_a_fork_into_its_parents_chat_and_reads_a_v3_file_without_
         "prs": [
             {
                 **_pr("acme/widgets#1", 10),
+                "sessions": ["p1000000"],
                 "planned_by": ["ticket", "skill"],
                 "size": {"additions": 400, "deletions": 0, "code_lines": 40, "generated_files": 2}
                 | {"generated_rule": "attributes"},
@@ -486,6 +488,39 @@ def test_collate_reports_an_unreadable_zip_and_pools_the_rest(tmp_path: Path):
     assert [d["kind"] for d in bad] == ["schema_error"], summary["drift"]
 
 
+@pytest.mark.parametrize(
+    "edits",
+    [
+        pytest.param([(b"PK\x01\x02", 8, "<H", 0x0800), (b"PK\x01\x02", 46, "<B", 0xFF)], id="utf8-flag-bad-name"),
+        pytest.param([(b"PK\x01\x02", 10, "<H", 93)], id="stored-member-labelled-zstandard"),
+    ],
+)
+def test_collate_reports_a_zip_with_a_corrupt_entry_and_pools_the_rest(
+    tmp_path: Path, edits: list[tuple[bytes, int, str, int]]
+):
+    _run(tmp_path, "w1", "ada", _disc())
+    bad = tmp_path / "kai.zip"
+    with zipfile.ZipFile(bad, "w") as zf:
+        zf.writestr("kai-discovery.json", json.dumps(_disc()))
+    raw = bytearray(bad.read_bytes())
+    for signature, offset, fmt, value in edits:
+        struct.pack_into(fmt, raw, raw.rfind(signature) + offset, value)
+    bad.write_bytes(bytes(raw))
+    summary = collate(tmp_path, tmp_path / "out")
+    assert [p["name"] for p in summary["people"]] == ["ada"], summary
+    assert [d["kind"] for d in summary["drift"] if d["file"] == "kai.zip"] == ["schema_error"], summary["drift"]
+
+
+def test_collate_counts_only_prs_linked_to_a_session_in_the_planned_share(tmp_path: Path):
+    linked = {**_pr("acme/widgets#1", 10), "sessions": ["s1"], "planned_by": ["ticket"]}
+    ticketed = {**_pr("acme/widgets#2", 10), "planned_by": ["ticket"]}
+    unticketed = {**_pr("acme/widgets#3", 10), "planned_by": []}
+    _run(tmp_path, "w1", "ada", _disc(prs=[linked, ticketed, unticketed]), [_facet("s1")])
+    collate(tmp_path, tmp_path / "out")
+    (ada,) = json.loads((tmp_path / "out" / "collation.json").read_text())["people"]
+    assert (ada["outcomes"]["merged_prs"], ada["outcomes"]["planned_share"]) == (3, 1.0), ada["outcomes"]
+
+
 def test_collate_leaves_unmeasured_rework_and_unsized_prs_out_of_shares_medians_and_pairs(tmp_path: Path):
     """#1 is reworked and #2 is not in a window measuring rework; #3's window does not measure it; #2 has no size."""
     unsized = {**_pr("acme/widgets#2", 0), "size": {}}
@@ -712,3 +747,16 @@ def test_collate_skips_directories_named_like_a_retro(tmp_path: Path):
     (tmp_path / "x-discovery.json").mkdir()
     (tmp_path / "y.zip").mkdir()
     assert [p["name"] for p in collate(tmp_path, tmp_path / "out")["people"]] == ["ada"]
+
+
+def test_collate_reports_a_path_that_is_not_a_readable_file(tmp_path: Path):
+    _run(tmp_path, "w1", "ada", _disc())
+    (tmp_path / "kai").mkdir()
+    (tmp_path / "kai" / "kai-discovery.json").symlink_to(tmp_path / "gone.json")
+    (tmp_path / "bo.zip").symlink_to(tmp_path / "gone.zip")
+    summary = collate(tmp_path, tmp_path / "out")
+    assert [p["name"] for p in summary["people"]] == ["ada"], summary
+    found = sorted((d["file"], d["kind"], d["detail"]) for d in summary["drift"] if not d["file"].startswith("w1/"))
+    expected = [("bo.zip", "schema_error", "not a readable file")]
+    expected += [("kai/kai-discovery.json", "schema_error", "not a readable file")]
+    assert found == expected, summary["drift"]

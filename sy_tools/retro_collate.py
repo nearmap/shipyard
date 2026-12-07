@@ -17,11 +17,23 @@ from typing import Any, TypeGuard
 import zipfile
 import zlib
 
+from compression import zstd
+
 from . import retro
 from .atomic import atomic_write
 
 V3 = "shipyard.discovery.v3"
-UNREADABLE_ZIP = (zipfile.BadZipFile, zlib.error, lzma.LZMAError, EOFError, RuntimeError, NotImplementedError, OSError)
+UNREADABLE_ZIP = (
+    zipfile.BadZipFile,
+    ValueError,
+    OSError,
+    EOFError,
+    zlib.error,
+    lzma.LZMAError,
+    zstd.ZstdError,
+    RuntimeError,
+    NotImplementedError,
+)
 MIN_PAIRS = 8
 OUTCOMES = ("review_rounds", "hours_to_merge", "ci_failed_commits", "reworked")
 ROUTES = (
@@ -176,7 +188,7 @@ def _rank(copy: dict[str, Any]) -> tuple[bool, bool, str, str]:
 def _retros(src: Path, drift: list[dict[str, Any]]) -> list[tuple[str, str, bytes, str, bytes | None]]:
     """`(person, discovery label, discovery bytes, facets label, facets bytes or None)` per retro under `src`.
 
-    An unreadable zip is reported in `drift` and skipped.
+    An unreadable zip, or a path that is not a readable file, is reported in `drift` and skipped.
     """
     found = []
 
@@ -191,8 +203,11 @@ def _retros(src: Path, drift: list[dict[str, Any]]) -> list[tuple[str, str, byte
         return f"anonymous ({source.relative_to(src)})" if name == "anonymous" else name
 
     packaged: dict[Path, set[str]] = {}
-    for z in sorted(z for z in src.rglob("*.zip") if z.is_file() and kept(z)):
+    for z in sorted(z for z in src.rglob("*.zip") if not z.is_dir() and kept(z)):
         label = str(z.relative_to(src))
+        if not z.is_file():
+            drift.append(_drift(label, "schema_error", "$", "not a readable file"))
+            continue
         here = []
         try:
             with zipfile.ZipFile(z) as zf:
@@ -221,7 +236,10 @@ def _retros(src: Path, drift: list[dict[str, Any]]) -> list[tuple[str, str, byte
             continue
         found += here
         packaged.setdefault(z.parent, set()).update(owner for owner, *_ in here)
-    for d in sorted(d for d in src.rglob("*discovery.json") if d.is_file() and kept(d) and not appledouble(d.name)):
+    for d in sorted(d for d in src.rglob("*discovery.json") if not d.is_dir() and kept(d) and not appledouble(d.name)):
+        if not d.is_file():
+            drift.append(_drift(str(d.relative_to(src)), "schema_error", "$", "not a readable file"))
+            continue
         prefix = d.name[: -len("discovery.json")]
         owners = packaged.get(d.parent, set())
         if not prefix and len(owners) == 1:
@@ -530,7 +548,7 @@ def _outcomes(merged: list[dict[str, Any]], reworked: dict[str, bool | None], ca
     sizes = [s for p in merged if (s := _size(p))]
     bases = {b for _, b in sizes}
     known = [rw for p in merged if (rw := reworked[p["ref"]]) is not None]
-    planned = [p for p in merged if "planned_by" in p]
+    planned = [p for p in merged if "planned_by" in p and p.get("sessions")]
 
     def med(key: str) -> float | None:
         return _median([v for p in merged if _number(v := _dig(p, "outcome", key))])

@@ -14,6 +14,7 @@ from typing import Any
 
 PHASES = ("START", "BUILD", "GATE")
 ACCEPTS = frozenset({"accepted", "deferred"})
+RECURRENCE = "recurrence"
 NEXT_ROUND_CAUSES = frozenset({"gate-finding", "ci-fix", "automated-reviewer", "human-thread", "drift", "rebase"})
 ROUND_KEYS = ("reviewed_sha", "verdict", "findings")
 SOURCES = frozenset({"gate", "repo-review", "automated-reviewer", "human"})
@@ -85,6 +86,8 @@ def record_round(
     When the last round is one `open_round` opened for the same `reviewed_sha` and nothing has finished it,
     the entry fills that round in instead, so the worker's record and the hook's never count one pass twice.
     A re-send of the last recorded, unfinished round, equal on every `ROUND_KEYS` value, returns no fields.
+    An accepted non-breaking finding whose key two earlier rounds accepted is recorded `deferred` with
+    `reason: recurrence`, and a re-send matches the saved round capped or as sent.
     An entry missing one of `ROUND_KEYS`, or whose `findings` is not a list, raises `MalformedField`.
     A None `phase_checkpoint` or `standards_reviewed_sha` leaves the saved value as it is.
     """
@@ -95,6 +98,10 @@ def record_round(
         raise MalformedField("SHIP-S01 round entry findings must be a list. Nothing was written.")
     _check_findings(entry["findings"])
     log = _log(state)
+    entry = {**entry, "findings": list(entry["findings"])}
+    if _resent(log, entry):
+        return {}
+    _cap_recurrences(entry["findings"], _accept_rounds(log[:-1]))
     if _resent(log, entry):
         return {}
     total = int(state.get("gate_rounds_total") or 0)
@@ -112,6 +119,7 @@ def record_round(
     if total != len(log):
         illegal.append(f"SHIP-S03 gate_rounds_total {total} disagreed with {len(log)} logged rounds before this one")
     illegal += _finding_labels(entry.get("findings"))
+    _cap_recurrences(entry["findings"], _accept_rounds(log))
     round_no = max(total, len(log)) + 1
     fields = {
         "gate_round_log": [*log, {"terminal_pass": False, **entry, "round": round_no}],
@@ -181,11 +189,16 @@ def generic_write(state: dict[str, Any], fields: dict[str, Any]) -> dict[str, An
 
 
 def add_findings(state: dict[str, Any], findings: list[dict[str, Any]]) -> dict[str, Any]:
-    """Fields appending a late triage's findings to the last logged round, which must not be finished yet."""
+    """Fields appending a late triage's findings to the last logged round, which must not be finished yet.
+
+    Recurrences are capped as `record_round` caps them.
+    """
     _check_findings(findings)
     log = _log(state)
     if not log or not isinstance(log[-1], dict):
         return _with_log(state, {}, "gate_round_findings", ["SHIP-S08 findings added with no round logged"])
+    findings = list(findings)
+    _cap_recurrences(findings, _accept_rounds(log[:-1]))
     illegal = _finding_labels(findings)
     if "human_thread_fix" in log[-1]:
         illegal.append(f"SHIP-S08 findings added to round {log[-1].get('round')} after it finished")
@@ -213,7 +226,8 @@ def derive(state: dict[str, Any], cap: int) -> dict[str, Any]:
     human-thread fix, numbered past `gate_rounds_budget_base` by its own integer `round`, else its log position. A
     round not yet finished counts, so an interrupted round never frees budget. The pass after a round that accepted
     only non-breaking findings is terminal; a terminal pass that fixed some is followed by one more, which fixes
-    none (`terminal_may_fix`).
+    none (`terminal_may_fix`). `recurrence_deferred` lists the keys whose accepting findings, in the latest round
+    that accepted them, are all recurrence deferrals.
     """
     raw = _log(state)
     log = [e for e in raw if isinstance(e, dict)]
@@ -234,6 +248,7 @@ def derive(state: dict[str, Any], cap: int) -> dict[str, Any]:
         "budget": {"used": used, "cap": cap, "left": max(cap - used, 0), "base": base},
         "prior_accepts": dict(_accept_rounds(log).most_common()),
         "breaking_recurrences": breaking_recurrences,
+        "recurrence_deferred": _recurrence_deferred(log),
         "next_pass_terminal": _all_low(last) and not (last.get("terminal_pass") and prev.get("terminal_pass")),
         "terminal_may_fix": not last.get("terminal_pass"),
     }
@@ -255,16 +270,38 @@ def _all_low(entry: dict[str, Any]) -> bool:
     )
 
 
-def _accept_rounds(log: list[dict[str, Any]]) -> Counter[str]:
+def _accept_rounds(log: list[Any]) -> Counter[str]:
     """How many rounds recorded each root cause with an accept disposition."""
     counts: Counter[str] = Counter()
     for e in log:
-        counts.update({f["root_cause_key"] for f in _findings(e) if f.get("disposition") in ACCEPTS})
+        if isinstance(e, dict):
+            counts.update({f["root_cause_key"] for f in _findings(e) if f.get("disposition") in ACCEPTS})
     return counts
 
 
+def _recurrence_deferred(log: list[dict[str, Any]]) -> list[str]:
+    capped: dict[str, bool] = {}
+    for e in log:
+        accepting: dict[str, list[dict[str, Any]]] = {}
+        for f in _findings(e):
+            if f.get("disposition") in ACCEPTS:
+                accepting.setdefault(f["root_cause_key"], []).append(f)
+        for key, found in accepting.items():
+            capped[key] = all(f["disposition"] == "deferred" and f.get("reason") == RECURRENCE for f in found)
+    return sorted(k for k, deferred in capped.items() if deferred)
+
+
+def _cap_recurrences(findings: list[Any], earlier: Counter[str]) -> None:
+    """Rewrite, in place, each accepted non-breaking finding whose key `earlier` counts twice to a recurrence
+    deferral. A finding with no `impact` counts as breaking and is never capped."""
+    for i, f in enumerate(findings):
+        key = f.get("root_cause_key") if isinstance(f, dict) else None
+        if key and f.get("disposition") in ACCEPTS and f.get("impact") == "non-breaking" and earlier[key] >= 2:
+            findings[i] = {**f, "disposition": "deferred", "reason": RECURRENCE}
+
+
 def _check_findings(findings: list[Any]) -> None:
-    keys = ("root_cause_key", "disposition", "impact", "source", "kind")
+    keys = ("root_cause_key", "disposition", "impact", "source", "kind", "reason")
     for f in findings:
         if not isinstance(f, dict) or any(f.get(k) is not None and not isinstance(f[k], str) for k in keys):
             raise MalformedField("SHIP-S01 each finding must be a dict with string key fields. Nothing was written.")

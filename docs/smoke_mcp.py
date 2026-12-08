@@ -10,7 +10,7 @@ so that project's board is the one smoked. This file names no tracker and import
 `validate_config` runs first so the transcript reports whichever one the server resolved.
 
 Verbs exercised: preflight, create-issue, create-child, get-issue, update-issue, find-issues,
-  set-status, assign, link-parent, add-dependency, add-label, post-comment, post-log, link-pr,
+  set-status, assign, link-parent, add-dependency, add-link, add-label, post-comment, post-log, link-pr,
   attach-artifact, type-convert, attachment-download, attachment-update.
 
 Also exercised, serving no canonical verb: `plan_file` — posted a two-part plan comment and recovered
@@ -93,6 +93,7 @@ VERB_TOOLS: dict[str, str] = {
     "assign": "assign",
     "link-parent": "link-parent",
     "add-dependency": "add-dependency",
+    "add-link": "add-link",
     "add-label": "add-label",
     "post-comment": "post-comment",
     "post-log": "post-log",
@@ -281,6 +282,8 @@ class Smoke:
                 f"the tracker did not confirm that {second} is blocked by {first}",
             )
 
+        await self._add_link(second, first)
+
         await self.call("add-label", {"issue": first, "label": SMOKE_LABEL})
         await self.call("assign", {"issue": first, "assignee": "@me"})
         for status in STATUSES:
@@ -435,6 +438,45 @@ class Smoke:
             print("        the canonical verb surface has no delete verb, so removal stays manual.")
         return 1 if self.failures else 0
 
+    async def _add_link(self, issue: str, target: str) -> None:
+        """Link `issue` relates `target`, read both ends, and re-add to prove nothing is written twice.
+
+        Called on the client directly rather than through `call`, which tallies any error as a FAIL: a
+        tracker with no native relation refuses by contract, so which path ran is printed and the run's
+        evidence has to show it.
+        """
+        args = {"issue": issue, "target": target, "kind": "relates"}
+        if "add-link" not in self.available:
+            self._fail("add-link", "the server exposes no tool named 'add-link'")
+            return
+        result = await self.client.call_tool("add-link", args)
+        text = "".join(getattr(block, "text", "") for block in result.content)
+        if result.is_error:
+            print("==> add-link path: refused")
+            self._pass("add-link", f"refused: {text}")
+            return
+        print("==> add-link path: created")
+        self._pass("add-link", "add-link")
+        self.check("add-link", bool(json.loads(text).get("verified")), f"the tracker did not confirm the link: {text}")
+        counts: dict[str, int] = {}
+        for end, other, direction in ((issue, target, "to"), (target, issue, "from")):
+            read = await self.call("get-issue", {"issue": end})
+            entries = [
+                e for e in ((read or {}).get("links") or {}).get("relates", [])
+                if e.get("issue") == other and e.get("direction") == direction
+            ]
+            counts[end] = len(entries)
+            self.check("add-link", len(entries) == 1, f"{end} reads {len(entries)} relates links to {other}: {read}")
+        again = await self.call("add-link", args)
+        self.check(
+            "add-link",
+            again is not None and again.get("created") is False,
+            f"re-adding the same link did not report created: false: {again}",
+        )
+        read = await self.call("get-issue", {"issue": issue})
+        after = [e for e in ((read or {}).get("links") or {}).get("relates", []) if e.get("issue") == target]
+        self.check("add-link", len(after) == counts[issue], f"the re-add changed the link count: {after}")
+
     def _pass(self, verb: str, detail: str) -> None:
         """Count and print one passing verb."""
         self.passed += 1
@@ -486,7 +528,7 @@ def _self_test() -> None:
     )
     # Unique verb-serving tools, so `NON_VERB_SMOKED_TOOLS` is deliberately not folded in: a tool that
     # serves no verb is not a nineteenth verb-serving one, and unioning it here would corrupt the figure.
-    assert len(REQUIRED_TOOLS) == 17, sorted(REQUIRED_TOOLS)
+    assert len(REQUIRED_TOOLS) == 18, sorted(REQUIRED_TOOLS)
     assert not (REQUIRED_TOOLS | UNEXERCISED_TOOLS) & NON_VERB_SMOKED_TOOLS, (
         "a non-verb smoked tool is also named as verb-serving or as unexercised; the three sets partition "
         f"the surface: {sorted((REQUIRED_TOOLS | UNEXERCISED_TOOLS) & NON_VERB_SMOKED_TOOLS)}"

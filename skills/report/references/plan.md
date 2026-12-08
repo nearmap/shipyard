@@ -37,7 +37,7 @@ To fill the data contract's cost, run steps 1 and 2 of `build.md` § Background 
 
 The board needs no approval before work starts. When it is published, tell the person it is up, then start the first pass: the content layer (`build.md` § Layers) on the pilot slice, for every section. The person judges the approach from that first result and from the board together.
 
-A full run starts on its own after its pilot (`build.md` § Background jobs), except when an open question touches its method: a definition, a filter, a population or a threshold that it computes with. That run waits for the answer. Say which runs wait, and on which question, in the status turn. Put the questions that block a run first in Open questions.
+A full run starts on its own after its pilot (`build.md` § Background jobs), except when an open question touches its method: a definition, a filter, a population or a threshold that it computes with. That run waits for the answer. When the person asks to approve methods before full runs, every full run waits for their go; record that as a decision. Say which runs wait, and on which question, in the status turn. Put the questions that block a run first in Open questions.
 
 ## Holds
 

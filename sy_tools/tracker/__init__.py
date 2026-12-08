@@ -138,7 +138,7 @@ class TrackerAdapter(Protocol):
     async def add_link(self, issue: str, target: str, kind: str) -> dict:
         """Record that `issue` `kind` `target`, one of `LINK_KINDS`, and verify it by re-reading.
 
-        An existing identical link is a success that writes nothing. A kind the tracker cannot express
+        An existing identical link is a success that writes nothing. A kind the adapter does not support
         is a `TrackerError`, never a stand-in.
         """
         ...

@@ -54,6 +54,9 @@ def anyio_backend() -> str:
     return "asyncio"
 
 
+_NO_LINKS = {"relatesTo": {"totalCount": 0, "nodes": []}, "duplicateOf": None}
+
+
 class _FakeSubprocess:
     """Stands in for the `subprocess` module inside the adapter: records argv, replays results."""
 
@@ -62,6 +65,7 @@ class _FakeSubprocess:
         self.calls: list[list[str]] = []
         self.kwargs: list[dict[str, object]] = []
         self.threads: list[int] = []
+        self.graphql: tuple[int, str, str] = _json({"data": {"repository": {"issue": _NO_LINKS}}})
         self.PIPE = subprocess.PIPE
         self.DEVNULL = subprocess.DEVNULL
         self.TimeoutExpired = subprocess.TimeoutExpired
@@ -70,6 +74,9 @@ class _FakeSubprocess:
         self.calls.append(list(argv))
         self.kwargs.append(dict(kwargs))
         self.threads.append(threading.get_ident())
+        if argv[1:3] == ["api", "graphql"]:
+            code, out, err = self.graphql
+            return subprocess.CompletedProcess(argv, code, out, err)
         assert self.results, f"unexpected extra gh call: {argv}"
         code, out, err = self.results.pop(0)
         return subprocess.CompletedProcess(argv, code, out, err)
@@ -230,6 +237,13 @@ def _board_items(
         ],
         "totalCount": len(urls),
     }
+
+
+def _links_reply(related: list[str] | None = None, duplicate_of: str | None = None, total: int | None = None) -> tuple:
+    nodes = [{"number": int(u.rsplit("/", 1)[-1]), "url": u} for u in related or []]
+    node = {"relatesTo": {"totalCount": len(nodes) if total is None else total, "nodes": nodes}}
+    node["duplicateOf"] = {"number": 3, "url": duplicate_of} if duplicate_of else None
+    return _json({"data": {"repository": {"issue": node}}})
 
 
 def _issue_view() -> dict:
@@ -815,11 +829,45 @@ async def test_get_issue_reports_board_values_relations_labels_and_comments(monk
         f"a relation gh returned in full must not read as clipped: {issue}"
     )
     assert issue["labels"] == ["shipyard", "bug"], issue["labels"]
-    assert issue["links"] == {}, "no non-blocking relation exists here to report"
+    assert issue["links"] == {}, "an issue with no relatesTo and no duplicateOf reports no links"
     assert issue["comments"] == [
         {"id": "IC_1", "author": "octocat", "created": "2026-07-31T00:00:00Z", "body": "a note"}
     ], issue["comments"]
     assert issue["body"].startswith("## Context"), "this tracker is native Markdown; nothing may convert the body"
+
+
+@pytest.mark.anyio
+async def test_get_issue_reads_relates_and_duplicate_of_from_graphql(monkeypatch, board):
+    fake = _install(monkeypatch, _json(_issue_view()), _json(_items()))
+    fake.graphql = _links_reply([CHILD_URL, PARENT_URL], duplicate_of=BLOCKER_URL)
+
+    issue = await adapter.GithubAdapter().get_issue("7")
+
+    assert issue["links"] == {
+        "relates": [{"issue": CHILD_URL, "direction": "to"}, {"issue": PARENT_URL, "direction": "to"}],
+        "duplicates": [{"issue": BLOCKER_URL, "direction": "to"}],
+    }, issue["links"]
+    call = next(c for c in fake.calls if c[1:3] == ["api", "graphql"])
+    assert "owner=octocat" in call and "name=repo" in call and "number=7" in call, call
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "reply",
+    [
+        (1, "", "GraphQL: boom"),
+        _json({"errors": [{"message": "boom"}], "data": None}),
+        _json({"data": {"repository": {"issue": None}}}),
+        _links_reply([CHILD_URL], total=150),
+    ],
+    ids=["gh-failure", "graphql-errors", "no-issue", "truncated"],
+)
+async def test_get_issue_fails_rather_than_reporting_links_it_could_not_read_whole(monkeypatch, board, reply):
+    fake = _install(monkeypatch, _json(_issue_view()), _json(_items()))
+    fake.graphql = reply
+
+    with pytest.raises(TrackerError):
+        await adapter.GithubAdapter().get_issue("7")
 
 
 @pytest.mark.anyio
@@ -2653,13 +2701,12 @@ async def test_the_comment_attach_artifact_writes_is_the_one_the_lifecycle_verbs
 @pytest.mark.anyio
 @pytest.mark.parametrize("kind", ["relates", "duplicates", "clones", "causes"])
 async def test_add_link_refuses_every_kind_before_any_gh_call(monkeypatch, board, kind):
-    """No native relation exists for any kind, and a comment or label would be a stand-in for one."""
+    """This adapter writes no link kind, and a comment or label would be a stand-in for one."""
     fake = _install(monkeypatch)
 
     with pytest.raises(TrackerError) as failure:
         await adapter.GithubAdapter().add_link("7", "8", kind)
 
     message = str(failure.value)
-    assert kind in message and "no native" in message, message
-    assert ("closes the issue" in message) == (kind == "duplicates"), message
+    assert kind in message and "does not support" in message, message
     assert fake.calls == [], f"a refusal must not touch gh: {fake.calls}"

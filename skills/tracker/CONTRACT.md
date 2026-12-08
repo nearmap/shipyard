@@ -91,7 +91,7 @@ If the server itself is unavailable, there is no maintained fallback recipe to c
 
 ### `add-link` records non-blocking relations
 
-`add-link {issue, target, kind}` reads "`issue` `kind` `target`", `kind` one of `relates`, `duplicates`, `clones`, `causes`. Blocking is never a kind: it stays `add-dependency`. The write is read back; an identical existing link is a success that writes nothing (`created: false`). A kind the tracker cannot express is refused, never stood in for by a comment, label or other relation.
+`add-link {issue, target, kind}` reads "`issue` `kind` `target`", `kind` one of `relates`, `duplicates`, `clones`, `causes`. Blocking is never a kind: it stays `add-dependency`. The write is read back; an identical existing link is a success that writes nothing (`created: false`). A kind the adapter does not support is refused, never stood in for by a comment, label or other relation.
 
 `get-issue`'s `links` maps each kind to `{issue, direction}` entries: `to` is "this issue `kind` `issue`", `from` the reverse. A native relation mapping to no kind appears under its native name rather than being dropped.
 

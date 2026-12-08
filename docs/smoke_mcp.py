@@ -46,6 +46,7 @@ OPT_IN_ENV = "SMOKE_LIVE"
 CLEANUP_ENV = "SMOKE_CLEANUP"
 PR_PLACEHOLDER = "https://example.invalid/repo/pull/1"
 SMOKE_LABEL = "documentation"
+REFUSAL_MARKER = "a kind this adapter does not support"
 """A label a scratch project already has: `add-label` refuses to create a missing one, since inventing
 one would hide a typo in a real caller."""
 STATUSES = ("backlog", "ready", "in-progress", "in-review", "done")
@@ -454,6 +455,9 @@ class Smoke:
         result = await self.client.call_tool("add-link", args)
         text = "".join(getattr(block, "text", "") for block in result.content)
         if result.is_error:
+            if REFUSAL_MARKER not in text:
+                self._fail("add-link", text)
+                return
             print("==> add-link path: refused")
             self.refused.append(f"add-link: {text}")
             return
@@ -541,22 +545,31 @@ def _self_test() -> None:
     for verb in ("post-log", "type-convert", "attachment-download", "attachment-update"):
         assert VERB_TOOLS[verb] == verb, f"{verb} has a tool of its own"
 
-    smoke = Smoke(_RefusingClient())
+    smoke = Smoke(_RefusingClient(f"{REFUSAL_MARKER}: no relation"))
     smoke.available = {"add-link"}
     summary = io.StringIO()
     with contextlib.redirect_stdout(summary):
         asyncio.run(smoke._add_link("A-1", "A-2"))
         assert smoke.report() == 0, "a refusal is not a failure"
     assert smoke.passed == 0, "a refused add-link must not count as passed"
-    assert "refused: add-link: no relation" in summary.getvalue(), summary.getvalue()
+    assert "refused: add-link: " + REFUSAL_MARKER in summary.getvalue(), summary.getvalue()
     assert "All verbs exercised." not in summary.getvalue(), summary.getvalue()
+
+    failing = Smoke(_RefusingClient("permission denied"))
+    failing.available = {"add-link"}
+    with contextlib.redirect_stdout(io.StringIO()):
+        asyncio.run(failing._add_link("A-1", "A-2"))
+        assert failing.report() == 1, "any error other than the unsupported-kind refusal is a failure"
 
 
 class _RefusingClient:
     """A client stand-in whose every tool call returns the error a tracker refusing a link kind returns."""
 
+    def __init__(self, text: str) -> None:
+        self.text = text
+
     async def call_tool(self, name: str, args: dict[str, Any]) -> Any:
-        return SimpleNamespace(is_error=True, content=[SimpleNamespace(text="no relation")])
+        return SimpleNamespace(is_error=True, content=[SimpleNamespace(text=self.text)])
 
 
 def _build_parser() -> argparse.ArgumentParser:

@@ -1174,16 +1174,17 @@ def _relation(payload: object) -> tuple[list[str], bool]:
 def _links(url: str) -> dict[str, list[dict[str, str]]]:
     """The issue's non-blocking relations, read with one GraphQL call: `relatesTo` and `duplicateOf`.
 
-    `gh issue view` exposes neither. A GraphQL error, or a `relatesTo` page cut short of its `totalCount`
-    (`links_truncated` is never reported, so a clipped list must not pass as whole), fails the read.
+    `relatesTo` comes back as `relates` and `duplicateOf` as `duplicates`, both direction `to`. A GraphQL
+    error, a missing issue, or a `relatesTo` page shorter than its `totalCount` raises `TrackerError`.
     """
     parts = [p for p in url.rstrip("/").split("/")[-4:] if p]
     if len(parts) != 4 or parts[2] != "issues" or not parts[3].isdigit():
         raise TrackerError(f"cannot read the links of {url}: it is not an <owner>/<repo>/issues/<n> URL.")
     owner, name, _, number = parts
+    # `gh issue view` has no field for these; `-f` for the names, since `-F` would coerce a digit-only one.
     data = _gh_json(
         [
-            "api", "graphql", "-F", f"owner={owner}", "-F", f"name={name}", "-F", f"number={number}",
+            "api", "graphql", "-f", f"owner={owner}", "-f", f"name={name}", "-F", f"number={number}",
             "-f", f"query={_LINKS_QUERY}",
         ]
     )
@@ -1199,8 +1200,8 @@ def _links(url: str) -> dict[str, list[dict[str, str]]]:
     total = related.get("totalCount")
     if dropped or not isinstance(total, int) or total > len(refs):
         raise TrackerError(
-            f"{url} has more relates links than one GraphQL page returned ({len(refs)} of {total}), so its "
-            "links_truncated state is true and the read is refused rather than reported whole."
+            f"{url} has more relates links than one GraphQL page returned ({len(refs)} of {total}); the "
+            "links are unknown."
         )
     links: dict[str, list[dict[str, str]]] = {}
     if refs:

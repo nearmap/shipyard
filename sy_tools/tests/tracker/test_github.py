@@ -848,7 +848,9 @@ async def test_get_issue_reads_relates_and_duplicate_of_from_graphql(monkeypatch
         "duplicates": [{"issue": BLOCKER_URL, "direction": "to"}],
     }, issue["links"]
     call = next(c for c in fake.calls if c[1:3] == ["api", "graphql"])
-    assert "owner=octocat" in call and "name=repo" in call and "number=7" in call, call
+    flags = list(zip(call, call[1:], strict=False))
+    assert ("-f", "owner=octocat") in flags and ("-f", "name=repo") in flags, f"-F would coerce a digit name: {call}"
+    assert ("-F", "number=7") in flags, call
 
 
 @pytest.mark.anyio

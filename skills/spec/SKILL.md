@@ -37,7 +37,6 @@ Ask through `AskUserQuestion` only when research cannot settle a decision that c
 - Map entry points directly or through `sy:sweep` according to size.
 - Establish definition of done, constraints, and priorities.
 - For UI work, ask through `AskUserQuestion` how the change will be checked in a real browser: the flows to exercise, who opens it, and whether the agent runs a browser smoke test itself. Write the answer as an acceptance criterion.
-- Suggest, as a single optional aside (not a gate), that the user run `/rename spec: <goal-slug>` once nameable, and only while no Task exists.
 
 ## 2. Create or load the Task
 

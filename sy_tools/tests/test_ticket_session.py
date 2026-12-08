@@ -139,3 +139,19 @@ def test_no_summary_still_records_the_session(scratch, tmp_path, monkeypatch, ca
     _, out = _hook(monkeypatch, capsys, "/sy:ship AM-12", cwd=str(tmp_path))
     assert json.loads(out)["hookSpecificOutput"]["sessionTitle"] == "AM-12 sy:ship"
     assert server.ticket_session(ticket="AM-12")["session"]["summary"] == ""
+
+
+def test_a_later_prompt_in_an_older_session_does_not_take_the_record(tmp_path, scratch, monkeypatch, capsys):
+    transcript = _transcript(tmp_path, scratch, "AM-12", workflow="spec", resume_command="/sy:spec AM-12", next="x")
+    newer = "9f9f9f9f-0000-4000-8000-000000000000"
+    ticket_session.write({"ticket": "AM-12", "workflow": "ship", "summary": "", "name": "AM-12 sy:ship",
+                          "session_id": newer, "cwd": "/repo", "updated_at": "2026-12-08T00:00:00+00:00"})
+    assert _prompt(monkeypatch, capsys, transcript, title="AM-12 sy:spec") == (0, "")
+    assert server.ticket_session(ticket="AM-12")["session"]["session_id"] == newer
+
+
+def test_a_run_whose_state_file_is_gone_names_nothing_and_does_not_fail(tmp_path, scratch, monkeypatch, capsys):
+    transcript = _transcript(tmp_path, scratch, "AM-12", workflow="doit", resume_command="/sy:doit AM-12", next="x")
+    (scratch / "AM-12" / run_state.FILENAME).unlink()
+    for title in (None, "AM-12 sy:doit"):
+        assert _prompt(monkeypatch, capsys, transcript, title=title) == (0, "")

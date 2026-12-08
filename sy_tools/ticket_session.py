@@ -9,8 +9,8 @@ Commands:
   PYTHONPATH="${CLAUDE_PLUGIN_ROOT}" python -P -m sy_tools.ticket_session hook
       UserPromptSubmit: on a `/sy:<workflow> <TICKET>` prompt of a `RECORDING` workflow, set the session title,
       unless the user gave the session a title of their own, and write the record. Any other prompt in a session
-      with no title of the user's, and no record yet, names the session after the run its transcript last wrote
-      through a state tool, so a goal-first run is named once its ticket exists.
+      with no title of the user's names the session after the run its transcript last wrote through a state tool,
+      so a goal-first run is named once its ticket exists, but never takes a record another session holds.
 """
 from __future__ import annotations
 
@@ -51,7 +51,12 @@ def record(event: dict[str, Any]) -> tuple[dict[str, Any], str | None] | None:
     if current is not None and _recorded(current, str(event.get("session_id") or "")):
         return None
     found = _written_run(event)
-    return _entry(event, *found) if found else None
+    if found is None:
+        return None
+    held = load(found[1])
+    if held is not None and held["session_id"] != str(event.get("session_id") or ""):
+        return None
+    return _entry(event, *found)
 
 
 def write(entry: dict[str, Any]) -> Path:
@@ -119,7 +124,7 @@ def _written_run(event: dict[str, Any]) -> tuple[str, str] | None:
     """The `(workflow, ticket)` of the recording run this session's transcript last wrote, else none."""
     transcript = event.get("transcript_path")
     path = run_state.session_run(Path(str(transcript))) if transcript else None
-    if path is None:
+    if path is None or not path.is_file():
         return None
     state = run_state.load(path)
     workflow = "ship" if path.name == run_state.SHIP_FILENAME else str(state.get("workflow") or "")

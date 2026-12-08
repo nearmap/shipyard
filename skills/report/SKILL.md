@@ -25,7 +25,7 @@ On every invocation, and after any compaction or resume, before other work:
 
 ## Invariants
 
-- **The plan is cheap and comes first, but it is not a gate.** The whiteboard plan (`references/plan.md`) is where a change costs least. Work does not wait for its approval: a first pass on the pilot slice starts when the board is published, so you judge the approach from a first result. Only a full run whose method has an open question waits for your answer. Holds are honoured: when you say you are collecting comments, nothing acts until you say go.
+- **The plan is cheap and comes first, but it is not a gate.** The whiteboard plan (`references/plan.md`) is where a change costs least. Work does not wait for its approval: a first pass on the pilot slice starts when the board is published, so you judge the approach from a first result. Only a full run whose method has an open question waits for your answer. Comments are live or collected, as you choose (`references/review.md` § Comment modes): when you say you are collecting comments, nothing acts until you say go.
 - **Scope and output change mid-run** (§ Iteration). A change is a new card or a new version, never a restart.
 - **Markdown first, then layers.** The first draft is markdown, with every number written as a `{{key}}` placeholder that is filled from computed outputs. The draft grows in three layers, each reviewed before the next: content, then complexity (figures, variants, depth), then visual style (`references/build.md`).
 - **Every layer is reviewed twice.** First adversarial readers run, one of them on readability and explainability alone. Then you review through artifact comments (`references/review.md`).
@@ -68,7 +68,7 @@ A change that reverses a decision is a new decision with its reason. The old car
 Every status turn opens with one line, leaving out each field that does not exist yet:
 
 ```text
-<task> · version <v> · <phase> · layers <lowest>-<highest>/3 · artifact v<N> · open questions <k> · jobs <name p% ETA> · head <sha>
+<task> · version <v> · <phase> · layers <lowest>-<highest>/3 · artifact v<N> · comments <live | collect k> · open questions <k> · jobs <name p% ETA> · head <sha>
 ```
 
 ## Agents

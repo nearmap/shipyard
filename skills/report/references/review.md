@@ -22,14 +22,23 @@ The page itself is inspected by `sy:img-inspector` from headless screenshots of 
 
 ## Comment rounds
 
-Publish the layer privately and tell the person it is ready for comments. Ask them to comment in batches: most of a round's cost is a fixed re-read of the whole context, so one round of many comments costs far less per comment than many rounds of a few. Then, at every turn:
+Publish the layer privately and tell the person it is ready for comments, in the current comment mode (§ Comment modes). Then, for each round:
 
 1. Read every comment on the artifact, replies included (the artifact comment tools). Read the Open questions answers the same way.
 2. List each comment as a delta: the comment, the change it asks for, done or not done. A relabel is not a done removal or rewrite. Check each done item against the republished artifact itself, not against the label.
 3. Make the changes, republish, and reply to every comment thread with what changed. Check any number in a reply as the claims reader would check it. Resolve a thread only when its delta is done.
 4. Answer an Open question in the artifact, not in chat. Move it to Decisions when the person answers, and record the answer in the ledger.
 
-Hold rules are as in `plan.md` § Holds. A comment that asks for new scope is not a defect in the layer: it becomes a board change (`plan.md` § Changing the board), and the round does not wait for it. A round closes when every thread is done and replied to, and the person says the layer is right or says go on. Then BUILD starts the next layer for those sections. The person can release a version at any layer (`handover.md` § Versions).
+A comment that asks for new scope is not a defect in the layer: it becomes a board change (`plan.md` § Changing the board), and the round does not wait for it. A round closes when every thread is done and replied to, and the person says the layer is right or says go on. Then BUILD starts the next layer for those sections. The person can release a version at any layer (`handover.md` § Versions).
+
+## Comment modes
+
+The person works with the artifact in one of two modes, and switches with a word in chat or in a comment:
+
+- **Live** (the default): each comment is a round of its own. Act on it when it arrives: make the change, republish, reply, and resolve the thread. Use it for a quick fix or a single question.
+- **Collect**: the person comments across the whole document first. Act on nothing. Reply to each new comment with one line that says it is collected, and change nothing. When they say go, collate first: group the comments by section, merge the ones that ask for the same change, and pair the ones that conflict or answer each other. Put a conflict the person must settle into Open questions. Then work the rest as one round. Mode stays collect until the person says live.
+
+A full pass over a layer is cheaper in collect mode: most of a round's cost is a fixed re-read of the whole context. Say so once, when the first layer is published. Record the mode in the run-state, and show it in the status line.
 
 ## Ledger
 
@@ -53,4 +62,4 @@ data:
 head: <sha>
 ```
 
-Post an entry at a phase change, a board change, a decision, a hold change, a dataset landing, or an artifact's first publish. A posted entry is never edited: a correction is the next entry.
+Post an entry at a phase change, a board change, a decision, a comment-mode change, a dataset landing, or an artifact's first publish. A posted entry is never edited: a correction is the next entry.

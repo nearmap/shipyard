@@ -39,9 +39,9 @@ The board needs no approval before work starts. When it is published, tell the p
 
 A full run starts on its own after its pilot (`build.md` § Background jobs), except when an open question touches its method: a definition, a filter, a population or a threshold that it computes with. That run waits for the answer. When the person asks to approve methods before full runs, every full run waits for their go; record that as a decision. Say which runs wait, and on which question, in the status turn. Put the questions that block a run first in Open questions.
 
-## Holds
+## Comments on the board
 
-When the person says they are collecting comments, or asks you to wait, act on nothing. Answer each new comment with one line saying it is collected, and change nothing until they say go. When they release the hold, work through every collected comment as one round (`review.md` § Comment rounds).
+Comments on the board follow the same two modes as a layer: live or collect (`review.md` § Comment modes). A request to wait is collect mode.
 
 ## Changing the board
 

@@ -48,17 +48,21 @@ def test_the_tool_merges_named_fields_and_reads_back_what_it_wrote(tmp_path, mon
         "done": [{"item": "login page", "evidence": "abc123 smoke pass"}], "open_threads": ["flaky test"],
     }
     server.run_state("PROJ-1", first)
-    written = server.run_state("PROJ-1", {"next": "harvest"})["state"]
+    ack = server.run_state("PROJ-1", {"next": "harvest"})
+    assert set(ack) == {"path", "updated_at"}, f"a write must not echo the state: {ack}"
+    written = server.run_state("PROJ-1")["state"]
 
     assert {k: written[k] for k in first} == {**first, "next": "harvest"}, f"a merge dropped a field: {written}"
     assert (written["ticket"], written["repo"]) == ("PROJ-1", config.repo_name()), written
-    assert server.run_state("PROJ-1")["state"] == written, "a read must return exactly what the write left"
+    assert written["updated_at"] == ack["updated_at"], (written, ack)
     assert json.loads((tmp_path / run_state.FILENAME).read_text(encoding="utf-8")) == written
     ruling = {"decision": "named collation", "why": "owner"}
     server.run_state("PROJ-1", {"decisions": [ruling]})
-    kept = server.run_state("PROJ-1", {"decisions": [{"decision": "trailer on", "why": "owner"}, ruling]})["state"]
+    server.run_state("PROJ-1", {"decisions": [{"decision": "trailer on", "why": "owner"}, ruling]})
+    kept = server.run_state("PROJ-1")["state"]
     assert kept["decisions"] == [ruling, {"decision": "trailer on", "why": "owner"}], f"decisions must append: {kept}"
-    assert server.run_state("PROJ-1", {"next": "x"})["state"]["decisions"] == kept["decisions"], "a write dropped one"
+    server.run_state("PROJ-1", {"next": "x"})
+    assert server.run_state("PROJ-1")["state"]["decisions"] == kept["decisions"], "a write dropped one"
     with pytest.raises(server.ToolError, match="decisions"):
         server.run_state("PROJ-1", {"decisions": ["bare string"]})
     with pytest.raises(server.ToolError, match="unknown run-state fields"):

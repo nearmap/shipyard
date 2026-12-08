@@ -23,7 +23,7 @@ A job expected to take under a minute runs in the foreground after its pilot; a 
 
 1. **Pilot.** Run it first on a slice that holds at least one item of every kind of input: each data type, source, class or format the full run will meet. Read back the row counts, the asserts and the wall time. The pilot checks types, joins and units; an assert that needs full coverage, such as a floor or a count per item, is checked on the full run.
 2. **Measure.** From the pilot, compute the full run's expected time and spend. Record them in the run-state.
-3. **Start.** Start the full job as a background command with a progress file. Never poll it in context.
+3. **Start.** Start the full job as a background command with a progress file. Never poll it in context. Start a stall watch beside it: a background command that exits when the progress file has not moved for three times the pilot's slowest unit, so a stuck job wakes the session. On a stall, find the slow unit and fix it before you wait longer.
 4. **Report.** Every status turn carries its progress and ETA.
 5. **Stop on failure.** A failure stops the job and is reported with its first error line. It is never retried silently.
 

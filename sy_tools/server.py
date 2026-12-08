@@ -1510,6 +1510,8 @@ def run_state(
 ) -> dict[str, Any]:
     """Read, or merge fields into, a workflow run's `run-state.json` resume file in its scratch directory.
 
+    A read returns the whole state. A write returns only its path and `updated_at`, so a run that writes at every
+    step does not re-read its own state into context each time.
     Not for `/sy:ship`, whose run-state is `ship-state.yaml`.
     """
     _required(ticket=ticket)
@@ -1519,7 +1521,7 @@ def run_state(
         with locked(path):
             if not fields:
                 return {"path": str(path), "state": run_states.load(path) if path.is_file() else None}
-            return {"path": str(path), "state": run_states.write(directory, ticket, fields)}
+            return {"path": str(path), "updated_at": run_states.write(directory, ticket, fields)["updated_at"]}
     except (ValueError, config.ConfigError) as exc:
         raise ToolError(str(exc)) from None
 

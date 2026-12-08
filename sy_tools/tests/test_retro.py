@@ -2,13 +2,15 @@
 
 from collections import Counter
 from datetime import date
+import inspect
 import json
 from pathlib import Path
+import re
 import zipfile
 
 import pytest
 
-from sy_tools import retro
+from sy_tools import retro, retro_collate, sessions
 
 COUNTS = {
     "input_tokens": 1_000_000,
@@ -124,7 +126,7 @@ def test_link_needs_repo_and_time_for_branches_and_never_links_a_mention(monkeyp
 
 def test_analyze_folds_facets_into_goal_sections(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     (tmp_path / "sessions.jsonl").write_text("".join(json.dumps(_row(s, n)) + "\n" for s, n in (("a", 4), ("b", 2))))
-    meta = {"key": {"version": 7}, "headless_left_out": 0}
+    meta = {"key": {"version": 8}, "headless_left_out": 0}
     (tmp_path / "sessions.meta.json").write_text(json.dumps(meta))
     pr = {
         "ref": "o/r#1",
@@ -162,9 +164,9 @@ def test_analyze_folds_facets_into_goal_sections(tmp_path: Path, monkeypatch: py
         {"session_id": "b", "approach": "planned", "outcome": "not_achieved", "human_turns": {"approval": 2}},
     ]
     (tmp_path / retro.LOCAL_FACETS).write_text("".join(json.dumps(f) + "\n" for f in facets))
-    with pytest.raises(ValueError, match=r"version 7 session table.*new `out`"):
+    with pytest.raises(ValueError, match=r"version 8 session table.*new `out`"):
         retro.analyze(tmp_path)
-    meta["key"]["version"] = 8
+    meta["key"]["version"] = 9
     (tmp_path / "sessions.meta.json").write_text(json.dumps(meta))
     shipped = retro._prices()
     monkeypatch.setattr(retro, "PRICING", tmp_path / "pricing.json")
@@ -185,7 +187,7 @@ def test_analyze_folds_facets_into_goal_sections(tmp_path: Path, monkeypatch: py
     assert out["prs"][0]["approach"] == "planned" and out["unknown"] == []
     assert goals["P1"]["unplanned_prs"] == [] and goals["P1"]["median_changed_lines"]["planned"] == 40
     assert out["analysis"]["weekly"][0]["week"] == "2026-11-02", "bucketed by the Monday of the last activity"
-    assert out["analysis"]["weekly"][0]["friction_per_session"] == {"review_rework": 0.5}
+    assert out["analysis"]["weekly"][0]["friction_per_chat"] == {"review_rework": 0.5}
     (tmp_path / "prs.jsonl").write_text(json.dumps({"repo": "o/r", "number": 1, "title": "t"}) + "\n")
     retro.report(tmp_path)
     agents = (tmp_path / "analysis-agents.md").read_text()
@@ -514,187 +516,6 @@ def test_record_refuses_a_bad_remove_without_writing(tmp_path: Path, remove: obj
     assert (tmp_path / "discovery.json").read_text() == before, "a refused remove must write nothing"
 
 
-def test_collate_joins_packaged_retros_one_column_per_person(tmp_path: Path):
-    """Ada's run records answer sources and a goal that does not apply; Bo's predates both fields."""
-    sourced = {
-        "vision_closeness": {"rating": "close", "why": "Ada says so", "source": "own_words"},
-        "patterns": [
-            {"id": "P4-1", "goal": "P4", "pattern": "acts early", "evidence": ["x:L1"], "why": "w"},
-            {"id": "P5-1", "goal": "P5", "pattern": "few PRs", "evidence": [], "why": "picked", "source": "option"},
-        ],
-        "not_applicable": {"P5": {"why": "research ends in documents", "source": "both", "planned_path": "spike"}},
-    }
-    for name, rating in (("Ada", "close"), ("Bo", "far")):
-        run = tmp_path / name
-        run.mkdir()
-        disc = {
-            "generated_at": "2026-11-28T00:00:00+00:00",
-            "approval": {"status": "approved"},
-            "window": {"since": "2026-11-01", "until": "2026-11-28"},
-            "sessions": {"count": 2, "skills": {"rq": 3}, "shipyard": {"level": "light"}},
-            "vision_closeness": {"rating": rating, "why": f"{name} says so"},
-            "analysis": {
-                "sessions": 2,
-                "sessions_with_facets": 1,
-                "friction": {"tool_or_env": {"count": 2}},
-                "goals": {"P4": {"human_turns_by_class": {"steering": 3, "factual": 1}}},
-            },
-            "patterns": [{"id": "P4-1", "goal": "P4", "pattern": "acts early", "evidence": ["x:L1"], "why": "w"}],
-            **(sourced if name == "Ada" else {}),
-            "shipyard_feedback": {
-                "signals": {"totals": {"sessions": 2, "median_first_context": 100_000, "hook_blocks": 4}},
-                "findings": [
-                    {"skill": "sy:doit", "class": "wrong_route", "what": "w", "evidence": ["a:L1"], "fix": "f"},
-                    *(
-                        [{"skill": "sy:ship", "class": "overclaim", "what": "o", "evidence": [], "fix": "g"}]
-                        * (name == "Bo")
-                    ),
-                ],
-            },
-        }
-        (run / "facets.jsonl").write_text(json.dumps({"friction": {"tool_or_env": 2}}) + "\n")
-        for f in ("analysis.md", "analysis-agents.md", retro.FEEDBACK_FILE):
-            (run / f).write_text("x")
-        _approve(run, disc)
-        retro.package(run, name)
-    summary = retro.collate(tmp_path, tmp_path / "out")
-    assert [p["name"] for p in summary["people"]] == ["ada", "bo"], summary
-    md = (tmp_path / "out" / "collation.md").read_text()
-    assert "| steering | 0.75 | 0.75 |" in md and "- bo (far): Bo says so" in md and "Why: w" in md, md
-    assert "| tool_or_env | 2.0 | 2.0 |" in md, md
-    assert "| sy:doit / wrong_route | 1 | 1 | yes |" in md and "| sy:ship / overclaim |  | 1 |  |" in md, md
-    assert "| hook_blocks_per_session | 2.0 | 2.0 |" in md, md
-    assert '- ada (close): "Ada says so"' in md and md.index("- ada (close)") < md.index("- bo (far)"), md
-    assert "| answers by source | own_words 1, both 1, option 1, unmarked 1 | unmarked 2 |" in md, md
-    assert "Why: picked (pick)" in md and "- does not apply for 1 of 2:" in md, md
-    assert '  - ada: "research ends in documents" (with a pick) (planned path: spike)' in md, md
-
-
-def test_collate_groups_own_skills_by_closest_path_and_counts_shared_names_once(tmp_path: Path):
-    rq = {"name": "rq", "kind": "skill", "runs": 3, "purpose": "answers a question", "closest": "research question"}
-    for name, own in (("ada", [rq]), ("bo", [{**rq, "runs": 5}]), ("cy", None)):
-        disc = {
-            "generated_at": "2026-11-28T00:00:00+00:00",
-            "approval": {"status": "approved"},
-            "window": {"since": "2026-11-01", "until": "2026-11-28"},
-            "sessions": {"count": 1, "shipyard": {"level": "none"}},
-            **({"own_skills": own} if own else {}),
-        }
-        (tmp_path / name).mkdir()
-        (tmp_path / name / "discovery.json").write_text(json.dumps(disc))
-    retro.collate(tmp_path, tmp_path / "out")
-    md = (tmp_path / "out" / "collation.md").read_text()
-    assert "### research question: 2 people, 1 independent\n" in md, md
-    assert "- ada rq (skill, 3 runs): answers a question" in md and "Possibly one origin with: bo." in md, md
-
-
-def test_collate_skips_underscore_folders_and_names_the_older_window_it_dropped(tmp_path: Path):
-    def run(folder: str, since: str, until: str) -> None:
-        disc = {
-            "generated_at": f"{until}T00:00:00+00:00",
-            "approval": {"status": "approved"},
-            "window": {"since": since, "until": until},
-            "sessions": {"count": 1, "shipyard": {"level": "none"}},
-        }
-        (tmp_path / folder).mkdir(parents=True)
-        (tmp_path / folder / "ada-discovery.json").write_text(json.dumps(disc))
-
-    run("w48", "2026-11-23", "2026-11-29")
-    run("w47", "2026-11-16", "2026-11-22")
-    run("w49/_draft", "2026-11-30", "2026-12-06")
-    summary = retro.collate(tmp_path, tmp_path / "out")
-    assert summary["people"] == [{"name": "ada", "until": "2026-11-29", "approval": "approved"}], summary
-    assert summary["skipped_windows"] == [{"name": "ada", "since": "2026-11-16", "until": "2026-11-22"}], summary
-    assert "- skipped older window: ada 2026-11-16 to 2026-11-22" in Path(summary["collation_md"]).read_text()
-    assert Path(summary["themes_recipe"]).is_file()
-
-
-def test_collate_names_a_mac_rezipped_retro_by_its_folder_and_skips_appledouble(tmp_path: Path):
-    """A retro unzipped and re-zipped on a Mac: no name prefix, a share folder, and `__MACOSX/._*` members."""
-    disc = {
-        "generated_at": "2026-11-27T00:00:00+00:00",
-        "approval": {"status": "approved"},
-        "window": {"since": "2026-11-01", "until": "2026-11-27"},
-        "sessions": {"count": 1, "skills": {}, "shipyard": {"level": "none"}},
-    }
-    (tmp_path / "wei").mkdir()
-    with zipfile.ZipFile(tmp_path / "wei" / "2026-11-29.zip", "w") as zf:
-        zf.writestr("retro-share-2026-11-27/discovery.json", json.dumps({**disc, "approval": {"status": "draft"}}))
-        zf.writestr("retro-share-2026-11-27/facets.jsonl", "")
-        zf.writestr("__MACOSX/retro-share-2026-11-27/._discovery.json", b"\x00\x05\x16\x07binary")
-    unzipped = tmp_path / "kai"
-    unzipped.mkdir()
-    (unzipped / "discovery.json").write_text(json.dumps(disc))
-    (unzipped / "._discovery.json").write_bytes(b"\x00\x05\x16\x07binary")
-
-    summary = retro.collate(tmp_path, tmp_path / "_out")
-
-    assert [(p["name"], p["approval"]) for p in summary["people"]] == [("kai", "approved"), ("wei", "draft")], summary
-    assert "| | kai | wei (draft) |" in (tmp_path / "_out" / "collation.md").read_text(), "a draft must be marked"
-
-
-def test_collate_keeps_two_anonymous_people_apart_and_refuses_a_run_folder_that_names_no_one(tmp_path: Path):
-    disc = {
-        "generated_at": "2026-11-28T00:00:00+00:00",
-        "approval": {"status": "approved"},
-        "window": {"since": "2026-11-01", "until": "2026-11-28"},
-        "sessions": {"count": 1, "shipyard": {"level": "none"}},
-    }
-    for folder in ("x", "y"):
-        (tmp_path / folder).mkdir()
-        with zipfile.ZipFile(tmp_path / folder / "retro-anonymous-2026-11-28.zip", "w") as zf:
-            zf.writestr("anonymous-discovery.json", json.dumps(disc))
-    summary = retro.collate(tmp_path, tmp_path / "out")
-    names = [p["name"] for p in summary["people"]]
-    assert names == ["anonymous (x/retro-anonymous-2026-11-28.zip)", "anonymous (y/retro-anonymous-2026-11-28.zip)"]
-    assert summary["skipped_windows"] == [], summary
-    (tmp_path / "2026-11-01_2026-11-28").mkdir()
-    (tmp_path / "2026-11-01_2026-11-28" / "discovery.json").write_text(json.dumps(disc))
-    with pytest.raises(AssertionError, match="names no person"):
-        retro.collate(tmp_path, tmp_path / "out")
-    (tmp_path / "2026-11-01_2026-11-28").rename(tmp_path / "2026-11-01_2026-11-28-2")
-    with pytest.raises(AssertionError, match="names no person"):
-        retro.collate(tmp_path, tmp_path / "out")
-
-
-def test_collate_takes_per_session_rates_from_the_analysis_and_leaves_them_unknown_without_one(tmp_path: Path):
-    """Ada sent discovery.json alone, without its facets file; Bo's run was never analysed."""
-    base = {
-        "generated_at": "2026-11-28T00:00:00+00:00",
-        "approval": {"status": "approved"},
-        "window": {"since": "2026-11-01", "until": "2026-11-28"},
-        "sessions": {"count": 20, "shipyard": {"level": "none"}},
-    }
-    analysis = {
-        "sessions": 20,
-        "sessions_with_facets": 20,
-        "goals": {"T3": {"compactions": 40}},
-        "friction": {"tool_or_env": {"count": 10}},
-    }
-    for name, disc in (("ada", {**base, "analysis": analysis}), ("bo", {**base, "analysis": None})):
-        (tmp_path / name).mkdir()
-        (tmp_path / name / "discovery.json").write_text(json.dumps(disc))
-    retro.collate(tmp_path, tmp_path / "out")
-    ada, bo = json.loads((tmp_path / "out" / "collation.json").read_text())["people"]
-    assert (ada["compactions_per_session"], ada["friction_per_session"]) == (2.0, {"tool_or_env": 0.5}), ada
-    assert (bo["compactions_per_session"], bo["friction_per_session"]) == (None, None), bo
-
-
-def test_collate_refuses_a_zip_holding_two_people_and_names_the_retro_it_cannot_read(tmp_path: Path):
-    disc = {"approval": {"status": "approved"}, "window": {"since": "2026-11-01", "until": "2026-11-28"}}
-    disc["sessions"] = {"count": 1, "shipyard": {"level": "none"}}
-    (tmp_path / "team").mkdir()
-    with zipfile.ZipFile(tmp_path / "team" / "all.zip", "w") as zf:
-        zf.writestr("a/discovery.json", json.dumps(disc))
-        zf.writestr("b/discovery.json", json.dumps(disc))
-    with pytest.raises(AssertionError, match=r"holds two files named discovery\.json"):
-        retro.collate(tmp_path, tmp_path / "out")
-    (tmp_path / "team" / "all.zip").unlink()
-    (tmp_path / "team" / "discovery.json").write_text(json.dumps(disc))
-    with pytest.raises(ValueError, match=r"team/discovery\.json: not a retro_package retro, missing 'generated_at'"):
-        retro.collate(tmp_path, tmp_path / "out")
-
-
 def test_seed_reuses_an_old_runs_facet_only_where_the_session_still_ends_the_same(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
@@ -741,16 +562,43 @@ def test_seed_reuses_an_old_runs_facet_only_where_the_session_still_ends_the_sam
     assert again["facets_cached"] == 1, "a seeded facet stays in the cache for later runs"
 
 
-def test_a_merged_pr_with_no_linked_session_is_unknown_not_unplanned():
-    def pr(ref: str, sids: list[str]) -> dict:
-        size = {"additions": 5, "deletions": 5}
-        return {"ref": ref, "sessions": sids, "approach_marker": None, "size": size, "outcome": {"state": "MERGED"}}
+def test_a_merged_pr_with_no_linked_session_is_unknown_not_unplanned_even_with_a_ticket():
+    def pr(ref: str, sids: list[str], planned_by: list[str], lines: int) -> dict:
+        size = {"additions": lines, "deletions": 0}
+        return {"ref": ref, "sessions": sids, "planned_by": planned_by, "size": size, "outcome": {"state": "MERGED"}}
 
-    prs = [pr("o/r#1", ["a"]), pr("o/r#2", []), pr("o/r#3", ["no-local-transcript"])]
+    prs = [
+        pr("o/r#1", ["a"], [], 10),
+        pr("o/r#2", ["b"], [], 20),
+        pr("o/r#3", [], ["ticket"], 1000),
+        pr("o/r#4", ["gone"], ["ticket"], 1000),
+    ]
     disc = {"prs": prs, "sessions": {"shipyard": {"level": "light"}}, "window": {"tz": "UTC"}}
-    p1 = retro._goal_metrics([_row("a", 4)], {}, disc)["goals"]["P1"]
-    assert (p1["merged_prs_with_a_plan"], p1["merged_prs_unknown"]) == ("1/1", 2), p1
-    assert (p1["unknown_prs"], p1["unplanned_prs"]) == (["o/r#2", "o/r#3"], []), "no transcript says how they were made"
+    unplanned = {**_row("b", 1), "skills": {"slash": {}, "tool": {}}}
+    # `gone` is out of the window; its in-window fork ran a planning skill but is linked to no PR
+    fork = {**_row("f", 3), "forked_from": "gone"}
+    goals = retro._goal_metrics([_row("a", 4), unplanned, fork], {}, disc)["goals"]
+    p1 = goals["P1"]
+    assert (p1["merged_prs_with_a_plan"], p1["merged_prs_planned_with_skill"]) == ("1/2", "1/2"), p1
+    assert p1["merged_prs_unknown"] == 2, p1
+    assert p1["median_changed_lines"] == {"planned": 10, "unplanned": 20}, "sessionless PRs are in neither median"
+    assert p1["unknown_prs"] == ["o/r#3", "o/r#4"], "no transcript says how they were made"
+    assert [r["ref"] for r in p1["unplanned_prs"]] == ["o/r#2"], p1["unplanned_prs"]
+    assert goals["P5"]["median_human_turns_per_pr"] == 2.5, "sessionless PRs are not zero turns"
+
+
+def test_no_per_pr_measure_counts_a_merged_pr_that_no_session_is_linked_to():
+    """Every `per_pr` input reads None for a PR with no linked session, unless it is one of the PR's own outcomes."""
+    measures = re.findall(r'"(\w+)": per_pr\(', inspect.getsource(retro._goal_metrics))
+    assert len(measures) >= 6, measures
+    prs = [
+        {"ref": f"o/r#{n}", "sessions": sids, "planned_by": [], "size": {}, "outcome": {"state": "MERGED"}}
+        for n, sids in ((1, []), (2, ["gone"]))
+    ]
+    disc = {"prs": prs, "sessions": {"shipyard": {"level": "light"}}, "window": {"tz": "UTC"}}
+    goals = retro._goal_metrics([_row("a", 4)], {}, disc)["goals"]
+    found = {k: v for g in goals.values() if isinstance(g, dict) for k, v in g.items() if k in measures}
+    assert found == dict.fromkeys(measures), found
 
 
 def test_comment_batches_drop_bot_overviews_and_reuse_an_earlier_runs_tag_by_id(tmp_path: Path):
@@ -946,13 +794,18 @@ def test_gather_counts_sessions_the_collectors_could_not_read_in_full(tmp_path: 
 def test_draft_discovery_carries_each_prs_truncated_connections_and_counts_them():
     def pr(n: int, truncated: list[str]) -> dict:
         created = f"2026-11-0{n}T00:00:00Z"
-        return {"repo": "o/r", "number": n, "created_at": created, "state": "MERGED", "truncated": truncated}
+        size = {"additions": 1, "deletions": 0, "changed_files": 1}
+        return {"repo": "o/r", "number": n, "created_at": created, "state": "MERGED", "truncated": truncated, **size}
 
     disc = retro.draft_discovery(
         [], [pr(1, ["commits"]), pr(2, [])], {}, ["o/r"], date(2026, 11, 1), date(2026, 11, 30), "UTC"
     )
     assert [p["outcome"]["truncated"] for p in disc["prs"]] == [["commits"], []], disc["prs"]
     assert disc["sessions"]["prs_truncated"] == 1
+    disc["sessions"]["headless_left_out"] = 0
+    schema = retro._read_json(retro.SCHEMA)
+    assert retro_collate._undeclared(disc, schema, schema) == [], "every field the writer emits is declared"
+    assert [e.message for e in retro._STRICT_VALIDATOR(schema).iter_errors(disc)] == []
 
 
 def test_weekly_buckets_by_the_local_week_of_the_window_tz():
@@ -991,3 +844,184 @@ def test_a_dispatch_repeating_a_recorded_round_adds_to_it_without_opening_anothe
         1,
     )
     assert out["by_round"]["2"]["usd"] == 4.0, out["by_round"]
+
+
+def _pr_row(n: int, **extra: object) -> dict:
+    files = [
+        {"path": "src/a.py", "additions": 10, "deletions": 2},
+        {"path": "gen/b.py", "additions": 50, "deletions": 0},
+        {"path": "pixi.lock", "additions": 300, "deletions": 100},
+    ]
+    row = {"repo": "acme/widgets", "number": n, "created_at": f"2026-11-0{n}T00:00:00Z", "state": "MERGED"}
+    return {**row, "truncated": [], "additions": 362, "deletions": 102, "changed_files": 3, "files": files, **extra}
+
+
+def test_draft_discovery_v3_names_how_each_pr_was_planned_and_sizes_it_without_generated_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    clone = tmp_path / "widgets"
+    (clone / "src").mkdir(parents=True)
+    git = ["git", "-C", str(clone)]
+    retro.subprocess.run([*git, "init", "-q"], check=True)
+    retro.subprocess.run([*git, "remote", "add", "origin", "https://example.com/acme/widgets.git"], check=True)
+    (clone / ".gitattributes").write_text("gen/** linguist-generated\n")
+    retro.subprocess.run([*git, "add", "-A"], check=True)
+    ident = ["-c", "user.name=t", "-c", "user.email=t@t"]
+    retro.subprocess.run([*git, *ident, "commit", "-qm", "base"], check=True)
+    retro._remote_slug.cache_clear()
+    measured = {"agents": {"spawned": {}}, "tool_errors": {}, "warnings": 0, "usage": {"warnings": []}}
+    planner = {**_row("a", 1), **measured, "cwd": str(clone / "src"), "forked_from": None}
+    fork = {**_row("f", 1), **measured, "skills": {"slash": {}, "tool": {}}, "cwd": None, "forked_from": "a"}
+    prs = [
+        _pr_row(1, issue_keys=["ABC-1"], doc_links=[], approach_marker=None),
+        _pr_row(2, issue_keys=[], doc_links=["https://example.com/wiki/x"], approach_marker="ship"),
+        _pr_row(3, issue_keys=[], doc_links=[], approach_marker=None),
+    ]
+    links = {"acme/widgets#1": {"a": ["branch"]}, "acme/widgets#3": {"f": ["branch"]}}
+    window = (date(2026, 11, 1), date(2026, 11, 30), "UTC")
+
+    disc = retro.draft_discovery([planner, fork], prs, links, ["acme/widgets"], *window)
+
+    assert disc["schema"] == "shipyard.discovery.v3" and disc["shipyard_version"], disc["shipyard_version"]
+    assert (disc["sessions"]["chats"], disc["sessions"]["forks"]) == (1, {"f": "a"}), disc["sessions"]
+    assert [p["planned_by"] for p in disc["prs"]] == [["ticket", "skill"], ["doc", "marker"], ["skill"]], (
+        "#3 links only fork f, whose parent a ran the planning skill"
+    )
+    size = disc["prs"][0]["size"]
+    assert (size["code_lines"], size["generated_files"], size["generated_rule"]) == (12, 2, "attributes"), size
+    names_only = retro.draft_discovery([fork], prs[:1], {}, ["acme/widgets"], *window)["prs"][0]["size"]
+    assert (names_only["code_lines"], names_only["generated_rule"]) == (62, "names"), "no clone: SKIP globs only"
+    (tmp_path / "run").mkdir()
+    (tmp_path / "run" / "discovery.json").write_text(json.dumps(disc))
+    retro.record(tmp_path / "run", {"control": []})
+    p1 = retro._goal_metrics([planner, fork], {}, disc)["goals"]["P1"]
+    assert (p1["merged_prs_with_a_plan"], p1["merged_prs_planned_with_skill"]) == ("2/2", "2/2"), (
+        "#3 is planned through its fork's parent; #2 has no linked session, so it is outside both denominators"
+    )
+    p5 = retro._goal_metrics([planner, fork], {}, {**disc, "prs": disc["prs"][2:]})["goals"]["P5"]
+    assert p5["median_human_turns_per_pr"] == 2, "#3's chat holds a's turn and f's, once each"
+    assert p1["median_changed_lines"]["planned"] == 12, "size excludes generated files"
+
+
+def test_code_size_falls_back_to_names_below_git_2_40_and_is_absent_when_files_are_cut(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    def no_source_flag(*a: object, **k: object) -> set[str]:
+        raise retro.subprocess.CalledProcessError(129, ["git", "check-attr", "--source"])
+
+    monkeypatch.setattr(retro, "_clone", lambda repo, rows: tmp_path)
+    monkeypatch.setattr(retro.review_bundle, "generated_paths", no_source_flag)
+    monkeypatch.setattr(retro, "_git_reads_commit_attributes", lambda: False)
+    window = (date(2026, 11, 1), date(2026, 11, 30), "UTC")
+    prs = [_pr_row(1), _pr_row(2, truncated=["files"])]
+
+    sizes = [p["size"] for p in retro.draft_discovery([], prs, {}, ["acme/widgets"], *window)["prs"]]
+
+    assert (sizes[0]["code_lines"], sizes[0]["generated_rule"]) == (62, "names"), sizes[0]
+    assert "code_lines" not in sizes[1], "a cut file list would undercount the PR"
+
+
+def test_seed_reuses_no_facet_whose_session_now_forks_from_another(tmp_path: Path):
+    ended = "2026-11-04T10:00:00Z"
+    (tmp_path / "sessions.jsonl").write_text(
+        "".join(json.dumps({"session_id": s, "ended_at": ended}) + "\n" for s in ("plain", "fork"))
+    )
+    facet = {
+        "start": None,
+        "cwd": None,
+        "repo": None,
+        "work_type": "feature",
+        "approach": ["incremental"],
+        "outcome": "fully_achieved",
+        "human_turns": {},
+        "friction": {},
+        "summary": "s",
+    }
+    (tmp_path / "facets.jsonl").write_text(
+        "".join(json.dumps({"session_id": s, **facet}) + "\n" for s in ("plain", "fork"))
+    )
+    rows = [
+        {"session_id": "plain", "ended_at": ended, "forked_from": None},
+        {"session_id": "fork", "ended_at": ended, "forked_from": "plain"},
+    ]
+    keys: dict = {r["session_id"]: {"size": 1} for r in rows}
+    cache: dict = {}
+    schema = retro._read_json(retro.SCHEMA)["$defs"]["facet"]
+
+    added = retro._seed_cache(tmp_path, rows, keys, cache, tmp_path / "cache.jsonl", schema)
+
+    assert (added, list(cache)) == (1, ["plain"]), "the seed read the fork's copied history as its own"
+
+
+def test_a_fork_of_a_fork_leaves_out_every_ancestors_history_and_counts_one_chat(tmp_path: Path):
+    project = tmp_path / "projects" / "-work"
+    project.mkdir(parents=True)
+
+    def rec(uuid: str, ts: str, text: str) -> str:
+        message = {"role": "user", "content": text}
+        return json.dumps({"type": "user", "uuid": uuid, "timestamp": f"2026-11-04T{ts}Z", "message": message})
+
+    root = [rec("a1", "10:00:00", "root question"), rec("a2", "10:01:00", "root follow-up")]
+    middle = [*root, rec("b1", "11:00:00", "middle question")]
+    (project / "a.jsonl").write_text("\n".join(root) + "\n")
+    (project / "b.jsonl").write_text("\n".join(middle) + "\n")
+    (project / "c.jsonl").write_text("\n".join([*middle, rec("c1", "12:00:00", "leaf question")]) + "\n")
+    rows = retro.sessions.collect([tmp_path / "projects"])
+
+    retro.write_digests(rows, tmp_path / "out")
+
+    header, body = (tmp_path / "out" / "digests" / "c.txt").read_text().split("\n", 1)
+    assert header.startswith("FORKED FROM a, b:"), header
+    assert "leaf question" in body and "root" not in body and "middle" not in body, body
+    assert retro._chats(rows) == 1, [(r["session_id"], r["forked_from"]) for r in rows]
+
+
+@pytest.mark.parametrize(
+    ("tokens", "interventions", "counts"),
+    [({"sy:ship": {}}, {}, True), ({"review": {}}, {"review": {"user_turns": 1}}, False), ({}, {}, False)],
+    ids=["own requests under it", "own records under another skill", "no own records"],
+)
+def test_a_fork_counts_as_shipyard_only_when_it_continued_the_sy_skill_it_inherited(tokens, interventions, counts):
+    fork = {
+        "skills": {"slash": {}, "tool": {}},
+        "inherited_skill": "sy:ship",
+        "tokens": {"main": {}, "subagents": {}, "by_skill": tokens, "by_agent_type": {}},
+        "by_skill": interventions,
+    }
+    assert retro._ran_shipyard(fork) is counts, fork
+
+
+def test_signals_read_a_fork_that_continues_a_sy_skill_without_its_copied_history(tmp_path: Path):
+    def rec(uuid: str, kind: str, at: str, content: object) -> dict:
+        return {
+            "type": kind,
+            "uuid": uuid,
+            "timestamp": f"2026-11-0{at}Z",
+            "cwd": "/w",
+            "message": {"content": content},
+        }
+
+    ship = [{"type": "tool_use", "id": "s", "name": "Skill", "input": {"skill": "sy:ship"}}]
+    blocked = [{"type": "tool_result", "tool_use_id": "b", "content": f"{retro.HOOK_BLOCK} no", "is_error": True}]
+    history = [
+        rec("p1", "assistant", "1T10:00:00", ship),
+        rec("p2", "assistant", "1T10:00:01", [{"type": "tool_use", "id": "b", "name": "Bash", "input": {}}]),
+        rec("p3", "user", "1T10:00:02", blocked),
+    ]
+    project = tmp_path / "projects" / "-w"
+    project.mkdir(parents=True)
+    for sid, records in (("parent", history), ("fork", [*history, rec("f1", "user", "2T09:00:00", "go on")])):
+        (project / f"{sid}.jsonl").write_text("".join(json.dumps(r) + "\n" for r in records))
+    rows = sessions.collect([tmp_path / "projects"])
+    out = tmp_path / "out"
+    (out / "digests").mkdir(parents=True)
+    for r in rows:
+        (out / "digests" / f"{r['session_id']}.txt").write_text("d")
+    (out / "sessions.jsonl").write_text(
+        "".join(json.dumps({**r, "projects_root": str(project.parent)}) + "\n" for r in rows)
+    )
+    (out / "discovery.json").write_text(json.dumps({"sessions": {"shipyard": {"level": "light"}}}))
+    feedback = retro.shipyard_signals(out)
+    assert feedback is not None
+    per = feedback["signals"]["sessions"]
+    assert [(s["session"], s["hook_blocks"]) for s in per] == [("parent", 1), ("fork", 0)], per

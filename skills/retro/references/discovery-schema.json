@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "shipyard.discovery.v2",
+  "title": "shipyard.discovery.v2 | shipyard.discovery.v3",
   "description": "One person's discovery record. Measured fields and the analysis come from code and session facets; patterns' `why`, control and shipyard usage come from the interview and stay \"unknown\" until answered.",
   "type": "object",
   "required": [
@@ -21,7 +21,14 @@
   ],
   "properties": {
     "schema": {
-      "const": "shipyard.discovery.v2"
+      "enum": [
+        "shipyard.discovery.v2",
+        "shipyard.discovery.v3"
+      ]
+    },
+    "shipyard_version": {
+      "description": "v3: the Shipyard plugin version that wrote the run, which tags its findings.",
+      "type": "string"
     },
     "generated_at": {
       "type": "string",
@@ -141,6 +148,32 @@
         "cost": {
           "description": "List-price estimate over every session: by token class (cache reads and 5m/1h writes apart), subagent share, rewrites after idle gaps, by skill and agent type. Compare shares, not dollars.",
           "type": "object"
+        },
+        "chats": {
+          "description": "v3: sessions less the forks folded into their parent's chat.",
+          "type": "integer"
+        },
+        "forks": {
+          "description": "v3: fork session id to the session id it was forked from.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "warned_sessions": {
+          "description": "v3: sessions the collectors could not read in full.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "prs_truncated": {
+          "description": "v3: PRs whose rows undercount a connection.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "headless_left_out": {
+          "description": "v3: headless sessions (`claude -p`, the Agent SDK), left out of the session table.",
+          "type": "integer",
+          "minimum": 0
         }
       }
     },
@@ -193,6 +226,21 @@
               },
               "changed_files": {
                 "type": "integer"
+              },
+              "code_lines": {
+                "description": "v3: additions plus deletions outside generated files.",
+                "type": "integer"
+              },
+              "generated_files": {
+                "description": "v3: changed files counted as generated.",
+                "type": "integer"
+              },
+              "generated_rule": {
+                "description": "v3: `attributes` when a clone's git attributes marked them, `names` when only path globs did.",
+                "enum": [
+                  "attributes",
+                  "names"
+                ]
               }
             }
           },
@@ -232,6 +280,13 @@
               },
               "followed_up": {
                 "type": "boolean"
+              },
+              "truncated": {
+                "description": "v3: connections this PR's row undercounts.",
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
               }
             }
           },
@@ -258,6 +313,18 @@
               "session_facets",
               "interview"
             ]
+          },
+          "planned_by": {
+            "description": "v3: what marks the PR as planned.",
+            "type": "array",
+            "items": {
+              "enum": [
+                "ticket",
+                "doc",
+                "marker",
+                "skill"
+              ]
+            }
           }
         }
       }
@@ -528,6 +595,9 @@
                 ],
                 "properties": {
                   "session": {
+                    "type": "string"
+                  },
+                  "chat": {
                     "type": "string"
                   },
                   "skills": {

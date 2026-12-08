@@ -19,6 +19,11 @@
         "changedFiles": 1,
         "author": {"__typename": "User", "login": "dev-one"},
         "mergeCommit": null,
+        "files": {
+          "totalCount": 1,
+          "pageInfo": {"hasNextPage": false, "endCursor": "files-1"},
+          "nodes": [{"path": "src/colours.py", "additions": 5, "deletions": 0}]
+        },
         "commits": {"totalCount": 101, "nodes": [{"commit": {"oid": "d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1", "statusCheckRollup": null}}]},
         "reviews": {"totalCount": 0, "nodes": []},
         "reviewThreads": {"totalCount": 0, "nodes": []},

@@ -419,6 +419,7 @@ def _extract_file_usage(
     *,
     requests: dict[str, _Request],
     warnings: list[str],
+    skip_requests: frozenset[str] = frozenset(),
 ) -> tuple[str | None, str | None]:
     inferred_agent_type: str | None = None
     inferred_agent_id: str | None = None
@@ -444,6 +445,8 @@ def _extract_file_usage(
         if not isinstance(usage, dict):
             continue
         identity = _record_identity(record, message, path, line_no)
+        if identity in skip_requests:
+            continue
         request = requests.get(identity)
         if request is None:
             # Input and cache classes are final on every copy, so the first one carries them.
@@ -505,6 +508,7 @@ def summarize(
     agent_ledger: bool = True,
     by_transcript: bool = False,
     long_prompt: bool = False,
+    skip_requests: frozenset[str] = frozenset(),
 ) -> dict[str, Any]:
     """The `shipyard.claude_usage.v1` roll-up for one session: totals plus a row per agent and model.
 
@@ -516,7 +520,8 @@ def summarize(
     subagent rows, which costs seconds per call; totals and per-model sums do not depend on it.
     `by_transcript=True` adds `by_transcript`: transcript path -> model -> token counts. `long_prompt=True` keys
     `by_transcript` by `price_key`, so a long-context request sits under `long:<model>`; every other output stays
-    keyed by the plain model.
+    keyed by the plain model. A request whose identity (`message.id`, else `requestId`, `request_id`, `uuid`) is in
+    `skip_requests` is not counted anywhere: a forked chat passes the requests it copied from its parent.
     """
     session_id = _session_id_from_path(main)
     warnings: list[str] = []
@@ -527,7 +532,9 @@ def summarize(
 
     main_resolved = main.resolve()
     for path in transcripts:
-        inferred_type, inferred_id = _extract_file_usage(path, requests=requests, warnings=warnings)
+        inferred_type, inferred_id = _extract_file_usage(
+            path, requests=requests, warnings=warnings, skip_requests=skip_requests
+        )
         if path == main_resolved:
             agent_of[path] = "main"
         else:

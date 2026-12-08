@@ -44,6 +44,7 @@ import yaml
 
 from . import SERVER_NAME, SERVER_VERSION, config, memory, retro, secrets, ship_events, tracker, usage
 from . import preflight as preflight_cache  # aliased: the `preflight` tool below shadows the module name
+from . import retro_collate as retro_collate_module  # aliased: the `retro_collate` tool below shadows the module name
 from . import review_bundle as review_bundle_module  # aliased: the `review_bundle` tool below shadows the module name
 from . import run_state as run_states  # aliased: the `run_state` tool below shadows the module name
 from . import ticket_session as ticket_sessions  # aliased: the tool below shadows the module name
@@ -1340,10 +1341,13 @@ def retro_collate(
     src: Annotated[str, Field(description="Folder of retro zips or run folders; `_`-named folders are skipped.")],
     out: Annotated[str, Field(description="Folder for collation.json and collation.md.")],
 ) -> dict[str, Any]:
-    """Join retros, newest window per person, marking any not yet approved, into `<out>/collation.json` and
-    `<out>/collation.md`. Returns `{collation_md, people, skipped_windows, themes_recipe}`."""
+    """Pool every retro window per person into `<out>/collation.json` and `<out>/collation.md`: sessions by id and
+    PRs by ref, the newest window winning on overlap, forks folded into their parent's chat, no window skipped.
+    Schema drift (errors, undeclared and absent keys, v2 caveats) and leaks left in `collation.md` or `themes.md`
+    are reported, never raised. Returns `{collation_md, people: [{name, windows: [{since, until, approval, schema,
+    shipyard_version}]}], drift, leaks, themes_recipe}`."""
     try:
-        return retro.collate(Path(src), Path(out))
+        return retro_collate_module.collate(Path(src), Path(out))
     except (*RETRO_REFUSALS, zipfile.BadZipFile) as exc:
         raise _retro_refusal("retro_collate", exc) from None
 
@@ -1524,9 +1528,11 @@ def run_state(
 def ticket_session(ticket: Annotated[str, Field(description="The ticket key, e.g. PROJ-123.")]) -> dict[str, Any]:
     """The session that last started a `/sy:<workflow> <ticket>` run, so another session can message it.
 
-    Returns `{"session": null}` when no session has. Otherwise `session` holds `name`, the address `SendMessage`
-    takes once `ListAgents` lists it as live, plus `session_id`, `workflow`, `cwd` and `updated_at`. A name
-    `ListAgents` does not list is a session that has ended: say so, and never message its `session_id`.
+    A ticket keeps one record, and the newest session to drive it wins.
+    Returns `{"session": null}` when none is recorded: no run yet, or a key not shaped like `PROJ-123`.
+    Otherwise `session` holds `name`, the address `SendMessage` takes, plus `session_id`, `workflow`, `summary`,
+    `cwd` and `updated_at`. Liveness is `ListAgents`'s, not this tool's: a name `ListAgents` does not list is a
+    session that has ended, so say so, and never message its `session_id`.
     """
     _required(ticket=ticket)
     try:

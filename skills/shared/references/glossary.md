@@ -1,6 +1,6 @@
 # The repository's glossary
 
-A repository may keep a glossary: one canonical term per concept, with the synonyms it does not use. Text that uses those terms is easier to search and harder to misread, and code named in them matches its docs. `skills.glossary` names the repository's glossary skill, as a bare name or in the `plugin:skill` form. Resolve it with `get_config {"key": "skills.glossary"}`. When it resolves null, no glossary pass runs, and text uses the repository's words as you find them in its docs and code.
+A repository may keep a glossary: one canonical term per concept, with the synonyms it does not use. `skills.glossary` names the repository's glossary skill, as a bare name or in the `plugin:skill` form. Resolve it with `get_config {"key": "skills.glossary"}`. When it resolves null, no glossary pass runs, and text uses the repository's words as you find them in its docs and code.
 
 ## The skill's contract
 
@@ -25,6 +25,6 @@ Applies to durable text a person or an agent reads later: a roadmap, a spec's pl
 Applies only to what a diff adds, as an advisory.
 
 - A name, docstring or comment that the diff adds uses the glossary term.
-- Where the module the diff touches already uses one synonym consistently, the local synonym wins: consistency inside a module beats the glossary. List the module's synonym as a rename candidate instead.
+- Where the module the diff touches already uses one synonym consistently, the local synonym wins. List the module's synonym as a rename candidate instead.
 - Never ask for a rename of code that the diff does not add. A rename candidate is a note for the owner, not work for this change.
 - A glossary finding is LOW at most. It never blocks a merge on its own.

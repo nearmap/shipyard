@@ -49,29 +49,56 @@ ERROR_CLASSES = (
 _ToolUses = dict[str, tuple[str, dict[str, Any]]]
 
 
-def collect(projects_root: Path, since: datetime | None = None, until: datetime | None = None) -> list[dict[str, Any]]:
-    """One row per main transcript `<projects_root>/<project-dir>/<session-id>.jsonl`, oldest first.
+def collect(roots: list[Path], since: datetime | None = None, until: datetime | None = None) -> list[dict[str, Any]]:
+    """One row per main transcript `<root>/<project-dir>/<session-id>.jsonl` across `roots`, oldest first.
 
     A session whose last record is before `since`, or whose first is at or after `until`, is left out; its file
-    mtime is checked before it is read.
+    mtime is checked before it is read. A session id under two roots keeps the first root's row, tagged
+    `projects_root`. Transcripts are read in order of their first timestamp with one `Registry`, so a fork's
+    records copied from an earlier chat count only in that chat; a parent the mtime check leaves out is still read
+    into the registry when a later transcript starts with its first record. A transcript in a group whose parent
+    cannot be told apart carries `fork_order_unresolved:<file>` in `usage.warnings`.
     """
+    heads: dict[str, _Head] = {}
+    for rank, root in enumerate(roots):
+        for main in _main_transcripts(root):
+            head = _head(main, root, rank)
+            if main.stem not in heads or head.order < heads[main.stem].order:
+                heads[main.stem] = head
+    ordered, unordered = _parents_first(sorted(heads.values(), key=lambda h: (h.first_at, h.main.stem)))
+    shared: set[str] = set()
+    needed = [False] * len(ordered)
+    for i in reversed(range(len(ordered))):
+        if (uuid := ordered[i].first_uuid) is not None:
+            needed[i] = uuid in shared
+            shared.add(uuid)
+    registry = Registry()
     rows = []
-    for main in _main_transcripts(projects_root):
-        if since is not None and datetime.fromtimestamp(main.stat().st_mtime, UTC) < since:
+    for head, parent_of_later in zip(ordered, needed, strict=True):
+        if since is not None and datetime.fromtimestamp(head.main.stat().st_mtime, UTC) < since:
+            if parent_of_later:
+                registry.own(head.main, record_uuids(head.main))
             continue
-        row = session_row(main)
+        row = session_row(head.main, registry)
         if row["ended_at"] is None or (since is not None and parse_ts(row["ended_at"]) < since):
             continue
         if until is not None and parse_ts(row["started_at"]) >= until:
             continue
-        rows.append(row)
+        if head.main in unordered:
+            row["usage"]["warnings"].append(f"fork_order_unresolved:{head.main.name}")
+        rows.append({**row, "projects_root": str(head.root)})
     rows.sort(key=lambda r: r["started_at"])
     return rows
 
 
-def session_row(main: Path) -> dict[str, Any]:
-    """The session-table row for one main transcript and the subagent tree under `<session-id>/`."""
-    scan = _Scan()
+def session_row(main: Path, registry: Registry | None = None) -> dict[str, Any]:
+    """The session-table row for one main transcript and the subagent tree under `<session-id>/`.
+
+    `registry` holds the records earlier sessions own; a record another session owns is copied history and counts
+    nowhere in this row, but the skill it leaves running is the row's `inherited_skill` (`None` when there is none).
+    `None` reads the session on its own.
+    """
+    scan = _Scan(registry=registry or Registry(), owner=str(main.resolve()))
     scan.read(main, is_main=True)
     session_dir = main.with_suffix("")
     for path in _tree_files(session_dir, ".jsonl"):
@@ -83,7 +110,15 @@ def session_row(main: Path) -> dict[str, Any]:
         spawned[meta["agentType"]] += 1
         max_depth = max(max_depth, int(meta.get("spawnDepth") or 0))
 
-    usage = summarize(main, phase="retro", task=None, agent_ledger=False, by_transcript=True, long_prompt=True)
+    usage = summarize(
+        main,
+        phase="retro",
+        task=None,
+        agent_ledger=False,
+        by_transcript=True,
+        long_prompt=True,
+        skip_requests=frozenset(scan.copied_requests),
+    )
     by_model: dict[str, Counter[str]] = {}
     for item in usage["by_agent"]:
         tokens = by_model.setdefault(item["model"], Counter())
@@ -138,7 +173,16 @@ def session_row(main: Path) -> dict[str, Any]:
             "issue_keys": sorted({key for b in branches for key in ISSUE_KEY.findall(b)}),
         },
         "warnings": scan.warnings,
+        "forked_from": Path(scan.copied_from[0]).stem if scan.copied_from else None,
+        "copied_from_transcripts": scan.copied_from,
+        "copied_records": scan.copied_records,
+        "inherited_skill": None if scan.inherited == NO_SKILL else scan.inherited,
     }
+
+
+def record_uuids(path: Path) -> frozenset[str]:
+    """The `uuid` of every timestamped record in one transcript."""
+    return frozenset(r["uuid"] for r in _Scan()._records(path) if r.get("uuid"))
 
 
 def parse_ts(value: str) -> datetime:
@@ -147,7 +191,24 @@ def parse_ts(value: str) -> datetime:
 
 
 @dataclass
+class Registry:
+    """What sessions read so far have claimed: record `uuid` -> owning main transcript path, and tool-use ids."""
+
+    records: dict[str, str] = field(default_factory=dict)
+    tool_uses: set[str] = field(default_factory=set)
+    results: set[str] = field(default_factory=set)
+
+    def own(self, main: Path, uuids: Iterable[str]) -> None:
+        """Claim every uuid in `uuids` no earlier session owns for the session whose main transcript is `main`."""
+        owner = str(main.resolve())
+        for uuid in uuids:
+            self.records.setdefault(uuid, owner)
+
+
+@dataclass
 class _Scan:
+    registry: Registry = field(default_factory=Registry)
+    owner: str = ""
     timestamps: list[datetime] = field(default_factory=list)
     cwd: str | None = None
     entrypoint: str | None = None
@@ -158,6 +219,7 @@ class _Scan:
     error_classes: Counter[str] = field(default_factory=Counter)
     by_skill: dict[str, Counter[str]] = field(default_factory=dict)
     skill: str = NO_SKILL
+    inherited: str = NO_SKILL
     tool_skill: dict[str, str] = field(default_factory=dict)
     main_requests: dict[str, _MainRequest] = field(default_factory=dict)
     first_prompt: str | None = None
@@ -175,9 +237,9 @@ class _Scan:
     pr_linked: set[str] = field(default_factory=set)
     warnings: int = 0
     gate_entries: dict[str, dict[Any, dict[str, Any]]] = field(default_factory=dict)
-    seen_records: set[str] = field(default_factory=set)
-    seen_tool_uses: set[str] = field(default_factory=set)
-    seen_results: set[str] = field(default_factory=set)
+    copied_records: int = 0
+    copied_requests: set[str] = field(default_factory=set)
+    copied_from: list[str] = field(default_factory=list)
     bindings: Counter[tuple[str, str, str]] = field(default_factory=Counter)
     started: dict[str, str] = field(default_factory=dict)
     _path: str = ""
@@ -188,9 +250,14 @@ class _Scan:
         self._path = str(path.resolve())
         for record in self._records(path):
             if uuid := record.get("uuid"):
-                if uuid in self.seen_records:
+                if (owner := self.registry.records.get(uuid)) is not None:
+                    if owner != self.owner:
+                        self._copied(record, owner, is_main=is_main)
+                        if is_main:
+                            self._replay_skill(record)
+                            self.inherited = self.skill
                     continue
-                self.seen_records.add(uuid)
+                self.registry.records[uuid] = self.owner
             self.started.setdefault(self._path, record["timestamp"])
             if is_main:
                 self.timestamps.append(parse_ts(record["timestamp"]))
@@ -216,6 +283,15 @@ class _Scan:
             elif kind == "user":
                 self._user(record, tool_uses, is_main=is_main)
 
+    def _copied(self, record: dict[str, Any], owner: str, *, is_main: bool) -> None:
+        if owner not in self.copied_from:
+            self.copied_from.append(owner)
+        self.copied_records += int(is_main)
+        message = record.get("message")
+        if isinstance(message, dict) and isinstance(message.get("usage"), dict):
+            key = message.get("id") or record.get("requestId") or record.get("request_id") or record.get("uuid")
+            self.copied_requests.add(str(key))
+
     def _records(self, path: Path) -> Iterator[dict[str, Any]]:
         with path.open("rb") as fh:
             for raw in fh:
@@ -236,16 +312,16 @@ class _Scan:
                 continue
             name, tool_input = block["name"], block.get("input") or {}
             tool_uses[block["id"]] = (name, tool_input)
-            if block["id"] in self.seen_tool_uses:
+            if block["id"] in self.registry.tool_uses:
                 continue
-            self.seen_tool_uses.add(block["id"])
+            self.registry.tool_uses.add(block["id"])
             if is_main:
                 self.tool_skill[block["id"]] = self.skill
             self.pr_mentioned.update(url for s in _strings(tool_input) for url in PR_URL.findall(s))
             if name == "Skill" and tool_input.get("skill"):
                 (self.skill_tool if is_main else self.skill_nested)[tool_input["skill"]] += 1
                 if is_main:
-                    self.skill = tool_input["skill"]
+                    self._switch_skill(tool_input["skill"])
             elif name in AGENT_TOOLS:
                 agent = str(tool_input.get("subagent_type") or "general-purpose")
                 self.bindings[(agent, str(tool_input.get("model") or ""), str(tool_input.get("effort") or ""))] += 1
@@ -257,24 +333,18 @@ class _Scan:
 
     def _user(self, record: dict[str, Any], tool_uses: _ToolUses, *, is_main: bool) -> None:
         content = record["message"]["content"]
-        texts: list[str] = [content] if isinstance(content, str) else []
         for block in _blocks(content):
-            if block.get("type") == "text":
-                texts.append(block["text"])
-            elif block.get("type") == "tool_result":
+            if block.get("type") == "tool_result":
                 self._tool_result(block, tool_uses, is_main=is_main)
         if not is_main:
             return
         if record.get("isCompactSummary"):
             self.compactions += 1
             return
-        text = "\n".join(texts)
-        for name in (n.lstrip("/") for n in re.findall(r"<command-name>([^<]*)</command-name>", text)):
+        text = _user_text(content)
+        for name in _slash_names(text):
             self.slash[name] += 1
-            if name == "clear":
-                self.skill = NO_SKILL
-            elif name not in HOUSEKEEPING:
-                self.skill = name
+            self._switch_skill(name)
         if INTERRUPT in text:
             self.interrupts += 1
             self._tally("interrupts")
@@ -287,10 +357,31 @@ class _Scan:
             self._tally("user_turns")
             self.first_prompt = self.first_prompt or human[:300]
 
+    def _switch_skill(self, name: str) -> None:
+        if name == "clear":
+            self.skill = NO_SKILL
+        elif name not in HOUSEKEEPING:
+            self.skill = name
+
+    def _replay_skill(self, record: dict[str, Any]) -> None:
+        # Copied history counts nowhere, but the skill it was running is the one the fork continues under.
+        content = record.get("message", {}).get("content")
+        if record["type"] == "assistant":
+            for block in _blocks(content):
+                if (
+                    block.get("type") == "tool_use"
+                    and block["name"] == "Skill"
+                    and (block.get("input") or {}).get("skill")
+                ):
+                    self._switch_skill(block["input"]["skill"])
+        elif record["type"] == "user" and not record.get("isCompactSummary"):
+            for name in _slash_names(_user_text(content)):
+                self._switch_skill(name)
+
     def _tool_result(self, block: dict[str, Any], tool_uses: _ToolUses, *, is_main: bool) -> None:
-        if block["tool_use_id"] in self.seen_results:
+        if block["tool_use_id"] in self.registry.results:
             return
-        self.seen_results.add(block["tool_use_id"])
+        self.registry.results.add(block["tool_use_id"])
         name, tool_input = tool_uses.get(block["tool_use_id"], ("unknown", {}))
         text = _result_text(block.get("content"))
         urls = set(PR_URL.findall(text))
@@ -482,6 +573,62 @@ def _labels(findings: Any) -> list[dict[str, Any]]:
     return [{k: f.get(k) for k in keep} for f in findings if isinstance(f, dict)] if isinstance(findings, list) else []
 
 
+@dataclass(frozen=True)
+class _Head:
+    main: Path
+    root: Path
+    order: tuple[int, datetime, str]
+    first_uuid: str | None
+
+    @property
+    def first_at(self) -> datetime:
+        return self.order[1]
+
+
+def _head(main: Path, root: Path, rank: int) -> _Head:
+    """The first timestamp in file order and the first record `uuid`: a fork's copied records keep older times."""
+    first_at: datetime | None = None
+    first_uuid: str | None = None
+    for record in _Scan()._records(main):
+        first_at = first_at or parse_ts(record["timestamp"])
+        if first_uuid := record.get("uuid"):
+            break
+    order = (rank, first_at or datetime.min.replace(tzinfo=UTC), str(main))
+    return _Head(main, root, order, first_uuid)
+
+
+def _parents_first(ordered: list[_Head]) -> tuple[list[_Head], set[Path]]:
+    """Within transcripts sharing a first record `uuid`, the parent first; and the transcripts left unordered.
+
+    The parent is the one whose `uuid`s the others contain, else the one whose first `uuid`-less record is earliest:
+    a fork writes that record fresh. A transcript without one ranks first, as a fork always writes one. A tie keeps
+    first-timestamp order and its transcripts are returned as unordered.
+    """
+    slots: dict[str, list[int]] = {}
+    for i, head in enumerate(ordered):
+        if head.first_uuid is not None:
+            slots.setdefault(head.first_uuid, []).append(i)
+    result = list(ordered)
+    unordered: set[Path] = set()
+    for indexes in slots.values():
+        if len(indexes) < 2:
+            continue
+        members = [ordered[i] for i in indexes]
+        uuids = {h.main: record_uuids(h.main) for h in members}
+        ranks = {h.main: _parent_rank(h, members, uuids) for h in members}
+        tied = Counter(ranks.values())
+        unordered |= {main for main, rank in ranks.items() if tied[rank] > 1}
+        for i, head in zip(indexes, sorted(members, key=lambda h: ranks[h.main]), strict=True):
+            result[i] = head
+    return result, unordered
+
+
+def _parent_rank(head: _Head, members: list[_Head], uuids: dict[Path, frozenset[str]]) -> tuple[int, datetime]:
+    held = sum(uuids[o.main] <= uuids[head.main] for o in members if o is not head)
+    uuidless = (parse_ts(r["timestamp"]) for r in _Scan()._records(head.main) if not r.get("uuid"))
+    return held, next(uuidless, datetime.min.replace(tzinfo=UTC))
+
+
 @dataclass
 class _MainRequest:
     at: datetime
@@ -508,6 +655,15 @@ def _error_class(text: str) -> str:
 def _blocks(content: Any) -> Iterable[dict[str, Any]]:
     if isinstance(content, list):
         yield from (block for block in content if isinstance(block, dict))
+
+
+def _user_text(content: Any) -> str:
+    texts = [content] if isinstance(content, str) else []
+    return "\n".join(texts + [b["text"] for b in _blocks(content) if b.get("type") == "text"])
+
+
+def _slash_names(text: str) -> list[str]:
+    return [n.lstrip("/") for n in re.findall(r"<command-name>([^<]*)</command-name>", text)]
 
 
 def _result_text(content: Any) -> str:

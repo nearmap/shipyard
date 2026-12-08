@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 import json
+import os
 from pathlib import Path
 from typing import Any
 
@@ -15,7 +16,7 @@ FIXTURES = Path(__file__).parent / "fixtures" / "sessions"
 
 
 def test_row_folds_subagents_and_extracts_links_and_interventions():
-    rows = sessions.collect(FIXTURES, since=datetime(2026, 1, 1, tzinfo=UTC))
+    rows = sessions.collect([FIXTURES], since=datetime(2026, 1, 1, tzinfo=UTC))
     assert [r["session_id"] for r in rows] == ["s1"], "s0 ended before `since` and must be skipped"
     row = rows[0]
     assert (row["started_at"], row["ended_at"], row["active_minutes"]) == (
@@ -260,7 +261,60 @@ def test_an_unreadable_project_dir_raises_rather_than_dropping_its_sessions(monk
 
     monkeypatch.setattr(sessions.Path, "iterdir", denied_iterdir)
     with pytest.raises(PermissionError):
-        sessions.collect(FIXTURES)
+        sessions.collect([FIXTURES])
+
+
+@pytest.mark.parametrize("parent_in_window", [True, False])
+def test_a_forked_chat_counts_only_what_it_added_to_its_parent(tmp_path, parent_in_window):
+    def user(uuid: str, at: str, text: str) -> dict:
+        return {"type": "user", "uuid": uuid, "timestamp": at, "cwd": "/work/app", "message": {"content": text}}
+
+    def reply(uuid: str, at: str, msg: str, n: int) -> dict:
+        message = {"id": msg, "model": "model-big", "content": [], "usage": {"input_tokens": n, "output_tokens": 1}}
+        return {"type": "assistant", "uuid": uuid, "timestamp": at, "requestId": f"q-{msg}", "message": message}
+
+    history = [
+        user("p1", "2026-03-01T10:00:00Z", "start"),
+        reply("p2", "2026-03-01T10:00:05Z", "m1", 100),
+        user("p3", "2026-03-01T10:01:00Z", "next"),
+        reply("p4", "2026-03-01T10:01:05Z", "m2", 200),
+    ]
+    queued = {"type": "queue-operation", "operation": "enqueue", "timestamp": "2026-03-02T09:00:00Z"}
+    added = [
+        user("f1", "2026-03-02T09:00:10Z", "fork one"),
+        reply("f2", "2026-03-02T09:00:15Z", "m3", 7),
+        user("f3", "2026-03-02T09:01:00Z", "fork two"),
+    ]
+    parent, fork = tmp_path / "-work-app" / "parent.jsonl", tmp_path / "-work-app" / "fork.jsonl"
+    _jsonl(parent, *history)
+    _jsonl(fork, queued, *history, *added)
+    since = None
+    if not parent_in_window:
+        old = datetime(2026, 3, 1, 11, tzinfo=UTC).timestamp()
+        os.utime(parent, (old, old))
+        since = datetime(2026, 3, 1, 12, tzinfo=UTC)
+
+    rows = {r["session_id"]: r for r in sessions.collect([tmp_path], since=since)}
+    assert sorted(rows) == (["fork", "parent"] if parent_in_window else ["fork"])
+    row = rows["fork"]
+    assert (row["forked_from"], row["copied_from_transcripts"], row["copied_records"]) == (
+        "parent",
+        [str(parent.resolve())],
+        4,
+    )
+    assert row["interventions"]["user_turns"] == 2, "the parent's two turns are copied history"
+    assert (row["usage"]["totals"]["input_tokens"], row["usage"]["totals"]["output_tokens"]) == (7, 1)
+    assert row["tokens"]["main"]["model-big"]["input_tokens"] == 7
+    assert (row["started_at"], row["first_prompt"]) == ("2026-03-02T09:00:00Z", "fork one")
+    assert row["projects_root"] == str(tmp_path)
+    if parent_in_window:
+        alone = sessions.session_row(parent)
+        assert rows["parent"] == {**alone, "projects_root": str(tmp_path)}, "the fork read later changes nothing"
+        assert (alone["usage"]["totals"]["input_tokens"], alone["forked_from"], alone["copied_records"]) == (
+            300,
+            None,
+            0,
+        )
 
 
 FINDING = {"root_cause_key": "k", "disposition": "accepted", "impact": "breaking", "source": "gate", "kind": "spec_gap"}
@@ -301,3 +355,76 @@ def _gate_tree(root: Path, worker: list[dict], verdict: str = "") -> Path:
     (sub / "agent-w.meta.json").write_text(json.dumps({"agentType": "sy:ship-gate", "spawnDepth": 1}))
     (sub / "agent-v.meta.json").write_text(json.dumps({"agentType": "sy:gate", "parentAgentId": "w", "spawnDepth": 2}))
     return main
+
+
+def test_a_chained_fork_whose_id_sorts_before_its_parents_is_still_read_after_it(tmp_path):
+    def user(uuid: str, text: str) -> dict:
+        at = "2026-03-01T10:00:00Z"
+        return {"type": "user", "uuid": uuid, "timestamp": at, "cwd": "/w", "message": {"content": text}}
+
+    records = [user("u1", "a"), user("u2", "b"), user("u3", "c"), user("u4", "d")]
+    for stem, count in (("a-fork-of-b", 3), ("b-fork-of-c", 2), ("c-root", 1)):
+        _jsonl(tmp_path / "-w" / f"{stem}.jsonl", *({**r, "sessionId": stem} for r in records[:count]))
+    # c-root is the root, b-fork-of-c extends it, a-fork-of-b extends that; ids sort the opposite way
+    rows = {r["session_id"]: r for r in sessions.collect([tmp_path])}
+    assert rows["c-root"]["copied_records"] == 0
+    assert (rows["b-fork-of-c"]["forked_from"], rows["b-fork-of-c"]["copied_records"]) == ("c-root", 1)
+    assert rows["a-fork-of-b"]["copied_records"] == 2, "a's first two records are b's, not its own"
+
+
+@pytest.mark.parametrize("uuidless", [True, False])
+def test_a_parent_resumed_after_its_fork_is_ordered_by_its_first_uuidless_record(tmp_path, uuidless):
+    def user(uuid: str, at: str) -> dict:
+        return {"type": "user", "uuid": uuid, "timestamp": at, "cwd": "/w", "message": {"content": uuid}}
+
+    def mark(at: str) -> list[dict]:
+        return [{"type": "queue-operation", "operation": "enqueue", "timestamp": at}] if uuidless else []
+
+    history = [user("p1", "2026-03-01T10:00:00Z"), user("p2", "2026-03-01T10:01:00Z")]
+    _jsonl(
+        tmp_path / "-w" / "b-parent.jsonl",
+        history[0],
+        *mark("2026-03-01T10:00:30Z"),
+        history[1],
+        user("p3", "2026-03-03T10:00:00Z"),
+    )
+    _jsonl(
+        tmp_path / "-w" / "a-fork.jsonl", *history, *mark("2026-03-02T09:00:00Z"), user("f1", "2026-03-02T09:00:10Z")
+    )
+    # neither contains the other's uuids, both start at p1, and the fork's id sorts first
+    rows = {r["session_id"]: r for r in sessions.collect([tmp_path])}
+    flagged = {s for s, r in rows.items() if any("fork_order_unresolved" in w for w in r["usage"]["warnings"])}
+    if uuidless:
+        assert (rows["a-fork"]["forked_from"], rows["b-parent"]["forked_from"], flagged) == ("b-parent", None, set())
+    else:
+        assert rows["b-parent"]["forked_from"] == "a-fork", "nothing tells them apart: first-timestamp order is kept"
+        assert flagged == {"a-fork", "b-parent"}, "both rows carry the unresolved-order caveat"
+
+
+@pytest.mark.parametrize("cleared", [False, True])
+def test_a_fork_continues_under_the_skill_its_copied_history_was_running(tmp_path, cleared):
+    def user(uuid: str, at: str, text: str) -> dict:
+        return {"type": "user", "uuid": uuid, "timestamp": at, "cwd": "/w", "message": {"content": text}}
+
+    def reply(uuid: str, at: str, msg: str) -> dict:
+        message = {"id": msg, "model": "model-big", "content": [], "usage": {"input_tokens": 1, "output_tokens": 1}}
+        return {"type": "assistant", "uuid": uuid, "timestamp": at, "message": message}
+
+    history = [
+        user("p1", "2026-03-01T10:00:00Z", "<command-name>/sy:ship</command-name>"),
+        user("p2", "2026-03-01T10:00:10Z", "go"),
+        reply("p3", "2026-03-01T10:00:20Z", "m1"),
+    ]
+    if cleared:
+        history.append(user("p4", "2026-03-01T10:01:00Z", "<command-name>/clear</command-name>"))
+    _jsonl(tmp_path / "-w" / "parent.jsonl", *history)
+    added = [user("f1", "2026-03-02T09:00:00Z", "fork turn"), reply("f2", "2026-03-02T09:00:10Z", "m2")]
+    _jsonl(tmp_path / "-w" / "fork.jsonl", *history, *added)
+    rows = {r["session_id"]: r for r in sessions.collect([tmp_path])}
+    fork, parent = rows["fork"], rows["parent"]
+    skill = "none" if cleared else "sy:ship"
+    assert fork["by_skill"] == {skill: {"user_turns": 1}}, "the fork's own turn runs under the inherited skill"
+    assert list(fork["tokens"]["by_skill"]) == [skill]
+    assert fork["skills"]["slash"] == {}, "copied slash commands are not the fork's own"
+    assert parent["skills"]["slash"]["sy:ship"] == 1
+    assert (fork["inherited_skill"], parent["inherited_skill"]) == (None if cleared else "sy:ship", None)

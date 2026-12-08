@@ -106,6 +106,74 @@ def test_unmerged_pr_with_truncated_commits():
     assert (row["session_ids"], row["ci_failed_commits"], row["merge_commit_sha"]) == ([], 0, None)
 
 
+def test_files_page_past_the_first_hundred():
+    calls: list[dict[str, Any]] = []
+    inner = _fake_runner(calls)
+
+    def file(i: int) -> dict[str, Any]:
+        return {"path": f"src/f{i:03}.py", "additions": 1, "deletions": 0}
+
+    def run(query: str, variables: dict[str, Any]) -> dict[str, Any]:
+        if query is outcomes.FILES_QUERY:
+            calls.append(variables)
+            page = {"hasNextPage": False, "endCursor": "files-2"}
+            nodes = [file(i) for i in range(100, 130)]
+            return {"repository": {"pullRequest": {"files": {"totalCount": 130, "pageInfo": page, "nodes": nodes}}}}
+        data = inner(query, variables)
+        if query is outcomes.PR_QUERY and variables["after"] is None:
+            page = {"hasNextPage": True, "endCursor": "files-1"}
+            nodes = [file(i) for i in range(100)]
+            data["search"]["nodes"][0]["files"] = {"totalCount": 130, "pageInfo": page, "nodes": nodes}
+        return data
+
+    row = {r["number"]: r for r in outcomes.fetch("acme/widget", date(2026, 9, 1), "dev-one", run)}[7]
+    sent = [c for c in calls if "number" in c]
+    assert sent == [{"owner": "acme", "name": "widget", "number": 7, "after": "files-1", "first": 100}], sent
+    assert [f["path"] for f in row["files"]] == [f"src/f{i:03}.py" for i in range(130)]
+    assert row["truncated"] == [], "every file was paged in, so files is not truncated"
+
+
+def test_fixture_rows_carry_files_and_no_links():
+    rows = _rows()
+    assert rows[12]["files"] == [{"path": "src/colours.py", "additions": 5, "deletions": 0}]
+    assert (rows[7]["issue_keys"], rows[7]["doc_links"], rows[12]["issue_keys"]) == ([], [], [])
+
+
+def test_issue_keys_come_from_the_title_branch_and_tracker_urls_only():
+    body = (
+        "Handles UTF-8 and SHA-256 input; WID-99 is mentioned in passing.\n"
+        "Tracked in https://tracker.example.test/browse/WID-7 and https://git.example.test/acme/widgets/issues/31.\n"
+        "Not https://git.example.test/acme/widgets/pull/5. Again https://tracker.example.test/browse/WID-42."
+    )
+    assert outcomes.issue_keys("Size widgets", "WID-42/sizing", body) == ["WID-42", "WID-7", "acme/widgets#31"]
+    titles = {
+        "Handle UTF-8 BOM": [],
+        "UTF-8 BOM handling": [],
+        "SHA-256 digests": [],
+        "[AM-12] x": ["AM-12"],
+        "AM-12 - x": ["AM-12"],
+        "AM-12: x": ["AM-12"],
+    }
+    assert {t: outcomes.issue_keys(t, "main", "") for t in titles} == titles, "a title key counts only at the start"
+
+
+def test_doc_links_keep_documents_only():
+    body = (
+        "Plan: [design](docs/design.md#goals), https://git.example.test/acme/widgets/wiki/Sizing-Notes, "
+        "https://www.notion.so/acme/Sizing-1234?pvs=4 and https://docs.google.com/document/d/abc/edit.\n"
+        "Also [plain](https://git.example.test/acme/widgets/blob/main/PLAN.md?plain=1).\n"
+        "Not https://git.example.test/acme/widgets/pull/5 nor https://example.test/readme.mdx.\n"
+        "Again [notes](https://git.example.test/acme/widgets/wiki/Sizing-Notes)."
+    )
+    assert outcomes.doc_links(body) == [
+        "docs/design.md#goals",
+        "https://git.example.test/acme/widgets/wiki/Sizing-Notes",
+        "https://www.notion.so/acme/Sizing-1234?pvs=4",
+        "https://docs.google.com/document/d/abc/edit",
+        "https://git.example.test/acme/widgets/blob/main/PLAN.md?plain=1",
+    ]
+
+
 def test_long_bodies_are_truncated():
     comment = outcomes.classify_comment(
         {"id": "X", "createdAt": "2026-10-01T00:00:00Z", "body": "x" * 5000, "author": None}, "issue"

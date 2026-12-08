@@ -41,6 +41,19 @@ def test_the_docs_mcp_check_is_registered_in_main():
     assert "check_docs_mcp_citations(errors)" in inspect.getsource(validate.main)
 
 
+
+def test_a_file_naming_the_glossary_without_its_reference_is_warned_never_failed(tmp_path, monkeypatch):
+    (tmp_path / "agents").mkdir()
+    (tmp_path / "skills" / "shared" / "references").mkdir(parents=True)
+    (tmp_path / validate.GLOSSARY_REFERENCE).write_text("Resolve `skills.glossary`.\n", encoding="utf-8")
+    (tmp_path / "skills" / "cited.md").write_text(f"`skills.glossary`, per {validate.GLOSSARY_REFERENCE}\n")
+    (tmp_path / "agents" / "bare.md").write_text("When `skills.glossary` resolves non-null, run it.\n")
+    monkeypatch.setattr(validate, "ROOT", tmp_path)
+    warnings = validate.glossary_citations()
+    assert [w.split(":")[0] for w in warnings] == ["agents/bare.md"], warnings
+    assert "glossary_citations()" in inspect.getsource(validate.main), "a check nothing calls protects nothing"
+
+
 _EMBEDDED_RULE = (
     "---\n"
     "name: tighten\n"
@@ -575,6 +588,48 @@ def test_the_human_text_routing_check_is_registered_in_the_validation_run():
     """A check nothing calls protects nothing, and `main()` is its only caller."""
     assert "check_human_text_routing(errors)" in inspect.getsource(validate.main), \
         "the routing check must be registered in main()"
+
+
+_SCALED_DOIT = "- Then dispatch `sy:spec-gate` with `scale: small`.\n"
+
+
+def _scale_check(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, doit: str, spec: str) -> list[str]:
+    """Build the two-file tree `check_spec_gate_scale` reads and return its errors."""
+    for rel, text in (("skills/doit/SKILL.md", doit), ("skills/spec/SKILL.md", spec)):
+        path = tmp_path / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+    monkeypatch.setattr(validate, "ROOT", tmp_path)
+    errors: list[str] = []
+    validate.check_spec_gate_scale(errors)
+    return errors
+
+
+def test_a_doit_dispatching_spec_gate_scaled_and_an_unscaled_spec_pass(tmp_path, monkeypatch):
+    errors = _scale_check(tmp_path, monkeypatch, _SCALED_DOIT, "- Dispatch `sy:spec-gate`.\n")
+    assert not errors, f"a scaled doit and an unscaled spec must pass: {errors}"
+
+
+def test_a_doit_without_the_scaled_spec_gate_dispatch_is_refused(tmp_path, monkeypatch):
+    doit = "Doit runs its `sy:debate` pass and `sy:spec-gate` review with `scale: small`.\n"
+    errors = _scale_check(tmp_path, monkeypatch, doit, "")
+    assert any("skills/doit/SKILL.md must state its dispatch" in error for error in errors), \
+        f"a doit that never dispatches a scaled spec-gate must be refused: {errors}"
+
+
+def test_a_spec_carrying_scale_small_warns_without_failing(tmp_path, monkeypatch):
+    spec = "- Dispatch `sy:spec-gate` with `scale: small`.\n"
+    errors = _scale_check(tmp_path, monkeypatch, _SCALED_DOIT, spec)
+    warnings = validate.spec_gate_scale_warnings(tmp_path)
+    assert not errors, f"the spec half is report-only: {errors}"
+    assert any("skills/spec/SKILL.md must dispatch" in w for w in warnings), \
+        f"a scaled spec-gate in /sy:spec narrows the full review: {warnings}"
+
+
+def test_the_spec_gate_scale_check_is_registered_in_the_validation_run():
+    """A check nothing calls protects nothing, and `main()` is its only caller."""
+    assert "check_spec_gate_scale(errors)" in inspect.getsource(validate.main), \
+        "the spec-gate scale check must be registered in main()"
 
 
 def _tier_check(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stem: str, declared_name: str) -> list[str]:

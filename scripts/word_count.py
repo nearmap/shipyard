@@ -32,7 +32,7 @@ _WORKFLOW = re.compile(r"/sy:([a-z][a-z0-9-]*)")
 DISPATCHES = {
     "skill:ci": ("sweep",),
     "skill:config": (),
-    "skill:doit": ("debate", "repo-standards"),
+    "skill:doit": ("debate", "repo-standards", "spec-gate"),
     "skill:explain": ("explain-author",),
     "skill:mvp": ("img-inspector", "slice", "sweep", "trace"),
     "skill:plan": ("seam", "sweep"),

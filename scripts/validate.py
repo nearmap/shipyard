@@ -49,6 +49,8 @@ LEGACY_CONFIG_ENV = {
 # The single copy of the guidance for a repository's own MCP servers, which every agent inherits and cites.
 DOCS_MCP_REFERENCE = "skills/shared/references/docs-mcp.md"
 DOCS_MCP_AVAILABILITY_HEADING = "## Availability is discovered, never assumed"
+# The glossary skill's contract, which every skill or agent naming `skills.glossary` cites.
+GLOSSARY_REFERENCE = "skills/shared/references/glossary.md"
 # An MCP tool name under any server but `sy`'s: an agent naming one is written for one repository's setup.
 FOREIGN_MCP_TOOL = re.compile(r"\bmcp__(?!sy__|plugin_sy_sy__)[\w-]+")
 # The lowest number an adapter's `body_limit` could plausibly be. Both real limits are 32k and 64k, and
@@ -979,6 +981,26 @@ def check_human_text_routing(errors: list[str]) -> None:
         fail(f"{defaults_rel} must ship a `text.reader` default; an unset setting leaves the reader a guess", errors)
 
 
+def check_spec_gate_scale(errors: list[str]) -> None:
+    """Doit dispatches `sy:spec-gate` with `scale: small`.
+
+    Standalone for the same reason as `check_human_text_routing`: `check_invariants`'s `read()` raises on a
+    synthetic tree.
+    """
+    doit_rel = "skills/doit/SKILL.md"
+    doit = (ROOT / doit_rel).read_text(encoding="utf-8")
+    if "dispatch `sy:spec-gate` with `scale: small`" not in doit:
+        fail(f"{doit_rel} must state its dispatch as \"dispatch `sy:spec-gate` with `scale: small`\"", errors)
+
+
+def spec_gate_scale_warnings(root: Path) -> list[str]:
+    """Report-only: `/sy:spec` dispatches `sy:spec-gate` unscaled; `scale: small` is doit's alone."""
+    spec_rel = "skills/spec/SKILL.md"
+    if "scale: small" in (root / spec_rel).read_text(encoding="utf-8"):
+        return [f"{spec_rel} must dispatch `sy:spec-gate` unscaled; `scale: small` is doit's alone"]
+    return []
+
+
 def check_no_repo_scratch_refs(errors: list[str]) -> None:
     """No file Shipyard ships may name a repo-relative scratch directory.
 
@@ -1113,6 +1135,18 @@ def check_docs_mcp_citations(errors: list[str]) -> None:
                 "discovered from the repository's own setup, never named here",
                 errors,
             )
+
+
+def glossary_citations() -> list[str]:
+    """Each skill or agent that names `skills.glossary` and never cites the glossary reference, as warnings."""
+    files = sorted((ROOT / "skills").rglob("*.md")) + sorted((ROOT / "agents").glob("*.md"))
+    return [
+        f"{rel}: names `skills.glossary` but never cites {GLOSSARY_REFERENCE}, so it runs the skill with no contract"
+        for p in files
+        if (rel := str(p.relative_to(ROOT))) != GLOSSARY_REFERENCE
+        and "skills.glossary" in (text := p.read_text(encoding="utf-8"))
+        and GLOSSARY_REFERENCE not in text
+    ]
 
 
 def check_contract_completeness(errors: list[str]) -> None:
@@ -1432,8 +1466,7 @@ def check_invariants(errors: list[str]) -> None:
         if "AskUserQuestion" not in text:
             fail(f"{name} skill must route user decisions through AskUserQuestion per user-interaction.md", errors)
 
-    # Doit skips spec-gate; the route to /sy:spec is what keeps that safe, and shipping through the
-    # ship skill unchanged is what keeps one shape for plans, PRs and escalations.
+    # The route to /sy:spec keeps doit small, and shipping through the ship skill keeps one plan shape.
     if "## 2. Route bigger work to /sy:spec" not in doit or "skills/ship/SKILL.md" not in doit:
         fail("doit must route bigger work to /sy:spec and ship through the ship skill unchanged", errors)
     if "`Approach: doit`" not in doit:
@@ -2244,6 +2277,7 @@ def main() -> int:
     check_gate_loop(errors)
     check_agent_returns(errors)
     check_human_text_routing(errors)
+    check_spec_gate_scale(errors)
 
     # Here rather than in pytest because neither is reachable there: one is bash, and the other sits
     # outside the `sy_tools` tree pytest's `testpaths` collects.
@@ -2253,7 +2287,12 @@ def main() -> int:
     # Imported here: test_validate.py loads this file by path, where `scripts/` is not importable.
     from word_count import budget_errors, shared_reference_citations, word_table
 
-    warnings = shared_reference_citations(ROOT) + budget_errors(ROOT)
+    warnings = (
+        shared_reference_citations(ROOT)
+        + glossary_citations()
+        + budget_errors(ROOT)
+        + spec_gate_scale_warnings(ROOT)
+    )
     if "--word-table" in sys.argv[1:]:
         print(word_table(ROOT))
     if warnings:

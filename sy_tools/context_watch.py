@@ -60,7 +60,8 @@ def hook_output(event: dict) -> dict | None:
     root = os.environ.get("CLAUDE_PLUGIN_ROOT", "<shipyard plugin root>")
     return {"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": (
         f"sy: main-thread context is about {current.context // 1000}k tokens. "
-        f"Apply {root}/skills/shared/references/context-recycle.md at the next phase boundary."
+        f"Write the run-state checkpoint at the next boundary. Auto-compaction handles the size: never suggest a "
+        f"fresh session or /clear for it, and never record the size ({root}/skills/shared/references/context-recycle.md)."
     )}}
 
 

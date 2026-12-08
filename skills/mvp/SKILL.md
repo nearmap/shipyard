@@ -42,6 +42,7 @@ At the end of every loop step, write `run_state {"ticket": "<ticket>", "fields":
 ## Invariants
 
 - No `/sy:spec`, no GATE, no merge standards on the MVP branch.
+- A long background command (a build, a deploy, a data load) gets a progress file and a stall watch (`${CLAUDE_PLUGIN_ROOT}/skills/shared/references/model-dispatch.md` § Waiting on a dispatch).
 - The branch never merges into `main`. It may merge `main` in; it is never rebased or force-pushed.
 - Localhost first. Deploy only on the user's word.
 - A deploy is verified by the brief's version check reporting the pushed SHA, never by readiness alone.

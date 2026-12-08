@@ -18,6 +18,8 @@ An agent that hits this reports it as the structural fact it is, never as a tran
 
 A dispatched agent or a `run_in_background` command announces its own completion. Wait for that notification, ending the turn when nothing else is left to do; never `sleep`, `until`-loop, or re-list a directory or `tasks/*.output` to detect that it finished. A hand-rolled wait watches whatever path was guessed, and a wrong guess idles to its own timeout after the work is already done.
 
+A notification comes only when a command ends, so a stuck one is silent. A background command expected to run longer than ten minutes writes a progress file, and starts with a stall watch beside it: `${CLAUDE_PLUGIN_ROOT}/scripts/stall_watch.sh <progress-file> <stall-seconds> <pid>`, as its own `run_in_background` command. Set `<stall-seconds>` to three times the slowest unit seen in a pilot or an earlier run, and to at least ten minutes when there is no such run. It exits 3 when the file stops changing while the job runs, which wakes the session: find the slow unit before you wait longer. It never stops the job. A dispatched agent has no progress file, so it gets no stall watch.
+
 ## Requested is not observed
 
 `CLAUDE_CODE_SUBAGENT_MODEL` outranks the per-invocation model parameter on Claude Code before 2.1.251, or when `CLAUDE_CODE_SUBAGENT_MODEL_FORCE=1`, and an org model allowlist can silently drop an excluded model back to the inherited one. On effort, `CLAUDE_CODE_EFFORT_LEVEL` outranks the per-invocation parameter and the `maxEffortLevel` setting caps every effort. Each means a dispatch can run on a model or effort nobody asked for, with no error. So requested and observed are separate facts:

@@ -59,7 +59,7 @@ Surface to the user via `AskUserQuestion` only when a load-bearing choice change
 
 ## 4. Measure gain and regression
 
-Measure both directions: improvement and what gets worse. Use representative shapes and report uncertainty/sampling limits. Prefer direct metrics over proxy storytelling.
+Measure both directions: improvement and what gets worse. Use representative shapes and report uncertainty/sampling limits. Prefer direct metrics over proxy storytelling. A long measurement run gets a progress file and a stall watch (`${CLAUDE_PLUGIN_ROOT}/skills/shared/references/model-dispatch.md` § Waiting on a dispatch).
 
 Every material empirical or spatial claim must be directly inspectable through a figure, table, or compact numeric evidence. Do not force a chart where a table or scalar is clearer.
 

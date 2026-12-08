@@ -46,13 +46,14 @@ The complete set of tracker operations. An adapter must implement every verb.
 | `preflight` | Confirm the tracker's credential and account are usable, naming nothing secret. Run once, first. |
 | `create-issue` | Create an issue with `type`, `title`, Markdown `body`. Returns an opaque issue ID. |
 | `create-child` | Create an issue of `type` parented to a given issue. Returns an opaque ID. |
-| `get-issue` | Fetch title, body, canonical status, type, parent, children, labels, dependencies, comments. With `latest_comment_heading`, `comments` holds only the newest comment whose body starts with that heading, plus `comments_total` and `comments_matching`. |
+| `get-issue` | Fetch title, body, canonical status, type, parent, children, labels, dependencies, links, comments. With `latest_comment_heading`, `comments` holds only the newest comment whose body starts with that heading, plus `comments_total` and `comments_matching`. |
 | `update-issue` | Replace an issue's Markdown body. |
 | `find-issues` | Query by status / type / parent / free text within the configured project. |
 | `set-status` | Move an issue to a canonical status. |
 | `assign` | Assign an issue (self-assign is the default caller need). |
 | `link-parent` | Re-parent an existing issue under another. |
 | `add-dependency` | Record that issue X is blocked by issue Y. |
+| `add-link` | Record a non-blocking relation: issue X `relates`, `duplicates`, `clones` or `causes` issue Y — see below. |
 | `add-label` | Add a label, preserving existing labels. |
 | `type-convert` | Change an existing issue's canonical type in place. Best-effort; loud failure — see below. |
 | `post-comment` | Post a Markdown comment as two required parts: `human` (the TL;DR and the reasoning, leading) and `agent_detail` (pointers, SHAs, URLs, footers). The tool writes the boundary between them, so a caller never composes one. That boundary is not a flat separator: it wraps `agent_detail` in a captioned section both trackers render collapsed by default, so a human reader meets the leading half first and opens the rest only on demand. |
@@ -87,6 +88,12 @@ makes the standalone rule structural instead of something a caller has to rememb
 
 If the server itself is unavailable, there is no maintained fallback recipe to copy — deliberately.
 `preflight` is what tells you that up front rather than mid-workflow.
+
+### `add-link` records non-blocking relations
+
+`add-link {issue, target, kind}` reads "`issue` `kind` `target`", `kind` one of `relates`, `duplicates`, `clones`, `causes`. Blocking is never a kind: it stays `add-dependency`. The write is read back; an identical existing link is a success that writes nothing (`created: false`). A kind the adapter does not support is refused, never stood in for by a comment, label or other relation.
+
+`get-issue`'s `links` maps each kind to `{issue, direction}` entries: `to` is "this issue `kind` `issue`", `from` the reverse. A native relation mapping to no kind appears under its native name rather than being dropped.
 
 ### `type-convert` is best-effort
 

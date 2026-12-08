@@ -4,9 +4,11 @@ One table drives both adapters, so a change here moves issues on every board at 
 """
 from __future__ import annotations
 
+from typing import get_args, get_type_hints
+
 import pytest
 
-from sy_tools import tracker
+from sy_tools import server, tracker
 
 COLUMNS = {
     "columns.backlog": "Created",
@@ -133,12 +135,12 @@ def test_every_adapter_implements_the_whole_protocol():
     from sy_tools.tracker.jira.adapter import JiraAdapter
 
     verbs = {v for v in vars(tracker.TrackerAdapter) if not v.startswith("_")}
-    # pinned exactly, not counted: a lower bound let four verbs be dropped. Fifteen methods serve eighteen
+    # pinned exactly, not counted: a lower bound let four verbs be dropped. Sixteen methods serve nineteen
     # canonical verbs — `create-child`, `post-log` and `link-pr` are `create_issue`/`post_comment` renamed.
     # `post-log` has its own *tool*; the split it added is above this seam, so no method comes with it.
     assert verbs == {
         "create_issue", "get_issue", "update_issue", "find_issues", "set_status", "assign",
-        "link_parent", "add_dependency", "add_label", "post_comment", "attach_artifact", "preflight",
+        "link_parent", "add_dependency", "add_link", "add_label", "post_comment", "attach_artifact", "preflight",
         "type_convert", "attachment_download", "attachment_update",
     }, f"the Protocol's verb set moved: {sorted(verbs)}"
     for adapter in (GithubAdapter(), JiraAdapter()):
@@ -219,3 +221,10 @@ def test_an_unknown_canonical_token_is_refused(columns):
         tracker.native_status("blocked")
     with pytest.raises(tracker.TrackerError, match="unknown canonical type"):
         tracker.native_type("chore")
+
+
+def test_the_add_link_tool_offers_exactly_the_canonical_link_kinds():
+    """The tool's closed `kind` set and `LINK_KINDS` are written twice, so they must not drift apart."""
+    annotation = get_type_hints(server.add_link, include_extras=True)["kind"]
+    offered = next(get_args(arg) for arg in get_args(annotation) if get_args(arg))
+    assert offered == tracker.LINK_KINDS, offered

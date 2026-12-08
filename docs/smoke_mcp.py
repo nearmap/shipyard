@@ -10,7 +10,7 @@ so that project's board is the one smoked. This file names no tracker and import
 `validate_config` runs first so the transcript reports whichever one the server resolved.
 
 Verbs exercised: preflight, create-issue, create-child, get-issue, update-issue, find-issues,
-  set-status, assign, link-parent, add-dependency, add-label, post-comment, post-log, link-pr,
+  set-status, assign, link-parent, add-dependency, add-link, add-label, post-comment, post-log, link-pr,
   attach-artifact, type-convert, attachment-download, attachment-update.
 
 Also exercised, serving no canonical verb: `plan_file` — posted a two-part plan comment and recovered
@@ -27,12 +27,15 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import contextlib
+import io
 import json
 import os
 from pathlib import Path
 import re
 import tempfile
 import time
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -45,6 +48,7 @@ PR_PLACEHOLDER = "https://example.invalid/repo/pull/1"
 SMOKE_LABEL = "documentation"
 """A label a scratch project already has: `add-label` refuses to create a missing one, since inventing
 one would hide a typo in a real caller."""
+REFUSAL_MARKER = "a kind this adapter does not support"
 STATUSES = ("backlog", "ready", "in-progress", "in-review", "done")
 
 PLAN_HUMAN = "# Execution Plan v2\nSupersedes: v1\n\nTL;DR: smoke-test plan comment. Safe to delete."
@@ -93,6 +97,7 @@ VERB_TOOLS: dict[str, str] = {
     "assign": "assign",
     "link-parent": "link-parent",
     "add-dependency": "add-dependency",
+    "add-link": "add-link",
     "add-label": "add-label",
     "post-comment": "post-comment",
     "post-log": "post-log",
@@ -175,6 +180,7 @@ class Smoke:
         self.available: set[str] = set()
         self.created: list[str] = []
         self.failures: list[str] = []
+        self.refused: list[str] = []
         self.passed = 0
 
     async def discover(self) -> None:
@@ -280,6 +286,8 @@ class Smoke:
                 bool(dependency.get("verified")),
                 f"the tracker did not confirm that {second} is blocked by {first}",
             )
+
+        await self._add_link(second, first)
 
         await self.call("add-label", {"issue": first, "label": SMOKE_LABEL})
         await self.call("assign", {"issue": first, "assignee": "@me"})
@@ -428,12 +436,52 @@ class Smoke:
         print(f"  verbs:   {self.passed} passed, {len(self.failures)} failed")
         for failure in self.failures:
             print(f"  FAIL {failure}")
-        if not self.failures:
+        for refusal in self.refused:
+            print(f"  refused: {refusal}")
+        if not self.failures and not self.refused:
             print("All verbs exercised.")
         if os.environ.get(CLEANUP_ENV) != "1":
             print(f"  NOTE: created issues left in place. Re-run with {CLEANUP_ENV}=1 to move them to done;")
             print("        the canonical verb surface has no delete verb, so removal stays manual.")
         return 1 if self.failures else 0
+
+    async def _add_link(self, issue: str, target: str) -> None:
+        """Link `issue` relates `target`, read both ends, and re-add to prove nothing is written twice."""
+        args = {"issue": issue, "target": target, "kind": "relates"}
+        if "add-link" not in self.available:
+            self._fail("add-link", "the server exposes no tool named 'add-link'")
+            return
+        # Not through `call`, which tallies an error as a FAIL: a tracker may refuse a kind by contract.
+        result = await self.client.call_tool("add-link", args)
+        text = "".join(getattr(block, "text", "") for block in result.content)
+        if result.is_error:
+            if REFUSAL_MARKER not in text:
+                self._fail("add-link", text)
+                return
+            print("==> add-link path: refused")
+            self.refused.append(f"add-link: {text}")
+            return
+        print("==> add-link path: created")
+        self._pass("add-link", "add-link")
+        self.check("add-link", bool(json.loads(text).get("verified")), f"the tracker did not confirm the link: {text}")
+        counts: dict[str, int] = {}
+        for end, other, direction in ((issue, target, "to"), (target, issue, "from")):
+            read = await self.call("get-issue", {"issue": end})
+            entries = [
+                e for e in ((read or {}).get("links") or {}).get("relates", [])
+                if e.get("issue") == other and e.get("direction") == direction
+            ]
+            counts[end] = len(entries)
+            self.check("add-link", len(entries) == 1, f"{end} reads {len(entries)} relates links to {other}: {read}")
+        again = await self.call("add-link", args)
+        self.check(
+            "add-link",
+            again is not None and again.get("created") is False,
+            f"re-adding the same link did not report created: false: {again}",
+        )
+        read = await self.call("get-issue", {"issue": issue})
+        after = [e for e in ((read or {}).get("links") or {}).get("relates", []) if e.get("issue") == target]
+        self.check("add-link", len(after) == counts[issue], f"the re-add changed the link count: {after}")
 
     def _pass(self, verb: str, detail: str) -> None:
         """Count and print one passing verb."""
@@ -486,7 +534,7 @@ def _self_test() -> None:
     )
     # Unique verb-serving tools, so `NON_VERB_SMOKED_TOOLS` is deliberately not folded in: a tool that
     # serves no verb is not a nineteenth verb-serving one, and unioning it here would corrupt the figure.
-    assert len(REQUIRED_TOOLS) == 17, sorted(REQUIRED_TOOLS)
+    assert len(REQUIRED_TOOLS) == 18, sorted(REQUIRED_TOOLS)
     assert not (REQUIRED_TOOLS | UNEXERCISED_TOOLS) & NON_VERB_SMOKED_TOOLS, (
         "a non-verb smoked tool is also named as verb-serving or as unexercised; the three sets partition "
         f"the surface: {sorted((REQUIRED_TOOLS | UNEXERCISED_TOOLS) & NON_VERB_SMOKED_TOOLS)}"
@@ -496,6 +544,32 @@ def _self_test() -> None:
     assert VERB_TOOLS["link-pr"] == VERB_TOOLS["post-comment"], "a PR link's durable half is a comment"
     for verb in ("post-log", "type-convert", "attachment-download", "attachment-update"):
         assert VERB_TOOLS[verb] == verb, f"{verb} has a tool of its own"
+
+    smoke = Smoke(_RefusingClient(f"{REFUSAL_MARKER}: no relation"))
+    smoke.available = {"add-link"}
+    summary = io.StringIO()
+    with contextlib.redirect_stdout(summary):
+        asyncio.run(smoke._add_link("A-1", "A-2"))
+        assert smoke.report() == 0, "a refusal is not a failure"
+    assert smoke.passed == 0, "a refused add-link must not count as passed"
+    assert "refused: add-link: " + REFUSAL_MARKER in summary.getvalue(), summary.getvalue()
+    assert "All verbs exercised." not in summary.getvalue(), summary.getvalue()
+
+    failing = Smoke(_RefusingClient("permission denied"))
+    failing.available = {"add-link"}
+    with contextlib.redirect_stdout(io.StringIO()):
+        asyncio.run(failing._add_link("A-1", "A-2"))
+        assert failing.report() == 1, "any error other than the unsupported-kind refusal is a failure"
+
+
+class _RefusingClient:
+    """A client stand-in whose every tool call returns the error a tracker refusing a link kind returns."""
+
+    def __init__(self, text: str) -> None:
+        self.text = text
+
+    async def call_tool(self, name: str, args: dict[str, Any]) -> Any:
+        return SimpleNamespace(is_error=True, content=[SimpleNamespace(text=self.text)])
 
 
 def _build_parser() -> argparse.ArgumentParser:

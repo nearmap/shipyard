@@ -29,6 +29,7 @@ from sy_tools.ship_metrics import SCHEMA_ID
 TOOL_NAMES = {
     "add-dependency",
     "add-label",
+    "add-link",
     "agent_model",
     "assign",
     "attach-artifact",
@@ -100,6 +101,8 @@ WIRING = [
     ("link-parent", {"issue": "PROJ-7", "parent": "PROJ-8"}, "link_parent", ("PROJ-7", "PROJ-8"), {}),
     ("add-dependency", {"issue": "PROJ-9", "blocked_by": "PROJ-10"},
      "add_dependency", ("PROJ-9", "PROJ-10"), {}),
+    ("add-link", {"issue": "PROJ-16", "target": "PROJ-17", "kind": "clones"},
+     "add_link", ("PROJ-16", "PROJ-17", "clones"), {}),
     ("add-label", {"issue": "PROJ-11", "label": "needs-spec"}, "add_label", ("PROJ-11", "needs-spec"), {}),
     ("post-comment", {"issue": "PROJ-12", "human": "TL;DR: done", "agent_detail": "HEAD abc123"},
      "post_comment",

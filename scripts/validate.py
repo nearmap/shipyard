@@ -29,7 +29,7 @@ FORBIDDEN_OLD_NAMES = {"explore-sonnet", "seam-scout", "path-tracer", "slice-bui
 
 CANONICAL_VERBS = {
     "preflight", "create-issue", "create-child", "get-issue", "update-issue", "find-issues",
-    "set-status", "assign", "link-parent", "add-dependency", "add-label", "type-convert",
+    "set-status", "assign", "link-parent", "add-dependency", "add-link", "add-label", "type-convert",
     "post-comment", "post-log", "attach-artifact", "attachment-download", "attachment-update",
     "link-pr",
 }

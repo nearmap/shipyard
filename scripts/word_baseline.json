@@ -1,5 +1,5 @@
 {
-  "base": "ea6ef1a195522469cbdd7653f34109c7bf878401",
+  "base": "ed03fa56d448f3446ebe9fc431330b91d191c676",
   "core_workflow_names": 98,
   "phases": {
     "agent:comment-tag": {
@@ -129,8 +129,8 @@
     },
     "skill:init-repo": {
       "own": 1297,
-      "refs": 4162,
-      "total": 5459
+      "refs": 4282,
+      "total": 5579
     },
     "skill:mvp": {
       "own": 840,
@@ -159,13 +159,13 @@
     },
     "skill:shutdown": {
       "own": 1012,
-      "refs": 3974,
-      "total": 4986
+      "refs": 3979,
+      "total": 4991
     },
     "skill:spec": {
       "own": 3869,
-      "refs": 15358,
-      "total": 19227
+      "refs": 15478,
+      "total": 19347
     },
     "skill:spike": {
       "own": 812,
@@ -183,9 +183,9 @@
       "total": 20533
     },
     "skill:tracker": {
-      "own": 1090,
-      "refs": 3521,
-      "total": 4611
+      "own": 1095,
+      "refs": 3641,
+      "total": 4736
     },
     "skill:whiteboard": {
       "own": 1344,

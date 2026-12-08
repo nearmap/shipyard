@@ -38,6 +38,9 @@ TYPE_NAMES = {"epic": "Epic", "task": "Task", "bug": "Bug"}
 No tracker is obliged to agree: an adapter whose native names differ maps its own and ignores this.
 """
 
+LINK_KINDS = ("relates", "duplicates", "clones", "causes")
+"""Every canonical non-blocking relation `add-link` records. Blocking is `add-dependency`, never a kind."""
+
 TIMEOUT_SECONDS = 30
 """How long any single tracker transport call may take before it is a failure.
 
@@ -130,6 +133,14 @@ class TrackerAdapter(Protocol):
 
     async def add_dependency(self, issue: str, blocked_by: str) -> dict:
         """Record that `issue` is blocked by `blocked_by`, and verify the link arrived."""
+        ...
+
+    async def add_link(self, issue: str, target: str, kind: str) -> dict:
+        """Record that `issue` `kind` `target`, one of `LINK_KINDS`, and verify it by re-reading.
+
+        An existing identical link is a success that writes nothing. A kind the adapter does not support
+        is a `TrackerError`, never a stand-in.
+        """
         ...
 
     async def add_label(self, issue: str, label: str) -> dict:

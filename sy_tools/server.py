@@ -332,6 +332,27 @@ async def add_dependency(
     return await tracker.adapter().add_dependency(issue, blocked_by)
 
 
+@tool("add-link", writes=True)
+async def add_link(
+    issue: IssueId,
+    target: Annotated[str, Field(description="Opaque id of the issue at the other end, passed through verbatim.")],
+    kind: Annotated[
+        Literal["relates", "duplicates", "clones", "causes"],
+        Field(
+            description="The relation, read as `issue` <kind> `target`. Blocking is not a kind: record it with "
+            "`add-dependency`."
+        ),
+    ],
+) -> dict[str, Any]:
+    """Record a non-blocking relation between two issues, and read it back.
+
+    Canonical verb `add-link`. `created: False` means the same link was already there and nothing was
+    written. A tracker that cannot express `kind` refuses rather than recording something else.
+    """
+    _required(issue=issue, target=target)
+    return await tracker.adapter().add_link(issue, target, kind)
+
+
 @tool("add-label", writes=True)
 async def add_label(
     issue: IssueId,

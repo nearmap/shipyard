@@ -815,6 +815,7 @@ async def test_get_issue_reports_board_values_relations_labels_and_comments(monk
         f"a relation gh returned in full must not read as clipped: {issue}"
     )
     assert issue["labels"] == ["shipyard", "bug"], issue["labels"]
+    assert issue["links"] == {}, "no non-blocking relation exists here to report"
     assert issue["comments"] == [
         {"id": "IC_1", "author": "octocat", "created": "2026-07-31T00:00:00Z", "body": "a note"}
     ], issue["comments"]
@@ -2647,3 +2648,18 @@ async def test_the_comment_attach_artifact_writes_is_the_one_the_lifecycle_verbs
     got = await adapter.GithubAdapter().attachment_download("1", path.name, tmp_path / "downloaded.txt")
 
     assert got["id"] == GIST_ID, f"the lifecycle verbs could not find the gist attach-artifact linked: {posted!r}"
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("kind", ["relates", "duplicates", "clones", "causes"])
+async def test_add_link_refuses_every_kind_before_any_gh_call(monkeypatch, board, kind):
+    """No native relation exists for any kind, and a comment or label would be a stand-in for one."""
+    fake = _install(monkeypatch)
+
+    with pytest.raises(TrackerError) as failure:
+        await adapter.GithubAdapter().add_link("7", "8", kind)
+
+    message = str(failure.value)
+    assert kind in message and "no native" in message, message
+    assert ("closes the issue" in message) == (kind == "duplicates"), message
+    assert fake.calls == [], f"a refusal must not touch gh: {fake.calls}"

@@ -162,6 +162,18 @@ class GithubAdapter:
         """Record that `issue` is blocked by `blocked_by`, verified by re-reading the relation."""
         return await to_thread.run_sync(self._sync_add_dependency, issue, blocked_by)
 
+    async def add_link(self, issue: str, target: str, kind: str) -> dict:
+        """Refuse every kind before any `gh` call: GitHub has no native relation for one."""
+        detail = (
+            " Its only duplicate marker closes the issue as a duplicate, which is a status change, not a link."
+            if kind == "duplicates"
+            else ""
+        )
+        raise TrackerError(
+            f"cannot link {issue} {kind} {target}: GitHub has no native {kind!r} relation between issues, and "
+            f"recording one as a comment or label would be a stand-in.{detail}"
+        )
+
     async def add_label(self, issue: str, label: str) -> dict:
         """Add `label` to `issue` and return the full label set the re-read reports."""
         return await to_thread.run_sync(self._sync_add_label, issue, label)
@@ -227,6 +239,7 @@ class GithubAdapter:
             "children_truncated": children_truncated,
             "dependencies": dependencies,
             "dependencies_truncated": dependencies_truncated,
+            "links": {},
             "comments": comments,
         }
 

@@ -25,6 +25,7 @@ WRITES = {
     "assign",
     "link-parent",
     "add-dependency",
+    "add-link",
     "add-label",
     "post-comment",
     "post-log",
@@ -167,8 +168,8 @@ async def test_every_registered_tool_is_marked_and_the_guard_reads_the_same_writ
     assert writes() == {n for n, w in server.TOOL_WRITES.items() if w}
 
 
-def test_the_write_set_is_exactly_the_thirty_writes() -> None:
-    assert len(WRITES) == 30
+def test_the_write_set_is_exactly_the_thirty_one_writes() -> None:
+    assert len(WRITES) == 31
     assert writes() == WRITES, writes() ^ WRITES
     assert {n for n, w in server.TOOL_WRITES.items() if w} == WRITES
 

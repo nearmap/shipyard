@@ -24,6 +24,7 @@ import httpx2
 
 from ... import config
 from .. import (
+    LINK_KINDS,
     TIMEOUT_SECONDS,
     TrackerError,
     canonical_status,
@@ -56,6 +57,9 @@ field on the board — kilobytes of noise per issue that nothing above this seam
 
 BLOCKS = "Blocks"
 """The Jira link type behind the canonical `add-dependency` relation."""
+
+LINK_TYPES = {"relates": "Relates", "duplicates": "Duplicate", "clones": "Cloners", "causes": "Problem/Incident"}
+"""The default Jira link type behind each `add-link` kind; `tracker_config.link_types` overrides any of them."""
 
 BLOCKER_SIDE = "inwardIssue"
 BLOCKED_SIDE = "outwardIssue"
@@ -177,6 +181,7 @@ class JiraAdapter:
             "children": children,
             "children_truncated": children_truncated,
             "dependencies": _linked(fields.get("issuelinks"), BLOCKER_SIDE, "issuelinks"),
+            "links": _links(fields.get("issuelinks"), "issuelinks"),
             "comments": comments,
             "comments_truncated": truncated,
             **(latest_comment(comments, latest_comment_heading) if latest_comment_heading else {}),
@@ -357,6 +362,38 @@ class JiraAdapter:
                 "dependency; check and fix by hand"
             )
         return {"id": issue, "blocked_by": blocked_by, "verified": True}
+
+    async def add_link(self, issue: str, target: str, kind: str) -> dict:
+        """Record `issue` `kind` `target` as a link of the configured type, then re-read to prove it arrived.
+
+        The type is checked against the site before the write, and an identical link already on `target`
+        is reported with `created: False` rather than posted again. Every kind uses the same slots as
+        `add_dependency`: the subject in `BLOCKER_SIDE`, the object in `BLOCKED_SIDE`.
+        """
+        if kind not in LINK_KINDS:
+            raise TrackerError(f"unknown link kind {kind!r}; expected one of {', '.join(LINK_KINDS)}")
+        name = _link_types()[kind]
+        base, auth = _credentials()
+        _, listing = await request("GET", f"{base}{API}/issueLinkType", auth)
+        site_names = _type_names(listing)
+        if name.lower() not in {n.lower() for n in site_names}:
+            raise TrackerError(
+                f"link kind {kind!r} maps to the Jira link type {name!r}, which this site does not have. Set "
+                f"tracker_config.link_types.{kind} to one of the site's types: {', '.join(site_names) or 'none'}"
+            )
+        result = {"id": issue, "target": target, "kind": kind, "verified": True}
+        existing = (await _read_fields(base, auth, target, ("issuelinks",))).get("issuelinks")
+        if issue in _linked(existing, BLOCKER_SIDE, "issuelinks", link_type=name):
+            return {**result, "created": False}
+        payload = {"type": {"name": name}, BLOCKER_SIDE: {"key": issue}, BLOCKED_SIDE: {"key": target}}
+        await _send_json("POST", f"{base}{API}/issueLink", auth, payload, expect=(200, 201, 204))
+        links = (await _read_fields(base, auth, target, ("issuelinks",))).get("issuelinks")
+        if issue not in _linked(links, BLOCKER_SIDE, "issuelinks", strict=False, link_type=name):
+            raise TrackerError(
+                f"link not confirmed after creating it: reading {target} shows no readable {name} link "
+                f"naming {issue} as the subject. Refusing to report the link; check and fix by hand"
+            )
+        return {**result, "created": True}
 
     async def add_label(self, issue: str, label: str) -> dict:
         """Add `label` to `issue`, preserving the labels already there.
@@ -771,8 +808,10 @@ def _author(author: object, issue: str, index: int) -> str:
     return _field(author, "displayName") or ""
 
 
-def _linked(links: object, side: str, field: str, *, strict: bool = True) -> list[str]:
-    """The `Blocks`-linked issues sitting on one absolute side of a read issue's links.
+def _linked(
+    links: object, side: str, field: str, *, strict: bool = True, link_type: str = BLOCKS
+) -> list[str]:
+    """The issues linked by `link_type` (default `Blocks`) sitting on one absolute side of a read issue's links.
 
     A read carries only the *counterpart* of each link, under the field naming that counterpart's
     absolute role — the same roles the write posts, not roles relative to the issue being read. So on a
@@ -781,7 +820,35 @@ def _linked(links: object, side: str, field: str, *, strict: bool = True) -> lis
     An absent field means no links; a field present but not a list is a failure, since `dependencies` is
     what a caller reads to decide whether an issue is blocked and a shape this cannot parse must not come
     back as "nothing is blocking it". `strict=False` keeps every field-level answer and downgrades only
-    the per-entry raises to a skip, for `add_dependency`'s post-write verification.
+    the per-entry raises to a skip, for a write's post-write verification.
+    """
+    return [
+        key for type_name, entry_side, key in _link_entries(links, field, strict=strict)
+        if type_name.lower() == link_type.lower() and entry_side == side
+    ]
+
+
+def _links(links: object, field: str) -> dict[str, list[dict]]:
+    """Every non-`Blocks` link on a read issue, grouped under its `add-link` kind or else its Jira type name.
+
+    Each entry reads relative to the issue read: `to` is "this issue <kind> `issue`", `from` is
+    "`issue` <kind> this issue". Parsed as strictly as `dependencies`.
+    """
+    kinds = {name.lower(): kind for kind, name in _link_types().items()}
+    grouped: dict[str, list[dict]] = {}
+    for type_name, side, key in _link_entries(links, field, strict=True):
+        if type_name.lower() == BLOCKS.lower():
+            continue
+        direction = "to" if side == BLOCKED_SIDE else "from"
+        grouped.setdefault(kinds.get(type_name.lower(), type_name), []).append({"issue": key, "direction": direction})
+    return grouped
+
+
+def _link_entries(links: object, field: str, *, strict: bool) -> list[tuple[str, str, str]]:
+    """`(type name, side, counterpart key)` for every readable link in an `issuelinks` field.
+
+    A link entry, type, or counterpart this cannot read raises under `strict`, since a short list reads
+    as an issue with fewer relations; `strict=False` skips such an entry instead.
     """
     if links is None:
         return []
@@ -800,39 +867,88 @@ def _linked(links: object, side: str, field: str, *, strict: bool = True) -> lis
                 "relations on this issue are unknown and it must not be reported as having none"
             )
         # Jira's REST v3 spec marks `type` required on an `IssueLink` without guaranteeing a `name` inside
-        # it, so "no name to compare" is a distinct answer from "compared, and it is not Blocks".
+        # it, so "no name to compare" is a distinct answer from "compared, and it is some other type".
         type_name = _str_field(link.get("type"), "name")
         if type_name is None:
             if not strict:
                 continue
             raise TrackerError(
                 f"entry {index} of the {field} field has an unreadable link type ({_shape(link.get('type'))}), "
-                "so whether it is a Blocks link is unknown and it must not be reported as unrelated"
+                "so which relation it records is unknown and it must not be reported as unrelated"
             )
-        if type_name.lower() != BLOCKS.lower():
-            continue
         # Which side is which is worth re-deriving rather than assuming, since getting it backwards is
         # silent and inverts every dependency: a link posted as "BLOCKER blocks BLOCKED" reads back on
         # BLOCKED with BLOCKER under `inwardIssue`.
-        counterpart = link.get(side)
-        if counterpart is None:
-            continue  # this direction does not apply to this link, which is not a fault
-        # Spec v3 documents `key` here as "Required if `id` isn't provided", so a counterpart carrying
-        # neither is drift, and `dependencies` has no truncation channel to signal a dropped link.
-        key = _str_field(counterpart, "key")
-        if key:
-            found.append(key)
-            continue
-        if _str_field(counterpart, "id"):
-            continue  # spec-legal and addressable, just not by the key a caller reads
-        if not strict:
-            continue
-        raise TrackerError(
-            f"entry {index} of the {field} field has a {side} that names no issue "
-            f"({_shape(counterpart)}), so a Blocks link on this issue cannot be read and it must not be "
-            "reported as absent"
-        )
+        for side in (BLOCKER_SIDE, BLOCKED_SIDE):
+            counterpart = link.get(side)
+            if counterpart is None:
+                continue  # this direction does not apply to this link, which is not a fault
+            # Spec v3 documents `key` here as "Required if `id` isn't provided", so a counterpart carrying
+            # neither is drift, and neither relation list has a truncation channel to signal a dropped link.
+            key = _str_field(counterpart, "key")
+            if key:
+                found.append((type_name, side, key))
+                continue
+            if _str_field(counterpart, "id"):
+                continue  # spec-legal and addressable, just not by the key a caller reads
+            if not strict:
+                continue
+            raise TrackerError(
+                f"entry {index} of the {field} field has a {side} that names no issue "
+                f"({_shape(counterpart)}), so a {type_name} link on this issue cannot be read and it must not "
+                "be reported as absent"
+            )
     return found
+
+
+def _link_types() -> dict[str, str]:
+    """Each `add-link` kind's Jira link type: `LINK_TYPES` with `tracker_config.link_types` merged over it.
+
+    Read from the resolved tree, not `config.get`, which flattens a dict into leaf keys. A malformed
+    override fails rather than falling back to a default, which would record a different relation.
+    """
+    try:
+        tracker_config = config.resolve()[0].get("tracker_config") or {}
+    except config.ConfigError as exc:
+        raise TrackerError(f"tracker_config.link_types could not be resolved: {exc}") from exc
+    overrides = tracker_config.get("link_types") if isinstance(tracker_config, dict) else None
+    if overrides is None:
+        return dict(LINK_TYPES)
+    if not isinstance(overrides, dict):
+        raise TrackerError(
+            f"tracker_config.link_types must be an object mapping kind to link type, got {_shape(overrides)}"
+        )
+    for kind, name in overrides.items():
+        if kind == "blocks":
+            raise TrackerError(
+                "tracker_config.link_types.blocks is not a kind: blocking is add-dependency, which always "
+                f"uses {BLOCKS}. Remove the key"
+            )
+        if kind not in LINK_KINDS:
+            raise TrackerError(
+                f"tracker_config.link_types.{kind} names no link kind; the kinds are {', '.join(LINK_KINDS)}"
+            )
+        if not isinstance(name, str) or not name.strip():
+            raise TrackerError(f"tracker_config.link_types.{kind} must be a non-empty string naming a Jira link type")
+    merged = {**LINK_TYPES, **{kind: name.strip() for kind, name in overrides.items()}}
+    lowered = [name.lower() for name in merged.values()]
+    if BLOCKS.lower() in lowered or len(set(lowered)) != len(lowered):
+        raise TrackerError(
+            f"tracker_config.link_types must give each kind its own link type other than {BLOCKS}; resolved "
+            f"to {merged}"
+        )
+    return merged
+
+
+def _type_names(listing: object) -> list[str]:
+    """The link type names a `GET /issueLinkType` response lists, or a failure naming its shape."""
+    types = listing.get("issueLinkTypes") if isinstance(listing, dict) else None
+    if not isinstance(types, list):
+        raise TrackerError(f"listing the site's link types returned {_shape(listing)}, not issueLinkTypes")
+    names = [_str_field(entry, "name") for entry in types]
+    if None in names:
+        raise TrackerError("listing the site's link types returned an entry with no readable name")
+    return [name for name in names if name]
 
 
 def _keys(value: object, field: str) -> list[str]:

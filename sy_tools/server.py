@@ -347,7 +347,7 @@ async def add_link(
     """Record a non-blocking relation between two issues, and read it back.
 
     Canonical verb `add-link`. `created: False` means the same link was already there and nothing was
-    written. A tracker that cannot express `kind` refuses rather than recording something else.
+    written.
     """
     _required(issue=issue, target=target)
     return await tracker.adapter().add_link(issue, target, kind)

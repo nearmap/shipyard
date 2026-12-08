@@ -88,7 +88,7 @@ Every handover heading block carries an `Approach:` line naming the path the wor
 - `/sy:spike` ↔ task under the selected experiment epic; `in-progress` during, `done` at verdict.
 - `/sy:mvp` ↔ task `in-progress` from KICKOFF; derived tasks created at harvest as `/sy:plan` creates them; `done` as decomposed at `/sy:shutdown`, per the canonical decomposition above, or `done` with a posted reason when abandoned with no manifest. The one exception to its step 6: between harvest and shutdown the MVP task stays `in-progress` only for its environment hold, building nothing.
 - dependencies ↔ `add-dependency` plus the closure semantics above.
-- links ↔ `add-link`; blocking is never a link kind.
+- links ↔ `add-link`.
 
 ## References: load only when needed
 

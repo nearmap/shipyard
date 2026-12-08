@@ -441,6 +441,15 @@ async def test_preflight_reads_the_account_and_the_configured_project(credential
 
 
 @pytest.mark.anyio
+async def test_preflight_fails_on_a_malformed_link_types_override(credentials, monkeypatch):
+    _link_config(monkeypatch, {"typo": "X"})
+    _transport(monkeypatch, MYSELF_BODY, PROJECT_BODY)
+
+    with pytest.raises(TrackerError, match=r"link_types\.typo names no link kind"):
+        await adapter.JiraAdapter().preflight()
+
+
+@pytest.mark.anyio
 @pytest.mark.parametrize(
     ("answer", "expected"),
     [

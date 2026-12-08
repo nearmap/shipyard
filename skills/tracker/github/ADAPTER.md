@@ -87,7 +87,6 @@ The lifecycle verbs — `attachment-download` and `attachment-update` — act on
 - **Type and status live on the Projects v2 board, not the issue.** An issue must be a board item to carry a Type/Status; Shipyard adds it on create. This is what lets one adapter serve both personal and org projects with no native issue types.
 - **Done transition** is driven by native Projects automation (issue close / PR merge → Done); the ship/gate path still calls `set-status done` for parity.
 - **Attachments** are a private gist link, not a native file attachment.
-- **`add-link` is refused**, and `get-issue` reports `links: {}`: GitHub has no native non-blocking relation to write or read, and a comment or label standing in for one would be a stand-in the contract forbids.
 - **A non-text payload is refused outright.** This adapter's gist can only hold UTF-8 text, where Jira's byte-capable attachments take an image, PDF or archive as-is.
 
 ## References

@@ -367,8 +367,7 @@ class JiraAdapter:
         """Record `issue` `kind` `target` as a link of the configured type, then re-read to prove it arrived.
 
         The type is checked against the site before the write, and an identical link already on `target`
-        is reported with `created: False` rather than posted again. Every kind uses the same slots as
-        `add_dependency`: the subject in `BLOCKER_SIDE`, the object in `BLOCKED_SIDE`.
+        is reported with `created: False` rather than posted again.
         """
         if kind not in LINK_KINDS:
             raise TrackerError(f"unknown link kind {kind!r}; expected one of {', '.join(LINK_KINDS)}")
@@ -535,6 +534,7 @@ class JiraAdapter:
         project = _project()
         account_id = await self._account(base, auth)
         key = await _project_key(base, auth, project)
+        _link_types()
         return {"ok": True, "site": base, "account_id": account_id, "project": key}
 
     async def _account(self, base: str, auth: str) -> str:
@@ -904,10 +904,10 @@ def _link_entries(links: object, field: str, *, strict: bool) -> list[tuple[str,
 def _link_types() -> dict[str, str]:
     """Each `add-link` kind's Jira link type: `LINK_TYPES` with `tracker_config.link_types` merged over it.
 
-    Read from the resolved tree, not `config.get`, which flattens a dict into leaf keys. A malformed
-    override fails rather than falling back to a default, which would record a different relation.
+    A malformed override fails rather than falling back to a default, which would record a different relation.
     """
     try:
+        # The resolved tree, because `config.get` flattens a dict into leaf keys.
         tracker_config = config.resolve()[0].get("tracker_config") or {}
     except config.ConfigError as exc:
         raise TrackerError(f"tracker_config.link_types could not be resolved: {exc}") from exc

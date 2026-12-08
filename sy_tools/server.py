@@ -47,6 +47,7 @@ from . import preflight as preflight_cache  # aliased: the `preflight` tool belo
 from . import retro_collate as retro_collate_module  # aliased: the `retro_collate` tool below shadows the module name
 from . import review_bundle as review_bundle_module  # aliased: the `review_bundle` tool below shadows the module name
 from . import run_state as run_states  # aliased: the `run_state` tool below shadows the module name
+from . import ticket_session as ticket_sessions  # aliased: the tool below shadows the module name
 from .atomic import atomic_write
 from .pr import comment as pr_comments
 from .ship_metrics import SCHEMA_ID, ShipMetricsV1
@@ -1519,6 +1520,23 @@ def run_state(
             if not fields:
                 return {"path": str(path), "state": run_states.load(path) if path.is_file() else None}
             return {"path": str(path), "state": run_states.write(directory, ticket, fields)}
+    except (ValueError, config.ConfigError) as exc:
+        raise ToolError(str(exc)) from None
+
+
+@tool("ticket_session", writes=False)
+def ticket_session(ticket: Annotated[str, Field(description="The ticket key, e.g. PROJ-123.")]) -> dict[str, Any]:
+    """The session that last started a `/sy:<workflow> <ticket>` run, so another session can message it.
+
+    A ticket keeps one record, and the newest session to drive it wins.
+    Returns `{"session": null}` when none is recorded: no run yet, or a key not shaped like `PROJ-123`.
+    Otherwise `session` holds `name`, the address `SendMessage` takes, plus `session_id`, `workflow`, `summary`,
+    `cwd` and `updated_at`. Liveness is `ListAgents`'s, not this tool's: a name `ListAgents` does not list is a
+    session that has ended, so say so, and never message its `session_id`.
+    """
+    _required(ticket=ticket)
+    try:
+        return {"session": ticket_sessions.load(ticket)}
     except (ValueError, config.ConfigError) as exc:
         raise ToolError(str(exc)) from None
 

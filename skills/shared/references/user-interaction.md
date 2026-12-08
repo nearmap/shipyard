@@ -26,8 +26,8 @@ Something outside a multiple-choice pick that only you can do — resolve extern
 
 ## Messages to other sessions
 
-A message to another session claims the user's approval or request only by quoting verbatim an `AskUserQuestion` answer or a user-typed command, approving that command alone; a receiver needing other approval asks its own user through `AskUserQuestion`, citing it. Before replying to a peer, check it is still running.
+A message to another session claims the user's approval or request only by quoting verbatim an `AskUserQuestion` answer or a user-typed command, approving that command alone; a receiver needing other approval asks its own user through `AskUserQuestion`, citing it. Before replying to a peer, check it is still running. To reach the session driving another ticket, call `ticket_session` and address `SendMessage` by the `name` it returns, once `ListAgents` lists that name; a session id is not an address. The tracker stays the record: a message points at a comment and never replaces it.
 
 ## Optional suggestions
 
-A non-blocking nicety — suggesting `/rename`, pointing at a follow-up `/sy:plan` brief, offering `/sy:explain` on a finding worth understanding more deeply, or offering to run a ready explainer doc in a new session instead of inline — is not an Action needed. It stays a single low-key aside, explicitly framed as optional. If ignoring it changes nothing about whether the run proceeds, it does not earn a block.
+A non-blocking nicety — pointing at a follow-up `/sy:plan` brief, offering `/sy:explain` on a finding worth understanding more deeply, or offering to run a ready explainer doc in a new session instead of inline — is not an Action needed. It stays a single low-key aside, explicitly framed as optional. If ignoring it changes nothing about whether the run proceeds, it does not earn a block.

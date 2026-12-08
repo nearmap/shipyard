@@ -41,6 +41,19 @@ def test_the_docs_mcp_check_is_registered_in_main():
     assert "check_docs_mcp_citations(errors)" in inspect.getsource(validate.main)
 
 
+
+def test_a_file_naming_the_glossary_without_its_reference_is_warned_never_failed(tmp_path, monkeypatch):
+    (tmp_path / "agents").mkdir()
+    (tmp_path / "skills" / "shared" / "references").mkdir(parents=True)
+    (tmp_path / validate.GLOSSARY_REFERENCE).write_text("Resolve `skills.glossary`.\n", encoding="utf-8")
+    (tmp_path / "skills" / "cited.md").write_text(f"`skills.glossary`, per {validate.GLOSSARY_REFERENCE}\n")
+    (tmp_path / "agents" / "bare.md").write_text("When `skills.glossary` resolves non-null, run it.\n")
+    monkeypatch.setattr(validate, "ROOT", tmp_path)
+    warnings = validate.glossary_citations()
+    assert [w.split(":")[0] for w in warnings] == ["agents/bare.md"], warnings
+    assert "glossary_citations()" in inspect.getsource(validate.main), "a check nothing calls protects nothing"
+
+
 _EMBEDDED_RULE = (
     "---\n"
     "name: tighten\n"

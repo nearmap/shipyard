@@ -49,6 +49,8 @@ LEGACY_CONFIG_ENV = {
 # The single copy of the guidance for a repository's own MCP servers, which every agent inherits and cites.
 DOCS_MCP_REFERENCE = "skills/shared/references/docs-mcp.md"
 DOCS_MCP_AVAILABILITY_HEADING = "## Availability is discovered, never assumed"
+# The glossary skill's contract, which every skill or agent naming `skills.glossary` cites.
+GLOSSARY_REFERENCE = "skills/shared/references/glossary.md"
 # An MCP tool name under any server but `sy`'s: an agent naming one is written for one repository's setup.
 FOREIGN_MCP_TOOL = re.compile(r"\bmcp__(?!sy__|plugin_sy_sy__)[\w-]+")
 # The lowest number an adapter's `body_limit` could plausibly be. Both real limits are 32k and 64k, and
@@ -1135,6 +1137,18 @@ def check_docs_mcp_citations(errors: list[str]) -> None:
             )
 
 
+def glossary_citations() -> list[str]:
+    """Each skill or agent that names `skills.glossary` and never cites the glossary reference, as warnings."""
+    files = sorted((ROOT / "skills").rglob("*.md")) + sorted((ROOT / "agents").glob("*.md"))
+    return [
+        f"{rel}: names `skills.glossary` but never cites {GLOSSARY_REFERENCE}, so it runs the skill with no contract"
+        for p in files
+        if (rel := str(p.relative_to(ROOT))) != GLOSSARY_REFERENCE
+        and "skills.glossary" in (text := p.read_text(encoding="utf-8"))
+        and GLOSSARY_REFERENCE not in text
+    ]
+
+
 def check_contract_completeness(errors: list[str]) -> None:
     contract = (ROOT / "skills/tracker/CONTRACT.md").read_text(encoding="utf-8")
     jira = (ROOT / "skills/tracker/jira/ADAPTER.md").read_text(encoding="utf-8")
@@ -1183,6 +1197,7 @@ def check_hooks(errors: list[str]) -> None:
         ("sy_tools.context_watch", ("PostToolUse", "Stop")),
         ("sy_tools.update_notice", ("SessionStart",)),
         ("sy_tools.run_state", ("SessionStart",)),
+        ("sy_tools.ticket_session", ("UserPromptSubmit",)),
     ):
         for event in events:
             if not any(f"python -P -m {module}" in command for command in commands_by_event.get(event, [])):
@@ -2265,7 +2280,12 @@ def main() -> int:
     # Imported here: test_validate.py loads this file by path, where `scripts/` is not importable.
     from word_count import budget_errors, shared_reference_citations, word_table
 
-    warnings = shared_reference_citations(ROOT) + budget_errors(ROOT) + spec_gate_scale_warnings(ROOT)
+    warnings = (
+        shared_reference_citations(ROOT)
+        + glossary_citations()
+        + budget_errors(ROOT)
+        + spec_gate_scale_warnings(ROOT)
+    )
     if "--word-table" in sys.argv[1:]:
         print(word_table(ROOT))
     if warnings:

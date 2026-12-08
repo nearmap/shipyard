@@ -1695,11 +1695,11 @@ def _write_skills_layer(repo: Path, skills: object) -> None:
     config.reload()
 
 
-@pytest.mark.parametrize("key", ["standards", "reviewer"])
+@pytest.mark.parametrize("key", ["standards", "reviewer", "glossary"])
 def test_a_skills_key_resolves_to_its_shipped_default_and_a_layer_outranks_it(fixture_repo, key):
     """Null from the shipped layer is what makes the pass inert until a repository opts in."""
     shipped = json.loads((PLUGIN_ROOT / "config" / "defaults.json").read_text(encoding="utf-8"))["skills"][key]
-    assert shipped is None, "both keys must ship null, or every existing path changes on install"
+    assert shipped is None, "every skills key must ship null, or every existing path changes on install"
 
     values, provenance = config.resolve()
     assert values["skills"][key] is None
@@ -1711,7 +1711,7 @@ def test_a_skills_key_resolves_to_its_shipped_default_and_a_layer_outranks_it(fi
     assert provenance[f"skills.{key}"] == "repo-committed"
 
 
-@pytest.mark.parametrize("key", ["standards", "reviewer"])
+@pytest.mark.parametrize("key", ["standards", "reviewer", "glossary"])
 @pytest.mark.parametrize("value", ["dropbox:find-dropbox-content", "hunt"])
 def test_both_documented_skill_name_forms_resolve(fixture_repo, key, value):
     """The pattern has to admit the `plugin:skill` form as well as a bare name; both appear in a live list."""
@@ -1720,21 +1720,21 @@ def test_both_documented_skill_name_forms_resolve(fixture_repo, key, value):
     assert config.resolve()[0]["skills"][key] == value
 
 
-@pytest.mark.parametrize("key", ["standards", "reviewer"])
+@pytest.mark.parametrize("key", ["standards", "reviewer", "glossary"])
 def test_an_empty_skill_name_is_refused_rather_than_resolving_to_nothing(fixture_repo, key):
     """Without `minLength`, `""` would resolve as configured and mean neither "none" nor a skill."""
     _write_skills_layer(fixture_repo, {key: ""})
     assert any(f"skills.{key}" in e and "at least 1 characters" in e for e in config.validate())
 
 
-@pytest.mark.parametrize("key", ["standards", "reviewer"])
+@pytest.mark.parametrize("key", ["standards", "reviewer", "glossary"])
 def test_a_skill_name_over_the_length_cap_is_refused(fixture_repo, key):
     """A declared `maxLength` nothing enforces is a lie: a 101-character value would pass unremarked."""
     _write_skills_layer(fixture_repo, {key: "s" * 101})
     assert any(f"skills.{key}" in e and "at most 100 characters" in e for e in config.validate())
 
 
-@pytest.mark.parametrize("key", ["standards", "reviewer"])
+@pytest.mark.parametrize("key", ["standards", "reviewer", "glossary"])
 @pytest.mark.parametrize("value", ["Team-Reviewer", "-hunt", "a b", "/sy:standards", "plugin:"])
 def test_a_skill_name_the_pattern_rejects_is_refused(fixture_repo, key, value):
     """A leading slash, a capital, or a space names no invokable skill; unrefused it fails only at dispatch."""
@@ -1742,7 +1742,7 @@ def test_a_skill_name_the_pattern_rejects_is_refused(fixture_repo, key, value):
     assert any(f"skills.{key}" in e and "pattern" in e for e in config.validate())
 
 
-@pytest.mark.parametrize("key", ["standards", "reviewer"])
+@pytest.mark.parametrize("key", ["standards", "reviewer", "glossary"])
 def test_a_non_string_skill_name_is_refused_rather_than_coerced(fixture_repo, key):
     """Type alone: an int would stringify downstream and reach `Skill` as a bare number."""
     _write_skills_layer(fixture_repo, {key: 15})

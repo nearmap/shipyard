@@ -37,7 +37,6 @@ Ask through `AskUserQuestion` only when research cannot settle a decision that c
 - Map entry points directly or through `sy:sweep` according to size.
 - Establish definition of done, constraints, and priorities.
 - For UI work, ask through `AskUserQuestion` how the change will be checked in a real browser: the flows to exercise, who opens it, and whether the agent runs a browser smoke test itself. Write the answer as an acceptance criterion.
-- Suggest, as a single optional aside (not a gate), that the user run `/rename spec: <goal-slug>` or `/rename spec <task> <slug>` once nameable.
 
 ## 2. Create or load the Task
 
@@ -60,6 +59,7 @@ When the Task carries a `# Bail to spec — <id>` comment whose id no plan versi
 - Resolve standards in the `repo-standards` delegate (running `/sy:standards resolve <scope>`) that returns only the compact contract — authority, task-relevant constraints, primitives, risk lenses; the raw rule and doc reads stay out of the spec context.
 - Deep research starts only after the §1 premise + prior-work check has survived; evidence against the premise found later still stops the spec (§6) rather than reshaping it.
 - Read durable cross-session memory early — `memory_list` (or `memory_search` on the tools/surfaces the task touches) per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/memory.md`; a lesson that bears on the task enters the plan as a known anchor, and a lesson this task's own research directly contradicts is refuted immediately (`memory_refute`, same reference).
+- When `skills.glossary` resolves non-null, take the task's vocabulary from its `terms` mode, and write both plan halves and every name the plan introduces in those terms, per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/glossary.md`.
 - Trace every load-bearing claim to code, current primary docs, or real data.
 - Use `sy:sweep` for breadth and `sy:trace` for one end-to-end path; verify decisive spans directly.
 - Verifying a decisive span means confirming one already-cited pointer with a read or a single targeted command; when that check — or a delegate's own findings — comes back inconclusive and continuing would move past what's already been pointed at (a live external system, a scratch probe script, or a second follow-up command still chasing the same question), stop and dispatch a fresh, foreground `sy:trace` for it, drawing on the same `limits.max_depth_agents` budget.

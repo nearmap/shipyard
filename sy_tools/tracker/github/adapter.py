@@ -162,6 +162,13 @@ class GithubAdapter:
         """Record that `issue` is blocked by `blocked_by`, verified by re-reading the relation."""
         return await to_thread.run_sync(self._sync_add_dependency, issue, blocked_by)
 
+    async def add_link(self, issue: str, target: str, kind: str) -> dict:
+        """Refuse every kind before any `gh` call: this adapter writes none, though `get-issue` reads two."""
+        raise TrackerError(
+            f"cannot link {issue} {kind} {target}: {kind!r} is a kind this adapter does not support writing "
+            "on GitHub, and recording it as a comment or label would be a stand-in."
+        )
+
     async def add_label(self, issue: str, label: str) -> dict:
         """Add `label` to `issue` and return the full label set the re-read reports."""
         return await to_thread.run_sync(self._sync_add_label, issue, label)
@@ -227,6 +234,7 @@ class GithubAdapter:
             "children_truncated": children_truncated,
             "dependencies": dependencies,
             "dependencies_truncated": dependencies_truncated,
+            "links": _links(url),
             "comments": comments,
         }
 
@@ -702,6 +710,12 @@ class GithubAdapter:
         }
 
 
+_LINKS_QUERY = (
+    "query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){issue(number:$number){"
+    "relatesTo(first:100){totalCount nodes{number url}} duplicateOf{number url}}}}"
+)
+
+
 def _checked_ref(issue: str) -> str:
     """`issue` if it is a reference `gh` reads as an issue: a URL or a number, as this adapter produces.
 
@@ -1155,6 +1169,50 @@ def _relation(payload: object) -> tuple[list[str], bool]:
     if total is None:
         return found, False
     return found, bool(dropped) or not isinstance(total, int) or isinstance(total, bool) or total > len(found)
+
+
+def _links(url: str) -> dict[str, list[dict[str, str]]]:
+    """The issue's non-blocking relations, read with one GraphQL call: `relatesTo` and `duplicateOf`.
+
+    `relatesTo` comes back as `relates` and `duplicateOf` as `duplicates`, both direction `to`. A GraphQL
+    error, a missing issue, or a `relatesTo` page shorter than its `totalCount` raises `TrackerError`.
+    """
+    parts = [p for p in url.rstrip("/").split("/")[-4:] if p]
+    if len(parts) != 4 or parts[2] != "issues" or not parts[3].isdigit():
+        raise TrackerError(f"cannot read the links of {url}: it is not an <owner>/<repo>/issues/<n> URL.")
+    owner, name, _, number = parts
+    # `gh issue view` has no field for these; `-f` for the names, since `-F` would coerce a digit-only one.
+    data = _gh_json(
+        [
+            "api", "graphql", "-f", f"owner={owner}", "-f", f"name={name}", "-F", f"number={number}",
+            "-f", f"query={_LINKS_QUERY}",
+        ]
+    )
+    if data.get("errors"):
+        raise TrackerError(f"the GraphQL read of the links of {url} failed: {_safe(json.dumps(data['errors']))}")
+    node = ((data.get("data") or {}).get("repository") or {}).get("issue")
+    if not isinstance(node, dict):
+        raise TrackerError(f"the GraphQL read of the links of {url} returned no issue; the links are unknown.")
+    related = node.get("relatesTo")
+    if not isinstance(related, dict) or not isinstance(related.get("nodes"), list):
+        raise TrackerError(f"the GraphQL read of the links of {url} returned an unreadable relatesTo.")
+    refs, dropped = _refs(related)
+    total = related.get("totalCount")
+    if dropped or not isinstance(total, int) or total > len(refs):
+        raise TrackerError(
+            f"{url} has more relates links than one GraphQL page returned ({len(refs)} of {total}); the "
+            "links are unknown."
+        )
+    links: dict[str, list[dict[str, str]]] = {}
+    if refs:
+        links["relates"] = [{"issue": ref, "direction": "to"} for ref in refs]
+    duplicate = node.get("duplicateOf")
+    if duplicate is not None:
+        ref = _ref(duplicate)
+        if ref is None:
+            raise TrackerError(f"the GraphQL read of the links of {url} returned an unnamed duplicateOf.")
+        links["duplicates"] = [{"issue": ref, "direction": "to"}]
+    return links
 
 
 def _same_ref(ref: str | None, other: str | None) -> bool:

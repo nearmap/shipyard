@@ -11,6 +11,7 @@ from __future__ import annotations
 import base64
 import json
 from pathlib import Path
+import subprocess
 from typing import Any
 
 import httpx2
@@ -62,7 +63,14 @@ def credentials(monkeypatch) -> None:
         **COLUMNS,
     }
     monkeypatch.setattr(adapter.config, "get", lambda path, *, default=None: values.get(path, default))
+    _link_config(monkeypatch, None)
     monkeypatch.setenv(adapter.TOKEN_ENV, FAKE_TOKEN)
+
+
+def _link_config(monkeypatch, link_types: object) -> None:
+    """Resolve `tracker_config.link_types` to `link_types`, or leave it unset when None."""
+    tracker_config = {} if link_types is None else {"link_types": link_types}
+    monkeypatch.setattr(adapter.config, "resolve", lambda: ({"tracker_config": tracker_config}, {}))
 
 
 @pytest.fixture
@@ -433,6 +441,15 @@ async def test_preflight_reads_the_account_and_the_configured_project(credential
 
 
 @pytest.mark.anyio
+async def test_preflight_fails_on_a_malformed_link_types_override(credentials, monkeypatch):
+    _link_config(monkeypatch, {"typo": "X"})
+    _transport(monkeypatch, MYSELF_BODY, PROJECT_BODY)
+
+    with pytest.raises(TrackerError, match=r"link_types\.typo names no link kind"):
+        await adapter.JiraAdapter().preflight()
+
+
+@pytest.mark.anyio
 @pytest.mark.parametrize(
     ("answer", "expected"),
     [
@@ -550,7 +567,7 @@ async def test_get_issue_reads_canonical_fields_markdown_and_only_the_blockers(c
     assert calls[1]["url"].startswith(f"{BASE}/issue/PROJ-7/comment?maxResults="), calls[1]["url"]
     assert set(full) == {
         "id", "title", "body", "status", "type", "parent", "children", "children_truncated", "labels",
-        "dependencies", "url", "comments", "comments_truncated",
+        "dependencies", "links", "url", "comments", "comments_truncated",
     }, (
         "the content keys are the cross-adapter contract; the `*_truncated` flags are per-adapter, each "
         f"naming a list that tracker's own API can silently clip — github reports `dependencies_truncated` "
@@ -1909,3 +1926,174 @@ def test_a_plan_comment_reads_back_as_the_shape_the_core_tests_fixture_on():
         "the superseded-plan fixture must already be at the conversion's fixed point, or it is not a "
         "read-back shape at all"
     )
+
+
+SITE_LINK_TYPES = {"issueLinkTypes": [
+    {"id": "1", "name": "Blocks"}, {"id": "2", "name": "Relates"}, {"id": "3", "name": "Duplicate"},
+    {"id": "4", "name": "Cloners"}, {"id": "5", "name": "Problem/Incident"}, {"id": "6", "name": "Follows"},
+]}
+"""A `GET /issueLinkType` response carrying the default types plus one site-specific type."""
+
+NO_LINKS = {"fields": {"issuelinks": []}}
+
+
+def _links_read(*entries: dict) -> dict:
+    """A `GET /issue/{key}?fields=issuelinks` response carrying exactly `entries`."""
+    return {"fields": {"issuelinks": list(entries)}}
+
+
+def _posts(calls: list[dict]) -> list[dict]:
+    return [c for c in calls if c["method"] == "POST"]
+
+
+@pytest.mark.anyio
+async def test_get_issue_groups_non_blocking_links_by_kind_and_leaves_dependencies_alone(credentials, monkeypatch):
+    """`links` reads every non-Blocks link relative to the issue read; `dependencies` still holds only blockers."""
+    issuelinks = [
+        {"type": {"name": "Blocks"}, "outwardIssue": {"key": "PROJ-5"}},
+        {"type": {"name": "Blocks"}, "inwardIssue": {"key": "PROJ-6"}},
+        {"type": {"name": "relates"}, "outwardIssue": {"key": "PROJ-4"}},
+        {"type": {"name": "Duplicate"}, "inwardIssue": {"key": "PROJ-3"}},
+        {"type": {"name": "Follows"}, "outwardIssue": {"key": "PROJ-2"}},
+    ]
+    _transport(monkeypatch, {**ISSUE, "fields": {**ISSUE["fields"], "issuelinks": issuelinks}}, THREAD)
+
+    full = await adapter.JiraAdapter().get_issue("PROJ-7")
+
+    assert full["dependencies"] == ["PROJ-6"], f"only the blocker belongs in dependencies: {full['dependencies']}"
+    assert full["links"] == {
+        "relates": [{"issue": "PROJ-4", "direction": "to"}],
+        "duplicates": [{"issue": "PROJ-3", "direction": "from"}],
+        "Follows": [{"issue": "PROJ-2", "direction": "to"}],
+    }, f"a mapped type reads as its kind, any other under its own name: {full['links']}"
+
+
+@pytest.mark.anyio
+async def test_add_link_posts_the_subject_inward_and_each_end_reads_its_direction(credentials, monkeypatch):
+    """The subject takes the inward slot, so it reads as `to` on itself and `from` on the target."""
+    written = {"type": {"name": "Duplicate"}, "inwardIssue": {"key": "PROJ-7"}}
+    calls = _transport(monkeypatch, SITE_LINK_TYPES, NO_LINKS, (201, None), _links_read(written))
+
+    result = await adapter.JiraAdapter().add_link("PROJ-7", "PROJ-5", "duplicates")
+
+    assert [(c["method"], c["url"]) for c in calls] == [
+        ("GET", f"{BASE}/issueLinkType"),
+        ("GET", f"{BASE}/issue/PROJ-5?fields=issuelinks"),
+        ("POST", f"{BASE}/issueLink"),
+        ("GET", f"{BASE}/issue/PROJ-5?fields=issuelinks"),
+    ], calls
+    assert _sent(calls[2]) == {
+        "type": {"name": "Duplicate"}, "inwardIssue": {"key": "PROJ-7"}, "outwardIssue": {"key": "PROJ-5"},
+    }, _sent(calls[2])
+    assert result == {"id": "PROJ-7", "target": "PROJ-5", "kind": "duplicates", "verified": True, "created": True}
+
+    for key, link, direction in (
+        ("PROJ-7", {"type": {"name": "Duplicate"}, "outwardIssue": {"key": "PROJ-5"}}, "to"),
+        ("PROJ-5", written, "from"),
+    ):
+        other = "PROJ-5" if key == "PROJ-7" else "PROJ-7"
+        _transport(monkeypatch, {**ISSUE, "key": key, "fields": {**ISSUE["fields"], "issuelinks": [link]}}, THREAD)
+        links = (await adapter.JiraAdapter().get_issue(key))["links"]
+        assert links == {"duplicates": [{"issue": other, "direction": direction}]}, f"{key}: {links}"
+
+
+@pytest.mark.anyio
+async def test_add_link_writes_nothing_when_the_link_already_exists(credentials, monkeypatch):
+    calls = _transport(
+        monkeypatch, SITE_LINK_TYPES, _links_read({"type": {"name": "Relates"}, "inwardIssue": {"key": "PROJ-7"}})
+    )
+
+    result = await adapter.JiraAdapter().add_link("PROJ-7", "PROJ-5", "relates")
+
+    assert _posts(calls) == [], f"an existing link must not be posted again: {calls}"
+    assert result == {"id": "PROJ-7", "target": "PROJ-5", "kind": "relates", "verified": True, "created": False}
+
+
+@pytest.mark.anyio
+async def test_add_link_is_not_reported_when_the_read_back_cannot_find_it(credentials, monkeypatch):
+    reversed_link = _links_read({"type": {"name": "Relates"}, "outwardIssue": {"key": "PROJ-7"}})
+    _transport(monkeypatch, SITE_LINK_TYPES, NO_LINKS, (201, None), reversed_link)
+
+    with pytest.raises(TrackerError, match="link not confirmed"):
+        await adapter.JiraAdapter().add_link("PROJ-7", "PROJ-5", "relates")
+
+
+@pytest.mark.anyio
+async def test_a_link_types_override_replaces_the_default_type(credentials, monkeypatch):
+    _link_config(monkeypatch, {"causes": "Follows"})
+    calls = _transport(
+        monkeypatch, SITE_LINK_TYPES, NO_LINKS, (201, None),
+        _links_read({"type": {"name": "Follows"}, "inwardIssue": {"key": "PROJ-7"}}),
+    )
+
+    await adapter.JiraAdapter().add_link("PROJ-7", "PROJ-5", "causes")
+
+    assert _sent(_posts(calls)[0])["type"] == {"name": "Follows"}, _posts(calls)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("link_types", "match"),
+    [
+        ({"relate": "Relates"}, r"link_types\.relate names no link kind"),
+        ({"blocks": "Blocks"}, "add-dependency"),
+        ({"relates": "Blocks"}, "other than Blocks"),
+        ({"relates": "Duplicate"}, "its own link type"),
+        ({"relates": ""}, "non-empty string"),
+        ({"relates": 3}, "non-empty string"),
+        (["Relates"], "must be an object"),
+    ],
+    ids=["typo-key", "blocks-key", "blocks-value", "shared-type", "empty", "not-a-string", "not-an-object"],
+)
+async def test_a_malformed_link_types_override_fails_before_any_call(credentials, monkeypatch, link_types, match):
+    """A typo must not fall back to a default, which would record a different relation than configured."""
+    _link_config(monkeypatch, link_types)
+    calls = _transport(monkeypatch, SITE_LINK_TYPES)
+
+    with pytest.raises(TrackerError, match=match):
+        await adapter.JiraAdapter().add_link("PROJ-7", "PROJ-5", "relates")
+
+    assert calls == [], f"a bad override must fail before Jira is asked anything: {calls}"
+
+
+@pytest.mark.anyio
+async def test_a_link_type_the_site_lacks_fails_before_the_write(credentials, monkeypatch):
+    _link_config(monkeypatch, {"clones": "Copies"})
+    calls = _transport(monkeypatch, SITE_LINK_TYPES)
+
+    with pytest.raises(TrackerError) as failure:
+        await adapter.JiraAdapter().add_link("PROJ-7", "PROJ-5", "clones")
+
+    message = str(failure.value)
+    assert "tracker_config.link_types.clones" in message and "Copies" in message and "Follows" in message, message
+    assert [c["url"] for c in calls] == [f"{BASE}/issueLinkType"], f"nothing may be read or written after: {calls}"
+
+
+@pytest.fixture
+def link_types_layer(tmp_path, monkeypatch):
+    """Write a committed `.shipyard/config.json` under a throwaway checkout and point the resolver at it."""
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    (tmp_path / ".shipyard").mkdir()
+    monkeypatch.setenv("CLAUDE_PLUGIN_ROOT", str(Path(__file__).resolve().parents[3]))
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.delenv("CLAUDE_PROJECT_DIR", raising=False)
+    monkeypatch.chdir(tmp_path)
+
+    def write(link_types: object) -> None:
+        layer = {"tracker_config": {"link_types": link_types}}
+        (tmp_path / ".shipyard" / "config.json").write_text(json.dumps(layer), encoding="utf-8")
+        adapter.config.reset_cache()
+
+    yield write
+    monkeypatch.undo()
+    adapter.config.reset_cache()
+
+
+def test_link_types_resolve_from_a_real_config_layer(link_types_layer):
+    """Read through the resolved tree: `config.get` flattens the object into leaf keys and would miss it."""
+    link_types_layer({"relates": "Follows"})
+    assert adapter._link_types() == {**adapter.LINK_TYPES, "relates": "Follows"}
+
+    link_types_layer({"relate": "Follows"})
+    with pytest.raises(TrackerError, match=r"link_types\.relate names no link kind"):
+        adapter._link_types()

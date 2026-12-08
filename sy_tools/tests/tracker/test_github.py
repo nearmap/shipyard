@@ -5,6 +5,7 @@ The verbs are awaited, but the sync helpers still call `subprocess.run`, so monk
 """
 from __future__ import annotations
 
+import itertools
 import json
 from pathlib import Path
 import subprocess
@@ -848,7 +849,7 @@ async def test_get_issue_reads_relates_and_duplicate_of_from_graphql(monkeypatch
         "duplicates": [{"issue": BLOCKER_URL, "direction": "to"}],
     }, issue["links"]
     call = next(c for c in fake.calls if c[1:3] == ["api", "graphql"])
-    flags = list(zip(call, call[1:], strict=False))
+    flags = list(itertools.pairwise(call))
     assert ("-f", "owner=octocat") in flags and ("-f", "name=repo") in flags, f"-F would coerce a digit name: {call}"
     assert ("-F", "number=7") in flags, call
 

@@ -46,9 +46,9 @@ OPT_IN_ENV = "SMOKE_LIVE"
 CLEANUP_ENV = "SMOKE_CLEANUP"
 PR_PLACEHOLDER = "https://example.invalid/repo/pull/1"
 SMOKE_LABEL = "documentation"
-REFUSAL_MARKER = "a kind this adapter does not support"
 """A label a scratch project already has: `add-label` refuses to create a missing one, since inventing
 one would hide a typo in a real caller."""
+REFUSAL_MARKER = "a kind this adapter does not support"
 STATUSES = ("backlog", "ready", "in-progress", "in-review", "done")
 
 PLAN_HUMAN = "# Execution Plan v2\nSupersedes: v1\n\nTL;DR: smoke-test plan comment. Safe to delete."

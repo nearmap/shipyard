@@ -40,7 +40,7 @@ These map onto acceptance-check kinds the roadmap already names: a metric agains
 ## Where the person decides
 
 - The question, audience, depth and the consumer's own definitions, at intake.
-- The plan: a board of section cards they can rearrange, signed off before the build.
+- The plan: a board of section cards they can rearrange at any point; work starts without its sign-off, and scope can grow or a new version start mid-run.
 - Each assumption the agent cannot settle. Most go into the artifact's Open questions section, answered one at a time; a question goes in chat only when the next step cannot start without it.
 - Each layer, through comment rounds on the artifact.
 - Every outward action: sharing, uploading to a shared place, writing outside the task.

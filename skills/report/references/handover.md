@@ -6,7 +6,9 @@ The hand-over is the artifact. It is edited in place, so a correction never leav
 
 Every hand-over carries the same core, plus the extra sections the brief agreed for its output type:
 
-- **question, scope and audience**, as signed off in the plan;
+- **question, scope and audience**, as they stand in this version;
+- **versions**: one line per released version, with its artifact version id, its date, and what changed and why;
+- **not in this version**: each open section, question or target, when the person releases with some still open;
 - **result**: the answer, with each headline number and its one-line method;
 - **targets and floors**: each one from the brief, marked met or not met, with its value;
 - **assumptions**: each with who decided it and why;
@@ -26,7 +28,7 @@ When the output is a dataset or a folder rather than a page, the folder gets an 
 
 ## Final checks
 
-When the person says done, run once over the whole record:
+When the person says release, run once over the whole record:
 
 - the claims reader over every section and every reply posted, on the full data and not the pilot slice;
 - each target and floor marked met or not met;
@@ -36,10 +38,14 @@ When the person says done, run once over the whole record:
 
 Fix what they find as an ordinary BUILD change, then run the checks once more. Anything still failing after that second run is listed in the record's caveats, with its reason. There is no gate round.
 
+## Versions
+
+A release is one version of the output, and it need not be the last. The person may release at any layer: the sections still open go into the record's "not in this version" list, and their drafts stay out of the human view. A new ask after a release starts the next version (`plan.md` § Next version). A change to a released version starts the next version, with its own line in the record.
+
 ## Release
 
-1. Republish the artifact as final. Sharing it beyond the person is theirs to do or to ask for. Any upload to a shared location needs their word and a destination they name.
+1. Republish the artifact as version <n>. Sharing it beyond the person is theirs to do or to ask for. Any upload to a shared location needs their word and a destination they name.
 2. Commit the whole analysis folder: every script, the templates, `report.md`, `fill.py`, `render.py` and `run.sh`. Nothing from the scratch `data/` folder is committed. When the host repo wants a PR for the analysis code, open it through `/sy:pr`. When it does not, the commit on the task branch is the reference.
 3. After the commit, post the pointer as the last `# Report ledger` entry, once its numbers pass the claims reader. `human` is the question, the headline answer and the artifact link. `agent_detail` is the ledger snapshot with the artifact version, head SHA, dataset paths and hashes, and the agent view's URL.
-4. `set-status` the Task `in-review` when someone else signs off, or `done` on the person's word.
+4. When the person names more to come, the Task stays `in-progress`. Otherwise `set-status` it `in-review` when someone else signs off, or `done` on the person's word.
 5. Suggest `/sy:shutdown <task>` only after the person says the scratch data may go. Analysis data is often reused by a follow-up.

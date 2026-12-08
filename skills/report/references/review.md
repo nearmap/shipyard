@@ -29,14 +29,16 @@ Publish the layer privately and tell the person it is ready for comments. Ask th
 3. Make the changes, republish, and reply to every comment thread with what changed. Check any number in a reply as the claims reader would check it. Resolve a thread only when its delta is done.
 4. Answer an Open question in the artifact, not in chat. Move it to Decisions when the person answers, and record the answer in the ledger.
 
-Hold rules are as in `plan.md` § Holds and sign-off. A round closes when every thread is done and replied to, and the person says the layer is right. Then BUILD starts the next layer, or HANDOVER starts after layer 3.
+Hold rules are as in `plan.md` § Holds. A comment that asks for new scope is not a defect in the layer: it becomes a board change (`plan.md` § Changing the board), and the round does not wait for it. A round closes when every thread is done and replied to, and the person says the layer is right or says go on. Then BUILD starts the next layer for those sections. The person can release a version at any layer (`handover.md` § Versions).
 
 ## Ledger
 
 Each `# Report ledger` entry is a `post-comment` whose `human` half says what changed. Its `agent_detail` is a full snapshot in one fenced block:
 
 ```text
-phase: <INTAKE | PLAN | BUILD layer n | REVIEW layer n | HANDOVER>
+version: <n>
+phase: <INTAKE | PLAN | BUILD | REVIEW | HANDOVER>
+layers: <section>: <1 | 2 | 3 | dropped>, one per section
 brief: <comment id | none yet>
 style_contract: <path in board/ | none yet>
 record_extras: <the sections this output type adds>
@@ -51,4 +53,4 @@ data:
 head: <sha>
 ```
 
-Post an entry at a phase change, a decision, a hold change, a dataset landing, or an artifact's first publish. A posted entry is never edited: a correction is the next entry.
+Post an entry at a phase change, a board change, a decision, a hold change, a dataset landing, or an artifact's first publish. A posted entry is never edited: a correction is the next entry.

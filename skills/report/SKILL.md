@@ -25,7 +25,8 @@ On every invocation, and after any compaction or resume, before other work:
 
 ## Invariants
 
-- **The plan is cheap and comes first.** No analysis code runs at scale and no draft is written before you sign off the whiteboard plan (`references/plan.md`). Holds are honoured: when you say you are collecting comments, nothing acts until you say go.
+- **The plan is cheap and comes first, but it is not a gate.** The whiteboard plan (`references/plan.md`) is where a change costs least. Work does not wait for its approval: a first pass on the pilot slice starts when the board is published, so you judge the approach from a first result. Only a full run whose method has an open question waits for your answer. Holds are honoured: when you say you are collecting comments, nothing acts until you say go.
+- **Scope and output change mid-run** (§ Iteration). A change is a new card or a new version, never a restart.
 - **Markdown first, then layers.** The first draft is markdown, with every number written as a `{{key}}` placeholder that is filled from computed outputs. The draft grows in three layers, each reviewed before the next: content, then complexity (figures, variants, depth), then visual style (`references/build.md`).
 - **Every layer is reviewed twice.** First adversarial readers run, one of them on readability and explainability alone. Then you review through artifact comments (`references/review.md`).
 - **A finding is fixed or left out.** A known flaw, such as a leaked cue in a judge prompt or a biased baseline, is never shipped with a caveat in place of a fix.
@@ -44,20 +45,30 @@ Classify before loading detailed procedure:
 
 ```text
 INTAKE    no Task, or no `# Report ledger` with an approved brief → references/intake.md
-PLAN      brief approved, plan not signed off                      → references/plan.md
-BUILD     plan signed off, a layer in progress                     → references/build.md
+PLAN      brief approved, no board published                       → references/plan.md
+BUILD     board published, a section's layer in progress           → references/build.md
 REVIEW    a layer drafted, its review not closed                   → references/review.md
-HANDOVER  you say done                                             → references/handover.md
+HANDOVER  you say release                                          → references/handover.md
+NEXT      a version released, and a new ask on the Task            → references/plan.md § Next version
 ```
 
-Load only the reference for the current phase. BUILD and REVIEW alternate once per layer. A change of goal or audience goes back to PLAN for the sections it touches, never to INTAKE.
+Load only the reference for the current phase. BUILD and REVIEW alternate once per layer. Sections can be at different layers: route on the section that the turn works on. A change of goal or audience goes back to PLAN for the sections it touches, never to INTAKE.
+
+## Iteration
+
+Analysis scope moves as results come in. Two moves are normal:
+
+- **Scope grows mid-run.** A new question, section, audience, target or data source becomes a card marked added, with its reason, and a ledger decision that amends the brief. The new card starts at the content layer, and the other sections stay at their layers (`references/plan.md` § Changing the board).
+- **A new version.** You may release a version at any point, with the sections still open listed in it (`references/handover.md` § Versions). A later ask on the same Task starts the next version. The board carries over, only the cards that the ask touches reopen, and the record keeps one line per version that says what changed and why.
+
+A change that reverses a decision is a new decision with its reason. The old card stays on the board, marked superseded.
 
 ## Status line
 
 Every status turn opens with one line, leaving out each field that does not exist yet:
 
 ```text
-<task> · <phase> · layer <n>/3 · artifact v<N> · open questions <k> · jobs <name p% ETA> · head <sha>
+<task> · version <v> · <phase> · layers <lowest>-<highest>/3 · artifact v<N> · open questions <k> · jobs <name p% ETA> · head <sha>
 ```
 
 ## Agents

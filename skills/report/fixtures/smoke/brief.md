@@ -7,4 +7,4 @@
 - **Data anchors:** `data/readings.csv` (alpha, beta), `data/gamma.jsonl` (gamma), `data/reference.json` (per-site reference). Run `python make_data.py` first.
 - **Output type:** a short report. Extra record section: "buying advice".
 - **Glossary source:** none in this repo; start one in the plan's format lane.
-- **Done when:** the plan board is signed off (the smoke stops there).
+- **Done when:** the plan board is published and the first pass has run on the pilot slice (the smoke stops there).

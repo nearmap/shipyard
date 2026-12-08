@@ -1,6 +1,6 @@
 # PLAN: a whiteboard the person can rearrange while change is still cheap
 
-A plan on a board costs a drag to change. The same change after the build costs a rebuild and a review round. So every section of the result is designed here, with its evidence and method, before any analysis runs at scale.
+A plan on a board costs a drag to change. The same change after the build costs a rebuild and a review round. So every section of the result is designed here, with its evidence and method. The board is never finished: it changes as results come in, and the person can move it at any time.
 
 ## The board
 
@@ -18,7 +18,7 @@ Lay it out in lanes:
 - **Format lane**: the style contract (`build.md` § Style contract), the glossary terms in use (from the glossary skill's `terms` mode, when there is one), and the doc-purpose rule: what this output is for and what does not belong in it (proposals, internal advice for an external reader, work not done).
 - **Data contract**, only when the analysis extracts data: the row key, the columns each section needs, the sample rule, the asserts, and the measured cost of the pilot run.
 - **Open questions**: each question for the person on its own card, with the agent's current guess in grey. The person answers each one in its own comment.
-- **Decisions**: each decision with its reason, as the person gives it.
+- **Decisions**: each decision with its reason, as the person gives it. A reversed decision stays, marked superseded.
 - **Assumptions**: each one the agent settled, with its reason, so the person can overturn it.
 
 ## Before the person sees it
@@ -31,10 +31,28 @@ Run all three readers (`review.md` § Readers) over `cards.md`, each on its own 
 
 Fold what they find into the cards, then run the readers again on the changed cards as `review.md` § Readers says, before the person sees the board.
 
-To fill the data contract's cost, run steps 1 and 2 of `build.md` § Background jobs (pilot and measure), with the pilot code in `board/pilot/`. Nothing computes over more than the pilot slice before sign-off; reading a whole file to cut the slice from it is fine.
+To fill the data contract's cost, run steps 1 and 2 of `build.md` § Background jobs (pilot and measure), with the pilot code in `board/pilot/`.
 
-## Holds and sign-off
+## Start without sign-off
+
+The board needs no approval before work starts. When it is published, tell the person it is up, then start the first pass: the content layer (`build.md` § Layers) on the pilot slice, for every section. The person judges the approach from that first result and from the board together.
+
+A full run starts on its own after its pilot (`build.md` § Background jobs), except when an open question touches its method: a definition, a filter, a population or a threshold that it computes with. That run waits for the answer. Say which runs wait, and on which question, in the status turn. Put the questions that block a run first in Open questions.
+
+## Holds
 
 When the person says they are collecting comments, or asks you to wait, act on nothing. Answer each new comment with one line saying it is collected, and change nothing until they say go. When they release the hold, work through every collected comment as one round (`review.md` § Comment rounds).
 
-Sign-off is one `AskUserQuestion`: approve the plan, hold for more comments, or change a section. Record the approval as a `# Report ledger` entry with the board version. A later change of goal or audience reopens only the cards it touches, recorded as a decision with its reason. A dropped section or audience stays on the board, marked dropped.
+## Changing the board
+
+The board changes at any point in the run. Record each change as a `# Report ledger` decision with its reason, and update the cards:
+
+- **Added**: a new section, question, audience, target or data source. Its card is marked `added: <reason>`, and it starts at the content layer while the other sections stay at their layers. A new target or floor joins the list that HANDOVER checks.
+- **Changed**: a change of goal, method or audience reopens only the cards it touches. Their numbers are computed again; the other sections keep theirs.
+- **Dropped**: the card stays on the board, marked dropped.
+
+Run the readers over the added and changed cards only, before the next layer of those sections is published.
+
+## Next version
+
+A new ask on a Task that has a released version starts version N+1. Read the released record and its ledger entry first. Draft the ask as card changes, as in § Changing the board, and show the person the cards that it adds, changes and drops. A section that the ask does not touch keeps its numbers, unless its data or method changed. Republish the artifact in place: the released version stays reachable by the artifact version id that the ledger records. When the person wants two outputs live at once, such as a short external version and a full internal one, each is its own artifact, built from the same `report.md` and `out/*.json`.

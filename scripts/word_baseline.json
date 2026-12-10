@@ -1,5 +1,5 @@
 {
-  "base": "a396ca6f51193f05b036e7da62622187c1ebfb27",
+  "base": "ec0e4f60936b6c176d1e3f66e20ed0b0cd2582e4",
   "core_workflow_names": 98,
   "phases": {
     "agent:comment-tag": {
@@ -139,8 +139,8 @@
     },
     "skill:plan": {
       "own": 733,
-      "refs": 5726,
-      "total": 6459
+      "refs": 5723,
+      "total": 6456
     },
     "skill:pr": {
       "own": 1933,

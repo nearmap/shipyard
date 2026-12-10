@@ -33,7 +33,7 @@ When a checkpoint changes a phase status, a decision or a planned path and the r
 
 ## Handoff
 
-Stop with a status table of the active set: one row per leaf, each stack in chain order, each status read from `find-issues {parent: <epic>}` at handoff.
+Stop with a status table of the active set: one row per leaf, each stack in chain order, each status read from `find-issues {parent: <epic>}` at handoff and each blocker from `get-issue` dependencies.
 
 | Ticket | What it is | Status | Next |
 |---|---|---|---|
@@ -45,6 +45,6 @@ Status and Next per canonical status:
 - `ready`: "ready to ship"; `/sy:ship <task>`.
 - `in-progress`: "shipping"; `/sy:ship <task>` only to resume a stopped run.
 - `in-review`: "in review"; its PR link.
-- `backlog` (a stacked leaf, or a board with no `columns.ready_to_spec`): with an open `add-dependency` blocker, "blocked on <key>" and no command; with none, "ready to spec" and the Epic kickoff line.
+- `backlog`: with a blocker not yet delivered (`${CLAUDE_PLUGIN_ROOT}/skills/tracker/CONTRACT.md` § Statuses, closure semantics), "blocked on <key>" and no command; with none, "ready to spec" and the Epic kickoff line.
 
 Under the table, one line each for stacks, blockers and the parallel-safe set, then the Epic key/link and re-entry `/sy:plan <epic>` after meaningful shipping evidence.

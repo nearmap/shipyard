@@ -9,7 +9,7 @@ disable-model-invocation: true
 effort: high
 ---
 
-Build or revise one **living Epic roadmap**. The Epic body owns conceptual depth; executable Tasks/Bugs remain direct children. End at the roadmap and `/sy:spec` handoffs. Never implement or spec leaves.
+Build or revise one **living Epic roadmap**. The Epic body owns conceptual depth; executable Tasks/Bugs remain direct children. End at the roadmap and the active set's status table. Never implement or spec leaves.
 
 Plan against fresh `origin/main` unless the user names another base. Work code read-only. Tracker writes use the `tracker` skill (`/sy:tracker`).
 

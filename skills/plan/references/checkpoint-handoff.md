@@ -7,7 +7,7 @@ Re-render:
 - North Star;
 - conceptual horizon ladder, deepened where evidence warrants;
 - completed branches marked done;
-- current active set (≤ the resolved `plan.max_active_tasks` cap, per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/config-values.md`) with Task keys and kickoff lines;
+- current active set (≤ the resolved `plan.max_active_tasks` cap, per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/config-values.md`) with Task keys and kickoff lines: `/sy:doit <task>` when `${CLAUDE_PLUGIN_ROOT}/skills/doit/SKILL.md` § 2 would not route the leaf to `/sy:spec`, else `/sy:spec <task>`, and `/sy:spec` when unsure;
 - queued/future work marked not yet decomposed;
 - critical path, blockers, each stack as an ordered chain (`TASK-1 → TASK-2 → TASK-3`), and parallel-safe set.
 
@@ -33,6 +33,21 @@ When a checkpoint changes a phase status, a decision or a planned path and the r
 
 ## Handoff
 
-Give `/sy:spec <task>` for each active leaf, in chain order for each stack, and identify parallel-safe work. Stop. Re-enter with `/sy:plan <epic>` after meaningful shipping evidence.
+Stop with a status table of the active set: one row per leaf, each stack in chain order, each leaf's status and blockers read from its own `get-issue` at handoff.
 
-End with a concise TL;DR: Epic key/link, active Tasks and `/sy:spec` kickoffs, blockers/parallel-safe set, and re-entry line.
+| Ticket | What it is | Status | Next |
+|---|---|---|---|
+| TASK-125 | <one-line outcome> | ready to spec | `/sy:doit TASK-125` |
+
+Status and Next per canonical status:
+
+- `ready-to-spec`: "ready to spec"; the leaf's Epic kickoff line.
+- `ready`: "ready to ship"; `/sy:ship <task>`.
+- `in-progress`: "shipping"; `/sy:ship <task>` only to resume a stopped run.
+- `in-review`: "in review"; its PR link.
+- `backlog`, by blockers not yet delivered (`${CLAUDE_PLUGIN_ROOT}/skills/tracker/CONTRACT.md` § Statuses, closure semantics):
+  - only the stack layer directly below: "stacked on <key>" and the Epic kickoff line (`${CLAUDE_PLUGIN_ROOT}/skills/ship/SKILL.md` § Invariants);
+  - any other: "blocked on <key>" and no command;
+  - none: "ready to spec" and the Epic kickoff line.
+
+Under the table, one line each for stacks, blockers and the parallel-safe set, then the Epic key/link and re-entry `/sy:plan <epic>` after meaningful shipping evidence.

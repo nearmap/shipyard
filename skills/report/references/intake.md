@@ -12,6 +12,7 @@ Read durable memory too (`memory_list`, per `${CLAUDE_PLUGIN_ROOT}/skills/shared
 
 Draft every answer from the Task, its links and the prior work first. Ask only for what is still missing. The brief has:
 
+- **rigour**: quick investigation or production report (`SKILL.md` § Rigour). Ask this first: it sets how much of the rest the run needs;
 - **question**: the one question the analysis answers, in the consumer's words;
 - **audience and depth**: who reads it, what they already know, what they will do with it, and how deep each part goes. When there is more than one audience, name each one and its depth. An internal version is full depth; it is never a copy of an external one;
 - **consumer definitions**: every metric, threshold and term that mirrors how the consumer measures something, confirmed by the person and never inferred. A guessed definition is an `Assumption:` line and an open question until it is confirmed;
@@ -22,7 +23,7 @@ Draft every answer from the Task, its links and the prior work first. Ask only f
 - **done when**: the deliverable and who signs it off.
 - **full runs**: whether full runs start on their own after their pilot (the default), or wait for the person's go on the method (`plan.md` § Start without sign-off).
 
-Test each definition and target for a second reading (a count or a mean, per item or overall, which population) and ask the person to pick when one exists. Ask for the missing items in batched `AskUserQuestion` calls of up to four (`${CLAUDE_PLUGIN_ROOT}/skills/shared/references/user-interaction.md`). Put a definition or an audience question first: those are the answers that most often reset a plan later.
+Test each definition and target for a second reading (a count or a mean, per item or overall, which population) and ask the person to pick when one exists. Ask for the missing items in batched `AskUserQuestion` calls of up to four (`${CLAUDE_PLUGIN_ROOT}/skills/shared/references/user-interaction.md`). After rigour, put a definition or an audience question first: those are the answers that most often reset a plan later.
 
 ## 3. Post the brief
 

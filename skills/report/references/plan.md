@@ -4,6 +4,8 @@ A plan on a board costs a drag to change. The same change after the build costs 
 
 ## The board
 
+At quick rigour there is no board artifact: the cards are a short list at the top of the content draft, and the readers below do not run on them (`SKILL.md` § Rigour). The rest of this section is for production rigour.
+
 The board is an artifact the person can comment on, kept in `scratch_dir {"identifier": "<task>"}/board/` as `cards.md` (the source) and the published page. Before the first publish, read the artifact guide's page and design topics. List the artifact types the account offers. When a Whiteboard type is listed, create the board from it, one element per card, and write only the elements that change. Otherwise, render `cards.md` to an HTML page with one `<section id="card-<n>">` per card, so that each card takes its own comments, and publish it privately (a Docs-type artifact also serves when the guide points there). When the publish tool cannot read the scratch directory, send the HTML inline. Post a ledger entry with the board URL on its first publish. A private publish is not the person seeing it: that happens when you tell them it is ready. Either way, every turn starts by reading every comment and reply on the board, and answers each one before anything else.
 
 Lay it out in lanes:

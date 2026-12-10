@@ -33,7 +33,7 @@ When a checkpoint changes a phase status, a decision or a planned path and the r
 
 ## Handoff
 
-Stop with a status table of the active set: one row per leaf, each stack in chain order, each status read from `find-issues {parent: <epic>}` at handoff and each blocker from `get-issue` dependencies.
+Stop with a status table of the active set: one row per leaf, each stack in chain order, each leaf's status and blockers read from its own `get-issue` at handoff.
 
 | Ticket | What it is | Status | Next |
 |---|---|---|---|

@@ -11,12 +11,15 @@ Dispatch each reader as a fresh `general-purpose` agent at this session's model,
   - each number equals its source key in `out/*.json`;
   - the same key gives the same value in every section;
   - each comparison, ranking or quantifier ("best in every class") holds over its rows, with any rows that fail it named;
-  - no claim is stronger than its evidence.
+  - no claim is stronger than its evidence;
+  - each cause given for a result, such as why one site is high, was checked against the data. An unchecked cause is written as a hypothesis, with the check that would test it.
 
   On a model-judge result, it also audits the prompt for leaks.
 - **Bias and baseline** runs on the content layer, and again on any layer that adds a population, a denominator or a variant. It looks for a reading direction that treats an older method as ground truth, examples that do not show the point they are said to prove, and a population filter the text does not state.
 
 Fold the fixes in before the person sees the layer. A finding is fixed, or the content it concerns is left out. A caveat never stands in for a fix. Re-read the changed sections once. When a reader still returns FIX after that second pass, fold what you can and list the rest in a "Review findings still open" section of the layer. A question a reader raises that only the person can answer goes into Open questions. When a fix changes a headline or the answer, say so in the next status turn. When a fix would undo an earlier pass's fix, the brief's audience decides. When the audience does not settle it, it goes into Open questions.
+
+When the result rests on judging a sample of images, such as roofs, parcels or model outputs, `sy:img-inspector` is the wrong check: it reads layout and labels, not the domain. Offer the person a review page as the default. It shows the sample with filters for each stratum the analysis compares, such as site or arm, and one way to label each item. The person's labels go into `out/` as data, and the report cites them like any other source. A model judge on images is offered only next to the review page, never in its place. Run it first on items the person has labelled, and use it only when it agrees with the person's labels better than chance. A judge that cannot tell the flagged items from the others has no signal. Drop it, and say why.
 
 The page itself is inspected by `sy:img-inspector` from headless screenshots of the published page at desktop and phone width, in light and dark, with every disclosure open.
 
@@ -30,6 +33,10 @@ Publish the layer privately and tell the person it is ready for comments, in the
 4. Answer an Open question in the artifact, not in chat. Move it to Decisions when the person answers, and record the answer in the ledger.
 
 A comment that asks for new scope is not a defect in the layer: it becomes a board change (`plan.md` § Changing the board), and the round does not wait for it. A round closes when every thread is done and replied to, and the person says the layer is right or says go on. Then BUILD starts the next layer for those sections. The person can release a version at any layer (`handover.md` § Versions).
+
+## One session answers the comments
+
+Only the session that drives the task reads and answers its artifact comments. A second session open on the same task, such as a resumed or forked copy, posts duplicate replies. At the start of each round, read the task's session record (`ticket_session {"ticket": "<task>"}`). When it names another session, answer no comments, and tell the person which session owns them. Just before each reply, read the thread again, and do not reply when it already holds a reply after the person's last comment.
 
 ## Comment modes
 

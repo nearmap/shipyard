@@ -14,7 +14,7 @@ Every hand-over carries the same core, plus the extra sections the brief agreed 
 - **assumptions**: each with who decided it and why;
 - **checks run**: the readers and their last verdicts, the pilot runs, the asserts, the figure inspections;
 - **caveats**: the limits of the result. A known flaw that could have been fixed is not a caveat (`review.md` § Readers);
-- **reproduce**: the commit, `run.sh`, the dataset paths and hashes;
+- **reproduce**: the commit, `run.sh`, the data-root variable it reads, the dataset paths and hashes;
 - **extras**: the output type's own sections.
 
 ## Two views
@@ -45,7 +45,8 @@ A release is one version of the output, and it need not be the last. The person 
 ## Release
 
 1. Republish the artifact as version <n>. Sharing it beyond the person is theirs to do or to ask for. Any upload to a shared location needs their word and a destination they name.
-2. Commit the whole analysis folder: every script, the templates, `report.md`, `fill.py`, `render.py` and `run.sh`. Nothing from the scratch `data/` folder is committed. When the host repo wants a PR for the analysis code, open it through `/sy:pr`. When it does not, the commit on the task branch is the reference.
-3. After the commit, post the pointer as the last `# Report ledger` entry, once its numbers pass the claims reader. `human` is the question, the headline answer and the artifact link. `agent_detail` is the ledger snapshot with the artifact version, head SHA, dataset paths and hashes, and the agent view's URL.
-4. When the person names more to come, the Task stays `in-progress`. Otherwise `set-status` it `in-review` when someone else signs off, or `done` on the person's word.
-5. Suggest `/sy:shutdown <task>` only after the person says the scratch data may go. Analysis data is often reused by a follow-up.
+2. When the brief names a hand-over reader other than the person, zip `out/`, `figs/`, each rendered page and the agent view into one outputs bundle. Attach it to the Task with `attach-artifact`. Check first that no script holds an absolute path.
+3. Commit the whole analysis folder: every script, the templates, `report.md`, `fill.py`, `render.py` and `run.sh`. Nothing from the scratch `data/` folder is committed. When the host repo wants a PR for the analysis code, open it through `/sy:pr`. When it does not, the commit on the task branch is the reference.
+4. After the commit, post the pointer as the last `# Report ledger` entry, once its numbers pass the claims reader. `human` is the question, the headline answer and the artifact link. `agent_detail` is the ledger snapshot with the artifact version, head SHA, dataset paths and hashes, and the agent view's URL.
+5. When the person names more to come, the Task stays `in-progress`. Otherwise `set-status` it `in-review` when someone else signs off, or `done` on the person's word.
+6. Suggest `/sy:shutdown <task>` only after the person says the scratch data may go. Analysis data is often reused by a follow-up.

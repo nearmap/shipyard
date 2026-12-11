@@ -9,9 +9,11 @@ In the task's worktree, one folder holds the analysis:
 - one numbered script per question or section (`s01_<name>.py`, `s02_...`), each writing its results as keyed values to `out/<name>.json`;
 - `run.sh`, which runs every script in order from a clean checkout;
 - `report.md`, the draft, with every number written as a `{{key}}` placeholder, each section headline as a `> ` line, and each figure as `![caption](figs/<name>.svg)`;
-- `figs/`, written by one script per figure from `out/*.json`. Use the host repo's plotting standard when it has one; otherwise write SVG directly, since no plotting library can be assumed;
+- `figs/`, written by one script per figure from `out/*.json`. Use the host repo's plotting standard when it has one; otherwise write SVG directly, since no plotting library can be assumed. Rasterise a figure for `sy:img-inspector` with headless Chromium on a white background. Do not use `rsvg-convert`: it fills every CSS colour it cannot resolve with black, so the inspector sees a black image;
 - `fill.py`, which writes `report.filled.md` from `report.md` and `out/*.json`. A placeholder may name a format (`{{key:.1f}}`); a boolean fills as a word, never `True`. It fails on an unknown key, a missing value, or an empty value not on its allowlist;
-- `render.py`, which turns `report.filled.md` into one self-contained page, with figures inlined, and runs the redaction grep (`handover.md` § Final checks) before every publish.
+- `render.py`, which turns `report.filled.md` into one self-contained page, with figures inlined, and runs the redaction grep (`handover.md` § Final checks) before every publish. The grep strips `data:` URIs before it matches, so image bytes never trip it. A page with many photos, such as a review page, keeps them out of the HTML: publish them as files beside the page, re-encoded as JPEG at quality 70 or less, so the page stays well under the publish limit.
+
+Scripts are portable. Each one reads the data root from one environment variable that `run.sh` sets, and no script holds an absolute path. Someone else can then run `run.sh` on their own machine against their own copy of the data.
 
 Extracted data lives outside every worktree, under `scratch_dir {"identifier": "<task>"}/data/`. Post each dataset's path, row count and sha256 to the ledger, so that a later session reuses it instead of extracting it again. Edit the analysis inline, and use `sy:slice` only for a bounded code change outside it. Verbose logs go to the scratch directory, and only failures and summary lines are read back.
 

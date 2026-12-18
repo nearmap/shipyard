@@ -68,6 +68,7 @@ def test_row_folds_subagents_and_extracts_links_and_interventions():
         "peak_context": 901,
         "gt_5m": {"gaps": 1, "write_tokens": {"model-big": {"5m": 0, "1h": 900}}},
         "gt_1h": {"gaps": 0, "write_tokens": {}},
+        "breaks": {"count": 0, "causes": {}, "write_tokens": {}},
     }, "the reply after the 55-minute gap rewrote the cache"
 
 
@@ -238,6 +239,30 @@ def test_a_long_context_haiku_request_is_tallied_under_its_long_key(tmp_path):
         "claude-haiku-5-5": {"5m": 1_000, "1h": 0},
     }, row["cache"]
     assert list(row["usage"]["by_model"]) == ["claude-haiku-5-5"], "usage totals stay keyed by the plain model"
+
+
+def test_a_cache_break_is_a_lost_prefix_rewritten_within_five_minutes_not_a_compaction_or_idle_gap(tmp_path):
+    def reply(msg: str, minute: int, model: str, read: int, write: int) -> dict:
+        usage = {"input_tokens": 1, "cache_read_input_tokens": read, "cache_creation_input_tokens": write}
+        message = {"id": msg, "model": model, "content": [], "usage": usage}
+        return {"type": "assistant", "timestamp": f"2026-11-20T01:{minute:02d}:00Z", "message": message}
+
+    main = tmp_path / "s.jsonl"
+    _jsonl(
+        main,
+        reply("m1", 0, "claude-opus-5-5", 0, 50_000),
+        reply("m2", 1, "claude-opus-5-5", 50_000, 1_000),
+        reply("m3", 2, "claude-sonnet-5-5", 0, 52_000),
+        reply("m4", 3, "claude-sonnet-5-5", 20_000, 40_000),
+        reply("m5", 4, "claude-sonnet-5-5", 15_000, 5_000),
+        reply("m6", 20, "claude-sonnet-5-5", 0, 21_000),
+    )
+    breaks = sessions.session_row(main)["cache"]["breaks"]
+    assert breaks == {
+        "count": 2,
+        "causes": {"model_switch": 1, "prefix_changed": 1},
+        "write_tokens": {"none": {"claude-sonnet-5-5": {"5m": 92_000, "1h": 0}}},
+    }, "m5 shrank the context like a compaction and m6 followed an idle gap: neither is a break"
 
 
 def test_an_unreadable_subagent_dir_raises_rather_than_dropping_its_usage(monkeypatch):

@@ -78,7 +78,7 @@ _COMMAND_NAME = re.compile(r"<command-name>/?([^<]*)</command-name>")
 BUILTIN_AGENTS = {"general-purpose", "Explore", "Plan", "statusline-setup", "claude-code-guide", "claude", "fork"}
 OWN_SKILLS = 8
 OWN_SKILL_SOURCES = "own-skills-sources.json"
-SESSION_TABLE_VERSION = 9
+SESSION_TABLE_VERSION = 10
 OLD_GIT = "git is older than 2.40, so code_lines skips only generated file names, not linguist-generated attributes"
 HEADLESS = frozenset({"sdk-cli", "sdk-ts", "sdk-py"})
 REUSED_COMMENTS = "reused-comments.json"
@@ -577,10 +577,12 @@ def still_unknown(disc: dict[str, Any]) -> list[str]:
 
 
 def session_costs(rows: list[dict[str, Any]], prices: dict[str, Any]) -> dict[str, Any]:
-    """Estimated list-price cost over every session, split by token class, side, skill, agent type and idle rewrites.
+    """Estimated list-price cost over every session, split by token class, side, skill, agent type, idle rewrites and
+    cache breaks.
 
     Cache reads, 5-minute writes and 1-hour writes are priced apart: the write premium and the rewrite after an idle
-    gap are what make a long session expensive. `unpriced_models` names any model the price table lacks, costed at
+    gap or a cache break are what make a long session expensive. `cache_breaks` gives their count, causes and write
+    cost, in all and per skill. `unpriced_models` names any model the price table lacks, costed at
     nothing, with their tokens in `unpriced_tokens`; `prefix_priced_models` maps a model the table lacks by its exact
     id to the entry whose price it took.
     """
@@ -590,6 +592,9 @@ def session_costs(rows: list[dict[str, Any]], prices: dict[str, Any]) -> dict[st
     by_agent: defaultdict[str, float] = defaultdict(float)
     tokens: Counter = Counter()
     idle: Counter = Counter()
+    breaks: Counter = Counter()
+    break_causes: Counter = Counter()
+    break_skills: defaultdict[str, float] = defaultdict(float)
     seen: dict[str, str | None] = {}
     unpriced_tokens = 0
     multipliers = prices["cache_write_multipliers"]
@@ -610,6 +615,14 @@ def session_costs(rows: list[dict[str, Any]], prices: dict[str, Any]) -> dict[st
                 assert isinstance(ttl, dict), f"{r['session_id']}: sessions.jsonl predates the cache TTL split"
                 price = _price(model, prices, seen)
                 idle[gap] += sum(n * price["input"] * multipliers[k] for k, n in ttl.items()) / 1e6 if price else 0
+        cut = (r.get("cache") or {}).get("breaks") or {}
+        breaks["count"] += cut.get("count", 0)
+        break_causes.update(cut.get("causes") or {})
+        for skill, models in (cut.get("write_tokens") or {}).items():
+            for model, ttl in models.items():
+                price = _price(model, prices, seen)
+                written = sum(n * multipliers[k] for k, n in ttl.items())
+                break_skills[skill] += written * price["input"] / 1e6 if price else 0
     whole = sum(total.values()) or 1.0
     return {
         "usd_estimate": round(sum(total.values()), 2),
@@ -618,6 +631,12 @@ def session_costs(rows: list[dict[str, Any]], prices: dict[str, Any]) -> dict[st
         "tokens": dict(tokens.most_common()),
         "subagent_share": round(sides["subagents"] / whole, 3),
         "idle_rewrite_usd": {k: round(v, 2) for k, v in idle.items()},
+        "cache_breaks": {
+            "count": breaks["count"],
+            "causes": dict(break_causes.most_common()),
+            "usd": round(sum(break_skills.values()), 2),
+            "by_skill_usd": {k: round(v, 2) for k, v in sorted(break_skills.items(), key=lambda kv: -kv[1])[:15]},
+        },
         "by_skill_usd": {k: round(v, 2) for k, v in sorted(by_skill.items(), key=lambda kv: -kv[1])[:15]},
         "by_agent_type_usd": {k: round(v, 2) for k, v in sorted(by_agent.items(), key=lambda kv: -kv[1])[:15]},
         **_pricing_flags(seen),

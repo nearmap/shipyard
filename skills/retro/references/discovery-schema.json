@@ -146,7 +146,7 @@
           }
         },
         "cost": {
-          "description": "List-price estimate over every session: by token class (cache reads and 5m/1h writes apart), subagent share, rewrites after idle gaps, by skill and agent type. Compare shares, not dollars.",
+          "description": "List-price estimate over every session: by token class (cache reads and 5m/1h writes apart), subagent share, rewrites after idle gaps, rewrites after cache breaks (v10), by skill and agent type. Compare shares, not dollars.",
           "type": "object"
         },
         "chats": {

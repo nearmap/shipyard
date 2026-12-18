@@ -85,18 +85,27 @@ def context_tokens(usage: dict[str, Any]) -> int:
     An advisor call sums every `usage.iterations` entry into the top-level usage, so the last `message` iteration is
     the request's own; without iterations the top level is.
     """
+    own = _own(usage)
+    return _nonnegative_int(own.get("input_tokens")) + sum(cache_tokens(usage))
+
+
+def cache_tokens(usage: dict[str, Any]) -> tuple[int, int]:
+    """One request's own cache reads and cache writes, read the way `context_tokens` reads them."""
+    own = _own(usage)
+    return (
+        _nonnegative_int(own.get("cache_read_input_tokens", own.get("cache_read_tokens"))),
+        _nonnegative_int(own.get("cache_creation_input_tokens", own.get("cache_creation_tokens"))),
+    )
+
+
+def _own(usage: dict[str, Any]) -> dict[str, Any]:
     iterations = usage.get("iterations")
     messages = (
         [i for i in iterations if isinstance(i, dict) and i.get("type") == "message"]
         if isinstance(iterations, list)
         else []
     )
-    own = messages[-1] if messages else usage
-    return (
-        _nonnegative_int(own.get("input_tokens"))
-        + _nonnegative_int(own.get("cache_read_input_tokens", own.get("cache_read_tokens")))
-        + _nonnegative_int(own.get("cache_creation_input_tokens", own.get("cache_creation_tokens")))
-    )
+    return messages[-1] if messages else usage
 
 
 def price_key(model: str, context: int) -> str:

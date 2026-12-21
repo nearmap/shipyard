@@ -18,7 +18,7 @@ import re
 from typing import Any, NoReturn
 
 from . import gate_stop
-from .usage import Usage, cache_tokens, context_tokens, price_key, summarize
+from .usage import Usage, cache_tokens, context_tokens, own_usage, price_key, summarize
 
 ACTIVE_GAP = timedelta(minutes=15)
 # Host-neutral: any `https://<host>/<owner>/<repo>/pull/<n>`, so an enterprise host links the same way.
@@ -447,14 +447,15 @@ class _Scan:
                 if lost >= CACHE_BREAK_MIN_TOKENS and written >= lost:
                     breaks["count"] += 1
                     breaks["causes"]["model_switch" if after.model != before.model else "prefix_changed"] += 1
-                    c = after.counts()
-                    w1 = c["cache_write_1h_input_tokens"]
+                    own = Usage()
+                    own.add_mapping(own_usage(after.usage))
+                    w1 = own.cache_write_1h_input_tokens
                     ttl = (
                         breaks["write_tokens"]
                         .setdefault(after.skill, {})
                         .setdefault(price_key(after.model, context_tokens(after.usage)), Counter())
                     )
-                    ttl.update({"5m": max(c["cache_creation_input_tokens"] - w1, 0), "1h": w1})
+                    ttl.update({"5m": max(written - w1, 0), "1h": w1})
             for key, gap in IDLE_GAPS.items():
                 if after.at - before.at > gap:
                     idle[key]["gaps"] += 1

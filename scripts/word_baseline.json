@@ -1,5 +1,5 @@
 {
-  "base": "466ba0bc9a79a01f523ae81dc8447d92026a55c0",
+  "base": "d039fc8cf09ed4c88b8554ae7029eb28187decc1",
   "core_workflow_names": 98,
   "phases": {
     "agent:comment-tag": {
@@ -24,8 +24,8 @@
     },
     "agent:gate": {
       "own": 1904,
-      "refs": 8808,
-      "total": 10712
+      "refs": 8859,
+      "total": 10763
     },
     "agent:gate-triage": {
       "own": 1116,
@@ -38,14 +38,14 @@
       "total": 3400
     },
     "agent:img-inspector": {
-      "own": 352,
+      "own": 419,
       "refs": 700,
-      "total": 1052
+      "total": 1119
     },
     "agent:repo-review": {
       "own": 1327,
-      "refs": 10349,
-      "total": 11676
+      "refs": 10400,
+      "total": 11727
     },
     "agent:repo-standards": {
       "own": 569,
@@ -64,8 +64,8 @@
     },
     "agent:ship-build": {
       "own": 494,
-      "refs": 4713,
-      "total": 5207
+      "refs": 4764,
+      "total": 5258
     },
     "agent:ship-gate": {
       "own": 634,
@@ -134,8 +134,8 @@
     },
     "skill:mvp": {
       "own": 840,
-      "refs": 3951,
-      "total": 4791
+      "refs": 4002,
+      "total": 4842
     },
     "skill:plan": {
       "own": 733,
@@ -154,8 +154,8 @@
     },
     "skill:ship": {
       "own": 2787,
-      "refs": 18756,
-      "total": 21543
+      "refs": 18807,
+      "total": 21594
     },
     "skill:shutdown": {
       "own": 1012,
@@ -164,8 +164,8 @@
     },
     "skill:spec": {
       "own": 3869,
-      "refs": 15478,
-      "total": 19347
+      "refs": 15529,
+      "total": 19398
     },
     "skill:spike": {
       "own": 812,
@@ -189,8 +189,8 @@
     },
     "skill:whiteboard": {
       "own": 1344,
-      "refs": 10223,
-      "total": 11567
+      "refs": 10274,
+      "total": 11618
     }
   }
 }

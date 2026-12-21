@@ -12,9 +12,9 @@ Dispatch `sy:img-inspector` without `model` or `effort`: the agent tool guard fi
 
 When a step generates, regenerates, selects among, or reviews images:
 
-1. For each candidate, or the whole set when one verdict suffices, dispatch `sy:img-inspector` with the image path(s), the specific inspection task, and the shape of verdict you need: e.g. "does this figure show `<intended story>`", "does the plot match `<data>`", "is any label clipped or unreadable". Cheap inspections fan out in parallel.
+1. For each candidate, or the whole set when one verdict suffices, dispatch `sy:img-inspector` with the image path(s), the specific inspection task, what the image depicts and its conventions (units, axes, expected layout, and the repository's own terms for it), and the shape of verdict you need: e.g. "does this figure show `<intended story>`", "does the plot match `<data>`", "is any label clipped or unreadable". Cheap inspections fan out in parallel.
 2. Add `sy:img-inspector` to `agents_used`.
-3. Read back only the text verdicts. They drive the accept / regenerate / reselect decision; the pixels never enter your context.
+3. Read back only the text verdicts. They drive the accept / regenerate / reselect decision; the pixels never enter your context. On `uncertain`, redispatch that image once with `model` raised one tier above the one the verdict names (cheap to standard, standard to frontier); an `uncertain` from frontier is reported as unsettled, never accepted.
 4. Record the verdicts (path → verdict + action) in the build brief as the figure's acceptance evidence, exactly as any other verification evidence.
 
 An image whose correctness is load-bearing for the task is a verification obligation like any other: its named evidence is the `sy:img-inspector` verdict, and an obligation with no passing verdict is undischarged.

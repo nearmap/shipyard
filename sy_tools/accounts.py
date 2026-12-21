@@ -37,6 +37,7 @@ USAGE_LIMIT_ERROR = "usage_limit_reached"
 STATUS_TIMEOUT_SECONDS = 30
 POLL_SECONDS = 2
 WAIT_TIMEOUT_SECONDS = 3300
+STDERR_TAIL_CHARS = 600
 LAUNCH_PATH = "SHIPYARD_LAUNCH_PATH"
 LINKED = ("settings.json", "CLAUDE.md", "agents", "hooks")
 """What a worker dir links from the primary, besides each skill; login, transcripts and plugins stay its own."""
@@ -124,27 +125,33 @@ def report() -> dict[str, Any]:
     A worker is `ready` when, started with `worker_env`, it runs on its own claude.ai login as a seat no
     earlier account holds, `worker_setup` has linked the primary's files into it, and its user-level
     `settings.json` carries no `apiKeyHelper` and no auth name in `env`. Project and managed settings are not
-    checked. A not-ready worker carries the `action` that fixes it and its `login_command`.
+    checked. `unidentified` names the claude.ai login, the primary's or the worker's own, that reports no email
+    or organization, so its seat cannot be compared. A not-ready worker carries the `action` that fixes it and
+    its `login_command`.
     """
-    primary = _auth_status(claude_config_dir(), dict(os.environ))
-    seen = {_identity(primary): PRIMARY} if primary["logged_in"] else {}
+    primary = _auth_status(dict(os.environ))
+    primary_unidentified = _on_seat(primary) and not _identified(primary)
+    seen = {_identity(primary): PRIMARY} if primary["logged_in"] and _identified(primary) else {}
     root = config.resolved_root()
     rows = []
     for account in workers():
         row: dict[str, Any] = {
             "name": account.name,
             "config_dir": str(account.config_dir),
-            **_auth_status(account.config_dir, worker_env(os.environ, account, root)),
+            **_auth_status(worker_env(os.environ, account, root)),
         }
-        on_seat = row["logged_in"] and row["auth_method"] == SEAT_LOGIN
+        on_seat = _on_seat(row)
+        own_unidentified = account.name if on_seat and not _identified(row) else ""
+        row["unidentified"] = PRIMARY if primary_unidentified else own_unidentified
         row["same_seat_as"] = seen.get(_identity(row), "") if on_seat else ""
         row["set_up"] = all((account.config_dir / r).exists() for r in _missing_links(account.config_dir))
         row["settings_override"] = _settings_override(account.config_dir)
-        row["ready"] = on_seat and not row["same_seat_as"] and row["set_up"] and not row["settings_override"]
-        if on_seat and not row["same_seat_as"]:
+        distinct = on_seat and not row["unidentified"] and not row["same_seat_as"]
+        row["ready"] = distinct and row["set_up"] and not row["settings_override"]
+        if on_seat and _identified(row) and not row["same_seat_as"]:
             seen[_identity(row)] = account.name
         if not row["ready"]:
-            row["login_command"] = f"CLAUDE_CONFIG_DIR={shlex.quote(str(account.config_dir))} claude auth login"
+            row["login_command"] = _login_command(account.config_dir)
             row["action"] = _action(row, on_seat)
         rows.append(row)
     return {
@@ -159,9 +166,10 @@ def setup(name: str) -> dict[str, Any]:
     """Link the primary's settings, instructions, agents, hooks and skills into worker `name`'s config dir.
 
     An entry the worker dir already holds is kept and reported, never replaced. The primary's user-scope MCP
-    servers are added with `claude mcp add-json --scope user`; one whose definition has more than a type and a
-    URL, or whose URL carries userinfo, a query or a fragment, may carry a credential and is reported, not
-    copied. Changes no login.
+    servers are added with `claude mcp add-json --scope user` and listed in `mcp_added`. One the worker already
+    has by name stays as it is, in `mcp_kept_own`. One whose definition has more than a type and a URL, or whose
+    URL carries userinfo, a query or a fragment, may carry a credential and is not copied, in `mcp_not_copied`.
+    One the command refused is in `mcp_failed`, with the end of its stderr. Changes no login.
     """
     account = _account(name)
     primary = claude_config_dir()
@@ -176,8 +184,12 @@ def setup(name: str) -> dict[str, Any]:
             target.symlink_to(primary / relative)
             linked.append(relative)
     env = worker_env(os.environ, account, config.resolved_root())
-    added, skipped = [], []
+    held = _mcp_servers(account.config_dir / ".claude.json")
+    added, held_own, skipped, failed = [], [], [], {}
     for server, definition in _user_mcp_servers(primary).items():
+        if server in held:
+            held_own.append(server)
+            continue
         if not set(definition) <= PLAIN_MCP_FIELDS or _url_carries_credential(str(definition.get("url", ""))):
             skipped.append(server)
             continue
@@ -189,8 +201,19 @@ def setup(name: str) -> dict[str, Any]:
             timeout=STATUS_TIMEOUT_SECONDS,
             check=False,
         )
-        (added if done.returncode == 0 else skipped).append(server)
-    return {"name": name, "linked": linked, "kept_own": kept, "mcp_added": added, "mcp_not_copied": skipped}
+        if done.returncode == 0:
+            added.append(server)
+        else:
+            failed[server] = done.stderr[-STDERR_TAIL_CHARS:]
+    return {
+        "name": name,
+        "linked": linked,
+        "kept_own": kept,
+        "mcp_added": added,
+        "mcp_kept_own": held_own,
+        "mcp_not_copied": skipped,
+        "mcp_failed": failed,
+    }
 
 
 def launch(
@@ -306,7 +329,7 @@ def result(run_id: str, wait_seconds: int = 0) -> dict[str, Any]:
             "models": sorted(out.get("modelUsage") or {}),
             "total_cost_usd": out.get("total_cost_usd"),
             "permission_denials": len(out.get("permission_denials") or []),
-            "stderr_tail": stderr[-600:],
+            "stderr_tail": stderr[-STDERR_TAIL_CHARS:],
         }
 
 
@@ -348,7 +371,7 @@ def _start_attempt(run: Path, meta: dict[str, Any]) -> None:
         shlex.quote(str(run / name)) for name in (f"stdout.{n}.json", f"stderr.{n}.log", f"exit.{n}", f"pid.{n}")
     )
     wrapper = (
-        f'cd {shlex.quote(meta["cwd"])} && (echo $BASHPID > {pid_file} && exec "$@") '
+        f"cd {shlex.quote(meta['cwd'])} && (sh -c 'echo $PPID' > {pid_file} && exec \"$@\") "
         f"< {shlex.quote(str(run / 'prompt.md'))} > {stdout} 2> {stderr}; echo $? > {exit_file}"
     )
     process = subprocess.Popen(
@@ -478,10 +501,10 @@ def _account(name: str) -> Account:
     return by_name[name]
 
 
-def _auth_status(config_dir: Path, env: dict[str, str]) -> dict[str, Any]:
+def _auth_status(env: dict[str, str]) -> dict[str, Any]:
     done = subprocess.run(
         ["claude", "auth", "status", "--json"],
-        env={**env, "CLAUDE_CONFIG_DIR": str(config_dir)},
+        env=env,
         capture_output=True,
         text=True,
         timeout=STATUS_TIMEOUT_SECONDS,
@@ -490,12 +513,25 @@ def _auth_status(config_dir: Path, env: dict[str, str]) -> dict[str, Any]:
     status = json.loads(done.stdout)
     return {
         "logged_in": bool(status.get("loggedIn")),
-        "email": status.get("email", ""),
-        "org": status.get("orgName", ""),
-        "org_id": status.get("orgId", ""),
-        "subscription": status.get("subscriptionType", ""),
-        "auth_method": status.get("authMethod", ""),
+        "email": status.get("email") or "",
+        "org": status.get("orgName") or "",
+        "org_id": status.get("orgId") or "",
+        "subscription": status.get("subscriptionType") or "",
+        "auth_method": status.get("authMethod") or "",
     }
+
+
+def _on_seat(status: dict[str, Any]) -> bool:
+    return status["logged_in"] and status["auth_method"] == SEAT_LOGIN
+
+
+def _identified(status: dict[str, Any]) -> bool:
+    return bool(status["email"] and status["org_id"])
+
+
+def _login_command(config_dir: Path | None) -> str:
+    prefix = f"CLAUDE_CONFIG_DIR={shlex.quote(str(config_dir))} " if config_dir else ""
+    return f"{prefix}claude auth login"
 
 
 def _url_carries_credential(url: str) -> bool:
@@ -520,6 +556,13 @@ def _settings_override(config_dir: Path) -> list[str]:
 def _action(row: dict[str, Any], on_seat: bool) -> str:
     if not row["logged_in"] or not on_seat:
         return f"run `{row['login_command']}` in a terminal and log in with a claude.ai subscription"
+    if row["unidentified"]:
+        primary_dir = claude_config_dir() if os.environ.get("CLAUDE_CONFIG_DIR") else None
+        login = _login_command(primary_dir) if row["unidentified"] == PRIMARY else row["login_command"]
+        return (
+            f"`claude auth status` reports no email or organization for {row['unidentified']}: run `{login}` in a "
+            "terminal and log in again"
+        )
     if row["same_seat_as"]:
         return (
             f"logged in as the same seat as {row['same_seat_as']}: run `{row['login_command']}` and open the "
@@ -546,10 +589,11 @@ def _missing_links(config_dir: Path) -> list[str]:
 
 def _user_mcp_servers(primary: Path) -> dict[str, dict[str, Any]]:
     # Claude Code keeps `.claude.json` inside a set config dir, and in the home directory otherwise.
-    for candidate in (primary / ".claude.json", Path.home() / ".claude.json"):
-        if candidate.is_file():
-            return json.loads(candidate.read_text(encoding="utf-8")).get("mcpServers", {})
-    return {}
+    return _mcp_servers((primary if os.environ.get("CLAUDE_CONFIG_DIR") else Path.home()) / ".claude.json")
+
+
+def _mcp_servers(state: Path) -> dict[str, dict[str, Any]]:
+    return json.loads(state.read_text(encoding="utf-8")).get("mcpServers", {}) if state.is_file() else {}
 
 
 def _runs_root() -> Path:

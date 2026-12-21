@@ -21,9 +21,10 @@ from sy_tools import accounts, config, server
 
 PLUGIN_ROOT = Path(__file__).resolve().parents[2]
 FAKE_CLAUDE = """#!/usr/bin/env bash
-if [[ "$1" == auth ]]; then env | cut -d= -f1 | sort > "$CLAUDE_CONFIG_DIR/auth-env-names"
-    cat "$CLAUDE_CONFIG_DIR/status.json"; exit 0; fi
-if [[ "$1" == mcp ]]; then exit 0; fi
+if [[ "$1" == auth ]]; then dir="${CLAUDE_CONFIG_DIR:-$HOME}"; env | cut -d= -f1 | sort > "$dir/auth-env-names"
+    cat "$dir/status.json"; exit 0; fi
+if [[ "$1" == mcp ]]; then if [[ "$5" == refused ]]; then echo "no such transport" >&2; exit 1; fi; exit 0; fi
+echo $$ > "$CLAUDE_CONFIG_DIR/pid"
 env | cut -d= -f1 | sort > "$CLAUDE_CONFIG_DIR/env-names"
 printf '%s\\n' "$@" > "$CLAUDE_CONFIG_DIR/argv"
 printf '%s\\n%s\\n' "$SHIPYARD_CONFIG_ROOT" "$CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS" > "$CLAUDE_CONFIG_DIR/env-values"
@@ -58,10 +59,12 @@ LIMITED_OUT = {"is_error": True, "api_error_status": 429, "result": "limit", "se
 AUTH_SENTINELS = {"ANTHROPIC_API_KEY": "x", "CLAUDE_CODE_SESSION_ID": "x", "CLAUDE_PROJECT_DIR": str(PLUGIN_ROOT)}
 
 
-def _seat(root: Path, name: str, email: str, out: dict | None = None, *, logged_in: bool = True) -> accounts.Account:
+def _seat(
+    root: Path, name: str, email: str | None, out: dict | None = None, *, logged_in: bool = True
+) -> accounts.Account:
     home = root / name
     home.mkdir()
-    status = {"loggedIn": logged_in, "authMethod": "claude.ai", "email": email, "orgId": "org-1"}
+    status = {"loggedIn": logged_in, "authMethod": "claude.ai", "email": email, "orgId": email and "org-1"}
     (home / "status.json").write_text(json.dumps(status))
     (home / "out.json").write_text(json.dumps(out or {}))
     (home / "settings.json").write_text("{}")
@@ -96,7 +99,7 @@ def seats(tmp_path, monkeypatch) -> Iterator[tuple[Path, list[accounts.Account]]
         (tmp_path / identifier).mkdir(exist_ok=True)
         return tmp_path / identifier
 
-    monkeypatch.setattr(accounts, "claude_config_dir", lambda: primary.config_dir)
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(primary.config_dir))
     monkeypatch.setattr(accounts, "workers", lambda: configured)
     monkeypatch.setattr(accounts.config, "scratch_dir", scratch)
     monkeypatch.setattr(
@@ -187,6 +190,47 @@ def test_a_worker_on_an_earlier_seat_or_logged_out_is_not_ready_and_carries_a_lo
     assert report["action"].index("same:") < report["action"].index("out:"), "actions follow the configured order"
 
 
+def test_an_unset_config_dir_is_the_home_login_and_its_mcp_servers_not_the_default_dir(seats, monkeypatch):
+    root, configured = seats
+    home = root / "home"
+    (home / ".claude").mkdir(parents=True)
+    monkeypatch.delenv("CLAUDE_CONFIG_DIR")
+    monkeypatch.setenv("HOME", str(home))
+    status = {"loggedIn": True, "authMethod": "claude.ai", "email": "a@x", "orgId": "org-1"}
+    (home / "status.json").write_text(json.dumps(status))
+    (home / ".claude/status.json").write_text(json.dumps({**status, "email": None, "orgId": None}))
+    docs = {"docs": {"type": "http", "url": "https://docs.example"}}
+    (home / ".claude.json").write_text(json.dumps({"mcpServers": docs}))
+    (home / ".claude/.claude.json").write_text("{}")
+    configured.append(_seat(root, "w", "a@x"))
+    row = accounts.report()["workers"][0]
+    assert row["same_seat_as"] == "primary" and not row["ready"], row
+    assert accounts.setup("w")["mcp_added"] == ["docs"]
+
+
+def test_an_unidentified_primary_makes_every_worker_not_ready_unless_it_is_not_on_a_seat(seats):
+    root, configured = seats
+    configured.append(_seat(root, "w", "b@x"))
+    status_file = root / "primary" / "status.json"
+    status = {"loggedIn": True, "authMethod": "claude.ai", "email": None, "orgId": None}
+    status_file.write_text(json.dumps(status))
+    row = accounts.report()["workers"][0]
+    assert (row["ready"], row["unidentified"]) == (False, "primary"), row
+    assert f"for primary: run `CLAUDE_CONFIG_DIR={root / 'primary'} claude auth login`" in row["action"], row
+    status_file.write_text(json.dumps({**status, "authMethod": "api_key"}))
+    assert accounts.report()["ready"] == ["w"]
+
+
+def test_an_unidentified_worker_is_not_ready_and_does_not_block_the_next(seats):
+    root, configured = seats
+    configured += [_seat(root, "blank", None), _seat(root, "ok", "b@x")]
+    report = accounts.report()
+    assert report["ready"] == ["ok"], report
+    row = report["workers"][0]
+    assert (row["unidentified"], row["same_seat_as"]) == ("blank", ""), row
+    assert f"for blank: run `{row['login_command']}`" in row["action"], row
+
+
 @pytest.mark.parametrize("settings", [{"apiKeyHelper": "helper"}, {"env": {"ANTHROPIC_API_KEY": "k"}}])
 def test_settings_that_outrank_the_login_make_a_worker_not_ready(seats, settings):
     root, configured = seats
@@ -227,6 +271,21 @@ def test_launch_starts_the_worker_in_a_stripped_environment_on_the_parent_config
     argv = (root / "w" / "argv").read_text().split()
     session_id = _meta(root, started["run_id"])["attempts"][0]["session_id"]
     assert argv[argv.index("--session-id") + 1] == session_id, argv
+
+
+def test_the_recorded_pid_is_the_workers_own_under_a_bash_without_bashpid(seats):
+    root, configured = seats
+    configured.append(_seat(root, "w", "b@x", {"is_error": False, "result": "ok"}))
+    shim = root / "bin" / "bash"
+    shim.write_text(
+        '#!/bin/bash\nif [[ "$1" == -c ]]; then exec /bin/bash -c "unset BASHPID; $2" "${@:3}"; fi\n'
+        'exec /bin/bash "$@"\n'
+    )
+    shim.chmod(0o755)
+    started = accounts.launch("sy:ship-gate", "brief", str(root))
+    _wait_exit(root, started["run_id"], 1)
+    recorded = (root / "workers" / started["run_id"] / "pid.1").read_text()
+    assert recorded == (root / "w" / "pid").read_text(), recorded
 
 
 def test_launch_with_a_task_records_the_run_and_a_second_launch_returns_the_live_one(seats):
@@ -432,16 +491,20 @@ def test_setup_links_the_primary_into_a_worker_dir_and_keeps_what_the_worker_alr
         "private": {"type": "http", "url": "https://x.example", "headers": {"Authorization": "secret"}},
         "userinfo": {"type": "http", "url": "https://u:p@h.example/mcp"},
         "query": {"type": "http", "url": "https://h.example/mcp?key=k"},
+        "held": {"type": "http", "url": "https://held.example", "headers": {"Authorization": "secret"}},
+        "refused": {"type": "carrier-pigeon", "url": "https://r.example"},
     }
     (primary / ".claude.json").write_text(json.dumps({"mcpServers": servers}))
     worker = _seat(root, "w", "b@x")
     (worker.config_dir / "settings.json").unlink()
     (worker.config_dir / "CLAUDE.md").write_text("the worker's own")
+    (worker.config_dir / ".claude.json").write_text(json.dumps({"mcpServers": {"held": {"type": "http"}}}))
     configured.append(worker)
     assert "worker_setup" in accounts.report()["workers"][0]["action"]
     row = accounts.setup("w")
     assert row["linked"] == ["settings.json", "skills/reviewer"] and row["kept_own"] == ["CLAUDE.md"], row
     assert (row["mcp_added"], row["mcp_not_copied"]) == (["docs"], ["private", "userinfo", "query"]), row
+    assert (row["mcp_kept_own"], row["mcp_failed"]) == (["held"], {"refused": "no such transport\n"}), row
     assert (worker.config_dir / "CLAUDE.md").read_text() == "the worker's own"
     assert accounts.report()["ready"] == ["w"], "a worker's own file does not block it"
 

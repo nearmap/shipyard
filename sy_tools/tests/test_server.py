@@ -28,6 +28,7 @@ from sy_tools import SERVER_NAME, server
 from sy_tools.ship_metrics import SCHEMA_ID
 
 TOOL_NAMES = {
+    "accounts",
     "add-dependency",
     "add-label",
     "add-link",
@@ -76,6 +77,9 @@ TOOL_NAMES = {
     "usage_summarize",
     "validate_config",
     "worker_handbacks",
+    "worker_launch",
+    "worker_result",
+    "worker_setup",
 }
 
 WIRING = [

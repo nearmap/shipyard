@@ -36,6 +36,8 @@ main() {
         wait $! || echo "plugin_pixi.sh: pruning stale environments in $cache failed; continuing" >&2
     fi
     local subcommand="$1"; shift
+    # The PATH before pixi activates: a worker the server launches runs with this one, not the server's own.
+    export SHIPYARD_LAUNCH_PATH="$PATH"
     exec pixi "$subcommand" --manifest-path "$ROOT/pyproject.toml" "$@"
 }
 

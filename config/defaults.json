@@ -59,6 +59,9 @@
   "text": {
     "reader": "Use ste100 Simplified Technical English eli15 tldr dot points"
   },
+  "accounts": {
+    "workers": []
+  },
   "redaction": {
     "extra_words": []
   },

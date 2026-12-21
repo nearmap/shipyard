@@ -2456,6 +2456,7 @@ def main() -> int:
     # Here rather than in pytest because neither is reachable there: one is bash, and the other sits
     # outside the `sy_tools` tree pytest's `testpaths` collects.
     run_self_test("scripts/ci_poll.sh", errors)
+    run_self_test("scripts/worker_wait.sh", errors)
     run_self_test("docs/smoke_mcp.py", errors)
 
     # Imported here: test_validate.py loads this file by path, where `scripts/` is not importable.

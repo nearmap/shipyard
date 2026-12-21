@@ -195,9 +195,12 @@ def claude_config_dir() -> Path:
     return Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude").expanduser()
 
 
-def resolve_main_transcript(session_id: str | None, transcript: str | None) -> Path:
+def resolve_main_transcript(
+    session_id: str | None, transcript: str | None, extra_config_dirs: tuple[Path, ...] = ()
+) -> Path:
     """The one on-disk main transcript a session id or an explicit path names.
 
+    A session id is looked up under the session's own config dir and each of `extra_config_dirs`.
     Takes one of the two. No match, or more than one, is an error naming what was found.
     """
     if session_id and transcript:
@@ -209,7 +212,7 @@ def resolve_main_transcript(session_id: str | None, transcript: str | None) -> P
         return path
     if not session_id:
         raise ValueError("provide --session-id or --transcript")
-    roots = [claude_config_dir() / "projects"]
+    roots = [d / "projects" for d in (claude_config_dir(), *extra_config_dirs)]
     matches: list[Path] = []
     for root in roots:
         if root.exists():

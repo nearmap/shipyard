@@ -69,6 +69,7 @@ EVENT_OWNED = {
     "gate_rounds_total": "ship_gate_round",
     "phase_active": "ship_phase",
     "transition_log": "ship_gate_round or ship_phase",
+    "worker_runs": "worker_launch or worker_result",
 }
 """Fields only an event verb writes, and the verb that does; `ship_state_update` refuses a change to one."""
 

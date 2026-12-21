@@ -11,9 +11,10 @@ copy.
 stream and desynchronises the client, so failures raise and every diagnostic goes to stderr.
 
 Run it with `pixi run sy-server` (which is `python -m sy_tools.server`). `.mcp.json` registers that
-and passes `--manifest-path ${CLAUDE_PLUGIN_ROOT}/pyproject.toml` absolutely, because
-`${CLAUDE_PLUGIN_ROOT}` interpolates inside the manifest's JSON strings while a `"cwd"` key there is
-ignored silently. The manifest carries no `env` block, settled empirically: a stdio server inherits
+through `${CLAUDE_PLUGIN_ROOT}/scripts/plugin_pixi.sh run sy-server`: the script path is absolute
+because `${CLAUDE_PLUGIN_ROOT}` interpolates inside `.mcp.json`'s strings while a `"cwd"` key there is
+ignored silently, and the script passes pixi the manifest absolutely and detaches the environment.
+The manifest carries no `env` block, settled empirically: a stdio server inherits
 the launching process's environment, so the tracker credential arrives without ever being named in a
 committed file. Measured, not assumed: `pixi run <declared-task>` runs the task from the manifest's
 own directory and does not inherit the caller's cwd, where a bare `pixi run <command>` does — so this

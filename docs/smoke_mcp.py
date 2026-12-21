@@ -146,11 +146,10 @@ TOOL_REGISTRATION = re.compile(r"""@tool\(["']([^"']+)["'], writes=""")
 
 
 def _server_params() -> dict[str, Any]:
-    """How to launch the real server: the way `.mcp.json` launches it, with an absolute manifest."""
+    """How to launch the real server: the way `.mcp.json` launches it, through the plugin's pixi launcher."""
     return {
-        "command": "pixi",
-        # Absolute: `pixi` finds a manifest by walking up from the working directory, not from this file.
-        "args": ["run", "--manifest-path", str(PLUGIN_ROOT / "pyproject.toml"), "sy-server"],
+        "command": "bash",
+        "args": [str(PLUGIN_ROOT / "scripts" / "plugin_pixi.sh"), "run", "sy-server"],
         # The whole environment, since which variable holds the tracker credential is the adapter's
         # business: with `env` omitted, `stdio_client` forwards only `DEFAULT_INHERITED_ENV_VARS`.
         "env": dict(os.environ),
@@ -521,8 +520,8 @@ def _self_test() -> None:
 
     params = _server_params()
     args = params["args"]
-    assert args[1:3] == ["--manifest-path", str(PLUGIN_ROOT / "pyproject.toml")], args
-    assert Path(args[2]).is_absolute(), "the manifest must be resolved from this file, never from cwd"
+    assert args == [str(PLUGIN_ROOT / "scripts" / "plugin_pixi.sh"), "run", "sy-server"], args
+    assert Path(args[0]).is_absolute(), "the launcher must be resolved from this file, never from cwd"
     assert params["env"] == dict(os.environ), "the server must inherit the credentials the caller holds"
 
     registered = _registered_tools()

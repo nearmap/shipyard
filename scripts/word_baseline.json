@@ -1,5 +1,5 @@
 {
-  "base": "7091f5a8c4b71f1ae28b7788c44269927cbef7c6",
+  "base": "da6aed25430d45ed1afddf3947fff66ebc90fa19",
   "core_workflow_names": 98,
   "phases": {
     "agent:comment-tag": {
@@ -154,8 +154,8 @@
     },
     "skill:ship": {
       "own": 2801,
-      "refs": 19343,
-      "total": 22144
+      "refs": 19337,
+      "total": 22138
     },
     "skill:shutdown": {
       "own": 1012,

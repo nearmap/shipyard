@@ -356,6 +356,7 @@ def _start_attempt(run: Path, meta: dict[str, Any]) -> None:
 
 
 def _finish(run: Path, meta: dict[str, Any], attempt: dict[str, Any], session_id: str) -> tuple[str, str]:
+    """Record `attempt`'s session and transcript once, in the run's meta.json and the task's ship state; return both."""
     transcript = _transcript(_account(attempt["account"]).config_dir, session_id)
     if "finished" not in attempt:
         attempt["finished"] = {"account": attempt["account"], "session_id": session_id, "transcript": transcript}
@@ -510,7 +511,7 @@ def _action(row: dict[str, Any], on_seat: bool) -> str:
             f"logged in as the same seat as {row['same_seat_as']}: run `{row['login_command']}` and open the "
             "login link in a private browser window"
         )
-    if not (claude_config_dir() / "settings.json").is_file():
+    if row["settings_override"] == ["settings.json"] and not (claude_config_dir() / "settings.json").is_file():
         return (
             f"create the primary account's user settings.json in {claude_config_dir()}, then call `worker_setup` "
             f"with name {row['name']!r}"

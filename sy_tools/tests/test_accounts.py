@@ -407,6 +407,15 @@ def test_a_missing_primary_settings_file_sends_the_user_to_create_it_before_work
     assert "create the primary account's user settings.json" in action and "worker_setup" in action, action
 
 
+def test_a_worker_settings_override_is_removed_not_fixed_by_creating_the_primary_settings(seats):
+    root, configured = seats
+    worker = _seat(root, "w", "b@x")
+    (worker.config_dir / "settings.json").write_text(json.dumps({"apiKeyHelper": "x"}))
+    configured.append(worker)
+    (root / "primary" / "settings.json").unlink()
+    assert accounts.report()["workers"][0]["action"].startswith("remove apiKeyHelper")
+
+
 def test_setup_links_the_primary_into_a_worker_dir_and_keeps_what_the_worker_already_holds(seats):
     root, configured = seats
     primary = root / "primary"

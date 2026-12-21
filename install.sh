@@ -22,7 +22,7 @@ command -v pixi >/dev/null 2>&1 || \
 
 # --locked refuses to re-resolve, so lock/manifest drift stops here rather than installing something untested.
 echo "Preparing the sy MCP server environment..."
-if ! (cd "$PLUGIN_ROOT" && pixi install --locked); then
+if ! bash "$PLUGIN_ROOT/scripts/plugin_pixi.sh" install --locked; then
   echo "ERROR: 'pixi install --locked' failed. If it reports a lock mismatch, pixi.lock and pyproject.toml disagree in this checkout — that is the plugin's bug, not yours; report it rather than running 'pixi install' without --locked." >&2
   exit 1
 fi

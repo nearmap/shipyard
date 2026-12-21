@@ -18,7 +18,7 @@ import re
 from typing import Any, NoReturn
 
 from . import gate_stop
-from .usage import Usage, context_tokens, price_key, summarize
+from .usage import Usage, cache_tokens, context_tokens, own_usage, price_key, summarize
 
 ACTIVE_GAP = timedelta(minutes=15)
 # Host-neutral: any `https://<host>/<owner>/<repo>/pull/<n>`, so an enterprise host links the same way.
@@ -36,6 +36,8 @@ NO_SKILL = "none"
 # Slash commands that run between skills rather than starting one; `clear` ends the current one.
 HOUSEKEEPING = {"compact", "clear", "model", "effort", "config", "login", "mcp", "resume", "plain", "export", "list"}
 IDLE_GAPS = {"gt_5m": timedelta(minutes=5), "gt_1h": timedelta(hours=1)}
+# Below this, a shortfall in cache reads is a breakpoint moving within a turn, not a lost prefix.
+CACHE_BREAK_MIN_TOKENS = 10_000
 ERROR_CLASSES = (
     ("user_denied", (USER_DENIAL,)),
     ("hook_blocked", ("hook",)),
@@ -425,14 +427,35 @@ class _Scan:
         self.by_skill.setdefault(skill or self.skill, Counter())[what] += 1
 
     def cache_profile(self) -> dict[str, Any]:
-        """Peak main-session context, and the cache writes on the first main request after each idle gap.
+        """Peak main-session context, the cache writes on the first main request after each idle gap, and cache breaks.
 
         `write_tokens` is per `price_key` and TTL (`5m`, `1h`); a write the API did not split by TTL counts as `5m`.
+        A cache break is a main request at most 5 minutes after the last that reads at least `CACHE_BREAK_MIN_TOKENS`
+        fewer cached tokens than that request held, and writes at least as many back: the prefix was invalidated, not
+        shrunk by a compaction or clear. `breaks` counts them by cause (`model_switch` when the model changed, else
+        `prefix_changed`) and keeps their write tokens per skill that was current.
         """
         requests = sorted(self.main_requests.values(), key=lambda r: r.at)
         peak = max((context_tokens(r.usage) for r in requests), default=0)
         idle: dict[str, Any] = {k: {"gaps": 0, "write_tokens": {}} for k in IDLE_GAPS}
+        breaks: dict[str, Any] = {"count": 0, "causes": Counter(), "write_tokens": {}}
         for before, after in pairwise(requests):
+            if after.at - before.at <= IDLE_GAPS["gt_5m"]:
+                held = sum(cache_tokens(before.usage))
+                read, written = cache_tokens(after.usage)
+                lost = held - read
+                if lost >= CACHE_BREAK_MIN_TOKENS and written >= lost:
+                    breaks["count"] += 1
+                    breaks["causes"]["model_switch" if after.model != before.model else "prefix_changed"] += 1
+                    own = Usage()
+                    own.add_mapping(own_usage(after.usage))
+                    w1 = own.cache_write_1h_input_tokens
+                    ttl = (
+                        breaks["write_tokens"]
+                        .setdefault(after.skill, {})
+                        .setdefault(price_key(after.model, context_tokens(after.usage)), Counter())
+                    )
+                    ttl.update({"5m": max(written - w1, 0), "1h": w1})
             for key, gap in IDLE_GAPS.items():
                 if after.at - before.at > gap:
                     idle[key]["gaps"] += 1
@@ -445,6 +468,13 @@ class _Scan:
         return {
             "peak_context": peak,
             **{k: {**v, "write_tokens": {m: dict(t) for m, t in v["write_tokens"].items()}} for k, v in idle.items()},
+            "breaks": {
+                "count": breaks["count"],
+                "causes": dict(breaks["causes"]),
+                "write_tokens": {
+                    skill: {m: dict(t) for m, t in models.items()} for skill, models in breaks["write_tokens"].items()
+                },
+            },
         }
 
 

@@ -126,7 +126,7 @@ def test_link_needs_repo_and_time_for_branches_and_never_links_a_mention(monkeyp
 
 def test_analyze_folds_facets_into_goal_sections(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     (tmp_path / "sessions.jsonl").write_text("".join(json.dumps(_row(s, n)) + "\n" for s, n in (("a", 4), ("b", 2))))
-    meta = {"key": {"version": 8}, "headless_left_out": 0}
+    meta = {"key": {"version": retro.SESSION_TABLE_VERSION - 1}, "headless_left_out": 0}
     (tmp_path / "sessions.meta.json").write_text(json.dumps(meta))
     pr = {
         "ref": "o/r#1",
@@ -164,9 +164,9 @@ def test_analyze_folds_facets_into_goal_sections(tmp_path: Path, monkeypatch: py
         {"session_id": "b", "approach": "planned", "outcome": "not_achieved", "human_turns": {"approval": 2}},
     ]
     (tmp_path / retro.LOCAL_FACETS).write_text("".join(json.dumps(f) + "\n" for f in facets))
-    with pytest.raises(ValueError, match=r"version 8 session table.*new `out`"):
+    with pytest.raises(ValueError, match=rf"version {retro.SESSION_TABLE_VERSION - 1} session table.*new `out`"):
         retro.analyze(tmp_path)
-    meta["key"]["version"] = 9
+    meta["key"]["version"] = retro.SESSION_TABLE_VERSION
     (tmp_path / "sessions.meta.json").write_text(json.dumps(meta))
     shipped = retro._prices()
     monkeypatch.setattr(retro, "PRICING", tmp_path / "pricing.json")
@@ -768,6 +768,22 @@ def test_an_idle_rewrite_priced_from_a_row_without_input_raises_and_an_unpriced_
         retro.session_costs([row], prices)
     unpriced = {"session_id": "b", "cache": {"gt_5m": {"write_tokens": {"<synthetic>": {"5m": 1}}}}}
     assert retro.session_costs([unpriced], prices)["idle_rewrite_usd"] == {"gt_5m": 0}
+
+
+def test_cache_breaks_are_priced_as_writes_per_skill_and_summed_with_their_causes():
+    prices = {"models": {"m": {"input": 2.0}}, "cache_write_multipliers": {"5m": 1.25, "1h": 2.0}}
+
+    def row(sid: str, skill: str, n: int) -> dict:
+        breaks = {"count": 1, "causes": {"prefix_changed": 1}, "write_tokens": {skill: {"m": {"5m": n, "1h": n}}}}
+        return {"session_id": sid, "cache": {"breaks": breaks}}
+
+    cut = retro.session_costs([row("a", "sy:ship", 1_000_000), row("b", "sy:spec", 400_000)], prices)["cache_breaks"]
+    assert cut == {
+        "count": 2,
+        "causes": {"prefix_changed": 2},
+        "usd": pytest.approx(6.5 + 2.6),
+        "by_skill_usd": {"sy:ship": 6.5, "sy:spec": 2.6},
+    }
 
 
 def test_adding_projects_to_a_gathered_out_needs_a_new_out(tmp_path: Path):

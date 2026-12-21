@@ -71,6 +71,7 @@ show_config {}
 | `ship.escalation.max_needs_decision` | no | A ship phase exceeding this many `needs-decision` returns without reaching `done` escalates to `/sy:spec` as underspecified. |
 | `ship.escalation.max_needs_trace` | no | A ship phase exceeding this many `needs-trace` returns without reaching `done` escalates to `/sy:spec` as missing evidence, on its own separate count. |
 | `ship.escalation.max_gate_rounds` | no | A GATE phase whose substantive rounds (one that accepted a breaking finding or pushed a human-thread fix) reach this many returns `needs-decision` (tagged `max_gate_rounds`) instead of starting another. Only a raise-budget disposition or a re-spec's re-entry resets it. A terminal pass runs past the cap. |
+| `accounts.workers` | no | Other Claude Code accounts, each `{"name", "config_dir"}`, that `/sy:ship` runs its GATE worker under as a separate process; fail-over moves to the next one on a usage limit. Names are unique and never `primary`. Per-person: set it in a local layer. Empty runs every worker through the Agent tool — see [Worker accounts](#worker-accounts). |
 | `skills.standards` | no | Names this repository's own engineering-standards skill — a bare name, or the `plugin:skill` form — which `/sy:standards` then treats as its top authority in both modes. Unset means the repository has none and the pass resolves its docs and rules directly. |
 | `skills.reviewer` | no | Names this repository's own code-review skill, which `sy:gate` runs over the same pinned commits as an additive pass. Its findings are candidates for `sy:gate` to judge, never a verdict, and it never fixes or dispositions anything. Unset means no extra review runs. |
 | `skills.glossary` | no | Names this repository's own glossary skill. Specs, roadmaps, PR descriptions and tracker comments use its terms, and `sy:gate` checks the names, docstrings and comments a diff adds as a low-severity advisory, never asking to rename existing code. The skill's contract is `skills/shared/references/glossary.md`. Unset means no glossary pass runs. |
@@ -225,6 +226,19 @@ Silent precedence is exactly what made the old boundary illegible: `ACLI_TOKEN` 
 There is no escape hatch, including for CI and for scripts run outside a session: `install.sh` and `docs/smoke_mcp.py` read through the resolver like everything else.
 
 `CLAUDE_CODE_SUBAGENT_MODEL` is also a hard failure. It outranks the per-invocation model parameter on Claude Code before 2.1.251, or when `CLAUDE_CODE_SUBAGENT_MODEL_FORCE=1`, so setting it silently reroutes every agent off whatever the resolver decided — including the independent reviewer. `CLAUDE_CODE_EFFORT_LEVEL` is a hard failure for the same reason: it outranks every per-invocation effort.
+
+## Worker accounts
+
+`accounts.workers` lets `/sy:ship` run its GATE worker as a separate `claude -p` process signed in to another claude.ai seat. `config_dir` is that account's Claude Code config directory, for example `~/.claude-work`; Claude Code alone reads its login, and Shipyard reads no credential. Four sy MCP tools carry it:
+
+- `accounts` reports each account's login and readiness, the accounts that are `ready`, and the `action` that makes the rest ready. An account is ready only when it is signed in to its own claude.ai seat, distinct from yours, `worker_setup` has run for it, and its user `settings.json` carries no `apiKeyHelper` and no auth variable in `env`.
+- `worker_setup {name}` links your settings, `CLAUDE.md`, agents, hooks and skills into that account's config directory and adds your credential-free MCP servers with `claude mcp add-json --scope user`. It changes no login.
+- `worker_launch` starts a worker process and, given a Task, records the run in that ship's `worker_runs`. It refuses with a message naming `accounts.workers` when no account is configured.
+- `worker_result` reads the run: `running`, `done`, `lost`, or `exhausted` when every remaining account hit its usage limit. It fails over to the next account only on a confirmed usage limit.
+
+Setup, in order: add `{"name": "<name>", "config_dir": "~/.claude-work"}` to `accounts.workers` in a local layer; call `worker_setup {"name": "<name>"}`; run the `login_command` that `accounts` prints for it in a terminal; call `accounts`, which then lists the account under `ready`. `usage_summarize` then finds a worker session's transcript under that account's config directory and names the `account` in its result.
+
+A session started on an older plugin version has none of these tools: restart Claude Code after updating. A worker runs the parent's own plugin checkout through `--plugin-dir`, and resolves the parent's configuration through `SHIPYARD_CONFIG_ROOT`.
 
 ## Reloading mid-session
 

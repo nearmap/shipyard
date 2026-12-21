@@ -28,7 +28,7 @@ While writing the retro, distill any durable, cross-cutting, tool/skill-level le
 
 ## 2. Standalone token-usage JSON comment
 
-Token accounting must include the parent ship session and every nested subagent transcript (`sy:slice`, `sy:gate`, nested `sy:hunt`, `sy:sweep`, fallbacks, etc.). Claude stores subagent transcripts separately, so do not derive totals from parent export text alone.
+Token accounting must include the parent ship session and every nested subagent transcript (`sy:slice`, `sy:gate`, nested `sy:hunt`, `sy:sweep`, fallbacks, etc.). Claude stores subagent transcripts separately, so do not derive totals from parent export text alone. A GATE run on a worker account adds one summary per worker session (`references/worker-accounts.md` § Accounting).
 
 Generate the report from the full transcript tree with the `usage_summarize` tool. This example assumes `sy:slice` was used; match `require_agent` to local `agents_used`:
 

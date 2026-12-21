@@ -89,10 +89,10 @@ def test_without_hard_links_the_config_is_still_installed(tmp_path: Path) -> Non
 
 def test_a_cache_on_a_network_filesystem_warns_and_still_runs(tmp_path: Path) -> None:
     root = _plugin_copy(tmp_path)
-    stat = tmp_path / "bin" / "stat"
-    for fs, warned in (("nfs", True), ("overlayfs", False)):
-        stat.write_text(f"#!/bin/sh\necho {fs}\n")
-        stat.chmod(0o755)
+    findmnt = tmp_path / "bin" / "findmnt"
+    for fs, warned in (("nfs4", True), ("fuse.sshfs", True), ("overlay", False)):
+        findmnt.write_text(f"#!/bin/sh\necho {fs}\n")
+        findmnt.chmod(0o755)
         done = _launch(tmp_path, root, tmp_path / "xdg" / "not-yet-made")
         assert done.returncode == 0 and (tmp_path / "argv").exists(), done.stderr
         assert ("network filesystem" in done.stderr) is warned, (fs, done.stderr)

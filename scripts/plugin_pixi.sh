@@ -48,8 +48,8 @@ cache_base() {
 warn_if_network() {
     local dir="$1" fs
     until [[ -e "$dir" ]]; do dir="${dir%/*}"; dir="${dir:-/}"; done
-    # GNU stat only: elsewhere the type is unknown and nothing is said.
-    fs="$(stat -f -c %T "$dir" 2>/dev/null)" || return 0
+    # The mount table, not statfs, names a FUSE subtype (fuse.sshfs); without findmnt (macOS) nothing is said.
+    fs="$(findmnt -n -o FSTYPE -T "$dir" 2>/dev/null)" || return 0
     case "$fs" in
         nfs* | cifs | smb* | fuse.sshfs | 9p | v9fs | afs | ceph | lustre | gpfs)
             echo "plugin_pixi.sh: $1 is on $fs, a network filesystem, so the environment gains nothing from" \

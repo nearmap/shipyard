@@ -7,6 +7,7 @@ Load before a GATE dispatch when `get_config {"key": "accounts.workers"}` is non
 1. Call `accounts`. When its `ready` list is empty, tell the user each worker's `action` and that GATE runs on this session's account, then dispatch GATE through the Agent tool and stop reading this file.
 2. Call `ship_phase` `dispatch` for GATE, then `worker_launch {agent: "ship-gate", prompt, cwd: <recorded build worktree>, task}` with the prompt the Agent dispatch would carry. That one `ship_phase` `dispatch` also covers the retry and the Agent-tool fallback below.
 3. Run the returned `wait_command` as one `run_in_background` Bash call. On its notification, whatever its exit code, call `worker_result {run_id, wait_seconds: 0}`. On `running`, run the new `wait_command` the same way.
+4. A `running` result also carries `message_address` ("" until the worker's session registers). `SendMessage` to it reaches the worker at its next tool round; with `notify_when_idle`, its idle notice arrives at your next turn boundary. An idle notice is not a return: `worker_result` stays the source of truth.
 
 ## Results
 

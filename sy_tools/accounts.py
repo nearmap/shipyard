@@ -333,12 +333,12 @@ def _start_attempt(run: Path, meta: dict[str, Any]) -> None:
         if meta[flag]:
             command += [f"--{flag}", meta[flag]]
     # The wrapper records the exit code in a file, because the server that started the worker may not outlive it.
-    stdout, stderr, exit_file = (
-        shlex.quote(str(run / name)) for name in (f"stdout.{n}.json", f"stderr.{n}.log", f"exit.{n}")
+    stdout, stderr, exit_file, pid_file = (
+        shlex.quote(str(run / name)) for name in (f"stdout.{n}.json", f"stderr.{n}.log", f"exit.{n}", f"pid.{n}")
     )
     wrapper = (
-        f'cd {shlex.quote(meta["cwd"])} && "$@" < {shlex.quote(str(run / "prompt.md"))} > {stdout} 2> {stderr}; '
-        f"echo $? > {exit_file}"
+        f'cd {shlex.quote(meta["cwd"])} && (echo $BASHPID > {pid_file} && exec "$@") '
+        f"< {shlex.quote(str(run / 'prompt.md'))} > {stdout} 2> {stderr}; echo $? > {exit_file}"
     )
     process = subprocess.Popen(
         ["bash", "-c", wrapper, "worker", *command],
@@ -354,15 +354,28 @@ def _start_attempt(run: Path, meta: dict[str, Any]) -> None:
 
 def _running(meta: dict[str, Any]) -> dict[str, Any]:
     attempt = meta["attempts"][-1]
+    n = len(meta["attempts"])
     run = _runs_root() / meta["run_id"]
     script = config.plugin_root() / "scripts" / "worker_wait.sh"
-    wait = [str(script), str(run), str(len(meta["attempts"])), str(attempt["pid"]), str(WAIT_TIMEOUT_SECONDS)]
+    wait = [str(script), str(run), str(n), str(attempt["pid"]), str(WAIT_TIMEOUT_SECONDS)]
     return {
         "status": "running",
         "run_id": meta["run_id"],
         "account": attempt["account"],
         "wait_command": "bash " + shlex.join(wait),
+        "message_address": _message_address(run, n, _account(attempt["account"]).config_dir),
     }
+
+
+def _message_address(run: Path, n: int, config_dir: Path) -> str:
+    """Attempt `n`'s SendMessage address, from Claude Code's undocumented session record: "" until it is readable."""
+    try:
+        pid = int((run / f"pid.{n}").read_text(encoding="utf-8"))
+        record = json.loads((config_dir / "sessions" / f"{pid}.json").read_text(encoding="utf-8"))
+        socket = record["messagingSocketPath"]
+        return f"uds:{socket}" if record["pid"] == pid and isinstance(socket, str) and socket else ""
+    except (OSError, ValueError, KeyError, TypeError):
+        return ""
 
 
 def _live_run(root: Path, agent: str, cwd: str) -> dict[str, Any] | None:

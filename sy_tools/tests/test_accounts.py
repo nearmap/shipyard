@@ -355,6 +355,21 @@ def test_a_worker_whose_process_group_is_killed_is_lost_while_its_launcher_still
     assert accounts.result(started["run_id"])["status"] == "lost"
 
 
+def test_the_message_address_is_the_session_records_socket_and_empty_when_the_record_is_not_readable(tmp_path):
+    run, config_dir = tmp_path / "run", tmp_path / "w"
+    (config_dir / "sessions").mkdir(parents=True)
+    run.mkdir()
+    (run / "pid.1").write_text("4242\n")
+    assert accounts._message_address(run, 1, config_dir) == "", "no session record yet"
+    record = config_dir / "sessions" / "4242.json"
+    record.write_text("{not json")
+    assert accounts._message_address(run, 1, config_dir) == "", "an unreadable record"
+    record.write_text(json.dumps({"pid": 4243, "messagingSocketPath": "/tmp/cc-socks/4243.sock"}))
+    assert accounts._message_address(run, 1, config_dir) == "", "a record for another process"
+    record.write_text(json.dumps({"pid": 4242, "sessionId": "s1", "messagingSocketPath": "/tmp/cc-socks/4242.sock"}))
+    assert accounts._message_address(run, 1, config_dir) == "uds:/tmp/cc-socks/4242.sock"
+
+
 def test_launch_with_no_worker_account_configured_names_the_setting(seats):
     with pytest.raises(accounts.AccountError, match=r"accounts\.workers"):
         accounts.launch("sy:ship-gate", "brief", str(seats[0]))

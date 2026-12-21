@@ -1901,10 +1901,11 @@ async def worker_result(
 ) -> dict[str, Any]:
     """Read one launched run: `running`, `done`, `lost` or `exhausted`.
 
-    `running` carries a fresh `wait_command`; a run that hit a confirmed usage limit has already moved to the
-    next account. `done` carries the worker's final `result`, `is_error`, `exit_code`, `session_id`, `account`
-    and `transcript`; an exit code of 0 is not a return, so read `result` for one. `lost`: the process is gone
-    with no exit recorded. `exhausted`: every remaining account hit its usage limit.
+    `running` carries a fresh `wait_command` and the worker's `message_address` for `SendMessage` ("" until its
+    session registers); a run that hit a confirmed usage limit has already moved to the next account. `done`
+    carries the worker's final `result`, `is_error`, `exit_code`, `session_id`, `account` and `transcript`; an
+    exit code of 0 is not a return, so read `result` for one. `lost`: the process is gone with no exit recorded.
+    `exhausted`: every remaining account hit its usage limit.
     """
     try:
         return await to_thread.run_sync(lambda: accounts.result(run_id.strip(), wait_seconds))

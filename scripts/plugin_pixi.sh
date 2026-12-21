@@ -31,6 +31,7 @@ main() {
     write_config "$base/shipyard/pixi-envs"
     cache="$(sed -n 's/^detached-environments = "\(\/[^"\\]*\/shipyard\/pixi-envs\)"$/\1/p' "$CONFIG")"
     if [[ -n "$cache" ]]; then
+        warn_if_network "$cache"
         prune_envs "$cache" &
         wait $! || echo "plugin_pixi.sh: pruning stale environments in $cache failed; continuing" >&2
     fi
@@ -42,6 +43,18 @@ cache_base() {
     if [[ "${XDG_CACHE_HOME:-}" == /* ]]; then echo "$XDG_CACHE_HOME"; return; fi
     [[ "${HOME:-}" == /* ]] || { echo "plugin_pixi.sh: neither XDG_CACHE_HOME nor HOME is absolute" >&2; return 1; }
     echo "$HOME/.cache"
+}
+
+warn_if_network() {
+    local dir="$1" fs
+    until [[ -e "$dir" ]]; do dir="${dir%/*}"; dir="${dir:-/}"; done
+    # The mount table, not statfs, names a FUSE subtype (fuse.sshfs); without findmnt (macOS) nothing is said.
+    fs="$(findmnt -n -o FSTYPE -T "$dir" 2>/dev/null)" || return 0
+    case "$fs" in
+        nfs* | cifs | smb* | fuse.sshfs | 9p | v9fs | afs | ceph | lustre | gpfs)
+            echo "plugin_pixi.sh: $1 is on $fs, a network filesystem, so the environment gains nothing from" \
+                "detaching; point XDG_CACHE_HOME at a local directory and delete $CONFIG to move it" >&2 ;;
+    esac
 }
 
 write_config() {

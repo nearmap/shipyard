@@ -29,7 +29,7 @@ claude plugin install sy@shipyard --scope project   # install the plugin, scoped
 
 A marketplace install has no checkout to pre-warm, so the first launch of the bundled `sy` MCP server materialises its pixi environment on the spot (~10s on a fast connection); on a slow link that first connect can exceed Claude Code's 30s MCP timeout — just reconnect — the package cache persists, so the retry picks up where it left off.
 
-`scripts/plugin_pixi.sh` starts the server and writes `detached-environments` into the plugin's own `.pixi/config.toml` (never pixi's global config), so the environment lives on local disk under `${XDG_CACHE_HOME:-~/.cache}/shipyard/pixi-envs`, even when `~/.claude` is a network filesystem. Each plugin version builds its entry once; entries of uninstalled versions are pruned.
+`scripts/plugin_pixi.sh` starts the server and writes `detached-environments` into the plugin's own `.pixi/config.toml` (never pixi's global config), so the environment lives on local disk under `${XDG_CACHE_HOME:-~/.cache}/shipyard/pixi-envs`, even when `~/.claude` is a network filesystem. Each plugin version builds its entry once; entries of uninstalled versions are pruned. A dev checkout that already has `.pixi/envs` gets a pixi WARN on every run until you delete that directory once.
 
 To change the pin later, run `claude plugin marketplace remove shipyard` first, then add and install again. Claude Code refuses to re-add `shipyard` from a different ref (`its source doesn't match its extraKnownMarketplaces entry`), and the remove also uninstalls `sy@shipyard`; `sy` keeps no plugin options or data, so reinstalling loses nothing. To go back, run the same three commands with plain `nearmap/shipyard`.
 

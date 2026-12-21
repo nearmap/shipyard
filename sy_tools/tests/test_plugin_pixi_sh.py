@@ -10,39 +10,65 @@ import subprocess
 PLUGIN_ROOT = Path(__file__).resolve().parents[2]
 
 
-def test_writes_the_detached_config_once_and_never_overwrites(tmp_path: Path) -> None:
+def test_writes_the_detached_config_once_and_prunes_the_directory_it_names(tmp_path: Path) -> None:
     root, cache = _plugin_copy(tmp_path), tmp_path / "xdg"
     config = root / ".pixi" / "config.toml"
+    named, other = cache / "shipyard" / "pixi-envs", tmp_path / "elsewhere" / "shipyard" / "pixi-envs"
 
     first = _launch(tmp_path, root, cache)
     assert first.returncode == 0, first.stderr
     written = config.read_text()
-    assert written == f'detached-environments = "{cache}/shipyard/pixi-envs"\n', written
+    assert written == f'detached-environments = "{named}"\n', written
     argv = (tmp_path / "argv").read_text().split("\n")[:-1]
     assert argv == ["run", "--manifest-path", str(root / "pyproject.toml"), "sy-server"], argv
 
+    _env(named / "stale", tmp_path / "removed-a" / "pyproject.toml")
+    _env(other / "stale", tmp_path / "removed-b" / "pyproject.toml")
     assert _launch(tmp_path, root, tmp_path / "elsewhere").returncode == 0
     assert config.read_text() == written, "a second run rewrote the config"
+    assert not (named / "stale").exists() and (other / "stale").exists(), "pruned a directory the config does not name"
 
-    config.write_text("# custom\n")
-    assert _launch(tmp_path, root, cache).returncode == 0
-    assert config.read_text() == "# custom\n", "an existing config was overwritten"
+    assert _launch(tmp_path, root, "relative/xdg").returncode == 0, "a relative XDG_CACHE_HOME is ignored"
 
 
-def test_prunes_only_entries_whose_every_manifest_is_gone(tmp_path: Path) -> None:
+def test_an_existing_config_keeps_its_content_and_gains_the_key_only_when_missing(tmp_path: Path) -> None:
+    root = _plugin_copy(tmp_path)
+    config = root / ".pixi" / "config.toml"
+    config.parent.mkdir()
+
+    config.write_text('detached-environments = "/custom"\n')
+    assert _launch(tmp_path, root, tmp_path / "xdg").returncode == 0
+    assert config.read_text() == 'detached-environments = "/custom"\n', "a config with the key was changed"
+
+    config.write_text("[pypi-config]\nindex-url = \"https://example.invalid\"\n")
+    assert _launch(tmp_path, root, tmp_path / "xdg").returncode == 0
+    expected = f'detached-environments = "{tmp_path}/xdg/shipyard/pixi-envs"\n[pypi-config]\n'
+    assert config.read_text().startswith(expected), config.read_text()
+    assert config.read_text().endswith('index-url = "https://example.invalid"\n'), config.read_text()
+
+
+def test_prunes_only_entries_whose_every_manifest_directory_is_gone(tmp_path: Path) -> None:
     root, cache = _plugin_copy(tmp_path), tmp_path / "xdg"
     envs = cache / "shipyard" / "pixi-envs"
     live, gone = root / "pyproject.toml", tmp_path / "removed" / "pyproject.toml"
+    hidden = tmp_path / "locked" / "version" / "pyproject.toml"
+    hidden.parent.mkdir(parents=True)
+    hidden.write_text("")
     _env(envs / "stale", gone)
     _env(envs / "current", live)
     _env(envs / "mixed", gone, "a")
     _env(envs / "mixed", live, "b")
+    _env(envs / "unreadable", hidden)
     (envs / "unrecorded" / "envs" / "default").mkdir(parents=True)
 
-    done = _launch(tmp_path, root, cache)
+    hidden.parent.chmod(0)
+    try:
+        done = _launch(tmp_path, root, cache)
+    finally:
+        hidden.parent.chmod(0o755)
     assert done.returncode == 0, done.stderr
     kept = sorted(p.name for p in envs.iterdir())
-    assert kept == ["current", "mixed", "unrecorded"], kept
+    assert kept == ["current", "mixed", "unreadable", "unrecorded"], kept
 
 
 def _plugin_copy(tmp_path: Path) -> Path:
@@ -57,7 +83,7 @@ def _plugin_copy(tmp_path: Path) -> Path:
     return root
 
 
-def _launch(tmp_path: Path, root: Path, xdg_cache: Path) -> subprocess.CompletedProcess[str]:
+def _launch(tmp_path: Path, root: Path, xdg_cache: Path | str) -> subprocess.CompletedProcess[str]:
     env = {"PATH": f"{tmp_path / 'bin'}:/usr/bin:/bin", "HOME": str(tmp_path), "XDG_CACHE_HOME": str(xdg_cache)}
     script = root / "scripts" / "plugin_pixi.sh"
     return subprocess.run(["bash", str(script), "run", "sy-server"], env=env, capture_output=True, text=True)

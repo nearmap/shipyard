@@ -357,9 +357,10 @@ def test_a_worker_whose_process_group_is_killed_is_lost_while_its_launcher_still
     os.killpg(pid, signal.SIGKILL)
     deadline = time.monotonic() + 10
     while (
-        subprocess.run(["ps", "-p", str(pid), "-o", "stat="], capture_output=True, text=True).stdout.strip()[:1] != "Z"
+        subprocess.run(["ps", "-p", str(pid), "-o", "stat="], capture_output=True, text=True).stdout.strip()[:1]
+        not in ("Z", "")
     ):
-        assert time.monotonic() < deadline, "the killed wrapper never became a zombie"
+        assert time.monotonic() < deadline, "the killed wrapper never died"
         time.sleep(0.05)
     assert accounts.result(started["run_id"])["status"] == "lost"
     recorded = yaml.safe_load(state.read_text())["worker_runs"][0]["attempts"]

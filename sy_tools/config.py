@@ -719,6 +719,15 @@ def _logical_repo(start: Path) -> Path:
     return common
 
 
+def worker_config_dir(value: str) -> Path | None:
+    """A worker account's `config_dir` with `~` expanded, or None when that is not an absolute path."""
+    try:
+        path = Path(value).expanduser()
+    except RuntimeError:
+        return None
+    return path if path.is_absolute() else None
+
+
 def fingerprint() -> str:
     """Digest of every resolved value and the build inputs that steer them, for cache invalidation and drift detection.
 
@@ -888,11 +897,11 @@ def _worker_account_violations(values: dict, provenance: dict[str, str]) -> list
         for name in sorted({n for n in names if isinstance(n, str) and names.count(n) > 1})
     ]
     errors += [
-        f"accounts.workers {row['name']!r}: config_dir must be absolute or start with ~ (from {source})"
+        f"accounts.workers {row.get('name')!r}: config_dir must be absolute or start with ~ (from {source})"
         for row in rows
         if isinstance(row, dict)
         and isinstance(row.get("config_dir"), str)
-        and not Path(row["config_dir"]).expanduser().is_absolute()
+        and worker_config_dir(row["config_dir"]) is None
     ]
     if "primary" in names:
         errors.append(f"accounts.workers may not name 'primary', which names the session's own account (from {source})")

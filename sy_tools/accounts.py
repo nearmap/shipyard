@@ -41,7 +41,6 @@ LAUNCH_PATH = "SHIPYARD_LAUNCH_PATH"
 LINKED = ("settings.json", "CLAUDE.md", "agents", "hooks")
 """What a worker dir links from the primary, besides each skill; login, transcripts and plugins stay its own."""
 PLAIN_MCP_FIELDS = frozenset({"type", "url"})
-"""An MCP server with only these fields carries no credential, so its definition may be copied to a worker dir."""
 SESSION_NAMES = (
     "CLAUDE_PROJECT_DIR",
     "CLAUDE_PLUGIN_ROOT",
@@ -83,10 +82,14 @@ def workers() -> list[Account]:
     """The configured worker accounts, in the order they are tried."""
     rows = config.get("accounts.workers", default=[])
     assert isinstance(rows, list), "accounts.workers must be a list"
-    accounts = [Account(str(r["name"]), Path(str(r["config_dir"])).expanduser()) for r in rows]
-    for account in accounts:
-        if not account.config_dir.is_absolute():
-            raise AccountError(f"accounts.workers {account.name!r}: config_dir must be absolute or start with ~")
+    accounts = []
+    for index, row in enumerate(rows):
+        if not isinstance(row, dict) or not all(isinstance(row.get(k), str) and row[k] for k in ("name", "config_dir")):
+            raise AccountError(f"accounts.workers row {index} needs a name and a config_dir")
+        config_dir = config.worker_config_dir(row["config_dir"])
+        if config_dir is None:
+            raise AccountError(f"accounts.workers {row['name']!r}: config_dir must be absolute or start with ~")
+        accounts.append(Account(row["name"], config_dir))
     return accounts
 
 
@@ -209,8 +212,8 @@ def launch(
     """
     if not prompt.strip():
         raise AccountError("prompt is required")
-    if not Path(cwd).is_dir():
-        raise AccountError(f"cwd {cwd!r} is not a directory")
+    if not Path(cwd).is_absolute() or not Path(cwd).is_dir():
+        raise AccountError(f"cwd {cwd!r} is not an absolute path to a directory")
     if permission_mode not in PERMISSION_MODES:
         raise AccountError(f"permission_mode {permission_mode!r} is not one of {', '.join(PERMISSION_MODES)}")
     if not workers():

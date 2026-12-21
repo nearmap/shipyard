@@ -381,6 +381,12 @@ def test_the_message_address_is_the_session_records_socket_and_empty_when_the_re
     assert accounts._message_address(run, 1, config_dir) == "uds:/tmp/cc-socks/4242.sock"
 
 
+def test_launch_refuses_a_relative_cwd(seats, monkeypatch):
+    monkeypatch.chdir(seats[0])
+    with pytest.raises(accounts.AccountError, match="absolute"):
+        accounts.launch("sy:ship-gate", "brief", ".")
+
+
 def test_launch_with_no_worker_account_configured_names_the_setting(seats):
     with pytest.raises(accounts.AccountError, match=r"accounts\.workers"):
         accounts.launch("sy:ship-gate", "brief", str(seats[0]))
@@ -475,6 +481,8 @@ def config_repo(tmp_path, monkeypatch) -> Iterator[Path]:
         ([{"name": "w", "config_dir": "/a"}, {"name": "w", "config_dir": "/b"}], "names 'w' more than once"),
         ([{"name": "primary", "config_dir": "/a"}], "may not name 'primary'"),
         ([{"name": "w", "config_dir": "rel/dir"}], "must be absolute"),
+        ([{"config_dir": "rel/dir"}], "missing required key 'name'"),
+        ([{"name": "w", "config_dir": "~nosuchuser/x"}], "must be absolute"),
     ],
 )
 def test_validate_refuses_an_incomplete_duplicate_or_primary_worker_account(config_repo, workers, error):
@@ -530,7 +538,17 @@ def anyio_backend() -> str:
     return "asyncio"
 
 
-def test_a_relative_worker_config_dir_is_refused(monkeypatch):
-    monkeypatch.setattr(accounts.config, "get", lambda key, default=None: [{"name": "w", "config_dir": "rel/dir"}])
-    with pytest.raises(accounts.AccountError, match="absolute"):
+@pytest.mark.parametrize(
+    "row",
+    [
+        {"name": "w", "config_dir": "rel/dir"},
+        {"name": "w", "config_dir": "~nosuchuser/x"},
+        {"config_dir": "/a"},
+        {"name": "w"},
+        "w",
+    ],
+)
+def test_an_unusable_worker_row_is_refused(monkeypatch, row):
+    monkeypatch.setattr(accounts.config, "get", lambda key, default=None: [row])
+    with pytest.raises(accounts.AccountError, match=r"accounts\.workers"):
         accounts.workers()

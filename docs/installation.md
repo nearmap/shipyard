@@ -27,7 +27,7 @@ claude plugin marketplace add nearmap/shipyard   # registers the marketplace, na
 claude plugin install sy@shipyard --scope project   # install the plugin, scoped to this repo
 ```
 
-A marketplace install has no checkout to pre-warm, so the first launch of the bundled `sy` MCP server materialises its pixi environment on the spot (~10s on a fast connection); on a slow link that first connect can exceed Claude Code's 30s MCP timeout — just reconnect — the package cache persists, so the retry picks up where it left off.
+A marketplace install has no checkout to pre-warm, so the first launch of the bundled `sy` MCP server materialises its pixi environment on the spot (~10s on a fast connection). On a slow link that first connect can exceed Claude Code's 30s MCP timeout. Reconnect: the package cache persists, so the retry picks up where it left off.
 
 `scripts/plugin_pixi.sh` starts the server and writes `detached-environments` into the plugin's own `.pixi/config.toml` (never pixi's global config), so the environment lives on local disk under `${XDG_CACHE_HOME:-~/.cache}/shipyard/pixi-envs`, even when `~/.claude` is a network filesystem. Each plugin version builds its entry once; entries of uninstalled versions are pruned. A cache on a network filesystem gets a warning: set `XDG_CACHE_HOME` to local disk, then delete `.pixi/config.toml`. A dev checkout that already has `.pixi/envs` gets a pixi WARN on every run until you delete that directory once.
 

@@ -13,7 +13,8 @@
 # Each run then prunes the `.../shipyard/pixi-envs` directory the config names, never another. pixi names
 # an entry `<name>-<hash of its path>` and records the manifest each environment came from in
 # `envs/<env>/conda-meta/pixi`. An entry goes only when every recorded manifest's directory is absent from
-# a parent directory that is searchable, so an unreadable, unrecorded or mid-install entry is kept.
+# a parent directory that is searchable, so an unreadable, unrecorded or mid-install entry is kept, and so
+# is one whose parent went too (a whole marketplace removed).
 # Pruning only reclaims disk: a failure is reported and the command still runs. It runs as a background
 # job because `set -e` is off inside an `if`/`||` condition.
 set -euo pipefail
@@ -44,14 +45,28 @@ cache_base() {
 }
 
 write_config() {
-    local cache="$1"
-    [[ -e "$CONFIG" ]] && grep -q "$KEY_LINE" "$CONFIG" && return 0
-    [[ "$cache" != *[\"\\]* ]] || { echo "plugin_pixi.sh: cannot write '$cache' as a TOML string" >&2; return 1; }
-    mkdir -p "$ROOT/.pixi"
-    # First, not appended: a key after a `[table]` header would belong to that table.
-    printf 'detached-environments = "%s"\n' "$cache" > "$CONFIG.$$"
-    if [[ -e "$CONFIG" ]]; then cat "$CONFIG" >> "$CONFIG.$$"; fi
-    mv "$CONFIG.$$" "$CONFIG"
+    local cache="$1" tmp="$CONFIG.$$" existed=""
+    [[ -e "$CONFIG" ]] && existed=1
+    if [[ -z "$existed" ]] || ! grep -q "$KEY_LINE" "$CONFIG"; then
+        [[ "$cache" != *[\"\\]* ]] || { echo "plugin_pixi.sh: cannot write '$cache' as a TOML string" >&2; return 1; }
+        mkdir -p "$ROOT/.pixi"
+        printf 'detached-environments = "%s"\n' "$cache" > "$tmp"
+        if [[ -n "$existed" ]]; then
+            # First, not appended: a key after a `[table]` header would belong to that table.
+            cat "$CONFIG" >> "$tmp"
+            mv "$tmp" "$CONFIG"
+        else
+            # link(2) never replaces, so a concurrent first start that installed its file first wins.
+            if ! ln "$tmp" "$CONFIG" 2>/dev/null && [[ ! -e "$CONFIG" ]]; then
+                echo "plugin_pixi.sh: cannot create $CONFIG" >&2; rm -f "$tmp"; return 1
+            fi
+            rm -f "$tmp"
+        fi
+    fi
+    # pixi ignores a config it cannot parse, a repeated key included, and silently builds in-tree instead.
+    awk -v key="$KEY_LINE" '/^[[:space:]]*\[/ { table = 1 } $0 ~ key { n++; if (table) nested = 1 }
+        END { exit !(n == 1 && !nested) }' "$CONFIG" \
+        || { echo "plugin_pixi.sh: $CONFIG must set detached-environments once, before any table" >&2; return 1; }
 }
 
 prune_envs() {

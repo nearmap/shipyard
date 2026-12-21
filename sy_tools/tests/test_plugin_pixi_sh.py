@@ -47,6 +47,29 @@ def test_an_existing_config_keeps_its_content_and_gains_the_key_only_when_missin
     assert config.read_text().endswith('index-url = "https://example.invalid"\n'), config.read_text()
 
 
+def test_a_config_setting_the_key_twice_fails_loudly(tmp_path: Path) -> None:
+    root = _plugin_copy(tmp_path)
+    config = root / ".pixi" / "config.toml"
+    config.parent.mkdir()
+    config.write_text('detached-environments = "/a"\ndetached-environments = "/b"\n')
+    done = _launch(tmp_path, root, tmp_path / "xdg")
+    assert done.returncode != 0 and "detached-environments once" in done.stderr, done
+    assert not (tmp_path / "argv").exists(), "pixi ran against a config it cannot parse"
+
+
+def test_losing_the_first_start_race_keeps_the_winners_config(tmp_path: Path) -> None:
+    root = _plugin_copy(tmp_path)
+    config = root / ".pixi" / "config.toml"
+    winner = 'detached-environments = "/winner/shipyard/pixi-envs"\n'
+    ln = tmp_path / "bin" / "ln"
+    ln.write_text(f"#!/bin/sh\nprintf '%s' '{winner}' > \"$2\"\nexec /bin/ln \"$@\"\n")
+    ln.chmod(0o755)
+    done = _launch(tmp_path, root, tmp_path / "xdg")
+    assert done.returncode == 0, done.stderr
+    assert config.read_text() == winner, config.read_text()
+    assert sorted(p.name for p in config.parent.iterdir()) == ["config.toml"], "the temp file was left behind"
+
+
 def test_prunes_only_entries_whose_every_manifest_directory_is_gone(tmp_path: Path) -> None:
     root, cache = _plugin_copy(tmp_path), tmp_path / "xdg"
     envs = cache / "shipyard" / "pixi-envs"

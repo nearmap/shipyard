@@ -1871,7 +1871,7 @@ async def worker_launch(
 ) -> dict[str, Any]:
     """Start one agent as a separate `claude` process on a worker account, so it spends that account's usage.
 
-    Returns at once with `{status: running, run_id, account, wait_command}`. Run `wait_command` in the
+    Returns at once with `{status: running, run_id, account, wait_command, message_address}`. Run `wait_command` in the
     background and call `worker_result` when it exits. A run for the same agent and `cwd` that is still running
     is returned with `already_running: true`.
     """

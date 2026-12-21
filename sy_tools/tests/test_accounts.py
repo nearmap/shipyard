@@ -25,6 +25,7 @@ if [[ "$1" == auth ]]; then env | cut -d= -f1 | sort > "$CLAUDE_CONFIG_DIR/auth-
     cat "$CLAUDE_CONFIG_DIR/status.json"; exit 0; fi
 if [[ "$1" == mcp ]]; then exit 0; fi
 env | cut -d= -f1 | sort > "$CLAUDE_CONFIG_DIR/env-names"
+printf '%s\\n' "$@" > "$CLAUDE_CONFIG_DIR/argv"
 printf '%s\\n%s\\n' "$SHIPYARD_CONFIG_ROOT" "$CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS" > "$CLAUDE_CONFIG_DIR/env-values"
 if [[ -e "$CLAUDE_CONFIG_DIR/sleep" ]]; then sleep "$(cat "$CLAUDE_CONFIG_DIR/sleep")"; fi
 cat "$CLAUDE_CONFIG_DIR/out.json"
@@ -220,6 +221,9 @@ def test_launch_starts_the_worker_in_a_stripped_environment_on_the_parent_config
     config_root, ceiling = (root / "w" / "env-values").read_text().split()
     assert (config_root, ceiling) == (str(config.resolved_root()), "0")
     assert config_root != str(other_checkout)
+    argv = (root / "w" / "argv").read_text().split()
+    session_id = _meta(root, started["run_id"])["attempts"][0]["session_id"]
+    assert argv[argv.index("--session-id") + 1] == session_id, argv
 
 
 def test_launch_with_a_task_records_the_run_and_a_second_launch_returns_the_live_one(seats):
@@ -343,8 +347,10 @@ def test_a_worker_whose_process_group_is_killed_is_lost_while_its_launcher_still
     worker = _seat(root, "w", "b@x")
     (worker.config_dir / "sleep").write_text("30")
     configured.append(worker)
-    started = accounts.launch("sy:ship-gate", "brief", str(root))
-    pid = _meta(root, started["run_id"])["attempts"][0]["pid"]
+    state = _state(root)
+    started = accounts.launch("sy:ship-gate", "brief", str(root), task="TASK-1")
+    launched = _meta(root, started["run_id"])["attempts"][0]
+    pid = launched["pid"]
     os.killpg(pid, signal.SIGKILL)
     deadline = time.monotonic() + 10
     while (
@@ -353,6 +359,8 @@ def test_a_worker_whose_process_group_is_killed_is_lost_while_its_launcher_still
         assert time.monotonic() < deadline, "the killed wrapper never became a zombie"
         time.sleep(0.05)
     assert accounts.result(started["run_id"])["status"] == "lost"
+    recorded = yaml.safe_load(state.read_text())["worker_runs"][0]["attempts"]
+    assert [(a["account"], a["session_id"]) for a in recorded] == [("w", launched["session_id"])], recorded
 
 
 def test_the_message_address_is_the_session_records_socket_and_empty_when_the_record_is_not_readable(tmp_path):

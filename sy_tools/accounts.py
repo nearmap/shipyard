@@ -268,15 +268,10 @@ def result(run_id: str, wait_seconds: int = 0) -> dict[str, Any]:
         if not exit_file.exists() and _alive(attempt):
             return {**_running(meta), **base}
         if not exit_file.exists():
+            _finish(run, meta, attempt, attempt["session_id"])
             return {"status": "lost", **base, "note": "The worker's process is gone and it recorded no exit."}
         out = _parse_output(run / f"stdout.{n}.json")
-        session_id = str(out.get("session_id") or "")
-        transcript = _transcript(_account(attempt["account"]).config_dir, session_id)
-        if "finished" not in attempt:
-            attempt["finished"] = {"account": attempt["account"], "session_id": session_id, "transcript": transcript}
-            if meta["task"]:
-                _record_attempt(meta, attempt["finished"])
-            atomic_write(run / "meta.json", json.dumps(meta, indent=2) + "\n")
+        session_id, transcript = _finish(run, meta, attempt, str(out.get("session_id") or attempt["session_id"]))
         if _usage_limited(out, transcript):
             if not meta["remaining"]:
                 return {"status": "exhausted", **base}
@@ -327,7 +322,9 @@ def _undo_activation(env: dict[str, str], launch_path: str) -> None:
 def _start_attempt(run: Path, meta: dict[str, Any]) -> None:
     account = _account(meta["remaining"].pop(0))
     n = len(meta["attempts"]) + 1
+    session_id = str(uuid.uuid4())
     command = ["claude", "-p", "--agent", meta["agent"], "--plugin-dir", str(config.plugin_root())]
+    command += ["--session-id", session_id]
     command += ["--output-format", "json", "--permission-mode", meta["permission_mode"]]
     for flag in ("model", "effort"):
         if meta[flag]:
@@ -348,8 +345,19 @@ def _start_attempt(run: Path, meta: dict[str, Any]) -> None:
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
     )
-    meta["attempts"].append({"account": account.name, "pid": process.pid, "started": _start_time(process.pid)})
+    started = _start_time(process.pid)
+    meta["attempts"].append({"account": account.name, "pid": process.pid, "started": started, "session_id": session_id})
     atomic_write(run / "meta.json", json.dumps(meta, indent=2) + "\n")
+
+
+def _finish(run: Path, meta: dict[str, Any], attempt: dict[str, Any], session_id: str) -> tuple[str, str]:
+    transcript = _transcript(_account(attempt["account"]).config_dir, session_id)
+    if "finished" not in attempt:
+        attempt["finished"] = {"account": attempt["account"], "session_id": session_id, "transcript": transcript}
+        if meta["task"]:
+            _record_attempt(meta, attempt["finished"])
+        atomic_write(run / "meta.json", json.dumps(meta, indent=2) + "\n")
+    return session_id, transcript
 
 
 def _running(meta: dict[str, Any]) -> dict[str, Any]:

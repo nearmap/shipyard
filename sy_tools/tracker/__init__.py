@@ -5,6 +5,7 @@ place for the MCP deployment. Every tool in `sy_tools/server.py` asks `adapter()
 `TrackerAdapter` and speaks only canonical verbs to it, and `sy_tools/tests/test_tracker_seam.py`
 fails the build if anything above this module names a tracker.
 """
+
 from __future__ import annotations
 
 from pathlib import Path
@@ -216,7 +217,8 @@ def column_names() -> dict[str, str]:
     resolved, missing = _configured_columns()
     if missing:
         raise TrackerError(
-            "missing required column name(s): " + ", ".join(missing)
+            "missing required column name(s): "
+            + ", ".join(missing)
             + ". Set them in the repo's .shipyard/config.json; see docs/configuration.md."
         )
     collisions = _collision_messages(resolved)

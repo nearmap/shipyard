@@ -181,12 +181,7 @@ def _binding_reason(agent: str, model: object, effort: object) -> str | None:
     tiers = values.get("models", {}).get("tiers", {})
     want_model, want_effort = floor["min_model"], floor["min_effort"]
     fallback_ok = floor["min_model_declared"] == "frontier" and model == tiers.get("frontier_fallback")
-    model_ok = (
-        model is None
-        or want_model is None
-        or _at_least(model, want_model, config.MODEL_ORDER)
-        or fallback_ok
-    )
+    model_ok = model is None or want_model is None or _at_least(model, want_model, config.MODEL_ORDER) or fallback_ok
     delta = values.get("ship", {}).get("gate", {}).get("delta_effort") if agent == "gate" else None
     effort_ok = (
         effort is None

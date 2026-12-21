@@ -2,6 +2,7 @@
 
 Nothing here returns, logs, or embeds a credential value — only variable names and occurrence counts.
 """
+
 from __future__ import annotations
 
 import os
@@ -11,10 +12,22 @@ DEFAULT_MIN_LENGTH = 6
 
 # The one home of the credential-name word set: every consumer reaches it through
 # `looks_like_secret_name`, never through a copy of its own.
-SECRET_WORDS = frozenset({
-    "TOKEN", "SECRET", "SECRETS", "KEY", "KEYS", "APIKEY", "PASSWORD", "PASSWD",
-    "CREDENTIAL", "CREDENTIALS", "PAT", "AUTH",
-})
+SECRET_WORDS = frozenset(
+    {
+        "TOKEN",
+        "SECRET",
+        "SECRETS",
+        "KEY",
+        "KEYS",
+        "APIKEY",
+        "PASSWORD",
+        "PASSWD",
+        "CREDENTIAL",
+        "CREDENTIALS",
+        "PAT",
+        "AUTH",
+    }
+)
 
 
 def looks_like_secret_name(name: str, extra: frozenset[str] = frozenset()) -> bool:
@@ -29,7 +42,8 @@ def looks_like_secret_name(name: str, extra: frozenset[str] = frozenset()) -> bo
 
 
 def discover_secret_vars(
-    min_length: int = DEFAULT_MIN_LENGTH, extra_words: frozenset[str] = frozenset(),
+    min_length: int = DEFAULT_MIN_LENGTH,
+    extra_words: frozenset[str] = frozenset(),
 ) -> dict[str, str]:
     """Every environment variable whose *name* is credential-shaped, with a value long enough to matter."""
     # Name-based, not value-based: value shape alone would redact ordinary long paths, URLs and ids.
@@ -50,5 +64,3 @@ def scrub_text(text: str, secrets: dict[str, str]) -> tuple[str, dict[str, int]]
             text = text.replace(value, f"<REDACTED:{name}>")
             counts[name] = occurrences
     return text, counts
-
-

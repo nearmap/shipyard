@@ -18,6 +18,7 @@ Commands:
   (no args)   read Claude Code hook JSON from stdin; deny a pr_comment whose session is not this session
   self-test
 """
+
 from __future__ import annotations
 
 import json
@@ -53,7 +54,7 @@ def decision(event: dict) -> tuple[str | None, str | None]:
     if claimed == live:
         return None, None
     return (
-        f"pr_comment's session {claimed!r} is not this session. Pass exactly what `echo \"$CLAUDE_CODE_SESSION_ID\"` "
+        f'pr_comment\'s session {claimed!r} is not this session. Pass exactly what `echo "$CLAUDE_CODE_SESSION_ID"` '
         "prints in your own Bash tool, run now; never an id copied from a prompt, a transcript or earlier context."
     ), None
 

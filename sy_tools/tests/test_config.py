@@ -5,6 +5,7 @@ is asserted is the resolver's own behaviour rather than whatever the developer's
 to say. This is the only resolver there is: nothing else reads the layer chain, so every case below
 drives this module in-process.
 """
+
 from __future__ import annotations
 
 import json
@@ -19,8 +20,12 @@ from sy_tools import config, server, tracker
 PLUGIN_ROOT = Path(__file__).resolve().parents[2]
 
 FIXTURE_COLUMNS = {
-    "backlog": "Fixture Backlog", "ready": "Fixture Ready", "in_progress": "Fixture In Progress",
-    "in_review": "Fixture In Review", "done": "Fixture Done", "ready_to_spec": "Fixture Ready To Spec",
+    "backlog": "Fixture Backlog",
+    "ready": "Fixture Ready",
+    "in_progress": "Fixture In Progress",
+    "in_review": "Fixture In Review",
+    "done": "Fixture Done",
+    "ready_to_spec": "Fixture Ready To Spec",
 }
 FIXTURE_LAYER = {
     "$schema": "https://raw.githubusercontent.com/nearmap/shipyard/main/config/schema.json",
@@ -166,8 +171,11 @@ def test_an_explicit_repo_resolves_that_checkout_s_layers_and_leaves_the_session
 
 @pytest.mark.parametrize(
     ("repo", "match"),
-    [("relative/path", "not an absolute path"), ("missing", "not a directory inside a git checkout"),
-     ("plain", "not a directory inside a git checkout")],
+    [
+        ("relative/path", "not an absolute path"),
+        ("missing", "not a directory inside a git checkout"),
+        ("plain", "not a directory inside a git checkout"),
+    ],
     ids=["relative", "missing", "not a checkout"],
 )
 def test_an_explicit_repo_that_names_no_checkout_is_refused(fixture_repo, tmp_path, repo, match):
@@ -290,7 +298,9 @@ def test_repo_scratch_dir_does_not_collapse_every_submodule_onto_one_directory(f
     subprocess.run([*git, "-C", str(subs[0]), "worktree", "add", "-q", str(linked), "-b", "wt"], check=True)
     assert not subprocess.run(
         ["git", "-C", str(linked), "rev-parse", "--show-superproject-working-tree"],
-        capture_output=True, text=True, check=True,
+        capture_output=True,
+        text=True,
+        check=True,
     ).stdout.strip(), (
         "the case this keys around: a submodule's *linked* worktree reports no superproject, so any "
         "detection keyed on the checkout misses exactly the worktrees /sy:ship itself creates"
@@ -426,9 +436,7 @@ def test_logical_repo_keys_unresolvable_nested_and_detached_submodules_distinctl
     subprocess.run([*git, "-C", str(dep_src), "commit", "-q", "--allow-empty", "-m", "base"], check=True)
     detached_work = fixture_repo.parent / "detached-work"
     detached_gitdir = fixture_repo.parent / "detached-work.git"
-    subprocess.run(
-        [*git, "init", "-q", f"--separate-git-dir={detached_gitdir}", str(detached_work)], check=True
-    )
+    subprocess.run([*git, "init", "-q", f"--separate-git-dir={detached_gitdir}", str(detached_work)], check=True)
     subprocess.run([*git, "-C", str(detached_work), "commit", "-q", "--allow-empty", "-m", "base"], check=True)
     subprocess.run([*git, "-C", str(detached_work), "submodule", "add", "-q", str(dep_src), "dep"], check=True)
     dep = detached_work / "dep"
@@ -460,9 +468,7 @@ def test_logical_repo_resolves_a_plain_separate_git_dir_checkout_without_raising
 
     detached_gitdir = fixture_repo.parent / "plain-detached.git"
     detached_work = fixture_repo.parent / "plain-detached-work"
-    subprocess.run(
-        [*git, "init", "-q", f"--separate-git-dir={detached_gitdir}", str(detached_work)], check=True
-    )
+    subprocess.run([*git, "init", "-q", f"--separate-git-dir={detached_gitdir}", str(detached_work)], check=True)
     subprocess.run([*git, "-C", str(detached_work), "commit", "-q", "--allow-empty", "-m", "base"], check=True)
 
     common = config._git_common_dir(detached_work)
@@ -503,6 +509,7 @@ def test_validate_reports_a_non_absolute_scratch_root_as_more_than_a_tracker_err
     config.reload()
     refused = [e for e in config.validate() if "not absolute" in e]
     assert refused and not set(refused) & set(config.tracker_errors()), refused
+
 
 def test_same_directory_identifies_a_symlinked_alias_portably(tmp_path):
     """`_same_directory` identifies a symlinked alias by device+inode though the paths differ as strings.
@@ -608,9 +615,7 @@ def test_repo_scratch_dir_refuses_an_overlap_on_a_plain_separate_git_dir_checkou
     gitdirs_parent.mkdir()
     detached_gitdir = gitdirs_parent / "sepwork"
     detached_work = checkouts_parent / "sepwork"
-    subprocess.run(
-        [*git, "init", "-q", f"--separate-git-dir={detached_gitdir}", str(detached_work)], check=True
-    )
+    subprocess.run([*git, "init", "-q", f"--separate-git-dir={detached_gitdir}", str(detached_work)], check=True)
     subprocess.run([*git, "-C", str(detached_work), "commit", "-q", "--allow-empty", "-m", "base"], check=True)
 
     common = config._git_common_dir(detached_work)
@@ -701,9 +706,7 @@ def test_all_worktrees_accepts_the_bare_directory_form_but_refuses_a_blank_recor
     subprocess.run([*git, "-C", str(fixture_repo), "commit", "-q", "--allow-empty", "-m", "base"], check=True)
 
     linked = fixture_repo.parent / "bare-form-linked"
-    subprocess.run(
-        [*git, "-C", str(fixture_repo), "worktree", "add", "-q", str(linked), "-b", "wt"], check=True
-    )
+    subprocess.run([*git, "-C", str(fixture_repo), "worktree", "add", "-q", str(linked), "-b", "wt"], check=True)
     common = config._git_common_dir(fixture_repo)
     assert common is not None
     gitdir_files = list((common / "worktrees").glob("*/gitdir"))
@@ -731,10 +734,18 @@ def test_agent_binding_reports_the_clamped_dispatch_values_and_where_they_came_f
     rather than a model name, the indirection a dispatcher must never be handed raw.
     """
     assert config.agent_binding("sweep") == {
-        "agent": "sweep", "model": "opus", "effort": "high", "model_requested": "opus",
-        "effort_requested": "high", "model_clamped": False, "effort_clamped": False,
-        "effort_expected": "high", "effort_ceiling": "max", "effort_ceiling_source": "none",
-        "source": "repo-committed", "below_shipped_default": {},
+        "agent": "sweep",
+        "model": "opus",
+        "effort": "high",
+        "model_requested": "opus",
+        "effort_requested": "high",
+        "model_clamped": False,
+        "effort_clamped": False,
+        "effort_expected": "high",
+        "effort_ceiling": "max",
+        "effort_ceiling_source": "none",
+        "source": "repo-committed",
+        "below_shipped_default": {},
     }
     inspector = config.agent_binding("img-inspector")
     assert inspector["model"] in config.MODEL_ORDER, "a tier alias must be resolved to a model, never passed on"
@@ -749,15 +760,29 @@ def test_agent_binding_reports_the_clamped_dispatch_values_and_where_they_came_f
     floor = json.loads((PLUGIN_ROOT / "config" / "floors.json").read_text(encoding="utf-8"))["gate"]
     tiers = config.resolve()[0]["models"]["tiers"]
     assert config.agent_binding("gate") == {
-        "agent": "gate", "model": tiers[floor["min_model"]], "effort": floor["min_effort"],
-        "model_requested": "haiku", "effort_requested": "low", "model_clamped": True,
-        "effort_clamped": True, "effort_expected": floor["min_effort"], "effort_ceiling": "max",
-        "effort_ceiling_source": "none", "source": "repo-local", "below_shipped_default": {},
+        "agent": "gate",
+        "model": tiers[floor["min_model"]],
+        "effort": floor["min_effort"],
+        "model_requested": "haiku",
+        "effort_requested": "low",
+        "model_clamped": True,
+        "effort_clamped": True,
+        "effort_expected": floor["min_effort"],
+        "effort_ceiling": "max",
+        "effort_ceiling_source": "none",
+        "source": "repo-local",
+        "below_shipped_default": {},
     }
 
     (fixture_repo / ".shipyard" / "config.local.json").write_text(
-        json.dumps({"models": {"agents": {"gate": {"model": "haiku", "effort": "low", "min_model": "haiku",
-                                                   "min_effort": "low"}}}}), encoding="utf-8"
+        json.dumps(
+            {
+                "models": {
+                    "agents": {"gate": {"model": "haiku", "effort": "low", "min_model": "haiku", "min_effort": "low"}}
+                }
+            }
+        ),
+        encoding="utf-8",
     )
     config.reload()
     lowered = config.agent_binding("gate")
@@ -896,7 +921,9 @@ def test_an_agent_binding_override_is_clamped_to_the_floor_and_an_unknown_one_is
     tiers = config.resolve()[0]["models"]["tiers"]
     clamped = config.agent_binding("gate", effort="low")
     assert (clamped["effort"], clamped["effort_requested"], clamped["effort_clamped"]) == (
-        floor["min_effort"], "low", True
+        floor["min_effort"],
+        "low",
+        True,
     ), clamped
     assert clamped["source"] == "override", clamped
 
@@ -1056,7 +1083,8 @@ def test_validate_reports_a_retired_setting_variable_still_set_in_the_environmen
     errors = config.validate()
     assert any(
         f"{disagreeing} is set in the environment (to 'Env Ready') and disagrees with columns.ready, which "
-        f"resolves to {FIXTURE_COLUMNS['ready']!r}" in e for e in errors
+        f"resolves to {FIXTURE_COLUMNS['ready']!r}" in e
+        for e in errors
     ), errors
     assert any(f"{agreeing} is set in the environment and agrees with ci.poll_timeout" in e for e in errors), errors
     assert any("SY_NOT_A_REAL_SETTING is set but is not a Shipyard setting" in e for e in errors), errors
@@ -1084,7 +1112,8 @@ def test_validate_maps_every_adapters_legacy_names_not_only_the_resolved_ones(fi
     incoming = next(name for name in config._known_trackers() if name != resolved)
     mine = config.adapter_map().get("legacy_env", {})
     theirs = {
-        name: path for name, path in config._all_adapters_legacy_env().items()
+        name: path
+        for name, path in config._all_adapters_legacy_env().items()
         if name not in mine and name.startswith("SY_")
     }
     assert theirs, "another shipped adapter must declare a prefixed legacy name for this to test anything"
@@ -1097,8 +1126,7 @@ def test_validate_maps_every_adapters_legacy_names_not_only_the_resolved_ones(fi
     assert resolved != incoming, "the resolved tracker must not be the one being migrated to"
     for name, path in theirs.items():
         assert any(
-            f"{name} is set in the environment (to 'carried over') and disagrees with {path}" in e
-            for e in errors
+            f"{name} is set in the environment (to 'carried over') and disagrees with {path}" in e for e in errors
         ), f"{name} must resolve to {path} rather than be reported as unknown: {errors}"
         assert not any(f"{name} is set but is not a Shipyard setting" in e for e in errors), errors
 
@@ -1182,7 +1210,8 @@ def test_an_unset_column_is_reported_once_by_the_tool_not_twice(fixture_repo):
     the collision check added a second "missing required column name(s)" line naming the same five.
     """
     (fixture_repo / ".shipyard" / "config.json").write_text(
-        json.dumps({**FIXTURE_LAYER, "columns": {}}), encoding="utf-8",
+        json.dumps({**FIXTURE_LAYER, "columns": {}}),
+        encoding="utf-8",
     )
     config.reload()
 
@@ -1402,7 +1431,9 @@ def test_an_unreadable_build_input_is_a_config_error_not_a_raw_exception(fixture
 
 
 def test_the_fingerprint_moves_with_config_build_inputs_and_not_with_other_plugin_files(
-    fixture_repo, tmp_path, monkeypatch,
+    fixture_repo,
+    tmp_path,
+    monkeypatch,
 ):
     """The drift guard compares this digest: a floors or agent-effort edit moves it, a skill edit does not."""
     plugin = tmp_path / "plugin"
@@ -1568,6 +1599,7 @@ def test_the_other_two_settled_root_refusals_are_memoized_as_well(fixture_repo, 
     frames per call — ~400 frames and ~53KB of rendered traceback after 200 calls in a server that stays
     up refusing — and the cheapest way to be repeat-consistent is exactly the one that leaks.
     """
+
     def frames(exc: BaseException) -> int:
         traceback, depth = exc.__traceback__, 0
         while traceback is not None:

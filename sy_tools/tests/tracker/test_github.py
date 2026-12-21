@@ -3,6 +3,7 @@
 The verbs are awaited, but the sync helpers still call `subprocess.run`, so monkeypatching
 `adapter.subprocess` intercepts every `gh` call from the worker thread the verb offloads to.
 """
+
 from __future__ import annotations
 
 import itertools
@@ -135,9 +136,7 @@ def _configure(monkeypatch: pytest.MonkeyPatch, **overrides: object) -> None:
 
     A config path is not a valid keyword name, so callers pass overrides as `**{"tracker_config.repo": ...}`.
     """
-    values: dict[str, object] = {
-        **COLUMNS, "tracker_config.project": PROJECT, "tracker_config.repo": REPO, **overrides
-    }
+    values: dict[str, object] = {**COLUMNS, "tracker_config.project": PROJECT, "tracker_config.repo": REPO, **overrides}
     original = adapter.config.get
 
     def fake_get(path: str, *, default: object = adapter.config._UNSET, repo: str = "") -> object:
@@ -459,9 +458,7 @@ async def test_preflight_reports_facts_without_the_token(monkeypatch, board):
         "github.com\n  ✓ Logged in to github.com account octocat (keyring)\n"
         "  - Token: gho_exampletokenvalue\n  - Token scopes: 'gist', 'project', 'repo'\n"
     )
-    fake = _install(
-        monkeypatch, (0, "gh version 2.94.0 (2025-01-01)\n", ""), (0, status, ""), _json(_items())
-    )
+    fake = _install(monkeypatch, (0, "gh version 2.94.0 (2025-01-01)\n", ""), (0, status, ""), _json(_items()))
 
     facts = await adapter.GithubAdapter().preflight()
 
@@ -505,9 +502,7 @@ async def test_no_gh_call_inherits_the_servers_stdin(monkeypatch, board):
     A `gh` credential helper prompting for input — or anything else `gh` reads a line from — would
     consume a frame the server needed, desynchronising the session exactly as a stray stdout line does.
     """
-    fake = _install(
-        monkeypatch, (0, "gh version 2.96.0 (2025-01-01)\n", ""), (0, _auth_status(), ""), _json(_items())
-    )
+    fake = _install(monkeypatch, (0, "gh version 2.96.0 (2025-01-01)\n", ""), (0, _auth_status(), ""), _json(_items()))
 
     await adapter.GithubAdapter().preflight()
 
@@ -654,8 +649,18 @@ async def test_set_status_resolves_the_board_case_insensitively_and_reads_the_mo
         ["project", "view", *OWNER_ARGS],
         ["project", "field-list", *OWNER_ARGS, "--limit", "10000"],
         ["project", "item-list", *OWNER_ARGS, "--limit", "10000"],
-        ["project", "item-edit", "--id", "ITEM_1", "--project-id", "PVT_1",
-         "--field-id", "F_status", "--single-select-option-id", "o_progress"],
+        [
+            "project",
+            "item-edit",
+            "--id",
+            "ITEM_1",
+            "--project-id",
+            "PVT_1",
+            "--field-id",
+            "F_status",
+            "--single-select-option-id",
+            "o_progress",
+        ],
         ["project", "item-list", *OWNER_ARGS, "--limit", "10000"],
     ], fake.calls
     assert moved == {"id": ISSUE_URL, "status": "in-progress", "native": "In Progress"}, moved
@@ -970,9 +975,7 @@ async def test_a_relation_node_that_names_no_issue_is_reported_truncated_not_rai
     ],
     ids=["wrapper-without-a-count", "bare-list"],
 )
-async def test_an_unreadable_relation_node_with_no_count_to_report_it_from_fails_the_read(
-    monkeypatch, board, relation
-):
+async def test_an_unreadable_relation_node_with_no_count_to_report_it_from_fails_the_read(monkeypatch, board, relation):
     """The tolerance above is bought with `totalCount`; without one there is nothing to signal the drop.
 
     `_relation` derives `dependencies_truncated` from the count the relation carries, so skipping a node in
@@ -988,12 +991,11 @@ async def test_an_unreadable_relation_node_with_no_count_to_report_it_from_fails
 
 @pytest.mark.anyio
 @pytest.mark.parametrize(
-    "entry", ["shipyard", {"color": "ededed"}, {"name": ""}, None],
+    "entry",
+    ["shipyard", {"color": "ededed"}, {"name": ""}, None],
     ids=["bare-string", "no-name", "empty-name", "null"],
 )
-async def test_a_label_entry_with_no_readable_name_fails_the_read_rather_than_dropping_out(
-    monkeypatch, board, entry
-):
+async def test_a_label_entry_with_no_readable_name_fails_the_read_rather_than_dropping_out(monkeypatch, board, entry):
     """Parity with jira's `_summary`, which refuses this same shape drift on its own `labels` field.
 
     A filtered list reads as the issue's real labels, which is what a caller checks to decide whether an
@@ -1035,9 +1037,7 @@ async def test_a_field_gh_did_not_return_as_a_list_is_never_read_as_an_empty_one
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("entry", ["a note", 7, None], ids=["bare-string", "number", "null"])
-async def test_a_malformed_comment_entry_fails_the_read_rather_than_leaving_the_thread_short(
-    monkeypatch, board, entry
-):
+async def test_a_malformed_comment_entry_fails_the_read_rather_than_leaving_the_thread_short(monkeypatch, board, entry):
     """Parity with jira's `_comments`, which refuses this same drift on its own thread.
 
     On this tracker the comments are also the only index of which gist holds which artifact, so a dropped
@@ -1121,13 +1121,17 @@ async def test_find_issues_filters_on_board_values_and_reports_is_last_honestly(
     found = await adapter.GithubAdapter().find_issues(status="in-progress", text="widget")
 
     assert [call[1:3] for call in fake.calls] == [
-        ["repo", "view"], ["project", "item-list"], ["project", "view"], ["project", "field-list"], ["issue", "view"]
+        ["repo", "view"],
+        ["project", "item-list"],
+        ["project", "view"],
+        ["project", "field-list"],
+        ["issue", "view"],
     ], f"the repo, the board, the board's fields, then one read per surviving candidate: {fake.calls}"
     assert fake.calls[0][1:] == ["repo", "view", REPO, *REPO_VIEW_ARGS], fake.calls[0]
     assert fake.calls[1][1:] == ["project", "item-list", *OWNER_ARGS, "--limit", adapter.ITEM_LIMIT], fake.calls[1]
-    assert fake.calls[-1][1:] == [
-        "issue", "view", ISSUE_URL, *REPO_ARGS, "--json", f"{adapter.SUMMARY_FIELDS},body"
-    ], "the labels, parent and body a card does not carry are read per surviving candidate"
+    assert fake.calls[-1][1:] == ["issue", "view", ISSUE_URL, *REPO_ARGS, "--json", f"{adapter.SUMMARY_FIELDS},body"], (
+        "the labels, parent and body a card does not carry are read per surviving candidate"
+    )
     assert not any(call[1:3] == ["issue", "list"] for call in fake.calls), (
         "a board filter must not go through issue list: --search caps at 1,000 rows invisibly"
     )
@@ -1187,7 +1191,11 @@ async def test_a_board_issue_outside_any_issue_list_window_is_still_found(monkey
     assert [item["url"] for item in found["issues"]] == [ISSUE_URL], f"the ready issue went missing: {found}"
     assert (found["count"], found["is_last"]) == (1, True), found
     assert [call[1:3] for call in fake.calls] == [
-        ["repo", "view"], ["project", "item-list"], ["project", "view"], ["project", "field-list"], ["issue", "view"]
+        ["repo", "view"],
+        ["project", "item-list"],
+        ["project", "view"],
+        ["project", "field-list"],
+        ["issue", "view"],
     ], f"one repo resolution, one board read, one field check, then one read per candidate: {fake.calls}"
 
 
@@ -1709,9 +1717,7 @@ async def test_an_unset_repo_scopes_the_search_to_the_repo_gh_resolves_not_the_w
     """
     _configure(monkeypatch, **{"tracker_config.repo": ""})
     elsewhere = "https://github.com/octocat/other-repo/issues/3"
-    fake = _BoardReads(
-        _board_items([ISSUE_URL, elsewhere]), {ISSUE_URL: _list_row()}, resolved_repo="OctoCat/Repo"
-    )
+    fake = _BoardReads(_board_items([ISSUE_URL, elsewhere]), {ISSUE_URL: _list_row()}, resolved_repo="OctoCat/Repo")
     monkeypatch.setattr(adapter, "subprocess", fake)
 
     found = await adapter.GithubAdapter().find_issues(status="ready")
@@ -1976,9 +1982,7 @@ async def test_a_board_larger_than_one_read_fails_instead_of_answering_from_its_
     "count",
     [{"totalCount": "1"}, {"totalCount": 1.0}, {"totalCount": True}, {"totalCount": False}, {"totalCount": None}, {}],
 )
-async def test_a_board_read_whose_item_count_is_unreadable_is_a_failure_not_a_skipped_check(
-    monkeypatch, board, count
-):
+async def test_a_board_read_whose_item_count_is_unreadable_is_a_failure_not_a_skipped_check(monkeypatch, board, count):
     """The completeness check fired only for a clean `int`, so drift bypassed it.
 
     A `totalCount` of `"65"` — or a float, a bool, a null, or an absent key — skipped the guard and the
@@ -2369,9 +2373,7 @@ async def test_no_new_verb_writes_to_stdout(monkeypatch, board, capsys):
     with pytest.raises(TrackerError):
         await adapter.GithubAdapter().add_label("7", "bug")
 
-    assert capsys.readouterr().out == "", (
-        "stdout carries JSON-RPC frames; one stray line desynchronises the client"
-    )
+    assert capsys.readouterr().out == "", "stdout carries JSON-RPC frames; one stray line desynchronises the client"
 
 
 @pytest.mark.anyio
@@ -2394,8 +2396,18 @@ async def test_type_convert_sets_the_board_type_on_an_existing_issue_and_reads_i
         ["project", "view", *OWNER_ARGS],
         ["project", "field-list", *OWNER_ARGS, "--limit", "10000"],
         ["project", "item-list", *OWNER_ARGS, "--limit", "10000"],
-        ["project", "item-edit", "--id", "ITEM_1", "--project-id", "PVT_1",
-         "--field-id", "F_type", "--single-select-option-id", "o_epic"],
+        [
+            "project",
+            "item-edit",
+            "--id",
+            "ITEM_1",
+            "--project-id",
+            "PVT_1",
+            "--field-id",
+            "F_type",
+            "--single-select-option-id",
+            "o_epic",
+        ],
         ["project", "item-list", *OWNER_ARGS, "--limit", "10000"],
     ], fake.calls
     assert converted == {"id": ISSUE_URL, "type": "epic", "native": "Epic"}, converted
@@ -2579,9 +2591,7 @@ async def test_a_gist_id_names_one_of_two_artifacts_sharing_a_filename(monkeypat
 async def test_attachment_update_replaces_the_gist_file_in_place_and_reads_it_back(monkeypatch, board, tmp_path):
     """`gh gist edit --filename <name> <source>` replaces a file, so the linked URL keeps working."""
     path = _artifact(tmp_path)
-    fake = _install(
-        monkeypatch, _json({"comments": [_artifact_comment()]}), (0, "", ""), (0, ARTIFACT_TEXT, "")
-    )
+    fake = _install(monkeypatch, _json({"comments": [_artifact_comment()]}), (0, "", ""), (0, ARTIFACT_TEXT, ""))
 
     replaced = await adapter.GithubAdapter().attachment_update("7", path)
 
@@ -2617,7 +2627,10 @@ async def test_a_first_attachment_update_uploads_instead_of_refusing(monkeypatch
     uploaded = await adapter.GithubAdapter().attachment_update("7", path)
 
     assert [call[1:3] for call in fake.calls] == [
-        ["issue", "view"], ["gist", "create"], ["api", f"gists/{GIST_ID}"], ["issue", "comment"],
+        ["issue", "view"],
+        ["gist", "create"],
+        ["api", f"gists/{GIST_ID}"],
+        ["issue", "comment"],
     ], f"a first update must attach the artifact the way attach-artifact does: {fake.calls}"
     assert uploaded == {
         "issue": "7",
@@ -2630,9 +2643,7 @@ async def test_a_first_attachment_update_uploads_instead_of_refusing(monkeypatch
 
 
 @pytest.mark.anyio
-async def test_an_update_naming_two_namesakes_still_refuses_rather_than_uploading_a_third(
-    monkeypatch, board, tmp_path
-):
+async def test_an_update_naming_two_namesakes_still_refuses_rather_than_uploading_a_third(monkeypatch, board, tmp_path):
     """Only *zero* matches became an upload: which of two to overwrite is still unanswerable."""
     fake = _install(
         monkeypatch,
@@ -2646,9 +2657,7 @@ async def test_an_update_naming_two_namesakes_still_refuses_rather_than_uploadin
 
 
 @pytest.mark.anyio
-async def test_every_gh_call_runs_in_the_repository_the_configuration_resolved_against(
-    monkeypatch, board, tmp_path
-):
+async def test_every_gh_call_runs_in_the_repository_the_configuration_resolved_against(monkeypatch, board, tmp_path):
     """`--repo` is optional, and an unqualified `gh` resolves its target repo from where it runs.
 
     Where it runs is not the consumer's checkout: a `pixi run <declared-task>` launch puts the server in
@@ -2668,9 +2677,7 @@ async def test_every_gh_call_runs_in_the_repository_the_configuration_resolved_a
 
 
 @pytest.mark.anyio
-async def test_a_gist_still_holding_the_previous_artifact_is_not_a_completed_replacement(
-    monkeypatch, board, tmp_path
-):
+async def test_a_gist_still_holding_the_previous_artifact_is_not_a_completed_replacement(monkeypatch, board, tmp_path):
     """`gh gist edit` prints nothing and exits zero, so only the re-read says the new content landed."""
     _install(
         monkeypatch,

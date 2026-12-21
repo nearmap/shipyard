@@ -17,6 +17,7 @@ built from command output or from a configured value goes through `_safe`.
 The canonical verbs are `async` because the seam above this module is; `gh` offers no async transport,
 so each offloads a synchronous `_sync_*` body to a worker thread.
 """
+
 from __future__ import annotations
 
 import functools
@@ -268,9 +269,7 @@ class GithubAdapter:
         if status is not None or issue_type is not None:
             return self._board_page(status=status, issue_type=issue_type, parent=parent, text=text, limit=limit)
         # --state all: a done issue is still one a caller searches for, and `issue list` hides closed ones.
-        args = [
-            "issue", "list", *_repo_args(), "--state", "all", "--limit", str(limit), "--json", SUMMARY_FIELDS
-        ]
+        args = ["issue", "list", *_repo_args(), "--state", "all", "--limit", str(limit), "--json", SUMMARY_FIELDS]
         if text:
             args += ["--search", text]
         rows = _listed_rows(args)
@@ -382,13 +381,20 @@ class GithubAdapter:
         item_id = self._find_or_add_item(owner, number, issue_url)
         # The human-readable success line `item-edit` prints is deliberately not parsed: it must not turn
         # a completed write into a failure. `_verify_field` below is what evidences the write instead.
-        _gh([
-            "project", "item-edit",
-            "--id", item_id,
-            "--project-id", resolved["project_id"],
-            "--field-id", field_id,
-            "--single-select-option-id", option_id,
-        ])
+        _gh(
+            [
+                "project",
+                "item-edit",
+                "--id",
+                item_id,
+                "--project-id",
+                resolved["project_id"],
+                "--field-id",
+                field_id,
+                "--single-select-option-id",
+                option_id,
+            ]
+        )
         _verify_field(owner, number, issue_url, field_name, option_name)
         return item_id
 
@@ -449,7 +455,10 @@ class GithubAdapter:
         for field_name, option_name in wanted.items():
             if option_name is not None:
                 self._checked_option(
-                    owner, number, field_name, option_name,
+                    owner,
+                    number,
+                    field_name,
+                    option_name,
                     context=" This search is refused rather than answered with an empty page: no card can "
                     "carry a board value the board does not offer.",
                 )
@@ -996,12 +1005,14 @@ def _comments(data: dict[str, Any]) -> list[dict[str, str]]:
                 "object, so this thread cannot be read whole; it must not come back one comment short of "
                 "what gh returned. Check the installed gh version against the fields this adapter requests."
             )
-        thread.append({
-            "id": str(comment.get("id") or ""),
-            "author": _login(comment.get("author"), index),
-            "created": str(comment.get("createdAt") or ""),
-            "body": str(comment.get("body") or ""),
-        })
+        thread.append(
+            {
+                "id": str(comment.get("id") or ""),
+                "author": _login(comment.get("author"), index),
+                "created": str(comment.get("createdAt") or ""),
+                "body": str(comment.get("body") or ""),
+            }
+        )
     return thread
 
 
@@ -1184,8 +1195,16 @@ def _links(url: str) -> dict[str, list[dict[str, str]]]:
     # `gh issue view` has no field for these; `-f` for the names, since `-F` would coerce a digit-only one.
     data = _gh_json(
         [
-            "api", "graphql", "-f", f"owner={owner}", "-f", f"name={name}", "-F", f"number={number}",
-            "-f", f"query={_LINKS_QUERY}",
+            "api",
+            "graphql",
+            "-f",
+            f"owner={owner}",
+            "-f",
+            f"name={name}",
+            "-F",
+            f"number={number}",
+            "-f",
+            f"query={_LINKS_QUERY}",
         ]
     )
     if data.get("errors"):
@@ -1496,8 +1515,13 @@ def _gh(args: list[str]) -> str:
         # The timeout bounds a `gh` that never returns and with it the worker thread the verb offloaded;
         # DEVNULL because a child inherits the stdin carrying this server's JSON-RPC frames and would eat one.
         proc = subprocess.run(
-            ["gh", *args], capture_output=True, text=True, check=False, timeout=TIMEOUT_SECONDS,
-            cwd=root, stdin=subprocess.DEVNULL,
+            ["gh", *args],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=TIMEOUT_SECONDS,
+            cwd=root,
+            stdin=subprocess.DEVNULL,
         )
     except FileNotFoundError:
         raise TrackerError("gh is not installed or not on PATH; install the GitHub CLI.") from None

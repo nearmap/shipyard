@@ -9,6 +9,7 @@ tracker stays adapter-side, declared in that adapter's own configuration doc.
 `var_names` carries only secret env var names — the fingerprint folds in the resolved config whole, and
 `config.fingerprint()` covers the config build inputs, so neither needs naming here.
 """
+
 from __future__ import annotations
 
 import hashlib
@@ -38,11 +39,13 @@ def check(tracker: str, var_names: list[str], ttl_seconds: float) -> bool:
 
 def record(tracker: str, var_names: list[str]) -> None:
     """Record that a live check for this tracker+config just succeeded, right now."""
-    _save_cache({
-        "tracker": tracker,
-        "fingerprint": fingerprint(tracker, var_names),
-        "verified_at": time.time(),
-    })
+    _save_cache(
+        {
+            "tracker": tracker,
+            "fingerprint": fingerprint(tracker, var_names),
+            "verified_at": time.time(),
+        }
+    )
 
 
 def fingerprint(tracker: str, var_names: list[str]) -> str:

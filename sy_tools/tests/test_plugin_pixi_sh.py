@@ -45,7 +45,7 @@ def test_an_existing_config_keeps_its_content_and_gains_the_key_only_when_missin
         assert _launch(tmp_path, root, tmp_path / "xdg").returncode == 0
         assert config.read_text() == quoted, "a quoted key was not recognised"
 
-    config.write_text("[pypi-config]\nindex-url = \"https://example.invalid\"\n")
+    config.write_text('[pypi-config]\nindex-url = "https://example.invalid"\n')
     assert _launch(tmp_path, root, tmp_path / "xdg").returncode == 0
     expected = f'detached-environments = "{tmp_path}/xdg/shipyard/pixi-envs"\n[pypi-config]\n'
     assert config.read_text().startswith(expected), config.read_text()
@@ -78,7 +78,7 @@ def test_losing_the_first_start_race_keeps_the_winners_config(tmp_path: Path) ->
 def test_without_hard_links_the_config_is_still_installed(tmp_path: Path) -> None:
     root = _plugin_copy(tmp_path)
     ln = tmp_path / "bin" / "ln"
-    ln.write_text("#!/bin/sh\necho \"ln: failed to create hard link: Operation not permitted\" >&2\nexit 1\n")
+    ln.write_text('#!/bin/sh\necho "ln: failed to create hard link: Operation not permitted" >&2\nexit 1\n')
     ln.chmod(0o755)
     done = _launch(tmp_path, root, tmp_path / "xdg")
     assert done.returncode == 0, done.stderr

@@ -1,4 +1,5 @@
 """`sy_tools.pr.comment.post`, with `gh` replaced at the subprocess seam so no test reaches a code host."""
+
 from __future__ import annotations
 
 import json
@@ -26,8 +27,12 @@ def gh(tmp_path, monkeypatch):
     def run(args, *, cwd, input, **kwargs):
         if input is None:
             calls.append({"args": args, "stdin": kwargs.get("stdin"), "cwd": cwd})
-            got = {"id": 42, "html_url": PR, "in_reply_to_id": stored["in_reply_to_id"],
-                   "pull_request_url": stored["pull_request_url"]}
+            got = {
+                "id": 42,
+                "html_url": PR,
+                "in_reply_to_id": stored["in_reply_to_id"],
+                "pull_request_url": stored["pull_request_url"],
+            }
             return subprocess.CompletedProcess(args, 0, stdout=json.dumps(got), stderr="")
         body = json.loads(input)["body"]
         calls.append({"args": args, "body": body, "cwd": cwd})
@@ -48,8 +53,15 @@ def test_a_top_level_post_appends_the_marker_as_the_last_line(gh):
     assert get["args"] == ["gh", "api", "--hostname", "git.example.test", "repos/acme/widgets/pulls/42"], get["args"]
     assert get["stdin"] is subprocess.DEVNULL, "a GET must never inherit the server's JSON-RPC stdin"
     assert call["args"] == [
-        "gh", "api", "--hostname", "git.example.test", "--method", "POST",
-        "repos/acme/widgets/issues/42/comments", "--input", "-",
+        "gh",
+        "api",
+        "--hostname",
+        "git.example.test",
+        "--method",
+        "POST",
+        "repos/acme/widgets/issues/42/comments",
+        "--input",
+        "-",
     ], call["args"]
     assert call["cwd"] == root, "gh must run in the repository the configuration resolved against"
     assert call["body"] == f"Looks good.\n\n<!-- shipyard:agent session={SESSION} -->", call["body"]
@@ -88,23 +100,29 @@ def test_a_session_that_is_not_a_lowercase_uuid_is_refused(gh, session):
     assert not gh[0], "a refused call must never reach gh"
 
 
-@pytest.mark.parametrize("body", [
-    f"x\n\n<!-- shipyard:agent session={SESSION} -->",
-    "x <!--shipyard:agent session=forged -->",
-    "<!-- SHIPYARD:AGENT -->",
-])
+@pytest.mark.parametrize(
+    "body",
+    [
+        f"x\n\n<!-- shipyard:agent session={SESSION} -->",
+        "x <!--shipyard:agent session=forged -->",
+        "<!-- SHIPYARD:AGENT -->",
+    ],
+)
 def test_a_body_carrying_a_marker_is_refused(gh, body):
     with pytest.raises(comment.CommentError, match="already carries"):
         comment.post(PR, body, SESSION)
     assert not gh[0], "a refused call must never reach gh"
 
 
-@pytest.mark.parametrize("url", [
-    "https://git.example.test/acme/widgets/issues/42",
-    "https://git.example.test/acme/widgets/pull/42/files",
-    "http://git.example.test/acme/widgets/pull/42",
-    "acme/widgets#42",
-])
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://git.example.test/acme/widgets/issues/42",
+        "https://git.example.test/acme/widgets/pull/42/files",
+        "http://git.example.test/acme/widgets/pull/42",
+        "acme/widgets#42",
+    ],
+)
 def test_anything_but_a_pull_request_url_is_refused(gh, url):
     with pytest.raises(comment.CommentError, match="not a pull request URL"):
         comment.post(url, "x", SESSION)

@@ -25,10 +25,8 @@ RULES = {
     "SHIP-S03": "gate_rounds_total equals the number of logged rounds.",
     "SHIP-S04": "gate_round_log is an append-only list of mappings; no write shrinks or rewrites it.",
     "SHIP-S05": "A logged round is finished once, with next_round_causes from the fixed vocabulary.",
-    "SHIP-S06": "Every write to the state file after this seed goes through `ship_state_update` or a state "
-    "verb",
-    "SHIP-S07": "one `ship_state_update` writes `bail` as the whole mapping, never only into "
-    "`phase_checkpoint`",
+    "SHIP-S06": "Every write to the state file after this seed goes through `ship_state_update` or a state verb",
+    "SHIP-S07": "one `ship_state_update` writes `bail` as the whole mapping, never only into `phase_checkpoint`",
     "SHIP-S08": "Late findings join the last logged round only before it is finished.",
     "SHIP-S09": "An event-owned field is written only by its event verb, never by ship_state_update.",
     "SHIP-S10": "Each finding names its source and kind from the fixed vocabularies.",

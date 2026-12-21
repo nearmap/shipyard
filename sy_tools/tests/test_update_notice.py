@@ -1,4 +1,5 @@
 """`update_notice`: the SessionStart line that names the update command when a newer release is tagged."""
+
 from __future__ import annotations
 
 import io
@@ -80,8 +81,12 @@ def test_a_current_user_install_and_a_dev_checkout_print_nothing(tmp_path, monke
 @pytest.mark.parametrize(
     "body",
     [
-        "{not json", "[]", '{"latest": "1.0.0"}', '{"checked_at": "never", "latest": "1.0.0"}',
-        '{"checked_at": "NOW", "latest": 5}', '{"checked_at": "NOW", "latest": "abc"}',
+        "{not json",
+        "[]",
+        '{"latest": "1.0.0"}',
+        '{"checked_at": "never", "latest": "1.0.0"}',
+        '{"checked_at": "NOW", "latest": 5}',
+        '{"checked_at": "NOW", "latest": "abc"}',
     ],
 )
 def test_a_malformed_cache_file_is_a_miss_and_is_rewritten(tmp_path, monkeypatch, capsys, body):
@@ -115,9 +120,7 @@ def test_an_unreachable_remote_is_reported_and_not_retried_the_same_day(tmp_path
     assert (code, out, err, calls) == (0, "", "", []), "a failed check waits a day like a successful one"
 
 
-def test_an_old_install_started_outside_any_configured_repo_reports_without_a_traceback(
-    tmp_path, monkeypatch, capsys
-):
+def test_an_old_install_started_outside_any_configured_repo_reports_without_a_traceback(tmp_path, monkeypatch, capsys):
     plugin = Path(__file__).resolve().parents[2]
     version = json.loads((plugin / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))["version"]
     entry = {"scope": "user", "projectPath": None, "installPath": str(plugin), "version": version}

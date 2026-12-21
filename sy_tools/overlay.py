@@ -5,6 +5,7 @@ Commands:
   pixi run --manifest-path "${CLAUDE_PLUGIN_ROOT}/pyproject.toml" overlay check <absolute path>
       Exit 0 if the overlay is well formed, 1 if malformed (one stderr line per failed rule), 2 if missing.
 """
+
 from __future__ import annotations
 
 import argparse

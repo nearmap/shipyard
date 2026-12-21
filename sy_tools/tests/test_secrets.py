@@ -1,4 +1,5 @@
 """A credential-shaped variable is discovered by name and value, and its value is scrubbed from text."""
+
 from __future__ import annotations
 
 from sy_tools import secrets

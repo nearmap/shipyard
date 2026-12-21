@@ -24,6 +24,7 @@ Commands:
   (no args)   read Claude Code hook JSON from stdin; deny an over-cap sy:spec-gate dispatch
   self-test
 """
+
 from __future__ import annotations
 
 from datetime import UTC, datetime
@@ -208,9 +209,7 @@ def _uncounted_round(path: Path, detail: object) -> str:
 
 
 def _unreadable_ledger(path: Path, detail: object) -> str:
-    return _degraded(
-        f"the dispatch ledger {path} could not be read ({detail}) and counts as zero prior dispatches"
-    )
+    return _degraded(f"the dispatch ledger {path} could not be read ({detail}) and counts as zero prior dispatches")
 
 
 _SELF_TEST_CAP = 3
@@ -229,24 +228,28 @@ def _self_test() -> None:
     live_cap, original_root = _resolved_cap, LEDGER_ROOT
     try:
         with tempfile.TemporaryDirectory() as tmp:
-            for index, case in enumerate((
-                _test_a_dispatch_that_is_not_spec_gate_allows_at_any_count,
-                _test_both_agent_tool_names_and_namespaced_types_are_recognized,
-                _test_the_cap_th_dispatch_is_the_last_one_allowed,
-                _test_a_corrupted_ledger_counts_as_zero_prior_dispatches,
-                _test_two_sessions_do_not_share_one_budget,
-                _test_the_hook_json_output_is_the_deny_contract_claude_code_reads,
-                _test_a_ledger_that_cannot_be_written_allows_an_uncounted_round,
-            )):
+            for index, case in enumerate(
+                (
+                    _test_a_dispatch_that_is_not_spec_gate_allows_at_any_count,
+                    _test_both_agent_tool_names_and_namespaced_types_are_recognized,
+                    _test_the_cap_th_dispatch_is_the_last_one_allowed,
+                    _test_a_corrupted_ledger_counts_as_zero_prior_dispatches,
+                    _test_two_sessions_do_not_share_one_budget,
+                    _test_the_hook_json_output_is_the_deny_contract_claude_code_reads,
+                    _test_a_ledger_that_cannot_be_written_allows_an_uncounted_round,
+                )
+            ):
                 globals()["LEDGER_ROOT"] = Path(tmp) / f"case-{index}"
                 globals()["_resolved_cap"] = lambda: (_SELF_TEST_CAP, None)
                 case()
             globals()["_resolved_cap"] = live_cap
-            for index, case in enumerate((
-                _test_a_cap_below_one_fails_open_instead_of_locking_the_session_out,
-                _test_a_bool_or_fractional_cap_is_not_silently_coerced,
-                _test_an_unresolvable_cap_allows_and_reports_it,
-            )):
+            for index, case in enumerate(
+                (
+                    _test_a_cap_below_one_fails_open_instead_of_locking_the_session_out,
+                    _test_a_bool_or_fractional_cap_is_not_silently_coerced,
+                    _test_an_unresolvable_cap_allows_and_reports_it,
+                )
+            ):
                 globals()["LEDGER_ROOT"] = Path(tmp) / f"live-cap-{index}"
                 case()
     finally:

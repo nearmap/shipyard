@@ -4,6 +4,7 @@ Each case lives in the guard so both entry points assert the same thing; the fix
 isolation the `self-test` argv does for itself — a temporary ledger root and a pinned cap, so no test
 touches the real ~/.claude/shipyard/spec-gate-dispatch-count/ or this checkout's configured cap.
 """
+
 from __future__ import annotations
 
 import pytest

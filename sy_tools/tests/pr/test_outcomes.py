@@ -3,6 +3,7 @@
 The one `live` case reads the code host `gh` is signed in to and is deselected by default: run it with
 `pixi run pytest -m live`.
 """
+
 from __future__ import annotations
 
 from datetime import UTC, date, datetime, time, timedelta
@@ -212,8 +213,14 @@ def test_approach_marker_keeps_an_unknown_approach_id():
 
 
 def test_a_title_revert_quotes_the_whole_title():
-    row = {"repo": "acme/widget", "number": 1, "url": "https://git.example.test/acme/widget/pull/1", "title": "T",
-           "merge_commit_sha": None, "merged_at": "2026-10-01T00:00:00Z"}
+    row = {
+        "repo": "acme/widget",
+        "number": 1,
+        "url": "https://git.example.test/acme/widget/pull/1",
+        "title": "T",
+        "merge_commit_sha": None,
+        "merged_at": "2026-10-01T00:00:00Z",
+    }
 
     def pr(number: int, title: str) -> dict[str, Any]:
         return {"number": number, "title": title, "body": "", "createdAt": "2026-10-02T00:00:00Z"}
@@ -276,7 +283,10 @@ def test_live_fetch_and_failed_checks_query_against_the_newest_merged_pr():
     """First pages only: the newest merged PR's creation day, by its author, plus one failed-checks query."""
     listed = subprocess.run(
         ["gh", "pr", "list", "--state", "merged", "--limit", "1", "--json", "url,author,createdAt"],
-        capture_output=True, text=True, check=True, stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        check=True,
+        stdin=subprocess.DEVNULL,
     )
     [newest] = json.loads(listed.stdout)
     owner, name = newest["url"].split("/")[3:5]
@@ -291,8 +301,10 @@ def test_live_fetch_and_failed_checks_query_against_the_newest_merged_pr():
         assert keys <= set(row), (row["url"], keys - set(row))
 
     # A green PR never sends the failed-checks query, so send it once for one commit of the same search.
-    q = f"repo:{repo} is:pr created:{day.isoformat()}..{(until - timedelta(seconds=1)).isoformat()} " \
+    q = (
+        f"repo:{repo} is:pr created:{day.isoformat()}..{(until - timedelta(seconds=1)).isoformat()} "
         f"sort:created-asc author:{login}"
+    )
     page = outcomes.run_graphql(outcomes.PR_QUERY, {"q": q, "first": 1, "after": None}, host=host)
     commit_id = page["search"]["nodes"][0]["commits"]["nodes"][0]["commit"]["id"]
     [node] = outcomes.run_graphql(outcomes.FAILED_CHECKS_QUERY, {"ids": [commit_id]}, host=host)["nodes"]

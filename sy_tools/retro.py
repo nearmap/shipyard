@@ -1033,9 +1033,7 @@ def _code_size(p: dict[str, Any], clones: dict[str, Path | None]) -> dict[str, A
     clone = clones.get(p["repo"])
     paths = [f["path"] for f in files]
     marked = review_bundle.generated_paths(clone, paths, source="HEAD") if clone else set()
-    generated = {
-        x for x in paths if x in marked or any(fnmatch(Path(x).name, g) for g in review_bundle.SKIP)
-    }
+    generated = {x for x in paths if x in marked or any(fnmatch(Path(x).name, g) for g in review_bundle.SKIP)}
     return {
         "code_lines": sum(f["additions"] + f["deletions"] for f in files if f["path"] not in generated),
         "generated_files": len(generated),
@@ -1255,7 +1253,12 @@ def _gate_round_costs(rows: list[dict[str, Any]], prs: list[dict[str, Any]], pri
     """
     pr_of = {s: p for p in prs for s in p["sessions"]}
     empty = {
-        "dispatches": 0, "usd": 0.0, "accepted_breaking": 0, "rounds_with_breaking": 0, "unlogged": 0, "evidence": []
+        "dispatches": 0,
+        "usd": 0.0,
+        "accepted_breaking": 0,
+        "rounds_with_breaking": 0,
+        "unlogged": 0,
+        "evidence": [],
     }
     by: dict[str, dict[str, dict[str, Any]]] = {"round": {}, "repo": {}, "path": {}}
     sources: Counter[str] = Counter()
@@ -1700,9 +1703,7 @@ def _split_share(rows: list[dict[str, Any]], shares: Counter, prices: dict[str, 
     return {**{k: round(v) for k, v in tokens.items()}, "usd_estimate": usd_estimate, **flags}
 
 
-def _session_table(
-    roots: list[Path], window: tuple[datetime, datetime], out: Path
-) -> tuple[list[dict[str, Any]], int]:
+def _session_table(roots: list[Path], window: tuple[datetime, datetime], out: Path) -> tuple[list[dict[str, Any]], int]:
     """The session table for sessions overlapping `[start, end)`, and how many headless sessions it left out.
 
     A table already in `out` is reused when `sessions.meta.json` shows it was built by this version from these roots
@@ -1749,7 +1750,9 @@ _STRICT_VALIDATOR = jsonschema.validators.extend(
 def _transcript_key(r: dict[str, Any], facet_schema: str) -> dict[str, int | str | None]:
     st = (Path(r["projects_root"]) / r["project_dir"] / f"{r['session_id']}.jsonl").stat()
     return {
-        "size": st.st_size, "mtime": st.st_mtime_ns, "facet_schema": facet_schema,
+        "size": st.st_size,
+        "mtime": st.st_mtime_ns,
+        "facet_schema": facet_schema,
         "forked_from": r.get("forked_from"),
     }
 

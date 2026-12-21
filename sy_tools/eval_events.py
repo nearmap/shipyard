@@ -10,6 +10,7 @@ Commands:
   PYTHONPATH="${CLAUDE_PLUGIN_ROOT}" python -P -m sy_tools.eval_events hook
       Read Claude Code hook JSON from stdin; append an event line if enabled.
 """
+
 from __future__ import annotations
 
 # A hook runs this on whatever bare `python` is on `PATH`, so the import graph

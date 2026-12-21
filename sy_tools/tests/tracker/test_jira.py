@@ -6,6 +6,7 @@ The fake token is planted in the environment the same way the real one lives the
 through a real `httpx2.MockTransport` rather than a stub of `request`, so the adapter's own
 exception mapping and its own timeout are what get exercised.
 """
+
 from __future__ import annotations
 
 import base64
@@ -94,9 +95,16 @@ def _transport(monkeypatch, *responses: object) -> list[dict]:
     queue = list(responses) or [None]
 
     async def fake_request(method, url, auth, data=None, headers=None, *, transport=None, binary=False):
-        calls.append({
-            "method": method, "url": url, "auth": auth, "data": data, "headers": headers or {}, "binary": binary,
-        })
+        calls.append(
+            {
+                "method": method,
+                "url": url,
+                "auth": auth,
+                "data": data,
+                "headers": headers or {},
+                "binary": binary,
+            }
+        )
         answer = queue.pop(0) if len(queue) > 1 else queue[0]
         if isinstance(answer, BaseException):
             raise answer
@@ -115,9 +123,16 @@ def _routed(monkeypatch, *matched: tuple[str, object]) -> list[dict]:
     calls: list[dict] = []
 
     async def fake_request(method, url, auth, data=None, headers=None, *, transport=None, binary=False):
-        calls.append({
-            "method": method, "url": url, "auth": auth, "data": data, "headers": headers or {}, "binary": binary,
-        })
+        calls.append(
+            {
+                "method": method,
+                "url": url,
+                "auth": auth,
+                "data": data,
+                "headers": headers or {},
+                "binary": binary,
+            }
+        )
         for fragment, answer in matched:
             if fragment in url:
                 return (200, answer)
@@ -170,7 +185,10 @@ async def test_attach_artifact_posts_a_verified_multipart_upload(credentials, ar
     assert b"\r\n\r\ntranscript body\n\r\n" in body, "the file bytes must follow the blank line verbatim"
     assert body.endswith(f"--{boundary}--\r\n".encode()), body[-80:]
     assert evidence == {
-        "issue": "PROJ-1", "filename": artifact.name, "id": "10501", "size": 16,
+        "issue": "PROJ-1",
+        "filename": artifact.name,
+        "id": "10501",
+        "size": 16,
         "created": "2026-07-30T00:00:00.000+0000",
     }
     assert capsys.readouterr().out == "", "nothing in the adapter may write to stdout: it carries JSON-RPC frames"
@@ -265,6 +283,7 @@ async def test_a_stalled_call_is_bounded_and_becomes_a_tracker_error(raised):
 @pytest.mark.anyio
 async def test_a_non_json_2xx_body_becomes_a_tracker_error():
     """A proxy or SSO wall can answer 200 with HTML; that must map, not escape as a JSONDecodeError."""
+
     def handler(request: httpx2.Request) -> httpx2.Response:
         return httpx2.Response(200, content=b"<html>sign in</html>")
 
@@ -275,6 +294,7 @@ async def test_a_non_json_2xx_body_becomes_a_tracker_error():
 @pytest.mark.anyio
 async def test_a_rejected_call_becomes_a_tracker_error_naming_the_status():
     """A non-2xx is a failure, reported with its status and Jira's own detail — and no credential."""
+
     def handler(request: httpx2.Request) -> httpx2.Response:
         return httpx2.Response(403, json={"errorMessages": ["You do not have permission to attach files"]})
 
@@ -362,8 +382,11 @@ async def test_a_site_carrying_userinfo_is_refused_without_echoing_it(monkeypatc
 # trimmed to the fields the adapter reads. Shapes are all the measurement covers: which end of a link
 # carries which role is a separate claim, asserted per test rather than vouched for by this banner.
 
-ADF_BODY = {"type": "doc", "version": 1, "content": [{"type": "paragraph", "content": [
-    {"type": "text", "text": "Body line."}]}]}
+ADF_BODY = {
+    "type": "doc",
+    "version": 1,
+    "content": [{"type": "paragraph", "content": [{"type": "text", "text": "Body line."}]}],
+}
 
 ISSUE: dict[str, Any] = {
     "id": "10001",
@@ -389,27 +412,38 @@ ISSUE: dict[str, Any] = {
 """One issue as `GET /issue/{id}?fields=...` returns it: its blocker is `PROJ-6`, and it blocks `PROJ-5`."""
 
 THREAD: dict[str, Any] = {
-    "comments": [{
-        "id": "20001", "author": {"displayName": "Ship Bot"},
-        "created": "2026-07-30T00:00:00.000+0000", "body": ADF_BODY,
-    }],
-    "maxResults": 50, "startAt": 0, "total": 1,
+    "comments": [
+        {
+            "id": "20001",
+            "author": {"displayName": "Ship Bot"},
+            "created": "2026-07-30T00:00:00.000+0000",
+            "body": ADF_BODY,
+        }
+    ],
+    "maxResults": 50,
+    "startAt": 0,
+    "total": 1,
 }
 
 SEARCH_PAGE = {
     "isLast": False,
     "nextPageToken": "eyJzdGFydEF0Ijo1MH0",
-    "issues": [{
-        "id": "10001", "key": "PROJ-7",
-        "fields": {k: ISSUE["fields"][k] for k in ("summary", "status", "issuetype", "parent", "labels")},
-    }],
+    "issues": [
+        {
+            "id": "10001",
+            "key": "PROJ-7",
+            "fields": {k: ISSUE["fields"][k] for k in ("summary", "status", "issuetype", "parent", "labels")},
+        }
+    ],
 }
 """A `POST /search/jql` page: no `total` and no `startAt` exist on this endpoint, so nothing may read them."""
 
-TRANSITIONS = {"transitions": [
-    {"id": "31", "name": "Start work", "to": {"name": "in progress"}},
-    {"id": "6", "name": "In Progress", "to": {"name": "In Review"}},
-]}
+TRANSITIONS = {
+    "transitions": [
+        {"id": "31", "name": "Start work", "to": {"name": "in progress"}},
+        {"id": "6", "name": "In Progress", "to": {"name": "In Review"}},
+    ]
+}
 """Deliberately adversarial: transition 6 is *named* for the column transition 31 actually reaches."""
 
 STATUS_READ = {"fields": {"status": {"name": "In Progress"}}}
@@ -432,11 +466,14 @@ async def test_preflight_reads_the_account_and_the_configured_project(credential
 
     facts = await adapter.JiraAdapter().preflight()
 
-    assert [(c["method"], c["url"]) for c in calls] == [
-        ("GET", MYSELF), ("GET", f"{BASE}/project/{FAKE_PROJECT}")
-    ], f"preflight must read the account and the project, and nothing else: {calls}"
+    assert [(c["method"], c["url"]) for c in calls] == [("GET", MYSELF), ("GET", f"{BASE}/project/{FAKE_PROJECT}")], (
+        f"preflight must read the account and the project, and nothing else: {calls}"
+    )
     assert facts == {
-        "ok": True, "site": f"https://{FAKE_SITE}", "account_id": MYSELF_BODY["accountId"], "project": FAKE_PROJECT,
+        "ok": True,
+        "site": f"https://{FAKE_SITE}",
+        "account_id": MYSELF_BODY["accountId"],
+        "project": FAKE_PROJECT,
     }, facts
 
 
@@ -529,8 +566,11 @@ async def test_create_issue_posts_a_typed_issue_without_a_reporter(credentials, 
     assert fields["description"]["type"] == "doc", f"the body must be sent as rich text: {fields['description']}"
     assert fields.get("parent") == ({"key": parent} if parent else None), f"parent sent wrongly: {fields}"
     assert created == {
-        "id": "PROJ-7", "url": f"https://{FAKE_SITE}/browse/PROJ-7", "type": "task",
-        "title": "Ship the thing", "parent": parent,
+        "id": "PROJ-7",
+        "url": f"https://{FAKE_SITE}/browse/PROJ-7",
+        "type": "task",
+        "title": "Ship the thing",
+        "parent": parent,
     }
 
 
@@ -566,8 +606,20 @@ async def test_get_issue_reads_canonical_fields_markdown_and_only_the_blockers(c
     assert "*all" not in calls[0]["url"], "a read must name its fields, not pull every custom field"
     assert calls[1]["url"].startswith(f"{BASE}/issue/PROJ-7/comment?maxResults="), calls[1]["url"]
     assert set(full) == {
-        "id", "title", "body", "status", "type", "parent", "children", "children_truncated", "labels",
-        "dependencies", "links", "url", "comments", "comments_truncated",
+        "id",
+        "title",
+        "body",
+        "status",
+        "type",
+        "parent",
+        "children",
+        "children_truncated",
+        "labels",
+        "dependencies",
+        "links",
+        "url",
+        "comments",
+        "comments_truncated",
     }, (
         "the content keys are the cross-adapter contract; the `*_truncated` flags are per-adapter, each "
         f"naming a list that tracker's own API can silently clip — github reports `dependencies_truncated` "
@@ -585,7 +637,9 @@ async def test_get_issue_reads_canonical_fields_markdown_and_only_the_blockers(c
     assert full["body"].strip() == "Body line.", f"the rich-text body was not converted: {full['body']!r}"
     comment = full["comments"][0]
     assert len(full["comments"]) == 1 and {k: comment[k] for k in ("id", "author", "created")} == {
-        "id": "20001", "author": "Ship Bot", "created": "2026-07-30T00:00:00.000+0000",
+        "id": "20001",
+        "author": "Ship Bot",
+        "created": "2026-07-30T00:00:00.000+0000",
     }, f"the comment shape is part of the frozen contract: {full['comments']}"
     assert comment["body"].strip() == "Body line.", "comment bodies cross this seam as Markdown"
 
@@ -599,7 +653,8 @@ async def test_get_issue_with_a_heading_returns_only_the_newest_comment_under_it
             {"id": str(i), "author": {"displayName": "Bot"}, "created": "", "body": adf.markdown_to_adf(b)}
             for i, b in enumerate(bodies)
         ],
-        "startAt": 0, "total": 3,
+        "startAt": 0,
+        "total": 3,
     }
     _transport(monkeypatch, ISSUE, thread)
 
@@ -612,9 +667,14 @@ async def test_get_issue_with_a_heading_returns_only_the_newest_comment_under_it
 @pytest.mark.anyio
 async def test_get_issue_survives_an_issue_with_no_body_no_children_and_no_comments(credentials, monkeypatch):
     """Jira returns `description: null` for an empty body; that is an empty string, not a failure."""
-    bare = {"fields": {
-        "summary": "Bare", "description": None, "status": {"name": "Backlog"}, "issuetype": {"name": "Bug"},
-    }}
+    bare = {
+        "fields": {
+            "summary": "Bare",
+            "description": None,
+            "status": {"name": "Backlog"},
+            "issuetype": {"name": "Bug"},
+        }
+    }
     _transport(monkeypatch, bare, {"comments": []})
 
     full = await adapter.JiraAdapter().get_issue("PROJ-7")
@@ -638,9 +698,7 @@ async def test_get_issue_survives_an_issue_with_no_body_no_children_and_no_comme
     ],
     ids=["complete", "counted-short", "full-page-with-no-total"],
 )
-async def test_get_issue_says_whether_the_comment_page_left_anything_out(
-    credentials, monkeypatch, thread, truncated
-):
+async def test_get_issue_says_whether_the_comment_page_left_anything_out(credentials, monkeypatch, thread, truncated):
     """A clipped thread reads exactly like a quiet issue, so the bound has to be visible."""
     _transport(monkeypatch, ISSUE, thread)
 
@@ -688,10 +746,26 @@ EPIC: dict[str, Any] = {
 
 EPIC_CHILDREN = {
     "issues": [
-        {"key": "PROJ-8", "fields": {"summary": "First task", "status": {"name": "Ready for Build"},
-                                     "issuetype": {"name": "Task"}, "parent": {"key": "PROJ-1"}, "labels": []}},
-        {"key": "PROJ-9", "fields": {"summary": "A bug", "status": {"name": "Closed"},
-                                     "issuetype": {"name": "Bug"}, "parent": {"key": "PROJ-1"}, "labels": []}},
+        {
+            "key": "PROJ-8",
+            "fields": {
+                "summary": "First task",
+                "status": {"name": "Ready for Build"},
+                "issuetype": {"name": "Task"},
+                "parent": {"key": "PROJ-1"},
+                "labels": [],
+            },
+        },
+        {
+            "key": "PROJ-9",
+            "fields": {
+                "summary": "A bug",
+                "status": {"name": "Closed"},
+                "issuetype": {"name": "Bug"},
+                "parent": {"key": "PROJ-1"},
+                "labels": [],
+            },
+        },
     ],
 }
 """The `parent = "PROJ-1"` search page an Epic's children actually come back on."""
@@ -763,9 +837,18 @@ async def test_get_issue_searches_for_the_children_of_any_type_that_is_not_a_kno
 
 
 OTHER_PROJECT_CHILDREN = {
-    "issues": [{"key": "OTHER-8", "fields": {"summary": "A task on another board", "status": {"name": "Closed"},
-                                             "issuetype": {"name": "Task"}, "parent": {"key": "OTHER-1"},
-                                             "labels": []}}],
+    "issues": [
+        {
+            "key": "OTHER-8",
+            "fields": {
+                "summary": "A task on another board",
+                "status": {"name": "Closed"},
+                "issuetype": {"name": "Task"},
+                "parent": {"key": "OTHER-1"},
+                "labels": [],
+            },
+        }
+    ],
 }
 """The child page for an Epic outside the configured project — the read that used to come back empty."""
 
@@ -779,9 +862,7 @@ async def test_get_issue_reads_the_children_of_an_epic_outside_the_configured_pr
     such a search with zero issues rather than an error, so nothing else could notice.
     """
     epic = {"key": "OTHER-1", "fields": EPIC["fields"]}
-    calls = _routed(
-        monkeypatch, ("/comment", THREAD), ("/search/jql", OTHER_PROJECT_CHILDREN), ("/issue/", epic)
-    )
+    calls = _routed(monkeypatch, ("/comment", THREAD), ("/search/jql", OTHER_PROJECT_CHILDREN), ("/issue/", epic))
 
     full = await adapter.JiraAdapter().get_issue("OTHER-1")
 
@@ -792,9 +873,18 @@ async def test_get_issue_reads_the_children_of_an_epic_outside_the_configured_pr
 
 
 MIGRATED_CHILDREN = {
-    "issues": [{"key": "NEW-4", "fields": {"summary": "A child on the board the parent moved to",
-                                           "status": {"name": "In Progress"}, "issuetype": {"name": "Task"},
-                                           "parent": {"key": "MOVED-1"}, "labels": []}}],
+    "issues": [
+        {
+            "key": "NEW-4",
+            "fields": {
+                "summary": "A child on the board the parent moved to",
+                "status": {"name": "In Progress"},
+                "issuetype": {"name": "Task"},
+                "parent": {"key": "MOVED-1"},
+                "labels": [],
+            },
+        }
+    ],
 }
 """Children whose keys share no prefix with their own parent — a moved Epic, or a cross-project hierarchy."""
 
@@ -1018,9 +1108,7 @@ async def test_a_blocks_link_whose_counterpart_names_no_issue_is_not_reported_as
 
 
 @pytest.mark.anyio
-async def test_a_dependency_read_back_through_a_drifted_field_is_not_reported_as_verified(
-    credentials, monkeypatch
-):
+async def test_a_dependency_read_back_through_a_drifted_field_is_not_reported_as_verified(credentials, monkeypatch):
     """The read-back that proves a link's direction goes through the same parse, so it fails too.
 
     Reading the links as empty here reported a dependency as verified that was never seen, which is
@@ -1058,15 +1146,17 @@ async def test_find_issues_searches_the_supported_endpoint_with_scoped_jql(crede
     )
     assert body["maxResults"] == 5 and body["fields"] == list(adapter.SUMMARY_FIELDS), body
     assert page == {
-        "issues": [{
-            "id": "PROJ-7",
-            "title": "Ship the thing",
-            "status": "in-review",
-            "type": "task",
-            "parent": "PROJ-1",
-            "labels": ["decomposed", "shipyard"],
-            "url": f"https://{FAKE_SITE}/browse/PROJ-7",
-        }],
+        "issues": [
+            {
+                "id": "PROJ-7",
+                "title": "Ship the thing",
+                "status": "in-review",
+                "type": "task",
+                "parent": "PROJ-1",
+                "labels": ["decomposed", "shipyard"],
+                "url": f"https://{FAKE_SITE}/browse/PROJ-7",
+            }
+        ],
         "count": 1,
         "is_last": False,
         "next_page_token": "eyJzdGFydEF0Ijo1MH0",
@@ -1098,9 +1188,7 @@ async def test_find_issues_sends_a_returned_cursor_back_and_omits_it_on_a_first_
     """
     calls = _transport(monkeypatch, SEARCH_PAGE)
     first = await adapter.JiraAdapter().find_issues()
-    assert "nextPageToken" not in _sent(calls[0]), (
-        f"a first page must not claim to resume a cursor: {_sent(calls[0])}"
-    )
+    assert "nextPageToken" not in _sent(calls[0]), f"a first page must not claim to resume a cursor: {_sent(calls[0])}"
 
     resumed = _transport(monkeypatch, SEARCH_PAGE)
     await adapter.JiraAdapter().find_issues(page_token=first["next_page_token"])
@@ -1274,7 +1362,8 @@ async def test_assign_reads_the_account_once_and_reuses_it(credentials, monkeypa
         f"the account id must be cached per instance, got {[c['url'] for c in calls]}"
     )
     assert [(c["method"], c["url"]) for c in calls[1:]] == [
-        ("PUT", f"{BASE}/issue/PROJ-7/assignee"), ("PUT", f"{BASE}/issue/PROJ-8/assignee")
+        ("PUT", f"{BASE}/issue/PROJ-7/assignee"),
+        ("PUT", f"{BASE}/issue/PROJ-8/assignee"),
     ], calls
     assert _sent(calls[1]) == {"accountId": MYSELF_BODY["accountId"]}
     assert first == {"id": "PROJ-7", "assignee": MYSELF_BODY["accountId"]}
@@ -1307,7 +1396,9 @@ async def test_add_dependency_posts_the_blocker_inward_and_reads_the_link_back(c
 
     assert (calls[0]["method"], calls[0]["url"]) == ("POST", f"{BASE}/issueLink"), calls
     assert _sent(calls[0]) == {
-        "type": {"name": "Blocks"}, "inwardIssue": {"key": "PROJ-5"}, "outwardIssue": {"key": "PROJ-7"},
+        "type": {"name": "Blocks"},
+        "inwardIssue": {"key": "PROJ-5"},
+        "outwardIssue": {"key": "PROJ-7"},
     }, f"the blocker belongs on the inward end in Jira's model: {_sent(calls[0])}"
     assert calls[1]["url"] == f"{BASE}/issue/PROJ-5?fields=issuelinks", "the link is read back from the blocker"
     assert result == {"id": "PROJ-7", "blocked_by": "PROJ-5", "verified": True}
@@ -1405,7 +1496,8 @@ async def test_post_comment_sends_lists_and_code_as_rich_text_nodes(credentials,
     types = [node.get("type") for node in _sent(calls[0])["body"]["content"]]
     assert {"bulletList", "codeBlock"} <= set(types), f"nodes dropped on the way to Jira: {types}"
     assert result == {
-        "id": "PROJ-7", "comment_id": "20001",
+        "id": "PROJ-7",
+        "comment_id": "20001",
         "url": f"https://{FAKE_SITE}/browse/PROJ-7?focusedCommentId=20001",
     }
 
@@ -1560,18 +1652,14 @@ async def test_an_attachment_id_names_one_of_two_uploads_sharing_a_filename(cred
 
 
 @pytest.mark.anyio
-async def test_an_attachment_still_on_the_issue_after_a_204_is_a_failed_replace(
-    credentials, monkeypatch, artifact
-):
+async def test_an_attachment_still_on_the_issue_after_a_204_is_a_failed_replace(credentials, monkeypatch, artifact):
     """The 204 says Jira accepted the delete; only the re-read says the old file is off the issue.
 
     Driven through `attachment_update` because the shared `_delete_attachment` verification this pins has
     no other public caller: there is no standalone delete verb on the seam.
     """
     echoed = [{"id": "10999", "filename": ARTIFACT_NAME}]
-    _transport(
-        monkeypatch, _attachments(_attachment()), echoed, (204, None), _attachments(_attachment())
-    )
+    _transport(monkeypatch, _attachments(_attachment()), echoed, (204, None), _attachments(_attachment()))
 
     with pytest.raises(TrackerError, match="still on PROJ-7"):
         await adapter.JiraAdapter().attachment_update("PROJ-7", artifact)
@@ -1582,9 +1670,7 @@ async def test_attachment_update_uploads_first_then_deletes_every_namesake(crede
     """The order is the safety: the old artifact only goes once the new one is confirmed on the issue."""
     echoed = [{"id": "10999", "filename": ARTIFACT_NAME, "size": 16, "created": "2026-08-01T00:00:00.000+0000"}]
     other = _attachment("10502", filename="unrelated.txt")
-    calls = _transport(
-        monkeypatch, _attachments(_attachment("10501"), other), echoed, (204, None), _attachments(other)
-    )
+    calls = _transport(monkeypatch, _attachments(_attachment("10501"), other), echoed, (204, None), _attachments(other))
 
     replaced = await adapter.JiraAdapter().attachment_update("PROJ-7", artifact)
 
@@ -1637,9 +1723,7 @@ async def test_attachment_update_replaces_every_namesake_when_two_share_the_file
 
 
 @pytest.mark.anyio
-async def test_attachment_update_uploads_a_first_artifact_without_deleting_anything(
-    credentials, monkeypatch, artifact
-):
+async def test_attachment_update_uploads_a_first_artifact_without_deleting_anything(credentials, monkeypatch, artifact):
     calls = _transport(monkeypatch, _attachments(), [{"id": "10999", "filename": ARTIFACT_NAME}])
 
     replaced = await adapter.JiraAdapter().attachment_update("PROJ-7", artifact)
@@ -1699,9 +1783,7 @@ async def test_a_binary_fetch_follows_the_redirect_and_drops_the_credential_cros
         return httpx2.Response(302, headers={"Location": signed})
 
     auth = "Basic " + base64.b64encode(f"{FAKE_EMAIL}:{FAKE_TOKEN}".encode()).decode()
-    answer = await adapter.request(
-        "GET", CONTENT_URL, auth, transport=httpx2.MockTransport(handler), binary=True
-    )
+    answer = await adapter.request("GET", CONTENT_URL, auth, transport=httpx2.MockTransport(handler), binary=True)
 
     assert answer == (200, ARTIFACT_BYTES), f"the bytes must come back unparsed: {answer}"
     assert [url for url, _ in seen] == [CONTENT_URL, signed], f"the redirect was not followed: {seen}"
@@ -1859,8 +1941,10 @@ def test_the_agent_facing_section_becomes_a_titled_expand_node():
 
 UNTOUCHED_BODIES = [
     ("plain prose", "TL;DR: the gate passed.\n\nHEAD 6144373\n"),
-    ("a hand-authored disclosure",
-     "Intro.\n\n<details>\n\n<summary>Raw command output</summary>\n\nls -la\n\n</details>\n"),
+    (
+        "a hand-authored disclosure",
+        "Intro.\n\n<details>\n\n<summary>Raw command output</summary>\n\nls -la\n\n</details>\n",
+    ),
     ("a near-miss caption", "Intro." + _AGENT_DETAIL_OPEN.replace("judgment", "review") + "HEAD 6144373"),
 ]
 """Bodies the rewrite must leave alone, the second one authored by hand in the same tag pair."""
@@ -1928,10 +2012,16 @@ def test_a_plan_comment_reads_back_as_the_shape_the_core_tests_fixture_on():
     )
 
 
-SITE_LINK_TYPES = {"issueLinkTypes": [
-    {"id": "1", "name": "Blocks"}, {"id": "2", "name": "Relates"}, {"id": "3", "name": "Duplicate"},
-    {"id": "4", "name": "Cloners"}, {"id": "5", "name": "Problem/Incident"}, {"id": "6", "name": "Follows"},
-]}
+SITE_LINK_TYPES = {
+    "issueLinkTypes": [
+        {"id": "1", "name": "Blocks"},
+        {"id": "2", "name": "Relates"},
+        {"id": "3", "name": "Duplicate"},
+        {"id": "4", "name": "Cloners"},
+        {"id": "5", "name": "Problem/Incident"},
+        {"id": "6", "name": "Follows"},
+    ]
+}
 """A `GET /issueLinkType` response carrying the default types plus one site-specific type."""
 
 NO_LINKS = {"fields": {"issuelinks": []}}
@@ -1983,7 +2073,9 @@ async def test_add_link_posts_the_subject_inward_and_each_end_reads_its_directio
         ("GET", f"{BASE}/issue/PROJ-5?fields=issuelinks"),
     ], calls
     assert _sent(calls[2]) == {
-        "type": {"name": "Duplicate"}, "inwardIssue": {"key": "PROJ-7"}, "outwardIssue": {"key": "PROJ-5"},
+        "type": {"name": "Duplicate"},
+        "inwardIssue": {"key": "PROJ-7"},
+        "outwardIssue": {"key": "PROJ-5"},
     }, _sent(calls[2])
     assert result == {"id": "PROJ-7", "target": "PROJ-5", "kind": "duplicates", "verified": True, "created": True}
 
@@ -2022,7 +2114,10 @@ async def test_add_link_is_not_reported_when_the_read_back_cannot_find_it(creden
 async def test_a_link_types_override_replaces_the_default_type(credentials, monkeypatch):
     _link_config(monkeypatch, {"causes": "Follows"})
     calls = _transport(
-        monkeypatch, SITE_LINK_TYPES, NO_LINKS, (201, None),
+        monkeypatch,
+        SITE_LINK_TYPES,
+        NO_LINKS,
+        (201, None),
         _links_read({"type": {"name": "Follows"}, "inwardIssue": {"key": "PROJ-7"}}),
     )
 

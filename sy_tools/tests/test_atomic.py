@@ -1,4 +1,5 @@
 """The shared durable-write primitive every rewriting module depends on."""
+
 from __future__ import annotations
 
 import os

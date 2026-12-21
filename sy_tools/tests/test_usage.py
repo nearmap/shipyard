@@ -3,6 +3,7 @@
 Deterministic by construction: every transcript and ledger entry these tests read is
 written by the test, so nothing depends on whichever session happens to be running them.
 """
+
 from __future__ import annotations
 
 import json
@@ -233,11 +234,14 @@ def test_handbacks_reports_an_unreadable_subagent_tree_instead_of_a_clean_zero(t
     assert any(str(tmp_path / "s1") in warning for warning in result["warnings"]), result
 
 
-@pytest.mark.parametrize("payload", [
-    '{"reason": "already delivered", "success": false}',
-    '{\n  "success": false,\n  "reason": "already delivered"\n}',
-    [{"type": "text", "text": '{"success": false, "reason": "already delivered"}'}],
-])
+@pytest.mark.parametrize(
+    "payload",
+    [
+        '{"reason": "already delivered", "success": false}',
+        '{\n  "success": false,\n  "reason": "already delivered"\n}',
+        [{"type": "text", "text": '{"success": false, "reason": "already delivered"}'}],
+    ],
+)
 def test_handbacks_counts_a_refusal_however_its_payload_is_serialized(tmp_path, monkeypatch, payload):
     """Spacing, key order and content-block wrapping are all valid JSON; only a substring match cares."""
     monkeypatch.setattr(usage, "LEDGER_ROOT", tmp_path / "ledger")
@@ -324,8 +328,7 @@ def test_handbacks_still_merges_two_transcripts_of_one_agent_id(tmp_path, monkey
     for name, call in (("agent-a.jsonl", "call-1"), ("agent-b.jsonl", "call-2")):
         (subdir / name).write_text(
             "".join(
-                json.dumps(r) + "\n"
-                for r in [{"agent_type": "sy:slice", "agent_id": "ag-1"}, *_refusal_records(call)]
+                json.dumps(r) + "\n" for r in [{"agent_type": "sy:slice", "agent_id": "ag-1"}, *_refusal_records(call)]
             ),
             encoding="utf-8",
         )
@@ -366,7 +369,8 @@ def test_summarize_warns_instead_of_raising_on_a_line_of_invalid_utf8(tmp_path, 
     monkeypatch.setattr(usage, "LEDGER_ROOT", tmp_path / "ledger")
     main = tmp_path / "s1.jsonl"
     usage_record = {
-        "type": "assistant", "message": {"model": "claude", "usage": {"input_tokens": 3}, "stop_reason": "end_turn"}
+        "type": "assistant",
+        "message": {"model": "claude", "usage": {"input_tokens": 3}, "stop_reason": "end_turn"},
     }
     main.write_bytes(
         json.dumps(usage_record).encode("utf-8")
@@ -517,8 +521,14 @@ def _usage(kind: str | None, read: int) -> dict:
     [
         (_usage(None, 5_000), 6_000),
         (
-            {**_usage(None, 298_000), "iterations": [
-                _usage("message", 99_000), _usage("advisor_message", 99_000), _usage("message", 100_000)]},
+            {
+                **_usage(None, 298_000),
+                "iterations": [
+                    _usage("message", 99_000),
+                    _usage("advisor_message", 99_000),
+                    _usage("message", 100_000),
+                ],
+            },
             101_000,
         ),
         ({**_usage(None, 5_000), "iterations": [_usage("advisor_message", 99_000)]}, 6_000),

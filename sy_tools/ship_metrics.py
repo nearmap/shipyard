@@ -14,6 +14,7 @@ Every field but `schema`, `task`, `human_review_defects`, `gate_rounds_budget_ba
 `pregate_checkpoint_*` fields is optional: a metric genuinely unknown at ship time must be recordable as
 unknown rather than as a plausible zero, and those exceptions are the ones a finished run always knows.
 """
+
 from __future__ import annotations
 
 from typing import Literal

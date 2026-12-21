@@ -1,4 +1,5 @@
 """The one durable-write primitive, shared by every module that rewrites a file readers depend on."""
+
 from __future__ import annotations
 
 import os

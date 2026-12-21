@@ -14,6 +14,7 @@ Two invariants a caller can rely on. Every refusal is a `ConfigError`, including
 faults — an unrunnable `git`, an unreadable layer — that reaching a value at all depends on. And no
 accessor here returns a credential-shaped value: a config layer is not where a secret lives.
 """
+
 from __future__ import annotations
 
 import dataclasses
@@ -162,8 +163,12 @@ def _git_toplevel(start: Path) -> Path | None:
         # the JSON-RPC transport, and a child that inherits it can consume a frame the server was to read.
         proc = subprocess.run(
             ["git", "-C", str(start), "rev-parse", "--show-toplevel"],
-            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, check=False,
-            stdin=subprocess.DEVNULL, timeout=GIT_TIMEOUT_SECONDS,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+            check=False,
+            stdin=subprocess.DEVNULL,
+            timeout=GIT_TIMEOUT_SECONDS,
         )
     # Only the timeout raises the transient subclass: a hang can come out differently next call, an
     # absent binary cannot, and `repo_root` memoizes accordingly.
@@ -197,8 +202,12 @@ def _git_common_dir(start: Path) -> Path | None:
         # whose `.parent.name` is the empty string.
         proc = subprocess.run(
             ["git", "-C", str(start), "rev-parse", "--path-format=absolute", "--git-common-dir"],
-            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, check=False,
-            stdin=subprocess.DEVNULL, timeout=GIT_TIMEOUT_SECONDS,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+            check=False,
+            stdin=subprocess.DEVNULL,
+            timeout=GIT_TIMEOUT_SECONDS,
         )
     except subprocess.TimeoutExpired:
         raise _TransientConfigError(
@@ -234,8 +243,12 @@ def _configured_worktree(common: Path) -> Path | None:
         try:
             proc = subprocess.run(
                 ["git", "config", "--file", str(common / filename), "--get", "core.worktree"],
-                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, check=False,
-                stdin=subprocess.DEVNULL, timeout=GIT_TIMEOUT_SECONDS,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                text=True,
+                check=False,
+                stdin=subprocess.DEVNULL,
+                timeout=GIT_TIMEOUT_SECONDS,
             )
         except subprocess.TimeoutExpired:
             raise _TransientConfigError(
@@ -262,8 +275,12 @@ def _is_resolved_working_tree(candidate: Path, common: Path) -> bool:
     try:
         proc = subprocess.run(
             ["git", "-C", str(candidate), "rev-parse", "--is-inside-work-tree"],
-            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, check=False,
-            stdin=subprocess.DEVNULL, timeout=GIT_TIMEOUT_SECONDS,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+            check=False,
+            stdin=subprocess.DEVNULL,
+            timeout=GIT_TIMEOUT_SECONDS,
         )
     except subprocess.TimeoutExpired:
         raise _TransientConfigError(
@@ -396,8 +413,7 @@ def show() -> dict:
         "provenance": provenance,
         "fingerprint": fingerprint(),
         "layers": [
-            {"label": label, "path": str(path), "present": path.is_file()}
-            for label, path in layers(resolved_root())
+            {"label": label, "path": str(path), "present": path.is_file()} for label, path in layers(resolved_root())
         ],
     }
 
@@ -613,9 +629,7 @@ def repo_scratch_dir(start: Path | None = None) -> Path:
     if checkout is not None:
         guarded_set.append(checkout)
     for guarded in guarded_set:
-        if _same_directory(directory, guarded) or any(
-            _same_directory(directory, parent) for parent in guarded.parents
-        ):
+        if _same_directory(directory, guarded) or any(_same_directory(directory, parent) for parent in guarded.parents):
             raise ConfigError(
                 f"the resolved scratch directory {directory.resolve()} contains a worktree of this "
                 f"repository ({guarded}). scratch.dir must not resolve to that worktree or an ancestor "
@@ -1240,7 +1254,7 @@ def _build_inputs() -> str:
         parts = [f"{f.name}:{f.read_text(encoding='utf-8')}" for f in sorted((root / "config").glob("*.json"))]
         for agent in sorted((root / "agents").glob("*.md")):
             lines = agent.read_text(encoding="utf-8").splitlines()
-            head = lines[1:lines.index("---", 1)] if lines[:1] == ["---"] else []
+            head = lines[1 : lines.index("---", 1)] if lines[:1] == ["---"] else []
             parts += [f"{agent.stem}:{line}" for line in head if line.startswith(("model:", "effort:"))]
     except (OSError, UnicodeDecodeError, ValueError) as exc:
         raise ConfigError(f"plugin build inputs could not be read: {exc}") from None

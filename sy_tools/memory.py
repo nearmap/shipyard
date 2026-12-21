@@ -13,6 +13,7 @@ readable rather than being silently re-derived under the same title.
 The write/read discipline (when a lesson is worth storing, who reads it back) lives in
 skills/shared/references/memory.md.
 """
+
 from __future__ import annotations
 
 from datetime import date
@@ -134,9 +135,7 @@ def _require_single_line(**fields: str) -> None:
     # only the stripped value is ever written: a leading or trailing break is not a corruption to refuse.
     broken = [name for name, value in fields.items() if any(c in value.strip() for c in ("\n", "\r"))]
     if broken:
-        raise ValueError(
-            f"single-line frontmatter fields must contain no newline: {', '.join(broken)}"
-        )
+        raise ValueError(f"single-line frontmatter fields must contain no newline: {', '.join(broken)}")
 
 
 def _slug(title: str) -> str:
@@ -159,7 +158,7 @@ def _frontmatter(text: str) -> str:
 
 def _body(text: str) -> str:
     match = _FRONTMATTER.match(text)
-    return text[match.end():].strip() if match else text.strip()
+    return text[match.end() :].strip() if match else text.strip()
 
 
 def _refuted_claim(text: str) -> str:

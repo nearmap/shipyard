@@ -14,6 +14,7 @@ Commands:
   PYTHONPATH="${CLAUDE_PLUGIN_ROOT}" python -P -m sy_tools.context_watch hook
       Read Claude Code hook JSON from stdin; print hook JSON on stdout when there is something to say.
 """
+
 from __future__ import annotations
 
 # Runs on whatever bare `python` is on `PATH`: stdlib-only, like `usage.py`.
@@ -58,10 +59,15 @@ def hook_output(event: dict) -> dict | None:
     if name != "PostToolUse" or not claim_band(str(event.get("session_id") or ""), band(current.context)):
         return None
     root = os.environ.get("CLAUDE_PLUGIN_ROOT", "<shipyard plugin root>")
-    return {"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": (
-        f"sy: main-thread context is about {current.context // 1000}k tokens. "
-        f"Apply {root}/skills/shared/references/context-recycle.md at the next phase boundary."
-    )}}
+    return {
+        "hookSpecificOutput": {
+            "hookEventName": "PostToolUse",
+            "additionalContext": (
+                f"sy: main-thread context is about {current.context // 1000}k tokens. "
+                f"Apply {root}/skills/shared/references/context-recycle.md at the next phase boundary."
+            ),
+        }
+    }
 
 
 def band(tokens: int) -> int:

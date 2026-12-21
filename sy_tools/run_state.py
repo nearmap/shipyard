@@ -8,6 +8,7 @@ Commands:
       SessionStart: print the resume block of the run this session's transcript last wrote, else of the run this
       branch's ticket drives, or nothing when there is none.
 """
+
 from __future__ import annotations
 
 # A hook on bare `python`: stdlib only, hence JSON state and `ship_scalars` over a YAML library.
@@ -30,11 +31,24 @@ LIST_FIELDS = ("open_threads", "dont_reread")
 CALLER_FIELDS = (*TEXT_FIELDS, *LIST_FIELDS, "done", "decisions")
 REQUIRED = ("workflow", "resume_command", "next")
 ORDER = (
-    "workflow", "ticket", "repo", "resume_command", "updated_at", "goal", "decisions", "done", "open_threads", "next",
-    "dont_reread", "tracker_record",
+    "workflow",
+    "ticket",
+    "repo",
+    "resume_command",
+    "updated_at",
+    "goal",
+    "decisions",
+    "done",
+    "open_threads",
+    "next",
+    "dont_reread",
+    "tracker_record",
 )
-STATE_TOOLS = tuple(f"{prefix}{name}" for prefix in ("mcp__plugin_sy_sy__", "mcp__sy__")
-                    for name in ("run_state", "ship_phase", "ship_state_update", "ship_gate_round"))
+STATE_TOOLS = tuple(
+    f"{prefix}{name}"
+    for prefix in ("mcp__plugin_sy_sy__", "mcp__sy__")
+    for name in ("run_state", "ship_phase", "ship_state_update", "ship_gate_round")
+)
 SHIP_KEYS = ("task", "worktree", "pr", "phase_active", "phase_checkpoint", "gate_rounds_total", "bail")
 MAX_THREADS = 6
 TICKET = re.compile(r"[A-Za-z][A-Za-z0-9_]*-\d+")
@@ -183,8 +197,11 @@ def block(path: Path, state: dict[str, Any]) -> str:
         f"sy: active run {state.get('workflow')} {state.get('ticket')}; resume with `{state.get('resume_command')}`. "
         f"Run-state: {path}, updated {state.get('updated_at')}.",
         f"next: {state.get('next')}",
-        *([f"decisions: {len(state['decisions'])} in the run-state; read them before acting"]
-          if state.get("decisions") else []),
+        *(
+            [f"decisions: {len(state['decisions'])} in the run-state; read them before acting"]
+            if state.get("decisions")
+            else []
+        ),
         *(["open threads:"] if threads else []),
         *(f"- {t}" for t in threads[:MAX_THREADS]),
         *([f"- (+{len(threads) - MAX_THREADS} more in the run-state)"] if len(threads) > MAX_THREADS else []),

@@ -1,4 +1,5 @@
 """`run_state`: the tool's merge and round trip, and the SessionStart hook's resume block."""
+
 from __future__ import annotations
 
 import io
@@ -44,8 +45,12 @@ def _hook(monkeypatch, capsys, cwd: Path, transcript: Path | None = None) -> tup
 def test_the_tool_merges_named_fields_and_reads_back_what_it_wrote(tmp_path, monkeypatch):
     monkeypatch.setattr(server.config, "scratch_dir", lambda ticket: tmp_path)
     first = {
-        "workflow": "mvp", "resume_command": "/sy:mvp PROJ-1", "next": "deploy", "goal": "ship it",
-        "done": [{"item": "login page", "evidence": "abc123 smoke pass"}], "open_threads": ["flaky test"],
+        "workflow": "mvp",
+        "resume_command": "/sy:mvp PROJ-1",
+        "next": "deploy",
+        "goal": "ship it",
+        "done": [{"item": "login page", "evidence": "abc123 smoke pass"}],
+        "open_threads": ["flaky test"],
     }
     server.run_state("PROJ-1", first)
     written = server.run_state("PROJ-1", {"next": "harvest"})["state"]
@@ -75,9 +80,14 @@ def test_the_hook_prints_the_branch_tickets_mvp_run_state(tmp_path, scratch, mon
     cwd = _checkout(tmp_path, "PROJ-1/build")
     (scratch / "PROJ-1").mkdir()
     state = {
-        "workflow": "mvp", "ticket": "PROJ-1", "repo": "repo", "resume_command": "/sy:mvp PROJ-1",
-        "updated_at": "2026-11-29T00:00:00+00:00", "next": "deploy to staging",
-        "open_threads": [f"thread {i}" for i in range(8)], "tracker_record": "comment 1001",
+        "workflow": "mvp",
+        "ticket": "PROJ-1",
+        "repo": "repo",
+        "resume_command": "/sy:mvp PROJ-1",
+        "updated_at": "2026-11-29T00:00:00+00:00",
+        "next": "deploy to staging",
+        "open_threads": [f"thread {i}" for i in range(8)],
+        "tracker_record": "comment 1001",
         "decisions": [{"decision": "d1", "why": "w"}, {"decision": "d2", "why": "w"}],
     }
     seeded = scratch / "PROJ-1" / run_state.FILENAME
@@ -109,7 +119,10 @@ def test_the_hook_derives_a_ship_block_without_writing_the_state(tmp_path, scrat
     assert {k: str(v) for k, v in read.items()} == {k: str(parsed[k]) for k in run_state.SHIP_KEYS}, read
     seeded = "task: T-1  # seeded by hand\npr: 'PR #4'  # draft\nphase_checkpoint: 'a #b\n  c'\nphase_active: null\n"
     assert run_state.ship_scalars(seeded, shipped) == {
-        "task": "T-1", "pr": "PR #4", "phase_checkpoint": "a #b c", "phase_active": None,
+        "task": "T-1",
+        "pr": "PR #4",
+        "phase_checkpoint": "a #b c",
+        "phase_active": None,
     }, "a hand-seeded file's comments and quoted scalars must read as YAML reads them"
     assert shipped.read_text(encoding="utf-8") == seeded_ship, "the hook must never write ship state"
     shipped.write_text(SHIP_FIXTURE.read_text(encoding="utf-8"), encoding="utf-8")
@@ -123,16 +136,23 @@ def test_the_hook_prints_only_the_run_this_sessions_transcript_wrote(tmp_path, s
         path.write_text(json.dumps({"workflow": "spike", "repo": repo, "next": f"{ticket} next"}), encoding="utf-8")
     main = _checkout(tmp_path, "main")
 
-    def session(name: str, *calls: tuple[str, dict, object], sidechain: bool = False, is_error: bool = False,
-                raw: bool = False) -> Path:
+    def session(
+        name: str, *calls: tuple[str, dict, object], sidechain: bool = False, is_error: bool = False, raw: bool = False
+    ) -> Path:
         lines = []
         for i, (tool, arguments, result) in enumerate(calls):
             use = {"type": "tool_use", "id": f"{name}{i}", "name": f"mcp__plugin_sy_sy__{tool}", "input": arguments}
             content = result if raw or isinstance(result, str) else json.dumps(result)
-            done = {"type": "tool_result", "tool_use_id": f"{name}{i}", "content": content,
-                    **({"is_error": True} if is_error else {})}
-            lines += [{"type": "assistant", "isSidechain": sidechain, "message": {"content": [use]}},
-                      {"type": "user", "isSidechain": sidechain, "message": {"content": [done]}}]
+            done = {
+                "type": "tool_result",
+                "tool_use_id": f"{name}{i}",
+                "content": content,
+                **({"is_error": True} if is_error else {}),
+            }
+            lines += [
+                {"type": "assistant", "isSidechain": sidechain, "message": {"content": [use]}},
+                {"type": "user", "isSidechain": sidechain, "message": {"content": [done]}},
+            ]
         path = tmp_path / f"{name}.jsonl"
         path.write_text("".join(json.dumps(line) + "\n" for line in lines), encoding="utf-8")
         return path
@@ -144,15 +164,22 @@ def test_the_hook_prints_only_the_run_this_sessions_transcript_wrote(tmp_path, s
     assert "PROJ-3 next" in out and "PROJ-2" not in out, f"the newest write is this session's run: {out}"
     _, out, _ = _hook(monkeypatch, capsys, main, session("b", wrote("PROJ-2")))
     assert "PROJ-2 next" in out and "PROJ-3" not in out, f"another session's run must not leak in: {out}"
-    gate = [("ship_gate_round", {"task": "PROJ-2", **arguments}, {"path": str(scratch / "PROJ-2" / run_state.FILENAME)})
-            for arguments in ({}, {"human_thread_fix": False})]
+    gate = [
+        ("ship_gate_round", {"task": "PROJ-2", **arguments}, {"path": str(scratch / "PROJ-2" / run_state.FILENAME)})
+        for arguments in ({}, {"human_thread_fix": False})
+    ]
     _, out, _ = _hook(monkeypatch, capsys, main, session("k", wrote("PROJ-3"), gate[0]))
     assert "PROJ-3 next" in out and "PROJ-2" not in out, f"a read-only gate call is not a write: {out}"
     _, out, _ = _hook(monkeypatch, capsys, main, session("l", wrote("PROJ-3"), *gate))
     assert "PROJ-2 next" in out and "PROJ-3" not in out, f"finishing a round is a write: {out}"
     read = ("run_state", {"ticket": "PROJ-2"}, {"path": str(scratch / "PROJ-2" / run_state.FILENAME)})
-    unread = [session("c", read), session("d", wrote("PROJ-2"), sidechain=True), session("e"),
-              session("f", wrote("PROJ-2"), is_error=True), tmp_path / "absent.jsonl"]
+    unread = [
+        session("c", read),
+        session("d", wrote("PROJ-2"), sidechain=True),
+        session("e"),
+        session("f", wrote("PROJ-2"), is_error=True),
+        tmp_path / "absent.jsonl",
+    ]
     for transcript in unread:
         assert _hook(monkeypatch, capsys, main, transcript) == (0, "", ""), f"{transcript.name} names no run on main"
     drift = "sy: transcript tool_result format may have changed; its state-tool results are ignored\n"

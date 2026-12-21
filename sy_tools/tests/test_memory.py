@@ -4,6 +4,7 @@ The `store` fixture replaces the resolver call the module makes, so nothing here
 operator's real user-global memory. The lesson text is a placeholder: the store sees only Markdown, so
 a real lesson would just make these tests look content-dependent.
 """
+
 from __future__ import annotations
 
 import os
@@ -67,7 +68,7 @@ def test_a_lesson_edited_in_place_rebuilds_the_index_though_the_file_count_did_n
     """Count alone cannot see an edit: hand-editing is unsupported, but the index must not keep serving a
     title, scope, or status the file on disk no longer carries."""
     memory.add("Resume drops the model override", "agent dispatch", "resume,models", "Pass it explicitly.")
-    lesson, = _lessons(store)
+    (lesson,) = _lessons(store)
     index = store / memory.INDEX_NAME
     lesson.write_text(
         "---\ntitle: Resume keeps the model override\nscope: agent dispatch\ntags: resume\n"
@@ -104,15 +105,19 @@ def test_a_refusal_on_a_slug_collision_names_the_stored_title_not_the_callers(st
 
     with pytest.raises(ValueError, match="from the payload") as refusal:
         memory.add(other, "agent dispatch", "resume,models", "Pass it explicitly.")
-    assert other not in str(refusal.value), \
+    assert other not in str(refusal.value), (
         f"the caller's colliding title must not be reported as the stored one: {refusal.value}"
+    )
     assert len(_lessons(store)) == 1, f"the collision must be one file, or this test proves nothing: {path}"
 
 
 @pytest.mark.parametrize(
     ("title", "scope", "body"),
-    [("", "agent dispatch", "Pass it explicitly."), ("Resume drops it", "", "Pass it explicitly."),
-     ("Resume drops it", "agent dispatch", "   ")],
+    [
+        ("", "agent dispatch", "Pass it explicitly."),
+        ("Resume drops it", "", "Pass it explicitly."),
+        ("Resume drops it", "agent dispatch", "   "),
+    ],
 )
 def test_an_empty_field_is_refused(store, title, scope, body):
     with pytest.raises(ValueError, match="non-empty"):
@@ -121,10 +126,14 @@ def test_an_empty_field_is_refused(store, title, scope, body):
 
 @pytest.mark.parametrize(
     ("title", "scope", "tags"),
-    [("Resume\ndrops it", "agent dispatch", "resume"), ("Resume drops it", "agent\ndispatch", "resume"),
-     ("Resume drops it", "agent dispatch", "resume\nmodels"),
-     ("Resume\rdrops it", "agent dispatch", "resume"), ("Resume drops it", "agent\rdispatch", "resume"),
-     ("Resume drops it", "agent dispatch", "resume\rmodels")],
+    [
+        ("Resume\ndrops it", "agent dispatch", "resume"),
+        ("Resume drops it", "agent\ndispatch", "resume"),
+        ("Resume drops it", "agent dispatch", "resume\nmodels"),
+        ("Resume\rdrops it", "agent dispatch", "resume"),
+        ("Resume drops it", "agent\rdispatch", "resume"),
+        ("Resume drops it", "agent dispatch", "resume\rmodels"),
+    ],
 )
 def test_a_newline_in_a_frontmatter_field_is_refused(store, title, scope, tags):
     """Written verbatim onto one frontmatter line, either break truncates the value and orphans its remainder.
@@ -138,8 +147,11 @@ def test_a_newline_in_a_frontmatter_field_is_refused(store, title, scope, tags):
 
 @pytest.mark.parametrize(
     ("title", "scope", "tags"),
-    [("Resume drops it\n", "agent dispatch", "resume"), ("Resume drops it", "\nagent dispatch", "resume"),
-     ("Resume drops it", "agent dispatch", "resume\r\n")],
+    [
+        ("Resume drops it\n", "agent dispatch", "resume"),
+        ("Resume drops it", "\nagent dispatch", "resume"),
+        ("Resume drops it", "agent dispatch", "resume\r\n"),
+    ],
 )
 def test_a_leading_or_trailing_newline_is_stripped_rather_than_refused(store, title, scope, tags):
     """Only the stripped value is ever written, so an edge break is not the corruption the guard is for."""
@@ -238,7 +250,8 @@ def test_a_search_hit_carries_a_correction_status_and_an_unrefuted_one_carries_n
     memory.refute("Resume drops the model override", "Seen surviving a resume.", correction="Nested calls only.")
     hits = {hit.split(": ", 1)[1] for hit in memory.search("e")}
     assert hits == {
-        "Resume drops the model override (status: corrected)", "Review bot login differs per API surface",
+        "Resume drops the model override (status: corrected)",
+        "Review bot login differs per API surface",
     }, f"only the refuted hit carries a status: {hits}"
 
 
@@ -311,11 +324,13 @@ def test_the_tools_round_trip_one_lesson_through_the_store(store):
 
 @pytest.mark.parametrize(
     "call",
-    [lambda: server.memory_add("", "agent dispatch", "Pass it explicitly."),
-     lambda: server.memory_add("!!! ???", "agent dispatch", "Pass it explicitly."),
-     lambda: server.memory_search("  "),
-     lambda: server.memory_refute("No lesson was ever stored here", "Observed directly."),
-     lambda: server.memory_refute("Resume drops the model override", "  ")],
+    [
+        lambda: server.memory_add("", "agent dispatch", "Pass it explicitly."),
+        lambda: server.memory_add("!!! ???", "agent dispatch", "Pass it explicitly."),
+        lambda: server.memory_search("  "),
+        lambda: server.memory_refute("No lesson was ever stored here", "Observed directly."),
+        lambda: server.memory_refute("Resume drops the model override", "  "),
+    ],
 )
 def test_a_tool_surfaces_bad_input_as_a_tool_error(store, call):
     """A `ValueError` out of the library would reach the client as a protocol-level failure instead."""

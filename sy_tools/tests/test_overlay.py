@@ -1,4 +1,5 @@
 """The severity overlay shape check against the rules in `docs/severity-overlay.md` § What START checks."""
+
 from __future__ import annotations
 
 from pathlib import Path

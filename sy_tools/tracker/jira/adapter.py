@@ -9,6 +9,7 @@ Account identifiers come from resolved config; the credential is read from the e
 is put into the `Authorization` header and nowhere else, and never appears in a URL, in a
 returned dict, or in an exception message.
 """
+
 from __future__ import annotations
 
 import base64
@@ -211,7 +212,12 @@ class JiraAdapter:
         whole board.
         """
         return await self._search(
-            _project(), status=status, issue_type=issue_type, parent=parent, text=text, limit=limit,
+            _project(),
+            status=status,
+            issue_type=issue_type,
+            parent=parent,
+            text=text,
+            limit=limit,
             page_token=page_token,
         )
 
@@ -313,17 +319,14 @@ class JiraAdapter:
         moved = _field((await _read_fields(base, auth, issue, ("status",))).get("status"), "name")
         if (moved or "").strip().lower() != wanted:
             raise TrackerError(
-                f"{issue} still reads {moved!r} after transition {matched} toward {target!r}; "
-                "treat the move as failed"
+                f"{issue} still reads {moved!r} after transition {matched} toward {target!r}; treat the move as failed"
             )
         return {"id": issue, "status": status, "native": moved}
 
     async def assign(self, issue: str, assignee: str = "@me") -> dict:
         """Assign `issue` to the authenticated account; any other assignee is refused, not coerced."""
         if assignee != "@me":
-            raise TrackerError(
-                f"only self-assignment is supported by this adapter; got {assignee!r}, expected '@me'"
-            )
+            raise TrackerError(f"only self-assignment is supported by this adapter; got {assignee!r}, expected '@me'")
         base, auth = _credentials()
         account_id = await self._account(base, auth)
         await _send_json("PUT", f"{base}{API}/issue/{issue}/assignee", auth, {"accountId": account_id})
@@ -575,9 +578,7 @@ async def request(
     try:
         # Timeout on the client bounds every phase — connect, write, read, pool — not just the write; the
         # redirect is credential-safe because httpx2 drops `Authorization` once it leaves the origin.
-        async with httpx2.AsyncClient(
-            timeout=TIMEOUT_SECONDS, transport=transport, follow_redirects=binary
-        ) as client:
+        async with httpx2.AsyncClient(timeout=TIMEOUT_SECONDS, transport=transport, follow_redirects=binary) as client:
             # `content=`, never form-encoded: the multipart boundary is hand-built and must reach Jira
             # byte-for-byte.
             resp = await client.request(method, url, content=data, headers=sent)
@@ -633,14 +634,16 @@ async def _upload(base: str, auth: str, issue: str, path: Path) -> dict:
     boundary = "----shipyard-" + secrets.token_hex(16)
     content_type = mimetypes.guess_type(filename)[0] or "application/octet-stream"
     # One shared copy of the hand-built boundary: a second would be a second place to omit the refusal.
-    payload = b"".join([
-        f"--{boundary}\r\n".encode(),
-        f'Content-Disposition: form-data; name="file"; filename="{filename}"\r\n'.encode(),
-        f"Content-Type: {content_type}\r\n\r\n".encode(),
-        path.read_bytes(),
-        b"\r\n",
-        f"--{boundary}--\r\n".encode(),
-    ])
+    payload = b"".join(
+        [
+            f"--{boundary}\r\n".encode(),
+            f'Content-Disposition: form-data; name="file"; filename="{filename}"\r\n'.encode(),
+            f"Content-Type: {content_type}\r\n\r\n".encode(),
+            path.read_bytes(),
+            b"\r\n",
+            f"--{boundary}--\r\n".encode(),
+        ]
+    )
     _, result = await request(
         "POST",
         f"{base}{API}/issue/{issue}/attachments",
@@ -777,12 +780,14 @@ def _comments(issue: str, thread: object) -> tuple[list[dict], bool]:
                 f"comment {index} of {issue} is not a comment object but {_shape(entry)}, so the thread "
                 "cannot be read whole; it must not come back one comment short of what the page reports"
             )
-        items.append({
-            "id": _field(entry, "id") or "",
-            "author": _author(entry.get("author"), issue, index),
-            "created": _field(entry, "created") or "",
-            "body": adf.adf_to_markdown(entry.get("body")),
-        })
+        items.append(
+            {
+                "id": _field(entry, "id") or "",
+                "author": _author(entry.get("author"), issue, index),
+                "created": _field(entry, "created") or "",
+                "body": adf.adf_to_markdown(entry.get("body")),
+            }
+        )
     # Jira does not always send `total`, so the fallback signal is a page that came back full — reported
     # as possibly truncated rather than assumed complete.
     total = thread.get("total") if isinstance(thread, dict) else None
@@ -808,9 +813,7 @@ def _author(author: object, issue: str, index: int) -> str:
     return _field(author, "displayName") or ""
 
 
-def _linked(
-    links: object, side: str, field: str, *, strict: bool = True, link_type: str = BLOCKS
-) -> list[str]:
+def _linked(links: object, side: str, field: str, *, strict: bool = True, link_type: str = BLOCKS) -> list[str]:
     """The issues linked by `link_type` (default `Blocks`) sitting on one absolute side of a read issue's links.
 
     A read carries only the *counterpart* of each link, under the field naming that counterpart's
@@ -823,7 +826,8 @@ def _linked(
     the per-entry raises to a skip, for a write's post-write verification.
     """
     return [
-        key for type_name, entry_side, key in _link_entries(links, field, strict=strict)
+        key
+        for type_name, entry_side, key in _link_entries(links, field, strict=strict)
         if type_name.lower() == link_type.lower() and entry_side == side
     ]
 
@@ -934,8 +938,7 @@ def _link_types() -> dict[str, str]:
     lowered = [name.lower() for name in merged.values()]
     if BLOCKS.lower() in lowered or len(set(lowered)) != len(lowered):
         raise TrackerError(
-            f"tracker_config.link_types must give each kind its own link type other than {BLOCKS}; resolved "
-            f"to {merged}"
+            f"tracker_config.link_types must give each kind its own link type other than {BLOCKS}; resolved to {merged}"
         )
     return merged
 
@@ -1024,9 +1027,7 @@ def _project() -> str:
     """The configured project key, which creation and search cannot be scoped without."""
     project = _identifier("tracker_config.project")
     if not project:
-        raise TrackerError(
-            "tracker_config.project is unset; set it in .shipyard/config.json, e.g. the board's key"
-        )
+        raise TrackerError("tracker_config.project is unset; set it in .shipyard/config.json, e.g. the board's key")
     return project
 
 
@@ -1074,9 +1075,7 @@ def _credentials() -> tuple[str, str]:
     if not email:
         raise TrackerError("tracker_config.email is unset; set it in .shipyard/config.json")
     if not site:
-        raise TrackerError(
-            "tracker_config.site is unset; set it in .shipyard/config.json, e.g. yourorg.atlassian.net"
-        )
+        raise TrackerError("tracker_config.site is unset; set it in .shipyard/config.json, e.g. yourorg.atlassian.net")
     if not token:
         raise TrackerError(
             f"{TOKEN_ENV} is unset in the environment; it is a secret and never lives in a config file. {TOKEN_RESTART}"

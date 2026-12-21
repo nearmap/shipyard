@@ -11,6 +11,7 @@ against the live session before the call arrives here.
 
 Every post is read back: the body the code host stored must equal the body sent, or this raises.
 """
+
 from __future__ import annotations
 
 import json
@@ -55,7 +56,7 @@ def post(pr_url: str, body: str, session: str, reply_to: int | None = None) -> d
         raise CommentError(f"{pr_url!r} is not a pull request URL: https://<host>/<owner>/<repo>/pull/<n>")
     if not _SESSION.fullmatch(session):
         raise CommentError(
-            f"session {session!r} is not a lowercase UUID; pass what `echo \"$CLAUDE_CODE_SESSION_ID\"` prints"
+            f'session {session!r} is not a lowercase UUID; pass what `echo "$CLAUDE_CODE_SESSION_ID"` prints'
         )
     if _ANY_MARKER.search(body):
         raise CommentError("the body already carries a shipyard:agent marker; this tool writes it, never the caller")
@@ -98,7 +99,13 @@ def _gh(host: str, endpoint: str, payload: dict[str, str] | None) -> dict[str, A
     try:
         # `input=` or `stdin=DEVNULL` keeps the child off the server's stdin, so it never reads JSON-RPC frames.
         proc = subprocess.run(
-            args, input=sent, stdin=stdin, capture_output=True, text=True, check=False, timeout=TIMEOUT_SECONDS,
+            args,
+            input=sent,
+            stdin=stdin,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=TIMEOUT_SECONDS,
             cwd=root,
         )
     except FileNotFoundError:

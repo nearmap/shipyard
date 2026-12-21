@@ -1,4 +1,5 @@
 """`pr_session_guard`'s own assertion corpus, run under pytest as well as from its `self-test` argv."""
+
 from __future__ import annotations
 
 from sy_tools.guards import pr_session_guard as guard

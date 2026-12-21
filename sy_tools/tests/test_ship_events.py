@@ -557,7 +557,11 @@ def test_a_gate_stop_without_pyyaml_records_its_round_under_the_plugin_env(tmp_p
     event = json.dumps({"agent_type": "sy:gate", "agent_transcript_path": str(transcript)})
     done = subprocess.run(
         [sys.executable, "-I", "-P", "-c", run, str(ROOT)],
-        input=event, capture_output=True, text=True, cwd=project, env=env,
+        input=event,
+        capture_output=True,
+        text=True,
+        cwd=project,
+        env=env,
     )
     assert done.returncode == 0 and not done.stderr, done.stderr
     assert yaml.safe_load(state.read_text())["gate_rounds_total"] == 1, "the plugin env opened the round"

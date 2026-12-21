@@ -12,6 +12,7 @@ Commands:
       with no title of the user's names the session after the run its transcript last wrote through a state tool,
       so a goal-first run is named once its ticket exists, but never takes a record another session holds.
 """
+
 from __future__ import annotations
 
 # A hook on bare `python`: stdlib only.
@@ -139,7 +140,10 @@ def _summary(ticket: str, cwd: Path) -> str:
     try:
         run = subprocess.run(
             ["git", "for-each-ref", "--format=%(refname:short)", "--sort=-committerdate", f"refs/heads/{ticket}/"],
-            cwd=cwd, capture_output=True, text=True, timeout=2,
+            cwd=cwd,
+            capture_output=True,
+            text=True,
+            timeout=2,
         )
     except (OSError, subprocess.TimeoutExpired):
         return ""

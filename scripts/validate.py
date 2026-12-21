@@ -5,6 +5,7 @@ Run before loading or releasing the plugin. Every check appends to one error lis
 all and exits 1 if any check failed. `word_count.py`'s checks only report (SY-003): main() prints them as
 warnings, which never change the exit code. `--word-table` also prints each phase's words against the baseline.
 """
+
 from __future__ import annotations
 
 import json
@@ -16,35 +17,98 @@ import sys
 ROOT = Path(__file__).resolve().parent.parent
 
 EXPECTED_AGENTS = {
-    "sweep", "seam", "trace", "slice", "hunt", "gate", "gate-triage",
-    "ship-start", "ship-build", "ship-gate",
-    "img-inspector", "explain-author", "debate", "debater", "spec-gate",
-    "repo-standards", "repo-review", "session-read", "comment-tag",
+    "sweep",
+    "seam",
+    "trace",
+    "slice",
+    "hunt",
+    "gate",
+    "gate-triage",
+    "ship-start",
+    "ship-build",
+    "ship-gate",
+    "img-inspector",
+    "explain-author",
+    "debate",
+    "debater",
+    "spec-gate",
+    "repo-standards",
+    "repo-review",
+    "session-read",
+    "comment-tag",
 }
 EXPECTED_SKILLS = {
-    "plan", "spec", "ship", "spike", "pr", "ci", "standards", "tracker", "explain", "init-repo", "help",
-    "config", "tighten", "mvp", "shutdown", "afk", "whiteboard", "doit", "retro",
+    "plan",
+    "spec",
+    "ship",
+    "spike",
+    "pr",
+    "ci",
+    "standards",
+    "tracker",
+    "explain",
+    "init-repo",
+    "help",
+    "config",
+    "tighten",
+    "mvp",
+    "shutdown",
+    "afk",
+    "whiteboard",
+    "doit",
+    "retro",
 }
 FORBIDDEN_OLD_NAMES = {"explore-sonnet", "seam-scout", "path-tracer", "slice-builder", "bug-hunter", "rev-gate"}
 
 CANONICAL_VERBS = {
-    "preflight", "create-issue", "create-child", "get-issue", "update-issue", "find-issues",
-    "set-status", "assign", "link-parent", "add-dependency", "add-link", "add-label", "type-convert",
-    "post-comment", "post-log", "attach-artifact", "attachment-download", "attachment-update",
+    "preflight",
+    "create-issue",
+    "create-child",
+    "get-issue",
+    "update-issue",
+    "find-issues",
+    "set-status",
+    "assign",
+    "link-parent",
+    "add-dependency",
+    "add-link",
+    "add-label",
+    "type-convert",
+    "post-comment",
+    "post-log",
+    "attach-artifact",
+    "attachment-download",
+    "attachment-update",
     "link-pr",
 }
 CANONICAL_STATUSES = {"backlog", "ready", "in-progress", "in-review", "done"}
 COLUMN_KEYS = {
-    "columns.backlog", "columns.ready", "columns.in_progress", "columns.in_review", "columns.done",
+    "columns.backlog",
+    "columns.ready",
+    "columns.in_progress",
+    "columns.in_review",
+    "columns.done",
 }
 
 # `sy_tools/config.py` is the only legal reader: a name elsewhere is a missed cut-over, or a second
 # code path resolving one key.
 LEGACY_CONFIG_ENV = {
-    "SY_TRACKER", "SY_WORKTREE_ROOT", "SY_MEMORY_DIR", "SY_DEBUG_EVALS", "SY_CI_POLL_TIMEOUT",
-    "SY_BACKLOG_COLNAME", "SY_READY_COLNAME", "SY_IN_PROGRESS_COLNAME", "SY_IN_REVIEW_COLNAME",
-    "SY_DONE_COLNAME", "SY_FRONTIER_MODEL", "SY_FRONTIER_FALLBACK", "SY_IMAGE_MODEL",
-    "SY_DEBATE_MODEL", "SY_GH_PROJECT", "SY_GH_REPO",
+    "SY_TRACKER",
+    "SY_WORKTREE_ROOT",
+    "SY_MEMORY_DIR",
+    "SY_DEBUG_EVALS",
+    "SY_CI_POLL_TIMEOUT",
+    "SY_BACKLOG_COLNAME",
+    "SY_READY_COLNAME",
+    "SY_IN_PROGRESS_COLNAME",
+    "SY_IN_REVIEW_COLNAME",
+    "SY_DONE_COLNAME",
+    "SY_FRONTIER_MODEL",
+    "SY_FRONTIER_FALLBACK",
+    "SY_IMAGE_MODEL",
+    "SY_DEBATE_MODEL",
+    "SY_GH_PROJECT",
+    "SY_GH_REPO",
 }
 # The single copy of the guidance for a repository's own MCP servers, which every agent inherits and cites.
 DOCS_MCP_REFERENCE = "skills/shared/references/docs-mcp.md"
@@ -139,13 +203,24 @@ CONFIG_ENV_ALLOWED = {
 
 # Tracker vocabulary legal ONLY inside skills/tracker/ (docs and README are not scanned).
 TRACKER_TOKENS = [
-    re.compile(p, f) for p, f in [
-        (r"\bjira\b", re.I), (r"\bacli\b", re.I), (r"\batlassian\b", re.I),
-        (r"\.atlassian\.net", 0), (r"\bADF\b", re.I), (r"md_to_adf", 0),
-        (r"\bgh issue\b", re.I), (r"\bgh project\b", re.I), (r"\bgh gist\b", re.I),
-        (r"\bsubtask\b", re.I), (r"\bsub-issue\b", re.I), (r"issueType", 0),
-        (r"--blocked-by", 0), (r"--add-blocked-by", 0),
-        (r"TOOLBOX_", 0), (r"\btoolbox\b", re.I),
+    re.compile(p, f)
+    for p, f in [
+        (r"\bjira\b", re.I),
+        (r"\bacli\b", re.I),
+        (r"\batlassian\b", re.I),
+        (r"\.atlassian\.net", 0),
+        (r"\bADF\b", re.I),
+        (r"md_to_adf", 0),
+        (r"\bgh issue\b", re.I),
+        (r"\bgh project\b", re.I),
+        (r"\bgh gist\b", re.I),
+        (r"\bsubtask\b", re.I),
+        (r"\bsub-issue\b", re.I),
+        (r"issueType", 0),
+        (r"--blocked-by", 0),
+        (r"--add-blocked-by", 0),
+        (r"TOOLBOX_", 0),
+        (r"\btoolbox\b", re.I),
     ]
 ]
 
@@ -259,7 +334,7 @@ def _frontmatter_field(text: str, field: str) -> str:
     if not match:
         return ""
     value = [match.group(1)]
-    for line in block[match.end():].splitlines()[1:]:
+    for line in block[match.end() :].splitlines()[1:]:
         if line.strip() and not line.startswith((" ", "\t", "-")):
             break
         value.append(line)
@@ -286,7 +361,10 @@ def check_structure(errors: list[str]) -> None:
     contents = {p.name for p in plugin_dir.iterdir()} if plugin_dir.is_dir() else set()
     allowed = {"plugin.json", "marketplace.json"}
     if "plugin.json" not in contents or not contents <= allowed:
-        fail(f".claude-plugin/ must contain plugin.json (and optionally marketplace.json); found {sorted(contents)}", errors)
+        fail(
+            f".claude-plugin/ must contain plugin.json (and optionally marketplace.json); found {sorted(contents)}",
+            errors,
+        )
     manifest = plugin_dir / "plugin.json"
     if manifest.is_file():
         try:
@@ -318,14 +396,17 @@ def check_no_home_paths(errors: list[str]) -> None:
 def check_seam(errors: list[str]) -> None:
     # The check that stops the abstraction eroding under time pressure; the list below is exhaustive
     # because `sy_tools/tests/test_tracker_seam.py` scans that whole package, leaving one executable.
-    scan = _component_md(seam_only=True) + [ROOT / "scripts/ci_poll.sh"]
+    scan = [*_component_md(seam_only=True), ROOT / "scripts/ci_poll.sh"]
     for p in scan:
         text = p.read_text(encoding="utf-8", errors="replace")
         for pattern in TRACKER_TOKENS:
             m = pattern.search(text)
             if m:
                 line = text[: m.start()].count("\n") + 1
-                fail(f"SEAM: {p.relative_to(ROOT)}:{line}: tracker token {m.group(0)!r} outside skills/tracker/", errors)
+                fail(
+                    f"SEAM: {p.relative_to(ROOT)}:{line}: tracker token {m.group(0)!r} outside skills/tracker/",
+                    errors,
+                )
                 break
 
 
@@ -386,9 +467,7 @@ def check_gate_justification(errors: list[str]) -> None:
                 "end of the file and pass on any other section's prose",
                 errors,
             )
-        elif not re.search(
-            r"one\s+line\s+per\s+addition", gate_ref[clause.end() : clause.end() + terminator.start()]
-        ):
+        elif not re.search(r"one\s+line\s+per\s+addition", gate_ref[clause.end() : clause.end() + terminator.start()]):
             fail(
                 f"{gate_ref_rel} must name the carrier ('one line per addition' in the PR body); an "
                 "obligation with no place to land is discharged by nobody",
@@ -453,10 +532,10 @@ def _fenced_blocks(text: str, section_heading: str) -> list[str]:
     start = re.search(rf"^{re.escape(section_heading)}", text, re.M)
     if start is None:
         return []
-    section = text[start.end():]
+    section = text[start.end() :]
     terminator = re.search(r"^## ", section, re.M)
     if terminator is not None:
-        section = section[:terminator.start()]
+        section = section[: terminator.start()]
     return [m.group(1) for m in re.finditer(r"^```[^\n]*\n(.*?)^```", section, re.M | re.S)]
 
 
@@ -500,7 +579,7 @@ def _last_section(tail: str, rel: str, heading: str, errors: list[str]) -> str:
         "under the appended heading and still pass. Put the new section above it",
         errors,
     )
-    return tail[:later.start()]
+    return tail[: later.start()]
 
 
 def _guard_mode_set(source: str, name: str) -> set[str] | None:
@@ -618,7 +697,7 @@ def check_gate_loop(errors: list[str]) -> None:
         )
     else:
         return_contract = _last_section(
-            worker[return_start.end():], worker_rel, GATE_LOOP_SECTIONS["return_contract"], errors
+            worker[return_start.end() :], worker_rel, GATE_LOOP_SECTIONS["return_contract"], errors
         )
         if GATE_LOOP_PINS["handover_block"] not in return_contract:
             fail(
@@ -705,7 +784,7 @@ def check_gate_loop(errors: list[str]) -> None:
         )
     else:
         fix_cycle = _last_section(
-            gate_ref[fix_cycle_start.end():], gate_ref_rel, GATE_LOOP_SECTIONS["fix_cycle"], errors
+            gate_ref[fix_cycle_start.end() :], gate_ref_rel, GATE_LOOP_SECTIONS["fix_cycle"], errors
         )
         for key in ("round_log", "root_cause_key", "bail_to_spec", "accept_recurrence"):
             if GATE_LOOP_PINS[key] not in fix_cycle:
@@ -823,23 +902,27 @@ def check_agent_returns(errors: list[str]) -> None:
     returns_rel = "skills/shared/references/agent-returns.md"
     returns = (ROOT / returns_rel).read_text(encoding="utf-8")
     whys = {
-        "handback_is_one_shot":
+        "handback_is_one_shot": (
             "a second hand-back is refused and reaches nobody, so one spent on a status note is the contract "
-            "return thrown away",
-        "no_midround_channel":
+            "return thrown away"
+        ),
+        "no_midround_channel": (
             "most delegates hold no `SendMessage`, and an agent that believes otherwise waits for an exchange "
-            "that never comes instead of returning",
-        "persist_before_return":
+            "that never comes instead of returning"
+        ),
+        "persist_before_return": (
             "an expensive report that exists only inside a return is lost with the return, and re-running the "
-            "pass is the only recovery",
-        "return_terminates":
-            "work after a return lands nowhere, because the turn it would report in is over",
-        "persist_scratch_root":
+            "pass is the only recovery"
+        ),
+        "return_terminates": "work after a return lands nowhere, because the turn it would report in is over",
+        "persist_scratch_root": (
             "a recipe that does not name the repo-keyed root sends the report to a task-keyed sibling the "
-            "caller never looks in",
-        "persist_name_shape":
+            "caller never looks in"
+        ),
+        "persist_name_shape": (
             "an unstamped report name is clobbered by the second run over the same scope, which is the run "
-            "that had something new to say",
+            "that had something new to say"
+        ),
     }
     for key in AGENT_RETURN_PINS:
         if GATE_LOOP_PINS[key] not in returns:
@@ -974,7 +1057,10 @@ def check_human_text_routing(errors: list[str]) -> None:
     schema = json.loads((ROOT / schema_rel).read_text(encoding="utf-8"))
     defaults = json.loads((ROOT / defaults_rel).read_text(encoding="utf-8"))
     if _json_path(schema, "properties", "text", "properties", "reader") is None:
-        fail(f"{schema_rel} must declare `text.reader`; the pass resolves it and nothing else would validate it", errors)
+        fail(
+            f"{schema_rel} must declare `text.reader`; the pass resolves it and nothing else would validate it",
+            errors,
+        )
     if _json_path(schema, "properties", "text", "additionalProperties") is not False:
         fail(f"{schema_rel}'s `text` object must set additionalProperties false; a typo'd key must not resolve", errors)
     if _json_path(defaults, "text", "reader") is None:
@@ -990,7 +1076,7 @@ def check_spec_gate_scale(errors: list[str]) -> None:
     doit_rel = "skills/doit/SKILL.md"
     doit = (ROOT / doit_rel).read_text(encoding="utf-8")
     if "dispatch `sy:spec-gate` with `scale: small`" not in doit:
-        fail(f"{doit_rel} must state its dispatch as \"dispatch `sy:spec-gate` with `scale: small`\"", errors)
+        fail(f'{doit_rel} must state its dispatch as "dispatch `sy:spec-gate` with `scale: small`"', errors)
 
 
 def spec_gate_scale_warnings(root: Path) -> list[str]:
@@ -1024,8 +1110,7 @@ def check_no_repo_scratch_refs(errors: list[str]) -> None:
         if m:
             line = text[: m.start()].count("\n") + 1
             fail(
-                f"SCRATCH SEAM: {rel}:{line}: names a repo-relative .scratch; resolve it with "
-                f"{_SCRATCH_HINT} instead",
+                f"SCRATCH SEAM: {rel}:{line}: names a repo-relative .scratch; resolve it with {_SCRATCH_HINT} instead",
                 errors,
             )
 
@@ -1063,7 +1148,11 @@ def check_agent_floors(errors: list[str]) -> None:
             )
         floor_effort = floors[agent].get("min_effort")
         bound_effort = bindings[agent].get("effort")
-        if floor_effort in efforts and bound_effort in efforts and efforts.index(bound_effort) < efforts.index(floor_effort):
+        if (
+            floor_effort in efforts
+            and bound_effort in efforts
+            and efforts.index(bound_effort) < efforts.index(floor_effort)
+        ):
             fail(
                 f"config/defaults.json: {agent} defaults to effort {bound_effort!r}, below its declared floor "
                 f"{floor_effort!r}",
@@ -1086,7 +1175,7 @@ def check_agent_frontmatter_tiers(errors: list[str]) -> None:
         return
     for p in sorted((ROOT / "agents").glob("*.md")):
         text = p.read_text(encoding="utf-8")
-        block = text[4:text.index("\n---\n", 4)] if text.startswith("---\n") and "\n---\n" in text else ""
+        block = text[4 : text.index("\n---\n", 4)] if text.startswith("---\n") and "\n---\n" in text else ""
         model = re.search(r"^model:\s*(\S+)", block, re.M)
         # Floors and defaults below are keyed on `p.stem`, while the runtime `agent_type` and every
         # `agent_model` call key on the frontmatter `name`. Drift between them mis-floors the agent under a
@@ -1102,12 +1191,13 @@ def check_agent_frontmatter_tiers(errors: list[str]) -> None:
             fail(f"{p.relative_to(ROOT)}: frontmatter declares no model", errors)
         floor = floors.get(p.stem, {})
         floor_model = tiers.get(floor.get("min_model"), floor.get("min_model"))
-        if model and model.group(1) in order and floor_model in order:
-            if order.index(model.group(1)) < order.index(floor_model):
-                fail(
-                    f"{p.relative_to(ROOT)}: model {model.group(1)!r} is below the declared floor {floor_model!r}",
-                    errors,
-                )
+        if (
+            model
+            and model.group(1) in order
+            and floor_model in order
+            and order.index(model.group(1)) < order.index(floor_model)
+        ):
+            fail(f"{p.relative_to(ROOT)}: model {model.group(1)!r} is below the declared floor {floor_model!r}", errors)
 
 
 def check_docs_mcp_citations(errors: list[str]) -> None:
@@ -1213,7 +1303,7 @@ def check_hooks(errors: list[str]) -> None:
     for command in commands:
         if 'PYTHONPATH="${CLAUDE_PLUGIN_ROOT}"' not in command:
             fail(f"hooks/hooks.json: {command!r} must put the plugin root on PYTHONPATH", errors)
-        # `-P`: `python -m` puts the cwd ahead of PYTHONPATH, so a session inside a Shipyard checkout loads its sy_tools.
+        # `-P`: `python -m` puts the cwd ahead of PYTHONPATH, so a session in a Shipyard checkout loads its sy_tools.
         if "python -P -m" not in command:
             fail(f"hooks/hooks.json: {command!r} must run `python -P -m` so the cwd cannot shadow the plugin", errors)
         if "pixi run" in command:
@@ -1266,8 +1356,11 @@ def check_invariants(errors: list[str]) -> None:
     plan = read("skills/plan/SKILL.md")
     spike = read("skills/spike/SKILL.md")
     mvp = "\n".join(
-        read(rel) for rel in (
-            "skills/mvp/SKILL.md", "skills/mvp/references/kickoff.md", "skills/mvp/references/loop.md",
+        read(rel)
+        for rel in (
+            "skills/mvp/SKILL.md",
+            "skills/mvp/references/kickoff.md",
+            "skills/mvp/references/loop.md",
             "skills/mvp/references/harvest.md",
         )
     )
@@ -1431,7 +1524,10 @@ def check_invariants(errors: list[str]) -> None:
     if "REVIEW_BASE_SHA" not in gate or "REVIEWED_SHA" not in gate:
         fail("gate must report immutable base/head coverage", errors)
     if "## Action needed" not in user_interaction or "Optional suggestions" not in user_interaction:
-        fail("user-interaction reference must define the Action needed block and the optional-suggestion downgrade", errors)
+        fail(
+            "user-interaction reference must define the Action needed block and the optional-suggestion downgrade",
+            errors,
+        )
     wi = write_integrity.lower()
     if "retroactive honesty" not in wi:
         fail("write-integrity reference must define the retroactive-honesty invariant", errors)
@@ -1439,7 +1535,7 @@ def check_invariants(errors: list[str]) -> None:
         fail("write-integrity reference must define the denied-write boundary invariant", errors)
     if "gh pr ready" not in pr:
         fail("pr skill must document promotion (gh pr ready)", errors)
-    if "write-integrity.md" not in ship or "write-integrity.md" not in pr or "write-integrity.md" not in spec or "write-integrity.md" not in plan:
+    if any("write-integrity.md" not in text for text in (ship, pr, spec, plan)):
         fail("ship/pr/spec/plan must each cross-reference the write-integrity reference", errors)
     if "Name the mutation the approval authorizes" not in spec:
         fail("spec sign-off must name the mutations its approval authorizes", errors)
@@ -1453,8 +1549,15 @@ def check_invariants(errors: list[str]) -> None:
     ):
         fail("merge authorization must name its follow-on mutations at the consent point", errors)
     for name, text in (
-        ("ship", ship + start + handoff), ("spec", spec), ("plan", plan), ("spike", spike),
-        ("pr", pr), ("explain", explain), ("init-repo", init_repo), ("mvp", mvp), ("shutdown", shutdown),
+        ("ship", ship + start + handoff),
+        ("spec", spec),
+        ("plan", plan),
+        ("spike", spike),
+        ("pr", pr),
+        ("explain", explain),
+        ("init-repo", init_repo),
+        ("mvp", mvp),
+        ("shutdown", shutdown),
         ("doit", doit),
     ):
         if "AskUserQuestion" not in text:
@@ -1471,7 +1574,8 @@ def check_invariants(errors: list[str]) -> None:
     for name, text, needle in (
         ("spec", spec, "Approach: spec"),
         ("tracker", tracker_skill, "Every handover heading block carries an `Approach:`"),
-        ("pr", pr, "`Approach:` line goes into that paragraph"), ("handoff-accounting", handoff, "`Approach:` line"),
+        ("pr", pr, "`Approach:` line goes into that paragraph"),
+        ("handoff-accounting", handoff, "`Approach:` line"),
         ("mvp harvest", read("skills/mvp/references/harvest.md"), "`Approach: mvp`"),
     ):
         if needle not in text:
@@ -1502,7 +1606,12 @@ def check_invariants(errors: list[str]) -> None:
         if "shared cache" not in text:
             fail(f"{name} adapter must declare its preflight hook, cached inside the preflight tool", errors)
     for name, text in (
-        ("plan", plan), ("spec", spec), ("ship", ship), ("spike", spike), ("mvp", mvp), ("shutdown", shutdown),
+        ("plan", plan),
+        ("spec", spec),
+        ("ship", ship),
+        ("spike", spike),
+        ("mvp", mvp),
+        ("shutdown", shutdown),
     ):
         if "preflight.md" not in text:
             fail(f"{name} must run the tracker preflight (preflight.md) before other work", errors)
@@ -1516,11 +1625,22 @@ def check_invariants(errors: list[str]) -> None:
         fail("init-repo must prove config live via the same preflight mechanism other commands use", errors)
 
     if "scope extension" not in scope or "justify itself" not in scope:
-        fail("scope-discipline reference must define recorded scope extensions and the follow-up-justifies-itself default", errors)
+        fail(
+            "scope-discipline reference must define recorded scope extensions and the "
+            "follow-up-justifies-itself default",
+            errors,
+        )
     if "scope-discipline.md" not in ship:
-        fail("ship invariants must reference scope-discipline (fix small adjacent findings in-branch, not as follow-ups)", errors)
+        fail(
+            "ship invariants must reference scope-discipline "
+            "(fix small adjacent findings in-branch, not as follow-ups)",
+            errors,
+        )
     if "scope-discipline.md" not in gate_ref or "scope extension" not in gate_ref:
-        fail("immutable-gate fix cycle must apply scope-discipline (fold-in vs defer, recorded scope extension)", errors)
+        fail(
+            "immutable-gate fix cycle must apply scope-discipline (fold-in vs defer, recorded scope extension)",
+            errors,
+        )
     if "scope-discipline.md" not in impl:
         fail("build implementation must apply scope-discipline for small adjacent out-of-plan fixes", errors)
     if "scope extension" not in gate:
@@ -1530,11 +1650,17 @@ def check_invariants(errors: list[str]) -> None:
     if "prior-work check" not in spec or "prior-work check" not in plan:
         fail("spec and plan must run the early premise + prior-work check before deep research/shaping", errors)
     if "load-bearing plan facts" not in impl or "load-bearing plan facts" not in build_agent:
-        fail("BUILD must verify load-bearing plan facts before executing (needs-decision/bail-to-spec on mismatch)", errors)
+        fail(
+            "BUILD must verify load-bearing plan facts before executing (needs-decision/bail-to-spec on mismatch)",
+            errors,
+        )
     if "content-QA" not in impl:
         fail("build implementation must include the deterministic content-QA grep for leaked wrapper tokens", errors)
     if "docs requiring updates" not in impl:
-        fail("build implementation must route the plan's docs requiring updates field into a verification obligation", errors)
+        fail(
+            "build implementation must route the plan's docs requiring updates field into a verification obligation",
+            errors,
+        )
     if "pregate_revision" not in impl:
         fail(
             "build implementation must document the pregate_revision slice source; a request-changes continuation "
@@ -1562,14 +1688,22 @@ def check_invariants(errors: list[str]) -> None:
         )
     for name, text in (("ship", ship), ("implementation", impl), ("ship-build agent", build_agent)):
         if "needs-trace" not in text:
-            fail(f"{name} must carry the needs-trace worker return (parent dispatches sy:trace, BUILD never does)", errors)
+            fail(
+                f"{name} must carry the needs-trace worker return (parent dispatches sy:trace, BUILD never does)",
+                errors,
+            )
     trigger = "a second follow-up command still chasing the same question"
     for name, text in (("spec", spec), ("implementation", impl)):
         if trigger not in text:
             fail(f"{name} must state the spot-check bound with the shared trigger clause verbatim", errors)
     for name, text in (
-        ("debate reference", debate_ref), ("roadmap-shaping", roadmap_shaping), ("spec", spec), ("spike", spike),
-        ("mvp", mvp), ("whiteboard", whiteboard), ("doit", doit),
+        ("debate reference", debate_ref),
+        ("roadmap-shaping", roadmap_shaping),
+        ("spec", spec),
+        ("spike", spike),
+        ("mvp", mvp),
+        ("whiteboard", whiteboard),
+        ("doit", doit),
     ):
         if "unconditionally" not in text.lower():
             fail(f"{name} must run the sy:debate pass unconditionally, not gated on a pre-identified fork", errors)
@@ -1608,11 +1742,16 @@ def check_invariants(errors: list[str]) -> None:
     for name, text in (("ship-build agent", build_agent), ("implementation", impl), ("gate", gate)):
         if "never point `sy:sweep` at the tracker" not in text:
             fail(f"{name} dispatches sy:sweep and must state it never points sy:sweep at the tracker", errors)
-    completeness = ("standards exceptions", "docs requiring updates", "visual-debug obligations", "`pre-gate checkpoint: ")
+    completeness = (
+        "standards exceptions",
+        "docs requiring updates",
+        "visual-debug obligations",
+        "`pre-gate checkpoint: ",
+    )
     if any(field not in spec for field in completeness):
         fail(
-            "spec's /sy:ship section must require the standards-exceptions, docs-sync, visual-debug, and pre-gate-checkpoint "
-            "completeness fields",
+            "spec's /sy:ship section must require the standards-exceptions, docs-sync, visual-debug, and "
+            "pre-gate-checkpoint completeness fields",
             errors,
         )
     # Section-scoped on purpose: a whole-file check passes on §2's prose (which legitimately permits a
@@ -1699,8 +1838,8 @@ def check_invariants(errors: list[str]) -> None:
         found = retired_status.search(text)
         if found:
             fail(
-                f"{name} reintroduces the retired plan status field as {found.group(0)!r}; "
-                "the version alone selects", errors,
+                f"{name} reintroduces the retired plan status field as {found.group(0)!r}; the version alone selects",
+                errors,
             )
     # Section-scoped for the same reason as the "never writes the Task body" pin above: the pass has to be
     # Step 2's own first action. Invocation and ordering are one literal on purpose — a pin matching only
@@ -1819,7 +1958,10 @@ def check_invariants(errors: list[str]) -> None:
     if "ci_poll.sh" not in gate_ref:
         fail("immutable-gate must route CI waits through the shared scripts/ci_poll.sh poller", errors)
     if "gate_false_pass" not in handoff or "human backstop" not in gate:
-        fail("gate human-backstop note and ship metrics gate_false_pass field are required (shadow-run backstop)", errors)
+        fail(
+            "gate human-backstop note and ship metrics gate_false_pass field are required (shadow-run backstop)",
+            errors,
+        )
 
     if "config_fingerprint" not in start or "config_fingerprint" not in gate_ref:
         fail("ship state must stamp config_fingerprint at START and compare it before review", errors)
@@ -1830,8 +1972,10 @@ def check_invariants(errors: list[str]) -> None:
     if 'agent_model {"name": "<agent-name>"}' not in dispatch_ref:
         fail("model-dispatch must resolve the model through the agent_model tool", errors)
     for name, text in (
-        ("gate", read("agents/gate.md")), ("debate", read("agents/debate.md")),
-        ("ship-build", read("agents/ship-build.md")), ("ship-gate", read("agents/ship-gate.md")),
+        ("gate", read("agents/gate.md")),
+        ("debate", read("agents/debate.md")),
+        ("ship-build", read("agents/ship-build.md")),
+        ("ship-gate", read("agents/ship-gate.md")),
         ("ship-start", read("agents/ship-start.md")),
     ):
         if "model-dispatch.md" not in text:
@@ -1847,7 +1991,10 @@ def check_invariants(errors: list[str]) -> None:
         if "memory_list" not in text or "memory.md" not in text:
             fail(f"{name} must read durable cross-session memory back (memory_list, per memory.md)", errors)
     if "memory_add" not in handoff or "memory.md" not in handoff:
-        fail("ship handoff retro must distill durable lessons into cross-session memory (memory_add, per memory.md)", errors)
+        fail(
+            "ship handoff retro must distill durable lessons into cross-session memory (memory_add, per memory.md)",
+            errors,
+        )
     if "memory_refute" not in memory_ref or "never left standing" not in memory_ref:
         fail("memory.md must document memory_refute and that a refuted anchor is never left standing", errors)
     if "delete-by-hand is deliberate friction" in memory_ref.lower():
@@ -1871,8 +2018,10 @@ def check_invariants(errors: list[str]) -> None:
     ship_router = ship.partition("## State router")[2].partition("## Completion bar")[0]
     ship_worker = ship.partition("## Worker contract")[2].partition("## Pre-gate checkpoint")[0]
     _worker_pos, _pregate_pos, _router_pos, _completion_pos = (
-        ship.find("## Worker contract"), ship.find("## Pre-gate checkpoint"),
-        ship.find("## State router"), ship.find("## Completion bar"),
+        ship.find("## Worker contract"),
+        ship.find("## Pre-gate checkpoint"),
+        ship.find("## State router"),
+        ship.find("## Completion bar"),
     )
     if -1 in (_worker_pos, _pregate_pos, _router_pos, _completion_pos) or not (
         _worker_pos < _pregate_pos < _router_pos < _completion_pos
@@ -1925,8 +2074,11 @@ def check_invariants(errors: list[str]) -> None:
     if "close with evidence" not in spec.lower() or "shelve" not in spec.lower():
         fail("spec must bless the shelve terminal state (close with evidence, no plan)", errors)
     for name, text in (
-        ("ship", ship), ("start-resume", start), ("implementation", impl),
-        ("immutable-gate", gate_ref), ("merge-accounting", merge),
+        ("ship", ship),
+        ("start-resume", start),
+        ("implementation", impl),
+        ("immutable-gate", gate_ref),
+        ("merge-accounting", merge),
     ):
         if "worktree.root" not in text:
             fail(f"{name} must resolve the worktree root via the worktree.root config key", errors)
@@ -1944,25 +2096,41 @@ def check_invariants(errors: list[str]) -> None:
         fail("ship invariants must resolve START and BUILD models explicitly as Agent model overrides", errors)
     for name, text, phase in (("start-resume", start, "start"), ("implementation", impl, "build")):
         tokens = (
-            f"{phase.upper()}_MODEL", f"{phase.upper()}_EFFORT", f"{phase}_model_requested",
-            f"{phase}_model_observed", "Agent invocation", "model override",
+            f"{phase.upper()}_MODEL",
+            f"{phase.upper()}_EFFORT",
+            f"{phase}_model_requested",
+            f"{phase}_model_observed",
+            "Agent invocation",
+            "model override",
         )
         missing = [t for t in tokens if t not in text]
         if missing:
-            fail(f"{name} must resolve the {phase} model and pass it as the Agent invocation's model override (missing: {', '.join(missing)})", errors)
+            fail(
+                f"{name} must resolve the {phase} model and pass it as the Agent invocation's model override "
+                f"(missing: {', '.join(missing)})",
+                errors,
+            )
 
     # A value re-pasted at the site instead of resolved drifts from the shipped config silently, and
     # nothing else catches it.
     config_values_ref = read("skills/shared/references/config-values.md")
     for name, text in (
-        ("ship", ship), ("spec", spec), ("spike", spike), ("gate", gate), ("plan", plan), ("mvp", mvp),
+        ("ship", ship),
+        ("spec", spec),
+        ("spike", spike),
+        ("gate", gate),
+        ("plan", plan),
+        ("mvp", mvp),
         ("whiteboard", whiteboard),
     ):
         if "limits.max_depth_agents" not in text:
             fail(f"{name} must name limits.max_depth_agents rather than a hardcoded depth-agent cap", errors)
     for name, text in (
-        ("tracker", tracker_skill), ("plan", plan), ("roadmap-shaping", roadmap_shaping),
-        ("checkpoint-handoff", checkpoint_handoff), ("mvp", mvp),
+        ("tracker", tracker_skill),
+        ("plan", plan),
+        ("roadmap-shaping", roadmap_shaping),
+        ("checkpoint-handoff", checkpoint_handoff),
+        ("mvp", mvp),
     ):
         if "plan.max_active_tasks" not in text:
             fail(f"{name} must name plan.max_active_tasks rather than a hardcoded active-task cap", errors)
@@ -2004,11 +2172,22 @@ def check_invariants(errors: list[str]) -> None:
             errors,
         )
     for name, text in (
-        ("ship", ship), ("spec", spec), ("spike", spike), ("plan", plan), ("pr", pr),
-        ("immutable-gate", gate_ref), ("handoff-accounting", handoff), ("merge-accounting", merge),
-        ("tracker", tracker_skill), ("roadmap-shaping", roadmap_shaping),
-        ("checkpoint-handoff", checkpoint_handoff), ("gate", gate), ("mvp", mvp), ("shutdown", shutdown),
-        ("whiteboard", whiteboard), ("doit", doit),
+        ("ship", ship),
+        ("spec", spec),
+        ("spike", spike),
+        ("plan", plan),
+        ("pr", pr),
+        ("immutable-gate", gate_ref),
+        ("handoff-accounting", handoff),
+        ("merge-accounting", merge),
+        ("tracker", tracker_skill),
+        ("roadmap-shaping", roadmap_shaping),
+        ("checkpoint-handoff", checkpoint_handoff),
+        ("gate", gate),
+        ("mvp", mvp),
+        ("shutdown", shutdown),
+        ("whiteboard", whiteboard),
+        ("doit", doit),
     ):
         if "config-values.md" not in text:
             fail(f"{name} names a live-resolved config value and must cite config-values.md", errors)
@@ -2037,7 +2216,7 @@ def check_invariants(errors: list[str]) -> None:
             "immutable-gate must keep its `## Fix cycle` heading; the GATE worker's triage rules are scoped to it",
             errors,
         )
-    elif "reason: reviewer_findings" not in gate_ref[fix_cycle_start.end():]:
+    elif "reason: reviewer_findings" not in gate_ref[fix_cycle_start.end() :]:
         fail(
             "immutable-gate § Fix cycle must return a declined repo-review finding as a needs-decision tagged "
             "`reason: reviewer_findings`; a reviewer finding the GATE worker silently drops is the taste call "
@@ -2051,7 +2230,7 @@ def check_invariants(errors: list[str]) -> None:
             "parent exactly like the ordinary needs-decision it was written to escape",
             errors,
         )
-    if fix_cycle_start is not None and "reason: plan_contract_choice" not in gate_ref[fix_cycle_start.end():]:
+    if fix_cycle_start is not None and "reason: plan_contract_choice" not in gate_ref[fix_cycle_start.end() :]:
         fail(
             "immutable-gate § Fix cycle must return an `ESCALATE: owner-choice` finding as a needs-decision tagged "
             "`reason: plan_contract_choice`; routed to bail-to-spec instead, an owner pick between listed options "
@@ -2150,7 +2329,7 @@ def check_invariants(errors: list[str]) -> None:
             "posts that file and cannot post a path gate never reports",
             errors,
         )
-    if fix_cycle_start is not None and "REPO_REVIEW_REPORT" not in gate_ref[fix_cycle_start.end():]:
+    if fix_cycle_start is not None and "REPO_REVIEW_REPORT" not in gate_ref[fix_cycle_start.end() :]:
         fail(
             "immutable-gate § Fix cycle must post the REPO_REVIEW_REPORT to the pull request through /sy:pr; "
             "unposted, the repository's own reviewer is visible only inside gate's return",
@@ -2210,7 +2389,9 @@ def run_self_test(rel: str, errors: list[str]) -> None:
     runner = ["bash", str(script)] if script.suffix == ".sh" else [sys.executable, str(script)]
     proc = subprocess.run(
         [*runner, "self-test"],
-        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, check=False,
+        capture_output=True,
+        text=True,
+        check=False,
     )
     if proc.returncode != 0:
         fail(f"{rel} self-test failed: {proc.stderr.strip()}", errors)
@@ -2281,10 +2462,7 @@ def main() -> int:
     from word_count import budget_errors, shared_reference_citations, word_table
 
     warnings = (
-        shared_reference_citations(ROOT)
-        + glossary_citations()
-        + budget_errors(ROOT)
-        + spec_gate_scale_warnings(ROOT)
+        shared_reference_citations(ROOT) + glossary_citations() + budget_errors(ROOT) + spec_gate_scale_warnings(ROOT)
     )
     if "--word-table" in sys.argv[1:]:
         print(word_table(ROOT))

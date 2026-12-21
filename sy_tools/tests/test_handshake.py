@@ -6,6 +6,7 @@ way to catch breakage that exists on the wire alone: a module that fails to impo
 startup path that writes to stdout before the first frame, an entry point that never starts the
 transport at all.
 """
+
 from __future__ import annotations
 
 from pathlib import Path
@@ -31,9 +32,7 @@ def _server_process() -> StdioServerParameters:
     """The same module entry point `.mcp.json`'s task reaches, spawned directly rather than via pixi."""
     # The pixi environment makes the suite's own interpreter the one the server is launched with, so
     # `sys.executable` is the honest command and this runs identically in CI.
-    return StdioServerParameters(
-        command=sys.executable, args=["-m", "sy_tools.server"], cwd=str(PLUGIN_ROOT)
-    )
+    return StdioServerParameters(command=sys.executable, args=["-m", "sy_tools.server"], cwd=str(PLUGIN_ROOT))
 
 
 @pytest.mark.anyio

@@ -2,6 +2,7 @@
 
 One table drives both adapters, so a change here moves issues on every board at once.
 """
+
 from __future__ import annotations
 
 from typing import get_args, get_type_hints
@@ -75,9 +76,7 @@ def test_an_unset_ready_to_spec_column_moves_to_backlog(monkeypatch):
 )
 def test_two_statuses_sharing_one_column_name_is_refused_rather_than_first_match_wins(monkeypatch, shared):
     """`canonical_status` returns its first hit, so a shared name made one status unreachable silently."""
-    monkeypatch.setattr(
-        tracker.config, "get", lambda key, *, default=None: {**COLUMNS, **shared}.get(key, default)
-    )
+    monkeypatch.setattr(tracker.config, "get", lambda key, *, default=None: {**COLUMNS, **shared}.get(key, default))
     with pytest.raises(tracker.TrackerError) as failure:
         tracker.column_names()
 
@@ -105,6 +104,7 @@ def test_column_collisions_reports_the_same_collision_without_reporting_a_missin
 
 def test_column_collisions_lets_a_refusing_config_read_propagate(monkeypatch):
     """A config that will not answer at all must not read as "no collisions" to the validator."""
+
     def refuses(key, *, default=None):
         raise tracker.config.ConfigError(f"config key {key!r} could not be read")
 
@@ -139,9 +139,22 @@ def test_every_adapter_implements_the_whole_protocol():
     # canonical verbs — `create-child`, `post-log` and `link-pr` are `create_issue`/`post_comment` renamed.
     # `post-log` has its own *tool*; the split it added is above this seam, so no method comes with it.
     assert verbs == {
-        "create_issue", "get_issue", "update_issue", "find_issues", "set_status", "assign",
-        "link_parent", "add_dependency", "add_link", "add_label", "post_comment", "attach_artifact", "preflight",
-        "type_convert", "attachment_download", "attachment_update",
+        "create_issue",
+        "get_issue",
+        "update_issue",
+        "find_issues",
+        "set_status",
+        "assign",
+        "link_parent",
+        "add_dependency",
+        "add_link",
+        "add_label",
+        "post_comment",
+        "attach_artifact",
+        "preflight",
+        "type_convert",
+        "attachment_download",
+        "attachment_update",
     }, f"the Protocol's verb set moved: {sorted(verbs)}"
     for adapter in (GithubAdapter(), JiraAdapter()):
         assert isinstance(adapter, tracker.TrackerAdapter), f"{type(adapter).__name__} is missing a canonical verb"
@@ -151,8 +164,10 @@ def test_every_adapter_implements_the_whole_protocol():
     "drift",
     ["field", "entry", "wrapper", "value"],
     ids=[
-        "whole-field-of-the-wrong-shape", "one-malformed-entry",
-        "a-relation-wrapper-neither-adapter-unwraps", "an-entry-whose-name-is-not-a-string",
+        "whole-field-of-the-wrong-shape",
+        "one-malformed-entry",
+        "a-relation-wrapper-neither-adapter-unwraps",
+        "an-entry-whose-name-is-not-a-string",
     ],
 )
 @pytest.mark.parametrize("field", ["labels", "comments"])

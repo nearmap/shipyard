@@ -6,6 +6,7 @@ Commands:
       or nothing when the install is current or the plugin runs from a checkout (`--plugin-dir`), which is no install.
       The release tags are read at most once a day; a failed read is reported once and waits a day too.
 """
+
 from __future__ import annotations
 
 # Runs as a hook on whatever bare `python` is on `PATH`: stdlib plus `sy_tools.config` and `sy_tools.usage` only.
@@ -67,11 +68,16 @@ def _install_for(root: Path, cwd: Path) -> tuple[str, dict[str, Any]] | None:
         return None
     plugins = json.loads(installed.read_text(encoding="utf-8")).get("plugins", {})
     matches = [
-        (key, entry) for key, entries in plugins.items() for entry in entries
+        (key, entry)
+        for key, entries in plugins.items()
+        for entry in entries
         if Path(str(entry.get("installPath", ""))).resolve() == root
     ]
     project = [
-        m for m in matches if m[1].get("scope") in PROJECT_SCOPES and m[1].get("projectPath")
+        m
+        for m in matches
+        if m[1].get("scope") in PROJECT_SCOPES
+        and m[1].get("projectPath")
         and cwd.is_relative_to(Path(m[1]["projectPath"]).resolve())
     ]
     return (project or [m for m in matches if m[1].get("scope", "user") == "user"] or [None])[0]
@@ -111,7 +117,10 @@ def _latest(repository: str) -> str | None:
 def _remote_tags(repository: str) -> list[str]:
     run = subprocess.run(
         ["git", "ls-remote", "--tags", "--refs", repository, "sy--v*"],
-        capture_output=True, text=True, timeout=5, check=True,
+        capture_output=True,
+        text=True,
+        timeout=5,
+        check=True,
     )
     return [line.rsplit("/", 1)[-1] for line in run.stdout.splitlines()]
 

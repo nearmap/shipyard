@@ -5,4 +5,5 @@ tool call, so nothing in this package may reach the MCP server or anything it de
 standard library plus `sy_tools.config` and `sy_tools.secrets`, which are stdlib-only for exactly
 this reason. This file re-exports nothing so that importing one guard never drags in the other.
 """
+
 from __future__ import annotations

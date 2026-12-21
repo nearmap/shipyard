@@ -4,6 +4,7 @@
 so it can be tested on recorded responses. Each row carries the link keys (branch, commit SHAs, merge SHA, session
 IDs, URL) the session table joins on.
 """
+
 from __future__ import annotations
 
 from collections import Counter
@@ -34,9 +35,7 @@ SESSION_TRAILER = re.compile(r"^Claude-Code-Session-Id:\s*(\S+)", re.M)
 APPROACH_MARKER = re.compile(r"^Approach:\s*([\w.:-]+)", re.M)
 """Any approach ID, so a path added later, or a team's own, is kept as written rather than dropped."""
 AGENT_MARKER = re.compile(r"<!--\s*shipyard:agent session=([^\s>]+?)\s*-->")
-TRACKER_URL = re.compile(
-    rf"/browse/({sessions.ISSUE_KEY.pattern})|https?://[\w.-]+/([\w.-]+)/([\w.-]+)/issues/(\d+)"
-)
+TRACKER_URL = re.compile(rf"/browse/({sessions.ISSUE_KEY.pattern})|https?://[\w.-]+/([\w.-]+)/([\w.-]+)/issues/(\d+)")
 """A key in the body counts only inside a tracker URL, so `UTF-8` or `SHA-256` in prose is never a ticket."""
 BODY_LINK = re.compile(r"\]\(\s*<?([^\s()<>]+)|(https?://[^\s()<>\[\]\"'`]+)")
 DOC_HOSTS = ("docs.google.com", "notion.so")
@@ -159,9 +158,7 @@ def parse_pr(repo: str, pr: dict[str, Any]) -> dict[str, Any]:
     """
     author = _login(pr)
     comments = [classify_comment(c, "issue") for c in pr["comments"]["nodes"]]
-    comments += [
-        classify_comment(c, "review") for t in pr["reviewThreads"]["nodes"] for c in t["comments"]["nodes"]
-    ]
+    comments += [classify_comment(c, "review") for t in pr["reviewThreads"]["nodes"] for c in t["comments"]["nodes"]]
     reviews = [r for r in pr["reviews"]["nodes"] if r["state"] != "PENDING"]
     comments += [classify_comment(r, "review") for r in reviews if r["body"].strip()]
     others = [r for r in reviews if _login(r) != author]
@@ -378,9 +375,7 @@ def _shrinking(size: int, call: Callable[[int], dict[str, Any]], what: str) -> t
 def _failed_check_names(commit: dict[str, Any]) -> list[str]:
     contexts = commit["statusCheckRollup"]["contexts"]["nodes"]
     return [
-        c.get("name") or c.get("context")
-        for c in contexts
-        if (c.get("conclusion") or c.get("state")) in FAILED_CHECK
+        c.get("name") or c.get("context") for c in contexts if (c.get("conclusion") or c.get("state")) in FAILED_CHECK
     ]
 
 

@@ -1,4 +1,5 @@
 """`ticket_session`: the UserPromptSubmit hook that names a session after its ticket, and the lookup tool."""
+
 from __future__ import annotations
 
 import io
@@ -90,13 +91,25 @@ def _transcript(tmp_path: Path, scratch: Path, ticket: str, **state) -> str:
     directory = scratch / ticket
     directory.mkdir(exist_ok=True)
     (directory / run_state.FILENAME).write_text(json.dumps({"ticket": ticket, **state}), encoding="utf-8")
-    use = {"type": "tool_use", "id": "u1", "name": "mcp__plugin_sy_sy__run_state",
-           "input": {"ticket": ticket, "fields": {"next": "x"}}}
-    done = {"type": "tool_result", "tool_use_id": "u1",
-            "content": json.dumps({"path": str(directory / run_state.FILENAME)})}
+    use = {
+        "type": "tool_use",
+        "id": "u1",
+        "name": "mcp__plugin_sy_sy__run_state",
+        "input": {"ticket": ticket, "fields": {"next": "x"}},
+    }
+    done = {
+        "type": "tool_result",
+        "tool_use_id": "u1",
+        "content": json.dumps({"path": str(directory / run_state.FILENAME)}),
+    }
     path = tmp_path / "t.jsonl"
-    path.write_text("".join(json.dumps({"type": kind, "message": {"content": [item]}}) + "\n"
-                            for kind, item in (("assistant", use), ("user", done))), encoding="utf-8")
+    path.write_text(
+        "".join(
+            json.dumps({"type": kind, "message": {"content": [item]}}) + "\n"
+            for kind, item in (("assistant", use), ("user", done))
+        ),
+        encoding="utf-8",
+    )
     return str(path)
 
 
@@ -144,8 +157,17 @@ def test_no_summary_still_records_the_session(scratch, tmp_path, monkeypatch, ca
 def test_a_later_prompt_in_an_older_session_does_not_take_the_record(tmp_path, scratch, monkeypatch, capsys):
     transcript = _transcript(tmp_path, scratch, "AM-12", workflow="spec", resume_command="/sy:spec AM-12", next="x")
     newer = "9f9f9f9f-0000-4000-8000-000000000000"
-    ticket_session.write({"ticket": "AM-12", "workflow": "ship", "summary": "", "name": "AM-12 sy:ship",
-                          "session_id": newer, "cwd": "/repo", "updated_at": "2026-12-08T00:00:00+00:00"})
+    ticket_session.write(
+        {
+            "ticket": "AM-12",
+            "workflow": "ship",
+            "summary": "",
+            "name": "AM-12 sy:ship",
+            "session_id": newer,
+            "cwd": "/repo",
+            "updated_at": "2026-12-08T00:00:00+00:00",
+        }
+    )
     assert _prompt(monkeypatch, capsys, transcript, title="AM-12 sy:spec") == (0, "")
     assert server.ticket_session(ticket="AM-12")["session"]["session_id"] == newer
 

@@ -4,6 +4,7 @@ Nothing else in the suite imports `scripts/`; it is a standalone CLI, not a pack
 once here for every case below. `ROOT` is monkeypatched onto a throwaway tree rather than the real one,
 so the cases can be synthetic and the real plugin stays untouched.
 """
+
 from __future__ import annotations
 
 import importlib.util
@@ -39,7 +40,6 @@ def test_every_real_agent_frontmatter_parses_as_yaml():
 def test_the_docs_mcp_check_is_registered_in_main():
     """A check nothing calls protects nothing, and `main()` is its only caller."""
     assert "check_docs_mcp_citations(errors)" in inspect.getsource(validate.main)
-
 
 
 def test_a_file_naming_the_glossary_without_its_reference_is_warned_never_failed(tmp_path, monkeypatch):
@@ -84,8 +84,11 @@ def test_a_field_read_spans_a_block_scalar_carrying_a_literal_rule():
     assert value.strip().endswith("before it is sent."), f"the value was cut at the inner `---`: {value!r}"
 
 
-@pytest.mark.parametrize("text", ["name: tighten\n---\nbody\n", "---\nname: tighten\nbody\n"],
-                         ids=["no opening delimiter", "no closing delimiter"])
+@pytest.mark.parametrize(
+    "text",
+    ["name: tighten\n---\nbody\n", "---\nname: tighten\nbody\n"],
+    ids=["no opening delimiter", "no closing delimiter"],
+)
 def test_a_file_carrying_no_frontmatter_block_extracts_to_empty(text):
     """Empty rather than a raise or a partial: `frontmatter()` reports both delimiter faults against the path, and
     a caller here must not read an unclosed file's body as if it were the block."""
@@ -127,30 +130,34 @@ def test_a_tree_carrying_the_clause_its_carrier_and_the_citation_passes(tmp_path
 
 def test_a_gate_reference_without_the_clause_is_refused(tmp_path, monkeypatch):
     errors = _gate_check(tmp_path, monkeypatch, "## Fix cycle\n", _CITATION)
-    assert any("Net-new agent-facing text clause" in error for error in errors), \
+    assert any("Net-new agent-facing text clause" in error for error in errors), (
         f"a reference that dropped the clause must be refused: {errors}"
+    )
 
 
 def test_a_clause_without_its_named_carrier_is_refused(tmp_path, monkeypatch):
     errors = _gate_check(tmp_path, monkeypatch, _CLAUSE + _TERM, _CITATION)
-    assert any("carrier" in error for error in errors), \
+    assert any("carrier" in error for error in errors), (
         f"a clause with nowhere for a justification to land must be refused: {errors}"
+    )
 
 
 def test_a_reviewer_that_never_names_the_obligation_is_refused(tmp_path, monkeypatch):
     errors = _gate_check(
         tmp_path, monkeypatch, _CLAUSE + _CARRIER + _TERM, "- review the diff. See immutable-gate.md.\n"
     )
-    assert any("must name the net-new agent-facing text obligation" in error for error in errors), \
+    assert any("must name the net-new agent-facing text obligation" in error for error in errors), (
         f"an obligation the reviewer's brief never names never runs: {errors}"
+    )
 
 
 def test_a_reviewer_naming_the_obligation_without_the_reference_is_refused(tmp_path, monkeypatch):
     errors = _gate_check(
         tmp_path, monkeypatch, _CLAUSE + _CARRIER + _TERM, "- Net-new agent-facing text is justified.\n"
     )
-    assert any("must cite immutable-gate.md" in error for error in errors), \
+    assert any("must cite immutable-gate.md" in error for error in errors), (
         f"the duty without its reference leaves the keep/cut test to be invented: {errors}"
+    )
 
 
 @pytest.mark.parametrize("restating", ["gate_ref", "reviewer"])
@@ -161,8 +168,9 @@ def test_either_file_restating_a_context_economy_cut_test_is_refused(tmp_path, m
     files = {"gate_ref": _CLAUSE + _CARRIER + _TERM, "reviewer": _CITATION}
     files[restating] += f"{cut_test}\n"
     errors = _gate_check(tmp_path, monkeypatch, files["gate_ref"], files["reviewer"])
-    assert any("restates a context-economy cut test" in error for error in errors), \
+    assert any("restates a context-economy cut test" in error for error in errors), (
         f"{restating} restating {cut_test!r} must be refused: {errors}"
+    )
 
 
 def test_a_carrier_phrase_broken_across_a_line_wrap_still_satisfies_the_pin(tmp_path, monkeypatch):
@@ -178,8 +186,9 @@ def test_a_hollowed_clause_is_refused_even_when_the_carrier_phrase_survives_else
     gutted to nothing and the leg would still read green off an unrelated section's prose."""
     gate_ref = _CLAUSE + "- **Carrier** --- the PR body.\n## Fix cycle\n- Justify with one line per addition.\n"
     errors = _gate_check(tmp_path, monkeypatch, gate_ref, _CITATION)
-    assert any("carrier" in error for error in errors), \
+    assert any("carrier" in error for error in errors), (
         f"a hollowed clause must be refused however the phrase reads elsewhere in the file: {errors}"
+    )
 
 
 def test_a_clause_section_with_no_terminating_heading_is_reported_not_scanned_to_the_end_of_the_file(
@@ -188,8 +197,9 @@ def test_a_clause_section_with_no_terminating_heading_is_reported_not_scanned_to
     """With nothing closing the section the carrier pin has no right boundary, so it would widen back to
     the whole file — the vacuity this scoping exists to close. Unbounded is reported, not assumed green."""
     errors = _gate_check(tmp_path, monkeypatch, _CLAUSE + _CARRIER, _CITATION)
-    assert any("boundary could not be located" in error for error in errors), \
+    assert any("boundary could not be located" in error for error in errors), (
         f"a clause section no heading closes must be reported loudly: {errors}"
+    )
 
 
 def test_a_renamed_terminating_heading_still_bounds_the_section_rather_than_voiding_the_pin(tmp_path, monkeypatch):
@@ -197,8 +207,9 @@ def test_a_renamed_terminating_heading_still_bounds_the_section_rather_than_void
     a rename widen the section until an unrelated section's prose satisfied the carrier pin."""
     gate_ref = _CLAUSE + "- **Carrier** --- the PR body.\n## Justification cycle\n" + _CARRIER
     errors = _gate_check(tmp_path, monkeypatch, gate_ref, _CITATION)
-    assert any("must name the carrier" in error for error in errors), \
+    assert any("must name the carrier" in error for error in errors), (
         f"a hollowed clause must be refused however the following section is titled: {errors}"
+    )
 
 
 def test_a_poller_invocation_wrapped_after_the_verb_is_reported_not_silently_matched(tmp_path, monkeypatch):
@@ -207,24 +218,22 @@ def test_a_poller_invocation_wrapped_after_the_verb_is_reported_not_silently_mat
     (tmp_path / "skills").mkdir()
     site = "skills/probe.md"
     (tmp_path / site).write_text(
-        "Wait with `ci_poll.sh poll\n--repo owner/name --head <sha>`.\n", encoding="utf-8",
+        "Wait with `ci_poll.sh poll\n--repo owner/name --head <sha>`.\n",
+        encoding="utf-8",
     )
     monkeypatch.setattr(validate, "ROOT", tmp_path)
     monkeypatch.setattr(validate, "POLLER_CALL_SITES", (site,))
     errors: list[str] = []
     validate.check_poller_argv(errors)
-    assert any("must invoke the shared poller by name" in error for error in errors), \
+    assert any("must invoke the shared poller by name" in error for error in errors), (
         f"a wrapped invocation must be reported as no invocation, not matched across the newline: {errors}"
+    )
 
 
 _PINS = validate.HUMAN_TEXT_PINS
 # The pinned sentences are read out of the checker's own constant, never retyped: a second copy here would
 # agree with the first forever and the pin would stop tracking the tree it is meant to police.
-_STEP_ONE = (
-    f"{_PINS['signoff_pass']}\n"
-    "Send that summary as direct text first, in full.\n"
-    f"{_PINS['signoff_option']}\n"
-)
+_STEP_ONE = f"{_PINS['signoff_pass']}\nSend that summary as direct text first, in full.\n{_PINS['signoff_option']}\n"
 _GROUND_RULES = f"## Ground rules\nPreserve every fact. {_PINS['short_text_floor']}\n"
 _THE_READER = (
     "## The reader\n"
@@ -250,9 +259,7 @@ def _tighten_md(sections: tuple[str, ...] = (_GROUND_RULES, _THE_READER, _PROTEC
 
 def _interaction_md(question_body: str = f"Ask through the tool. {_PINS['escape_hatch']}\n") -> str:
     return (
-        "## Status\nA statement needing no answer.\n"
-        f"## Question\n{question_body}"
-        "## Action needed\nSay what you need.\n"
+        f"## Status\nA statement needing no answer.\n## Question\n{question_body}## Action needed\nSay what you need.\n"
     )
 
 
@@ -321,8 +328,9 @@ def test_a_step_one_stating_the_pass_before_the_summary_send_passes(tmp_path, mo
 def test_a_step_one_that_never_states_the_pass_over_the_signoff_half_is_refused(tmp_path, monkeypatch):
     step_one = f"Send that summary as direct text first, in full.\n{_PINS['signoff_option']}\n"
     errors = _routing_check(tmp_path, monkeypatch, spec=_spec_md(step_one=step_one))
-    assert any("tightened before it is shown" in error for error in errors), \
+    assert any("tightened before it is shown" in error for error in errors), (
         f"a sign-off half shown untightened is not the text the user approved: {errors}"
+    )
 
 
 @pytest.mark.parametrize("placement", ["in step two", "after the send"])
@@ -351,15 +359,13 @@ def test_a_step_one_with_no_step_two_heading_to_bound_it_is_refused(tmp_path, mo
     """An unterminated Step 1 runs to the end of the section, so both sign-off pins would be satisfiable by
     prose belonging to the step after approval."""
     errors = _routing_check(tmp_path, monkeypatch, spec=_spec_md(step_two="Post the plan once approved.\n"))
-    assert any("no `### Step 2` to bound it" in error for error in errors), \
+    assert any("no `### Step 2` to bound it" in error for error in errors), (
         f"a Step 1 with no right-hand bound must be refused, not widened: {errors}"
+    )
 
 
 def test_a_step_one_offering_the_pre_pass_half_before_anything_else_passes(tmp_path, monkeypatch):
-    step_one = (
-        f"{_PINS['signoff_option']}\n{_PINS['signoff_pass']}\n"
-        "Send that summary as direct text first, in full.\n"
-    )
+    step_one = f"{_PINS['signoff_option']}\n{_PINS['signoff_pass']}\nSend that summary as direct text first, in full.\n"
     errors = _routing_check(tmp_path, monkeypatch, spec=_spec_md(step_one=step_one))
     assert not errors, f"the escape-hatch option is pinned by presence in the step, not by position: {errors}"
 
@@ -367,8 +373,9 @@ def test_a_step_one_offering_the_pre_pass_half_before_anything_else_passes(tmp_p
 def test_a_step_one_with_no_option_to_see_the_pre_pass_half_is_refused(tmp_path, monkeypatch):
     step_one = f"{_PINS['signoff_pass']}\nSend that summary as direct text first, in full.\n"
     errors = _routing_check(tmp_path, monkeypatch, spec=_spec_md(step_one=step_one))
-    assert any("must offer the pre-pass sign-off half" in error for error in errors), \
+    assert any("must offer the pre-pass sign-off half" in error for error in errors), (
         f"a compressed half with no way back to the full one is a lossy gate: {errors}"
+    )
 
 
 def test_the_pre_pass_option_parked_in_step_two_is_refused(tmp_path, monkeypatch):
@@ -379,8 +386,9 @@ def test_the_pre_pass_option_parked_in_step_two_is_refused(tmp_path, monkeypatch
         step_two=f"### Step 2 - post the plan\n{_PINS['signoff_option']}\n",
     )
     errors = _routing_check(tmp_path, monkeypatch, spec=spec)
-    assert any("must offer the pre-pass sign-off half" in error for error in errors), \
+    assert any("must offer the pre-pass sign-off half" in error for error in errors), (
         f"an option parked outside the step that offers it must be refused: {errors}"
+    )
 
 
 def test_the_pre_pass_option_left_only_past_a_deleted_step_two_heading_is_refused(tmp_path, monkeypatch):
@@ -391,8 +399,9 @@ def test_the_pre_pass_option_left_only_past_a_deleted_step_two_heading_is_refuse
         step_two=f"{_PINS['signoff_option']}\n",
     )
     errors = _routing_check(tmp_path, monkeypatch, spec=spec)
-    assert any("no `### Step 2` to bound it" in error for error in errors), \
+    assert any("no `### Step 2` to bound it" in error for error in errors), (
         f"a widened region must be refused rather than satisfied by the text it swallowed: {errors}"
+    )
 
 
 def test_a_human_field_naming_the_pass_passes_with_further_tools_defined_after_it(tmp_path, monkeypatch):
@@ -403,8 +412,9 @@ def test_a_human_field_naming_the_pass_passes_with_further_tools_defined_after_i
 
 def test_a_human_field_that_never_names_the_pass_is_refused(tmp_path, monkeypatch):
     errors = _routing_check(tmp_path, monkeypatch, server=_server_py(human_desc="The part a human reads."))
-    assert any("must tell the caller to run the pass" in error for error in errors), \
+    assert any("must tell the caller to run the pass" in error for error in errors), (
         f"the human half is durable text and must be tightened before it is posted: {errors}"
+    )
 
 
 @pytest.mark.parametrize("placement", ["the detail field", "an earlier tool"])
@@ -417,16 +427,18 @@ def test_the_pass_clause_in_any_field_but_the_human_one_is_refused(tmp_path, mon
     else:
         server = _server_py(human_desc="The part a human reads.", earlier_desc=clause)
     errors = _routing_check(tmp_path, monkeypatch, server=server)
-    assert any("must tell the caller to run the pass" in error for error in errors), \
+    assert any("must tell the caller to run the pass" in error for error in errors), (
         f"the clause on {placement} must not satisfy the human half's pin: {errors}"
+    )
 
 
 def test_a_renamed_second_parameter_leaves_the_human_field_unbounded_and_is_refused(tmp_path, monkeypatch):
     """An ordinary rename retires the right-hand bound silently. Unterminated, the region runs to the end of
     the module and the clause would be satisfiable from any later description."""
     errors = _routing_check(tmp_path, monkeypatch, server=_server_py(detail_param="machine_detail"))
-    assert any("bounds the `human` field description" in error for error in errors), \
+    assert any("bounds the `human` field description" in error for error in errors), (
         f"a renamed bound must be reported, not silently widened: {errors}"
+    )
 
 
 def test_a_reader_section_carrying_the_setting_and_the_floor_passes(tmp_path, monkeypatch):
@@ -457,8 +469,9 @@ def test_a_reader_section_left_last_and_hollow_is_refused(tmp_path, monkeypatch)
     parked = f"## Human-facing text\nResolve `text.reader`. The setting {_PINS['reader_floor']}.\n"
     tighten = _tighten_md((_GROUND_RULES, parked, _PROTECT, "## The reader\n"))
     errors = _routing_check(tmp_path, monkeypatch, tighten=tighten)
-    assert any("`## The reader` has no following `## ` heading" in error for error in errors), \
+    assert any("`## The reader` has no following `## ` heading" in error for error in errors), (
         f"an unbounded reader section must be refused rather than widened: {errors}"
+    )
 
 
 def test_a_protect_section_stating_the_companion_condition_passes(tmp_path, monkeypatch):
@@ -472,8 +485,9 @@ def test_a_protect_section_without_the_companion_condition_is_refused(tmp_path, 
     protect = "## Protect\nAn entry may name an anchor as removable.\n"
     tighten = _tighten_md((_GROUND_RULES, _THE_READER, protect, _TIGHTEN_REPORT))
     errors = _routing_check(tmp_path, monkeypatch, tighten=tighten)
-    assert any("only to a companion half" in error for error in errors), \
+    assert any("only to a companion half" in error for error in errors), (
         f"the relaxation outlives its condition unless the condition is pinned: {errors}"
+    )
 
 
 def test_a_protect_section_left_last_and_hollow_is_refused(tmp_path, monkeypatch):
@@ -482,8 +496,9 @@ def test_a_protect_section_left_last_and_hollow_is_refused(tmp_path, monkeypatch
     parked = f"## Report\nName what changed. {_PINS['companion_half']}\n"
     tighten = _tighten_md((_GROUND_RULES, _THE_READER, parked, "## Protect\n"))
     errors = _routing_check(tmp_path, monkeypatch, tighten=tighten)
-    assert any("`## Protect` has no following `## ` heading" in error for error in errors), \
+    assert any("`## Protect` has no following `## ` heading" in error for error in errors), (
         f"an unbounded protect section must be refused rather than widened: {errors}"
+    )
 
 
 def test_ground_rules_carrying_the_short_text_floor_mid_section_pass(tmp_path, monkeypatch):
@@ -497,8 +512,9 @@ def test_ground_rules_without_the_short_text_floor_are_refused(tmp_path, monkeyp
     ground = "## Ground rules\nPreserve every fact. Cut padding, never substance.\n"
     tighten = _tighten_md((ground, _THE_READER, _PROTECT, _TIGHTEN_REPORT))
     errors = _routing_check(tmp_path, monkeypatch, tighten=tighten)
-    assert any("must keep the short-text floor" in error for error in errors), \
+    assert any("must keep the short-text floor" in error for error in errors), (
         f"without the floor the pass rewrites text that was already correct: {errors}"
+    )
 
 
 def test_ground_rules_left_last_and_hollow_are_refused(tmp_path, monkeypatch):
@@ -507,14 +523,14 @@ def test_ground_rules_left_last_and_hollow_are_refused(tmp_path, monkeypatch):
     parked = f"## Report\nName what changed. {_PINS['short_text_floor']}\n"
     tighten = _tighten_md((_THE_READER, _PROTECT, parked, "## Ground rules\n"))
     errors = _routing_check(tmp_path, monkeypatch, tighten=tighten)
-    assert any("`## Ground rules` has no following `## ` heading" in error for error in errors), \
+    assert any("`## Ground rules` has no following `## ` heading" in error for error in errors), (
         f"an unbounded rules section must be refused rather than widened: {errors}"
+    )
 
 
 def test_a_question_section_offering_the_fuller_version_passes(tmp_path, monkeypatch):
     body = (
-        "Ask through the tool, one call per turn.\n"
-        f"{_PINS['escape_hatch']}\nIt is a third option, not a second call.\n"
+        f"Ask through the tool, one call per turn.\n{_PINS['escape_hatch']}\nIt is a third option, not a second call.\n"
     )
     errors = _routing_check(tmp_path, monkeypatch, interaction=_interaction_md(question_body=body))
     assert not errors, f"extra guidance around the hatch must not disturb the pin: {errors}"
@@ -523,8 +539,9 @@ def test_a_question_section_offering_the_fuller_version_passes(tmp_path, monkeyp
 def test_a_question_section_with_no_escape_hatch_is_refused(tmp_path, monkeypatch):
     interaction = _interaction_md(question_body="Ask through the tool, one call per turn.\n")
     errors = _routing_check(tmp_path, monkeypatch, interaction=interaction)
-    assert any("must offer the fuller version" in error for error in errors), \
+    assert any("must offer the fuller version" in error for error in errors), (
         f"a compressed half with no route to the fuller one is a decision taken on less: {errors}"
+    )
 
 
 def test_a_question_section_left_unbounded_by_a_deleted_next_heading_is_refused(tmp_path, monkeypatch):
@@ -536,14 +553,16 @@ def test_a_question_section_left_unbounded_by_a_deleted_next_heading_is_refused(
         f"Say what you need. {_PINS['escape_hatch']}\n"
     )
     errors = _routing_check(tmp_path, monkeypatch, interaction=interaction)
-    assert any("`## Question` has no following `## ` heading" in error for error in errors), \
+    assert any("`## Question` has no following `## ` heading" in error for error in errors), (
         f"an unbounded question section must be refused rather than widened: {errors}"
+    )
 
 
 def test_a_schema_and_defaults_declaring_the_reader_alongside_other_keys_pass(tmp_path, monkeypatch):
     text = {**_SCHEMA_TEXT, "properties": {"reader": {"type": "string"}, "width": {"type": "integer"}}}
     errors = _routing_check(
-        tmp_path, monkeypatch,
+        tmp_path,
+        monkeypatch,
         schema=json.dumps({"properties": {"text": text}}),
         defaults=json.dumps({"text": {"reader": "expert", "width": 80}}),
     )
@@ -552,11 +571,15 @@ def test_a_schema_and_defaults_declaring_the_reader_alongside_other_keys_pass(tm
 
 def test_a_tree_declaring_the_reader_in_neither_config_file_is_refused(tmp_path, monkeypatch):
     errors = _routing_check(
-        tmp_path, monkeypatch, schema=json.dumps({"properties": {}}), defaults=json.dumps({}),
+        tmp_path,
+        monkeypatch,
+        schema=json.dumps({"properties": {}}),
+        defaults=json.dumps({}),
     )
     assert any("must declare `text.reader`" in error for error in errors), f"the schema must be refused: {errors}"
-    assert any("must ship a `text.reader` default" in error for error in errors), \
+    assert any("must ship a `text.reader` default" in error for error in errors), (
         f"the defaults must be refused: {errors}"
+    )
 
 
 @pytest.mark.parametrize(
@@ -586,8 +609,9 @@ def test_the_schema_shapes_raw_containment_would_pass_on_are_refused(tmp_path, m
 
 def test_the_human_text_routing_check_is_registered_in_the_validation_run():
     """A check nothing calls protects nothing, and `main()` is its only caller."""
-    assert "check_human_text_routing(errors)" in inspect.getsource(validate.main), \
+    assert "check_human_text_routing(errors)" in inspect.getsource(validate.main), (
         "the routing check must be registered in main()"
+    )
 
 
 _SCALED_DOIT = "- Then dispatch `sy:spec-gate` with `scale: small`.\n"
@@ -613,8 +637,9 @@ def test_a_doit_dispatching_spec_gate_scaled_and_an_unscaled_spec_pass(tmp_path,
 def test_a_doit_without_the_scaled_spec_gate_dispatch_is_refused(tmp_path, monkeypatch):
     doit = "Doit runs its `sy:debate` pass and `sy:spec-gate` review with `scale: small`.\n"
     errors = _scale_check(tmp_path, monkeypatch, doit, "")
-    assert any("skills/doit/SKILL.md must state its dispatch" in error for error in errors), \
+    assert any("skills/doit/SKILL.md must state its dispatch" in error for error in errors), (
         f"a doit that never dispatches a scaled spec-gate must be refused: {errors}"
+    )
 
 
 def test_a_spec_carrying_scale_small_warns_without_failing(tmp_path, monkeypatch):
@@ -622,14 +647,16 @@ def test_a_spec_carrying_scale_small_warns_without_failing(tmp_path, monkeypatch
     errors = _scale_check(tmp_path, monkeypatch, _SCALED_DOIT, spec)
     warnings = validate.spec_gate_scale_warnings(tmp_path)
     assert not errors, f"the spec half is report-only: {errors}"
-    assert any("skills/spec/SKILL.md must dispatch" in w for w in warnings), \
+    assert any("skills/spec/SKILL.md must dispatch" in w for w in warnings), (
         f"a scaled spec-gate in /sy:spec narrows the full review: {warnings}"
+    )
 
 
 def test_the_spec_gate_scale_check_is_registered_in_the_validation_run():
     """A check nothing calls protects nothing, and `main()` is its only caller."""
-    assert "check_spec_gate_scale(errors)" in inspect.getsource(validate.main), \
+    assert "check_spec_gate_scale(errors)" in inspect.getsource(validate.main), (
         "the spec-gate scale check must be registered in main()"
+    )
 
 
 def _tier_check(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stem: str, declared_name: str) -> list[str]:
@@ -641,7 +668,8 @@ def _tier_check(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stem: str, decl
     agents = tmp_path / "agents"
     agents.mkdir()
     (agents / f"{stem}.md").write_text(
-        f"---\nname: {declared_name}\ndescription: test\nmodel: fable\neffort: max\n---\nbody\n", encoding="utf-8",
+        f"---\nname: {declared_name}\ndescription: test\nmodel: fable\neffort: max\n---\nbody\n",
+        encoding="utf-8",
     )
     monkeypatch.setattr(validate, "ROOT", tmp_path)
     errors: list[str] = []
@@ -709,7 +737,7 @@ def _loop_build() -> str:
         f"{_LOOP_PINS['checkpoint_before_return']}, so a return that never arrives resumes at the next "
         "pending slice.\n\n"
         f"The manifest being {_LOOP_PINS['checkpoint_before_return']} is why a set request field no longer "
-        "means \"not folded in yet\".\n"
+        'means "not folded in yet".\n'
     )
 
 
@@ -817,104 +845,119 @@ def test_a_complete_gate_loop_tree_passes(tmp_path, monkeypatch):
 
 def test_a_worker_contract_that_never_names_handover_is_refused(tmp_path, monkeypatch):
     errors = _loop_check(tmp_path, monkeypatch, skill=_loop_skill().replace(_LOOP_PINS["handover"], "done"))
-    assert any("arrives as an unrecognised string" in e for e in errors), \
+    assert any("arrives as an unrecognised string" in e for e in errors), (
         f"a worker contract missing GATE's sixth return must be refused: {errors}"
+    )
 
 
 def test_a_handover_return_without_its_gate_only_qualifier_is_refused(tmp_path, monkeypatch):
     errors = _loop_check(tmp_path, monkeypatch, skill=_loop_skill().replace(_LOOP_PINS["gate_only"], ""))
-    assert any("nothing bars START or BUILD from returning it" in e for e in errors), \
+    assert any("nothing bars START or BUILD from returning it" in e for e in errors), (
         f"an unqualified GATE-only return must be refused: {errors}"
+    )
 
 
 def test_a_gate_worker_whose_return_contract_omits_the_handover_form_is_refused(tmp_path, monkeypatch):
     errors = _loop_check(tmp_path, monkeypatch, worker=_loop_worker().replace(_LOOP_PINS["handover_block"], "DONE"))
-    assert any("is one it never emits" in e for e in errors), \
+    assert any("is one it never emits" in e for e in errors), (
         f"a worker brief that never shows the handover form must be refused: {errors}"
+    )
 
 
 def test_a_fresh_run_that_declares_neither_the_log_nor_its_key_is_refused(tmp_path, monkeypatch):
     errors = _loop_check(tmp_path, monkeypatch, start="```yaml\ngate_rounds_total: 0\n```\n")
-    assert any("a resume reads as absent" in e for e in errors), \
+    assert any("a resume reads as absent" in e for e in errors), (
         f"a fresh run that never seeds the round log must be refused: {errors}"
-    assert any("recognise no recurrence" in e for e in errors), \
+    )
+    assert any("recognise no recurrence" in e for e in errors), (
         f"a round log whose entries carry no stable key must be refused: {errors}"
+    )
 
 
 def test_a_fix_cycle_missing_a_recurrence_term_is_refused(tmp_path, monkeypatch):
     errors = _loop_check(
         tmp_path, monkeypatch, gate_ref=_loop_gate_ref().replace(_LOOP_PINS["round_log"], "the earlier rounds")
     )
-    assert any("the recurrence clause whole" in e for e in errors), \
+    assert any("the recurrence clause whole" in e for e in errors), (
         f"a fix cycle that no longer reads the round log must be refused: {errors}"
+    )
 
 
 def test_a_fix_cycle_that_never_names_the_triage_delegate_is_refused(tmp_path, monkeypatch):
     errors = _loop_check(
         tmp_path, monkeypatch, gate_ref=_loop_gate_ref().replace(_LOOP_PINS["triage_agent"], "sy:gate")
     )
-    assert any("the controller dispositions itself" in e for e in errors), \
+    assert any("the controller dispositions itself" in e for e in errors), (
         f"a fix cycle with no delegated triage must be refused: {errors}"
+    )
 
 
 def test_a_fix_cycle_without_the_handover_exit_is_refused(tmp_path, monkeypatch):
     errors = _loop_check(
         tmp_path, monkeypatch, gate_ref=_loop_gate_ref().replace(_LOOP_PINS["handover"], "another round")
     )
-    assert any("becomes an in-worker loop again" in e for e in errors), \
+    assert any("becomes an in-worker loop again" in e for e in errors), (
         f"a round with no non-converged exit must be refused: {errors}"
+    )
 
 
 def test_a_fix_cycle_without_the_stopping_rule_is_refused(tmp_path, monkeypatch):
     errors = _loop_check(
         tmp_path, monkeypatch, gate_ref=_loop_gate_ref().replace(_LOOP_PINS["stopping_rule"], "open finding")
     )
-    assert any("converges over a finding nobody dispositioned" in e for e in errors), \
+    assert any("converges over a finding nobody dispositioned" in e for e in errors), (
         f"a fix cycle with no stopping rule must be refused: {errors}"
+    )
 
 
 def test_a_gate_reference_that_drops_the_cost_boundary_is_refused(tmp_path, monkeypatch):
     errors = _loop_check(
         tmp_path, monkeypatch, gate_ref=_loop_gate_ref().replace(_LOOP_PINS["cost_boundary"], "Cost is bounded")
     )
-    assert any("what cost-scaling may never touch" in e for e in errors), \
+    assert any("what cost-scaling may never touch" in e for e in errors), (
         f"dropping the standing cost boundary must be refused: {errors}"
+    )
 
 
 def test_a_lowered_gate_reviewer_floor_is_refused(tmp_path, monkeypatch):
     floors = json.dumps({"gate": {"min_model": "standard", "min_effort": _LOOP_PINS["gate_min_effort"]}})
     errors = _loop_check(tmp_path, monkeypatch, floors=floors)
-    assert any("may lower the independent reviewer" in e and "'standard'" in e for e in errors), \
+    assert any("may lower the independent reviewer" in e and "'standard'" in e for e in errors), (
         f"a gate floor below frontier must be refused, naming what it found: {errors}"
+    )
 
 
 def test_a_pre_gate_checkpoint_that_names_handover_is_refused(tmp_path, monkeypatch):
     skill = _loop_skill().replace("or `blocked`", f"or `{_LOOP_PINS['handover']}`")
     errors = _loop_check(tmp_path, monkeypatch, skill=skill)
-    assert any("expect it from BUILD" in e for e in errors), \
+    assert any("expect it from BUILD" in e for e in errors), (
         f"a BUILD enumeration naming a GATE-only return must be refused: {errors}"
+    )
 
 
 def test_a_build_procedure_that_names_handover_is_refused(tmp_path, monkeypatch):
     build = _loop_build() + f"A slice that cannot converge returns `{_LOOP_PINS['handover']}`.\n"
     errors = _loop_check(tmp_path, monkeypatch, build=build)
-    assert any("BUILD reads as available to itself" in e for e in errors), \
+    assert any("BUILD reads as available to itself" in e for e in errors), (
         f"BUILD's own procedure naming a GATE-only return must be refused: {errors}"
+    )
 
 
 def test_a_triage_brief_that_never_names_the_root_cause_key_is_refused(tmp_path, monkeypatch):
     triage = _loop_triage().replace(_LOOP_PINS["root_cause_key"], "label")
     errors = _loop_check(tmp_path, monkeypatch, triage=triage)
-    assert any("cannot match across rounds" in e for e in errors), \
+    assert any("cannot match across rounds" in e for e in errors), (
         f"a triage brief with no stable key must be refused: {errors}"
+    )
 
 
 def test_a_section_appended_after_the_fix_cycle_is_refused(tmp_path, monkeypatch):
     """The heading-to-EOF scope is only a scope while the section is last; an appended `##` silently widens it."""
     gate_ref = _loop_gate_ref() + "## Appendix\nAnything at all.\n"
     errors = _loop_check(tmp_path, monkeypatch, gate_ref=gate_ref)
-    assert any("no longer the file's last section" in e and "Appendix" in e for e in errors), \
+    assert any("no longer the file's last section" in e and "Appendix" in e for e in errors), (
         f"a section appended after § Fix cycle must be refused: {errors}"
+    )
 
 
 def test_fix_cycle_terms_moved_under_an_appended_section_are_refused(tmp_path, monkeypatch):
@@ -922,20 +965,24 @@ def test_fix_cycle_terms_moved_under_an_appended_section_are_refused(tmp_path, m
     heading = _LOOP_SECTIONS["fix_cycle"] + "\n"
     head, _, body = _loop_gate_ref().partition(heading)
     errors = _loop_check(tmp_path, monkeypatch, gate_ref=head + heading + "## Appendix\n" + body)
-    assert any("no longer the file's last section" in e for e in errors), \
+    assert any("no longer the file's last section" in e for e in errors), (
         f"terms relocated under an appended heading must be refused: {errors}"
-    assert any("becomes an in-worker loop again" in e for e in errors), \
+    )
+    assert any("becomes an in-worker loop again" in e for e in errors), (
         f"the pins must be re-bounded to the real section, not the appended one: {errors}"
+    )
 
 
 def test_a_section_appended_after_the_gate_worker_return_contract_is_refused(tmp_path, monkeypatch):
     """Same proof for the other heading-to-EOF scope: `agents/ship-gate.md` § Return contract."""
     intro, _, block = _loop_worker().partition("\n")
     errors = _loop_check(tmp_path, monkeypatch, worker=intro + "\n## Appendix\n" + block)
-    assert any("no longer the file's last section" in e for e in errors), \
+    assert any("no longer the file's last section" in e for e in errors), (
         f"a section appended after § Return contract must be refused: {errors}"
-    assert any("is one it never emits" in e for e in errors), \
+    )
+    assert any("is one it never emits" in e for e in errors), (
         f"the handover form moved under the appended heading must leave the pin unsatisfied: {errors}"
+    )
 
 
 def test_the_fix_cycle_pins_do_not_widen_above_their_heading(tmp_path, monkeypatch):
@@ -943,32 +990,37 @@ def test_the_fix_cycle_pins_do_not_widen_above_their_heading(tmp_path, monkeypat
     heading = _LOOP_SECTIONS["fix_cycle"] + "\n"
     head, _, body = _loop_gate_ref().partition(heading)
     errors = _loop_check(tmp_path, monkeypatch, gate_ref=head + body + heading)
-    assert any("becomes an in-worker loop again" in e for e in errors), \
+    assert any("becomes an in-worker loop again" in e for e in errors), (
         f"round contract moved above its own heading must still be refused: {errors}"
+    )
 
 
 def test_the_gate_worker_handover_pin_does_not_widen_above_its_heading(tmp_path, monkeypatch):
     """Same proof for the other end-of-file section: `agents/ship-gate.md` § Return contract."""
     intro, _, block = _loop_worker().partition("\n")
     errors = _loop_check(tmp_path, monkeypatch, worker=block + intro + "\n")
-    assert any("is one it never emits" in e for e in errors), \
+    assert any("is one it never emits" in e for e in errors), (
         f"a handover form shown above the return contract must still be refused: {errors}"
+    )
 
 
 def test_a_worker_contract_with_no_terminating_heading_is_refused(tmp_path, monkeypatch):
     """The `_bounded_section` legs report the missing boundary rather than scanning to the end of the file."""
     skill = _loop_skill().partition(_LOOP_SECTIONS["pre_gate"])[0]
     errors = _loop_check(tmp_path, monkeypatch, skill=skill)
-    assert any("has no following `## ` heading to bound it" in e for e in errors), \
+    assert any("has no following `## ` heading to bound it" in e for e in errors), (
         f"an unterminated worker contract must be refused rather than widened: {errors}"
+    )
 
 
 def test_the_gate_loop_check_is_registered_in_main(tmp_path):
     """A check nothing calls protects nothing, and `main()` is its only caller."""
-    assert "check_gate_loop(errors)" in inspect.getsource(validate.main), \
+    assert "check_gate_loop(errors)" in inspect.getsource(validate.main), (
         "the gate-loop check must be registered in main()"
-    assert "check_agent_returns(errors)" in inspect.getsource(validate.main), \
+    )
+    assert "check_agent_returns(errors)" in inspect.getsource(validate.main), (
         "the agent-returns check must be registered in main()"
+    )
 
 
 def test_a_fix_cycle_that_bails_on_any_recorded_key_is_refused(tmp_path, monkeypatch):
@@ -979,8 +1031,9 @@ def test_a_fix_cycle_that_bails_on_any_recorded_key_is_refused(tmp_path, monkeyp
     """
     gate_ref = _loop_gate_ref().replace(_LOOP_PINS["accept_recurrence"], "already recorded as treated")
     errors = _loop_check(tmp_path, monkeypatch, gate_ref=gate_ref)
-    assert any("the recurrence clause whole" in e for e in errors), \
+    assert any("the recurrence clause whole" in e for e in errors), (
         f"a recurrence clause matching a rejected key too must be refused: {errors}"
+    )
 
 
 @pytest.mark.parametrize(
@@ -1002,44 +1055,50 @@ def test_a_checkpoint_left_only_in_the_return_is_refused(tmp_path, monkeypatch, 
 def test_a_round_state_write_deferred_past_the_fixes_is_refused(tmp_path, monkeypatch):
     gate_ref = _loop_gate_ref().replace(_LOOP_PINS["round_write_ordering"], "once the round is complete")
     errors = _loop_check(tmp_path, monkeypatch, gate_ref=gate_ref)
-    assert any("the round that died applying a fix" in e for e in errors), \
+    assert any("the round that died applying a fix" in e for e in errors), (
         f"a round log written only at end of round must be refused: {errors}"
+    )
 
 
 def test_a_fix_cycle_that_never_forbids_reading_the_persisted_verdict_is_refused(tmp_path, monkeypatch):
     gate_ref = _loop_gate_ref().replace(_LOOP_PINS["verdict_not_parsed"], "reads it back for the details")
     errors = _loop_check(tmp_path, monkeypatch, gate_ref=gate_ref)
-    assert any("recorded fake-green shape" in e for e in errors), \
+    assert any("recorded fake-green shape" in e for e in errors), (
         f"a controller allowed to re-read the verdict must be refused: {errors}"
+    )
 
 
 def test_a_state_router_that_states_no_reconcile_rule_is_refused(tmp_path, monkeypatch):
     skill = _loop_skill().replace(_LOOP_PINS["reconcile_ground_truth"], "either may be used")
     errors = _loop_check(tmp_path, monkeypatch, skill=skill)
-    assert any("no rule for which one it acts on" in e for e in errors), \
+    assert any("no rule for which one it acts on" in e for e in errors), (
         f"a state router with no reconcile rule must be refused: {errors}"
+    )
 
 
 def test_a_gate_worker_return_form_naming_no_verdict_field_is_refused(tmp_path, monkeypatch):
     worker = _loop_worker().replace(_LOOP_PINS["worker_verdict_field"], "REPORT:")
     errors = _loop_check(tmp_path, monkeypatch, worker=worker)
-    assert any("nothing to point a human at" in e for e in errors), \
+    assert any("nothing to point a human at" in e for e in errors), (
         f"a return form carrying no verdict path must be refused: {errors}"
+    )
 
 
 def test_a_reviewer_return_contract_naming_no_verdict_file_is_refused(tmp_path, monkeypatch):
     gate = _loop_gate().replace(_LOOP_PINS["gate_verdict_file"], "the verdict")
     errors = _loop_check(tmp_path, monkeypatch, gate=gate)
-    assert any("only inside a return the caller may compress away" in e for e in errors), \
+    assert any("only inside a return the caller may compress away" in e for e in errors), (
         f"a reviewer that persists no named verdict must be refused: {errors}"
+    )
 
 
 def test_a_reviewer_block_losing_its_verdict_file_field_while_the_prose_keeps_it_is_refused(tmp_path, monkeypatch):
     """The decoy occurrence: the sentence above the fence names the field, so a section-wide pin stays green."""
     gate = _loop_gate().replace(f"{_LOOP_PINS['gate_verdict_file']} <absolute path>\n", "")
     errors = _loop_check(tmp_path, monkeypatch, gate=gate)
-    assert any("only inside a return the caller may compress away" in e for e in errors), \
+    assert any("only inside a return the caller may compress away" in e for e in errors), (
         f"a return block with no verdict path must be refused even while the prose names one: {errors}"
+    )
 
 
 def test_a_second_fence_in_the_reviewer_return_contract_is_refused(tmp_path, monkeypatch):
@@ -1047,8 +1106,9 @@ def test_a_second_fence_in_the_reviewer_return_contract_is_refused(tmp_path, mon
     field = f"{_LOOP_PINS['gate_verdict_file']} <absolute path>\n"
     gate = _loop_gate().replace(field, "").replace("\n```text\n", f"\n```text\n{field}```\n\n```text\n", 1)
     errors = _loop_check(tmp_path, monkeypatch, gate=gate)
-    assert any("exactly one fenced code block" in e and "carries 2" in e for e in errors), \
+    assert any("exactly one fenced code block" in e and "carries 2" in e for e in errors), (
         f"a pinned section carrying two fences must be refused rather than read: {errors}"
+    )
 
 
 def test_a_second_fence_in_the_gate_worker_return_contract_is_refused(tmp_path, monkeypatch):
@@ -1059,8 +1119,9 @@ def test_a_second_fence_in_the_gate_worker_return_contract_is_refused(tmp_path, 
     )
     worker = _loop_worker().replace(fields, "").replace("```text\n", f"```text\n{fields}```\n\n```text\n", 1)
     errors = _loop_check(tmp_path, monkeypatch, worker=worker)
-    assert any("exactly one fenced code block" in e and "carries 2" in e for e in errors), \
+    assert any("exactly one fenced code block" in e and "carries 2" in e for e in errors), (
         f"a pinned section carrying two fences must be refused rather than read: {errors}"
+    )
 
 
 def test_a_gate_worker_block_renaming_its_verdict_field_while_the_prose_keeps_it_is_refused(tmp_path, monkeypatch):
@@ -1069,18 +1130,18 @@ def test_a_gate_worker_block_renaming_its_verdict_field_while_the_prose_keeps_it
         f"{_LOOP_PINS['worker_verdict_field']} none|<absolute path(s)>", "REPORT: none|<absolute path(s)>"
     )
     errors = _loop_check(tmp_path, monkeypatch, worker=worker)
-    assert any("nothing to point a human at" in e for e in errors), \
+    assert any("nothing to point a human at" in e for e in errors), (
         f"a renamed verdict field must be refused even while the prose names the old one: {errors}"
+    )
 
 
 def test_a_gate_worker_block_losing_its_dispositions_field_is_refused(tmp_path, monkeypatch):
     """The verdict says what the round judged; only the dispositions say what each finding was judged to be."""
-    worker = _loop_worker().replace(
-        f"{_LOOP_PINS['worker_dispositions_field']} none|<absolute path(s)>\n", ""
-    )
+    worker = _loop_worker().replace(f"{_LOOP_PINS['worker_dispositions_field']} none|<absolute path(s)>\n", "")
     errors = _loop_check(tmp_path, monkeypatch, worker=worker)
-    assert any("finding by finding" in e for e in errors), \
+    assert any("finding by finding" in e for e in errors), (
         f"a return block naming only the verdict must be refused: {errors}"
+    )
 
 
 def test_a_build_procedure_whose_manifest_paragraph_drops_the_durability_rule_is_refused(tmp_path, monkeypatch):
@@ -1088,61 +1149,77 @@ def test_a_build_procedure_whose_manifest_paragraph_drops_the_durability_rule_is
     manifest, sep, echo = _loop_build().rpartition("\n\n")
     build = manifest.replace(_LOOP_PINS["checkpoint_before_return"], "written once the phase ends") + sep + echo
     errors = _loop_check(tmp_path, monkeypatch, build=build)
-    assert any("the rule binds every phase" in e for e in errors), \
+    assert any("the rule binds every phase" in e for e in errors), (
         f"a manifest paragraph with no durability rule must be refused: {errors}"
+    )
 
 
 def test_a_build_procedure_with_no_slice_manifest_paragraph_is_refused(tmp_path, monkeypatch):
     """The scope must fail loudly rather than pass on a file the anchor no longer appears in."""
     build = _loop_build().replace(_LOOP_SECTIONS["slice_manifest"], "Keep a record of each slice")
     errors = _loop_check(tmp_path, monkeypatch, build=build)
-    assert any("has nowhere to look" in e for e in errors), \
+    assert any("has nowhere to look" in e for e in errors), (
         f"a build procedure with no manifest paragraph must be refused: {errors}"
+    )
 
 
 def test_a_guarded_mode_with_no_brief_at_all_is_refused(tmp_path, monkeypatch):
-    guard = _loop_guard().replace("'repo-standards',", "'repo-standards', 'bogus-mode',").replace(
-        "SANDBOX_WRITE_MODES = {'gate', 'gate-triage'}",
-        "SANDBOX_WRITE_MODES = {'gate', 'gate-triage', 'bogus-mode'}",
+    guard = (
+        _loop_guard()
+        .replace("'repo-standards',", "'repo-standards', 'bogus-mode',")
+        .replace(
+            "SANDBOX_WRITE_MODES = {'gate', 'gate-triage'}",
+            "SANDBOX_WRITE_MODES = {'gate', 'gate-triage', 'bogus-mode'}",
+        )
     )
     errors = _loop_check(tmp_path, monkeypatch, guard=guard)
-    assert any("bogus-mode" in e and "does not exist" in e for e in errors), \
+    assert any("bogus-mode" in e and "does not exist" in e for e in errors), (
         f"a guarded mode with no brief must be refused, not skipped: {errors}"
+    )
 
 
 def test_a_sandbox_grant_for_a_mode_no_dispatch_resolves_is_refused(tmp_path, monkeypatch):
     """`REVIEW_MODES` is what a dispatch resolves; a grant outside it is licensed by nothing."""
-    guard = _loop_guard().replace(" 'repo-standards',", "").replace(
-        "SANDBOX_WRITE_MODES = {'gate', 'gate-triage'}",
-        "SANDBOX_WRITE_MODES = {'gate', 'gate-triage', 'repo-standards'}",
+    guard = (
+        _loop_guard()
+        .replace(" 'repo-standards',", "")
+        .replace(
+            "SANDBOX_WRITE_MODES = {'gate', 'gate-triage'}",
+            "SANDBOX_WRITE_MODES = {'gate', 'gate-triage', 'repo-standards'}",
+        )
     )
     errors = _loop_check(tmp_path, monkeypatch, guard=guard)
-    assert any("the grant is dead" in e for e in errors), \
+    assert any("the grant is dead" in e for e in errors), (
         f"a sandbox grant for an undispatched mode must be refused: {errors}"
+    )
 
 
 def test_a_guard_mode_set_built_from_a_union_of_literals_reads_as_unparseable():
     """Stopping at the first `}` returned one operand and silently exempted every mode in the others."""
     source = "SANDBOX_WRITE_MODES = {'gate'} | {'gate-triage'}\n"
-    assert validate._guard_mode_set(source, "SANDBOX_WRITE_MODES") is None, \
+    assert validate._guard_mode_set(source, "SANDBOX_WRITE_MODES") is None, (
         "a union literal must read as unparseable, never as its first operand"
-    assert validate._guard_mode_set("MODES = {\n    'gate',\n}\n", "MODES") == {"gate"}, \
+    )
+    assert validate._guard_mode_set("MODES = {\n    'gate',\n}\n", "MODES") == {"gate"}, (
         "the guard's own multi-line literal must still parse"
+    )
 
 
 def test_a_reviewer_return_contract_heading_that_is_gone_is_refused(tmp_path, monkeypatch):
     """The heading carries a token-target suffix, so the pin is prefix-matched and its absence must be loud."""
     gate = _loop_gate().replace(_LOOP_SECTIONS["return_contract"], "## What to return")
     errors = _loop_check(tmp_path, monkeypatch, gate=gate)
-    assert any("persisted-verdict pin is scoped to it" in e for e in errors), \
+    assert any("persisted-verdict pin is scoped to it" in e for e in errors), (
         f"a reviewer with no return contract heading must be refused: {errors}"
+    )
 
 
 def test_a_guard_source_with_no_parseable_mode_set_is_refused(tmp_path, monkeypatch):
     """Parsed out of the guard's text; an unreadable source must fail loudly rather than cross-check nothing."""
     errors = _loop_check(tmp_path, monkeypatch, guard="MODES = frozenset(_load_modes())\n")
-    assert any("could not both be read out of the guard source" in e for e in errors), \
+    assert any("could not both be read out of the guard source" in e for e in errors), (
         f"an unparseable guard source must be refused: {errors}"
+    )
 
 
 _HANDBACK_PINS = validate.AGENT_RETURN_PINS
@@ -1212,7 +1289,10 @@ _DOCS_MCP_CITATION = "Search it first, per `${CLAUDE_PLUGIN_ROOT}/skills/shared/
 
 
 def _docs_mcp_check(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, brief: str, reference: str = _DOCS_MCP_REFERENCE,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    brief: str,
+    reference: str = _DOCS_MCP_REFERENCE,
 ) -> list[str]:
     """Build the agent-plus-reference tree `check_docs_mcp_citations` reads and return its errors."""
     (tmp_path / "agents").mkdir()
@@ -1299,5 +1379,6 @@ def test_an_agent_tool_guard_hook_that_does_not_block_on_failure_is_refused(tmp_
     (tmp_path / "hooks" / "hooks.json").write_text(real.replace('"onFailure": "block"', '"onFailure": "allow"'))
     errors: list[str] = []
     validate.check_hooks(errors)
-    assert errors == ['hooks/hooks.json: the `python -P -m sy_tools.guards.agent_tool_guard` hook must set '
-                      '"onFailure": "block"'], errors
+    assert errors == [
+        'hooks/hooks.json: the `python -P -m sy_tools.guards.agent_tool_guard` hook must set "onFailure": "block"'
+    ], errors

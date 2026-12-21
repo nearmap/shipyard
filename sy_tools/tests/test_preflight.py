@@ -4,6 +4,7 @@ The cache path and every variable read are redirected into `tmp_path`, so nothin
 the operator's real liveness verdict. The tracker names are placeholders: this module sees a tracker
 only as an opaque cache-key string.
 """
+
 from __future__ import annotations
 
 import json

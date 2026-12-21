@@ -8,6 +8,7 @@ Every canonical verb's one implementation lives here. `skills/tracker/**` is the
 zone for the same seam — what each tracker does with a verb — and carries no executable path of its
 own; `CONTRIBUTING.md` states both zones and what enforces each.
 """
+
 from __future__ import annotations
 
 SERVER_NAME = "sy"

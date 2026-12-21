@@ -22,6 +22,7 @@ process's cwd is always the plugin's checkout, never the consumer project's. Lau
 command instead of the declared task was the other candidate and was rejected: it dodges the cwd
 reset, but `python -m sy_tools.server` then cannot import `sy_tools` at all in a real install.
 """
+
 from __future__ import annotations
 
 from collections import Counter
@@ -477,7 +478,7 @@ async def pr_comment(
     session: Annotated[
         str,
         Field(
-            description="Your Claude Code session id: exactly what `echo \"$CLAUDE_CODE_SESSION_ID\"` prints in "
+            description='Your Claude Code session id: exactly what `echo "$CLAUDE_CODE_SESSION_ID"` prints in '
             "your own Bash tool. A hook denies any other value."
         ),
     ],
@@ -503,8 +504,7 @@ async def pr_comment(
 
 
 _AGENT_DETAIL_OPEN = (
-    "\n\n<details>\n\n<summary>Below this line: for a future agent "
-    "session, not for your judgment.</summary>\n\n"
+    "\n\n<details>\n\n<summary>Below this line: for a future agent session, not for your judgment.</summary>\n\n"
 )
 """Opens the collapsed half `post-comment` writes around `agent_detail`, fixed here so no caller invents
 its own. The tags are never inline: that form can lose the caption, and the enclosed body needs the
@@ -681,9 +681,7 @@ async def plan_file(issue: IssueId) -> dict[str, Any]:
         f"agent-facing half of comment {comment_id} on {issue}. The plan comment is the record of truth. -->\n"
         "<!-- Read back exactly as the tracker returned it: a rich-text tracker's conversion escapes "
         "un-backticked Markdown punctuation (`_` arrives as `\\_`) and wraps a link target in `<>`, leaving "
-        "backticked spans verbatim; a plain-Markdown tracker returns it unchanged. -->\n\n"
-        + _agent_half(body)
-        + "\n"
+        "backticked spans verbatim; a plain-Markdown tracker returns it unchanged. -->\n\n" + _agent_half(body) + "\n"
     )
     try:
         destination = config.scratch_dir(issue) / f"plan-v{version}.md"

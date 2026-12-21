@@ -8,6 +8,7 @@ The read path converts with `plain=True`: `marklas` keeps `adf="…"` attributes
 round-trip lossless, and `skills/tracker/CONTRACT.md` says rich text crossing this seam is Markdown,
 so tracker-native markup must not ride out on it.
 """
+
 from __future__ import annotations
 
 from typing import Any, cast
@@ -17,16 +18,14 @@ from marklas import to_adf, to_md
 from .. import TrackerError
 
 _BARE_EXPAND_OPEN = (
-    "<details>\n\n<summary>Below this line: for a future agent session, not "
-    "for your judgment.</summary>"
+    "<details>\n\n<summary>Below this line: for a future agent session, not for your judgment.</summary>"
 )
 """Must stay byte-identical to `sy_tools/server.py::_AGENT_DETAIL_OPEN`'s tag-and-caption substring; a
 round-trip test pins the two against drifting apart. Duplicated rather than imported, so the adapter
 does not import core."""
 
 _ADF_EXPAND_OPEN = (
-    '<details adf="expand">\n\n<summary>Below this line: for a future agent '
-    'session, not for your judgment.</summary>'
+    '<details adf="expand">\n\n<summary>Below this line: for a future agent session, not for your judgment.</summary>'
 )
 """The same opening in the attributed form the converter turns into a native Expand node."""
 
@@ -69,9 +68,7 @@ def adf_to_markdown(doc: object, *, plain: bool = True) -> str:
     if isinstance(doc, str):
         return doc
     if not isinstance(doc, dict):
-        raise TrackerError(
-            f"tracker rich text could not be read: expected a document object, got {type(doc).__name__}"
-        )
+        raise TrackerError(f"tracker rich text could not be read: expected a document object, got {type(doc).__name__}")
     try:
         text = to_md(cast(dict[str, Any], doc), plain=plain)
     except Exception as exc:

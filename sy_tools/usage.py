@@ -12,6 +12,7 @@ JSON suitable for a standalone tracker comment. The one command is the hook:
   PYTHONPATH="${CLAUDE_PLUGIN_ROOT}" python -P -m sy_tools.usage hook
       Read Claude Code hook JSON from stdin and record agent-id/type/transcript mapping.
 """
+
 from __future__ import annotations
 
 # A hook runs this on bare `python`, so the import graph stays stdlib-only and reaches nothing the MCP
@@ -296,9 +297,7 @@ def _discover_transcripts(main: Path, warnings: list[str]) -> list[Path]:
     # files whose records claim this session.
     sibling_subagents = main.parent / "subagents"
     if sibling_subagents.is_dir():
-        paths.extend(
-            p for p in _walk_jsonl(sibling_subagents, warnings) if _claims_session(p, main.stem, warnings)
-        )
+        paths.extend(p for p in _walk_jsonl(sibling_subagents, warnings) if _claims_session(p, main.stem, warnings))
     return sorted(set(paths), key=lambda p: (p != main, str(p)))
 
 
@@ -442,12 +441,8 @@ def _extract_file_usage(
             continue
         if not isinstance(record, dict):
             continue
-        inferred_agent_type = inferred_agent_type or _first_string(
-            record, "agent_type", "agentType"
-        )
-        inferred_agent_id = inferred_agent_id or _first_string(
-            record, "agent_id", "agentId"
-        )
+        inferred_agent_type = inferred_agent_type or _first_string(record, "agent_type", "agentType")
+        inferred_agent_id = inferred_agent_id or _first_string(record, "agent_id", "agentId")
         message = record.get("message")
         if not isinstance(message, dict):
             continue

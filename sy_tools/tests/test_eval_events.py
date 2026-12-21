@@ -1,4 +1,5 @@
 """`eval_events`' own assertions, plus the degradation that keeps a broken config off the hot path."""
+
 from __future__ import annotations
 
 import json
@@ -32,13 +33,23 @@ def test_the_ledger_keys_on_session_id_alone_never_on_the_caller_s_cwd(tmp_path,
     """A build or gate subagent runs in a worktree, so a cwd-keyed ledger would split one run in two."""
     monkeypatch.setattr(eval_events, "EVENTS_ROOT", tmp_path / "eval-events")
     # Deliberately different cwd per call.
-    eval_events.record({
-        "session_id": "s1", "cwd": "/repo", "hook_event_name": "PreToolUse",
-        "agent_type": "sy:gate", "tool_name": "Skill", "tool_input": {"skill": "ship"},
-    })
-    eval_events.record({
-        "session_id": "s1", "cwd": "/repo-worktrees/branch", "hook_event_name": "Stop",
-    })
+    eval_events.record(
+        {
+            "session_id": "s1",
+            "cwd": "/repo",
+            "hook_event_name": "PreToolUse",
+            "agent_type": "sy:gate",
+            "tool_name": "Skill",
+            "tool_input": {"skill": "ship"},
+        }
+    )
+    eval_events.record(
+        {
+            "session_id": "s1",
+            "cwd": "/repo-worktrees/branch",
+            "hook_event_name": "Stop",
+        }
+    )
     lines = eval_events.events_path("s1").read_text(encoding="utf-8").splitlines()
     assert len(lines) == 2, lines
     first = json.loads(lines[0])

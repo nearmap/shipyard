@@ -29,7 +29,8 @@ jobs:
         with:
           cache: true
           locked: true
-      - run: pixi run ruff check sy_tools/
+      - run: pixi run ruff check sy_tools/ scripts/ evals/
+      - run: pixi run ruff format --check sy_tools/ scripts/ evals/
       - run: pixi run ty check sy_tools/
       # Every test lives under sy_tools/tests/, mirroring the package it covers; test_layout.py
       # asserts that, so this stays the whole package rather than a list of directories.

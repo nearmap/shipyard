@@ -29,9 +29,10 @@ from pathlib import Path
 import sys
 
 from sy_tools import config
-from sy_tools.accounts import PARENT_ADDRESS
 from sy_tools.guards.actor import event_agent, shipyard_agent
 
+PARENT_ADDRESS = "SHIPYARD_PARENT_MESSAGE_ADDRESS"
+"""The worker env name carrying its launching session's `uds:` address, the one recipient the worker may message."""
 SY_PREFIXES = ("mcp__plugin_sy_sy__", "mcp__sy__")
 SERVER = Path(__file__).resolve().parents[1] / "server.py"
 WRITE_GRANTS = {

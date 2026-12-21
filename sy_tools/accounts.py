@@ -24,6 +24,7 @@ import yaml
 
 from . import config
 from .atomic import atomic_write
+from .guards.agent_tool_guard import PARENT_ADDRESS
 from .state_lock import locked
 from .usage import claude_config_dir
 
@@ -36,8 +37,6 @@ STATUS_TIMEOUT_SECONDS = 30
 POLL_SECONDS = 2
 WAIT_TIMEOUT_SECONDS = 3300
 LAUNCH_PATH = "SHIPYARD_LAUNCH_PATH"
-PARENT_ADDRESS = "SHIPYARD_PARENT_MESSAGE_ADDRESS"
-"""The worker env name carrying its launching session's `uds:` address, the one recipient the worker may message."""
 LINKED = ("settings.json", "CLAUDE.md", "agents", "hooks")
 """What a worker dir links from the primary, besides each skill; login, transcripts and plugins stay its own."""
 PLAIN_MCP_FIELDS = frozenset({"type", "url"})

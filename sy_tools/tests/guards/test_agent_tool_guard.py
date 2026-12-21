@@ -11,10 +11,9 @@ import mcp
 import pytest
 
 from sy_tools import config, server
-from sy_tools.accounts import PARENT_ADDRESS
 from sy_tools.guards import agent_tool_guard
 from sy_tools.guards.actor import AGENTS_DIR
-from sy_tools.guards.agent_tool_guard import decision, writes
+from sy_tools.guards.agent_tool_guard import PARENT_ADDRESS, decision, writes
 
 SET_STATUS = "mcp__plugin_sy_sy__set-status"
 # Each agent's `disallowedTools` line at the last commit that carried them, `git show 61fd539:agents/<name>.md`.

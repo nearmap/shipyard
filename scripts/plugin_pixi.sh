@@ -22,7 +22,7 @@ set -euo pipefail
 # The script's own checkout, never an inherited CLAUDE_PLUGIN_ROOT, which can name another plugin version.
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 CONFIG="$ROOT/.pixi/config.toml"
-KEY_LINE='^[[:space:]]*detached-environments[[:space:]]*='
+KEY_LINE="^[[:space:]]*[\"']?detached-environments[\"']?[[:space:]]*="
 
 main() {
     (( $# )) || { echo "usage: plugin_pixi.sh <pixi subcommand> [args...]" >&2; return 64; }
@@ -45,9 +45,9 @@ cache_base() {
 }
 
 write_config() {
-    local cache="$1" tmp="$CONFIG.$$" existed=""
+    local cache="$1" tmp="$CONFIG.$$" existed="" err
     [[ -e "$CONFIG" ]] && existed=1
-    if [[ -z "$existed" ]] || ! grep -q "$KEY_LINE" "$CONFIG"; then
+    if [[ -z "$existed" ]] || ! grep -qE "$KEY_LINE" "$CONFIG"; then
         [[ "$cache" != *[\"\\]* ]] || { echo "plugin_pixi.sh: cannot write '$cache' as a TOML string" >&2; return 1; }
         mkdir -p "$ROOT/.pixi"
         printf 'detached-environments = "%s"\n' "$cache" > "$tmp"
@@ -57,8 +57,11 @@ write_config() {
             mv "$tmp" "$CONFIG"
         else
             # link(2) never replaces, so a concurrent first start that installed its file first wins.
-            if ! ln "$tmp" "$CONFIG" 2>/dev/null && [[ ! -e "$CONFIG" ]]; then
-                echo "plugin_pixi.sh: cannot create $CONFIG" >&2; rm -f "$tmp"; return 1
+            if ! err="$(ln "$tmp" "$CONFIG" 2>&1)" && [[ ! -e "$CONFIG" ]]; then
+                err+="$(mv -n "$tmp" "$CONFIG" 2>&1)" || true
+                if [[ ! -e "$CONFIG" ]]; then
+                    echo "plugin_pixi.sh: cannot create $CONFIG: $err" >&2; rm -f "$tmp"; return 1
+                fi
             fi
             rm -f "$tmp"
         fi
@@ -66,7 +69,8 @@ write_config() {
     # pixi ignores a config it cannot parse, a repeated key included, and silently builds in-tree instead.
     awk -v key="$KEY_LINE" '/^[[:space:]]*\[/ { table = 1 } $0 ~ key { n++; if (table) nested = 1 }
         END { exit !(n == 1 && !nested) }' "$CONFIG" \
-        || { echo "plugin_pixi.sh: $CONFIG must set detached-environments once, before any table" >&2; return 1; }
+        || { echo "plugin_pixi.sh: $CONFIG must set detached-environments once, before any table;" \
+            "remove the duplicate line, or delete the file and restart" >&2; return 1; }
 }
 
 prune_envs() {

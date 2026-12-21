@@ -40,6 +40,11 @@ def test_an_existing_config_keeps_its_content_and_gains_the_key_only_when_missin
     assert _launch(tmp_path, root, tmp_path / "xdg").returncode == 0
     assert config.read_text() == 'detached-environments = "/custom"\n', "a config with the key was changed"
 
+    for quoted in ('"detached-environments" = "/custom"\n', "'detached-environments' = '/custom'\n"):
+        config.write_text(quoted)
+        assert _launch(tmp_path, root, tmp_path / "xdg").returncode == 0
+        assert config.read_text() == quoted, "a quoted key was not recognised"
+
     config.write_text("[pypi-config]\nindex-url = \"https://example.invalid\"\n")
     assert _launch(tmp_path, root, tmp_path / "xdg").returncode == 0
     expected = f'detached-environments = "{tmp_path}/xdg/shipyard/pixi-envs"\n[pypi-config]\n'
@@ -68,6 +73,18 @@ def test_losing_the_first_start_race_keeps_the_winners_config(tmp_path: Path) ->
     assert done.returncode == 0, done.stderr
     assert config.read_text() == winner, config.read_text()
     assert sorted(p.name for p in config.parent.iterdir()) == ["config.toml"], "the temp file was left behind"
+
+
+def test_without_hard_links_the_config_is_still_installed(tmp_path: Path) -> None:
+    root = _plugin_copy(tmp_path)
+    ln = tmp_path / "bin" / "ln"
+    ln.write_text("#!/bin/sh\necho \"ln: failed to create hard link: Operation not permitted\" >&2\nexit 1\n")
+    ln.chmod(0o755)
+    done = _launch(tmp_path, root, tmp_path / "xdg")
+    assert done.returncode == 0, done.stderr
+    config = root / ".pixi" / "config.toml"
+    assert config.read_text() == f'detached-environments = "{tmp_path}/xdg/shipyard/pixi-envs"\n', config.read_text()
+    assert (tmp_path / "argv").exists(), "pixi did not run"
 
 
 def test_prunes_only_entries_whose_every_manifest_directory_is_gone(tmp_path: Path) -> None:

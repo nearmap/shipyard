@@ -1873,7 +1873,7 @@ async def worker_launch(
 
     Returns at once with `{status: running, run_id, account, wait_command}`. Run `wait_command` in the
     background and call `worker_result` when it exits. A run for the same agent and `cwd` that is still running
-    is returned with `already_running: true`. Refused when no worker account is configured or ready.
+    is returned with `already_running: true`.
     """
     _required(agent=agent, prompt=prompt, cwd=cwd)
     try:

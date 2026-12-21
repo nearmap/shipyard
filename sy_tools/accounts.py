@@ -281,7 +281,8 @@ def result(run_id: str, wait_seconds: int = 0) -> dict[str, Any]:
             if not meta["remaining"]:
                 return {"status": "exhausted", **base}
             _start_attempt(run, meta)
-            return {**_running(meta), **base, "failed_over_to": meta["attempts"][-1]["account"]}
+            attempts = [a["account"] for a in meta["attempts"]]
+            return {**_running(meta), "attempts": attempts, "failed_over_to": attempts[-1]}
         stderr_file = run / f"stderr.{n}.log"
         stderr = stderr_file.read_text(encoding="utf-8", errors="replace") if stderr_file.is_file() else ""
         exit_text = exit_file.read_text(encoding="utf-8").strip()

@@ -877,7 +877,10 @@ def _post_resolution_violations(values: dict, provenance: dict[str, str]) -> lis
 
 def _worker_account_violations(values: dict, provenance: dict[str, str]) -> list[str]:
     """Duplicate worker names, or one named `primary`, make account choice ambiguous."""
-    rows = values.get("accounts", {}).get("workers") or []
+    accounts = values.get("accounts")
+    rows = accounts.get("workers") if isinstance(accounts, dict) else None
+    if not isinstance(rows, list):
+        return []
     names = [row.get("name") for row in rows if isinstance(row, dict)]
     source = provenance.get("accounts.workers")
     errors = [

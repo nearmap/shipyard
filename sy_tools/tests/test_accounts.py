@@ -277,6 +277,7 @@ def test_a_usage_limited_worker_fails_over_and_both_attempts_are_recorded(seats)
     started = accounts.launch("sy:ship-gate", "brief", str(root), task="TASK-1")
     moved = accounts.result(started["run_id"], wait_seconds=20)
     assert (moved["status"], moved["failed_over_to"]) == ("running", "second"), moved
+    assert (moved["account"], moved["attempts"]) == ("second", ["first", "second"]), moved
     done = accounts.result(started["run_id"], wait_seconds=20)
     assert (done["status"], done["account"], done["result"]) == ("done", "second", "verdict"), done
     attempts = yaml.safe_load(state.read_text())["worker_runs"][0]["attempts"]
@@ -360,9 +361,14 @@ def test_launch_with_no_worker_account_configured_names_the_setting(seats):
 
 
 @pytest.mark.anyio
-async def test_worker_launch_with_the_default_config_is_a_tool_error_naming_the_setting(tmp_path):
+async def test_worker_launch_with_the_default_config_is_a_tool_error_naming_the_setting(config_repo, monkeypatch):
+    bin_dir = config_repo.parent / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "claude").write_text("#!/bin/sh\nexit 1\n")
+    (bin_dir / "claude").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_dir}:{os.environ['PATH']}")
     async with mcp.Client(server.mcp) as client:
-        result = await client.call_tool("worker_launch", {"agent": "ship-gate", "prompt": "b", "cwd": str(tmp_path)})
+        result = await client.call_tool("worker_launch", {"agent": "ship-gate", "prompt": "b", "cwd": str(config_repo)})
     assert result.is_error and "accounts.workers" in str(result.content), result.content
 
 
@@ -428,6 +434,14 @@ def test_validate_refuses_an_incomplete_duplicate_or_primary_worker_account(conf
     (config_repo / ".shipyard" / "config.local.json").write_text(json.dumps({"accounts": {"workers": workers}}))
     config.reset_cache()
     assert any(error in e for e in config.validate()), config.validate()
+
+
+@pytest.mark.parametrize("accounts_value", [[], "x", {"workers": 1}])
+def test_validate_reports_a_malformed_accounts_value_without_raising(config_repo, accounts_value):
+    (config_repo / ".shipyard" / "config.local.json").write_text(json.dumps({"accounts": accounts_value}))
+    config.reset_cache()
+    errors = config.validate()
+    assert any("accounts" in e for e in errors), errors
 
 
 def test_shipyard_config_root_outranks_claude_project_dir_and_names_itself_when_bad(config_repo, tmp_path, monkeypatch):

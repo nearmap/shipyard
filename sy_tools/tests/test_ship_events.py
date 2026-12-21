@@ -189,6 +189,17 @@ def test_a_breaking_finding_beside_a_capped_one_keeps_its_key_off_the_deferred_l
     assert derived["recurrence_deferred"] == [] and derived["breaking_recurrences"] == ["k"], derived
 
 
+def test_a_gate_return_stamps_its_worker_run_so_a_later_dispatch_is_not_re_attached(state):
+    p = str(state)
+    saved = yaml.safe_load(state.read_text())
+    state.write_text(yaml.safe_dump({**saved, "worker_runs": [{"phase": "GATE", "run_id": "r1", "account": "w"}]}))
+    server.ship_phase("return", "GATE", p)
+    server.ship_phase("dispatch", "GATE", p)
+    saved = yaml.safe_load(state.read_text())
+    assert saved["phase_active"] == "GATE", saved
+    assert saved["worker_runs"] == [{"phase": "GATE", "run_id": "r1", "account": "w", "returned": True}], saved
+
+
 def test_an_illegal_transition_is_logged_and_still_applied(state):
     p = str(state)
     out = server.ship_phase("dispatch", "BUILD", p)

@@ -424,6 +424,8 @@ def test_setup_links_the_primary_into_a_worker_dir_and_keeps_what_the_worker_alr
     servers = {
         "docs": {"type": "http", "url": "https://docs.example"},
         "private": {"type": "http", "url": "https://x.example", "headers": {"Authorization": "secret"}},
+        "userinfo": {"type": "http", "url": "https://u:p@h.example/mcp"},
+        "query": {"type": "http", "url": "https://h.example/mcp?key=k"},
     }
     (primary / ".claude.json").write_text(json.dumps({"mcpServers": servers}))
     worker = _seat(root, "w", "b@x")
@@ -433,7 +435,7 @@ def test_setup_links_the_primary_into_a_worker_dir_and_keeps_what_the_worker_alr
     assert "worker_setup" in accounts.report()["workers"][0]["action"]
     row = accounts.setup("w")
     assert row["linked"] == ["settings.json", "skills/reviewer"] and row["kept_own"] == ["CLAUDE.md"], row
-    assert (row["mcp_added"], row["mcp_not_copied"]) == (["docs"], ["private"]), row
+    assert (row["mcp_added"], row["mcp_not_copied"]) == (["docs"], ["private", "userinfo", "query"]), row
     assert (worker.config_dir / "CLAUDE.md").read_text() == "the worker's own"
     assert accounts.report()["ready"] == ["w"], "a worker's own file does not block it"
 
@@ -472,6 +474,7 @@ def config_repo(tmp_path, monkeypatch) -> Iterator[Path]:
         ([{"name": "w"}], "missing required key 'config_dir'"),
         ([{"name": "w", "config_dir": "/a"}, {"name": "w", "config_dir": "/b"}], "names 'w' more than once"),
         ([{"name": "primary", "config_dir": "/a"}], "may not name 'primary'"),
+        ([{"name": "w", "config_dir": "rel/dir"}], "must be absolute"),
     ],
 )
 def test_validate_refuses_an_incomplete_duplicate_or_primary_worker_account(config_repo, workers, error):
@@ -525,3 +528,9 @@ def test_the_live_check_reads_the_configured_accounts(seats, config_repo, tmp_pa
 @pytest.fixture
 def anyio_backend() -> str:
     return "asyncio"
+
+
+def test_a_relative_worker_config_dir_is_refused(monkeypatch):
+    monkeypatch.setattr(accounts.config, "get", lambda key, default=None: [{"name": "w", "config_dir": "rel/dir"}])
+    with pytest.raises(accounts.AccountError, match="absolute"):
+        accounts.workers()

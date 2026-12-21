@@ -887,6 +887,13 @@ def _worker_account_violations(values: dict, provenance: dict[str, str]) -> list
         f"accounts.workers names {name!r} more than once (from {source})"
         for name in sorted({n for n in names if isinstance(n, str) and names.count(n) > 1})
     ]
+    errors += [
+        f"accounts.workers {row['name']!r}: config_dir must be absolute or start with ~ (from {source})"
+        for row in rows
+        if isinstance(row, dict)
+        and isinstance(row.get("config_dir"), str)
+        and not Path(row["config_dir"]).expanduser().is_absolute()
+    ]
     if "primary" in names:
         errors.append(f"accounts.workers may not name 'primary', which names the session's own account (from {source})")
     return errors

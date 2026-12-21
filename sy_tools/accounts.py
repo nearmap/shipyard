@@ -18,6 +18,7 @@ import shlex
 import subprocess
 import time
 from typing import Any
+from urllib.parse import urlsplit
 import uuid
 
 import yaml
@@ -82,7 +83,11 @@ def workers() -> list[Account]:
     """The configured worker accounts, in the order they are tried."""
     rows = config.get("accounts.workers", default=[])
     assert isinstance(rows, list), "accounts.workers must be a list"
-    return [Account(str(r["name"]), Path(str(r["config_dir"])).expanduser()) for r in rows]
+    accounts = [Account(str(r["name"]), Path(str(r["config_dir"])).expanduser()) for r in rows]
+    for account in accounts:
+        if not account.config_dir.is_absolute():
+            raise AccountError(f"accounts.workers {account.name!r}: config_dir must be absolute or start with ~")
+    return accounts
 
 
 def worker_env(environ: Mapping[str, str], account: Account, config_root: Path) -> dict[str, str]:
@@ -152,7 +157,8 @@ def setup(name: str) -> dict[str, Any]:
 
     An entry the worker dir already holds is kept and reported, never replaced. The primary's user-scope MCP
     servers are added with `claude mcp add-json --scope user`; one whose definition has more than a type and a
-    URL may carry a credential and is reported, not copied. Changes no login.
+    URL, or whose URL carries userinfo, a query or a fragment, may carry a credential and is reported, not
+    copied. Changes no login.
     """
     account = _account(name)
     primary = claude_config_dir()
@@ -169,7 +175,7 @@ def setup(name: str) -> dict[str, Any]:
     env = worker_env(os.environ, account, config.resolved_root())
     added, skipped = [], []
     for server, definition in _user_mcp_servers(primary).items():
-        if not set(definition) <= PLAIN_MCP_FIELDS:
+        if not set(definition) <= PLAIN_MCP_FIELDS or _url_carries_credential(str(definition.get("url", ""))):
             skipped.append(server)
             continue
         done = subprocess.run(
@@ -487,6 +493,11 @@ def _auth_status(config_dir: Path, env: dict[str, str]) -> dict[str, Any]:
         "subscription": status.get("subscriptionType", ""),
         "auth_method": status.get("authMethod", ""),
     }
+
+
+def _url_carries_credential(url: str) -> bool:
+    parts = urlsplit(url)
+    return bool(parts.username or parts.password or parts.query or parts.fragment)
 
 
 def _identity(status: dict[str, Any]) -> tuple[str, str]:

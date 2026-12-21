@@ -20,4 +20,4 @@ Load before a GATE dispatch when `get_config {"key": "accounts.workers"}` is non
 
 ## Accounting
 
-HANDOFF runs `usage_summarize` once for the parent session and once per `session_id` in the `attempts` of every `worker_runs` entry, each with the `require_agent` names of its own tree and its own `output` file, and posts each with `post-log`. Each summary names its `account`. No total is summed by hand. In a worker session the `ship-gate` usage is the `main` row, so that call's `require_agent` names `gate`, never `ship-gate`.
+HANDOFF runs `usage_summarize` once for the parent session and once per `session_id` in the `attempts` of every `worker_runs` entry, each with the `require_agent` names of its own tree and its own `output` file, and posts each with `post-log`. Each summary names its `account`. No total is summed by hand. `require_agent` names `gate`, never `ship-gate`, for the attempt that returned, whose `ship-gate` usage is the `main` row; any other attempt names none. An attempt whose `transcript` is empty is not summarised; its post-log names its session and account and says it left no transcript.

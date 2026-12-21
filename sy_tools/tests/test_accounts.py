@@ -137,6 +137,9 @@ def test_worker_env_strips_the_session_and_auth_names_and_leaves_an_unmarked_act
     assert env["CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS"] == "0", env
     assert (env["PATH"], env["CONDA_SHLVL"], env["PIXI_PROJECT_ROOT"]) == ("/pixi/bin:/usr/bin", "1", "/p"), env
     assert "PATH" in outer and "ANTHROPIC_API_KEY" in outer, "the caller's mapping is never changed"
+    assert env[accounts.PARENT_ADDRESS] == "uds:x", env
+    bare = {k: v for k, v in outer.items() if k != "CLAUDE_CODE_MESSAGING_SOCKET"}
+    assert accounts.PARENT_ADDRESS not in accounts.worker_env(bare, accounts.Account("w", Path("/c")), Path("/r"))
 
 
 @pytest.mark.parametrize(
@@ -393,6 +396,15 @@ async def test_worker_launch_with_the_default_config_is_a_tool_error_naming_the_
     async with mcp.Client(server.mcp) as client:
         result = await client.call_tool("worker_launch", {"agent": "ship-gate", "prompt": "b", "cwd": str(config_repo)})
     assert result.is_error and "accounts.workers" in str(result.content), result.content
+
+
+def test_a_missing_primary_settings_file_sends_the_user_to_create_it_before_worker_setup(seats):
+    root, configured = seats
+    configured.append(_seat(root, "w", "b@x"))
+    (root / "primary" / "settings.json").unlink()
+    (configured[0].config_dir / "settings.json").unlink()
+    action = accounts.report()["workers"][0]["action"]
+    assert "create the primary account's user settings.json" in action and "worker_setup" in action, action
 
 
 def test_setup_links_the_primary_into_a_worker_dir_and_keeps_what_the_worker_already_holds(seats):

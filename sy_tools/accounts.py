@@ -36,6 +36,8 @@ STATUS_TIMEOUT_SECONDS = 30
 POLL_SECONDS = 2
 WAIT_TIMEOUT_SECONDS = 3300
 LAUNCH_PATH = "SHIPYARD_LAUNCH_PATH"
+PARENT_ADDRESS = "SHIPYARD_PARENT_MESSAGE_ADDRESS"
+"""The worker env name carrying its launching session's `uds:` address, the one recipient the worker may message."""
 LINKED = ("settings.json", "CLAUDE.md", "agents", "hooks")
 """What a worker dir links from the primary, besides each skill; login, transcripts and plugins stay its own."""
 PLAIN_MCP_FIELDS = frozenset({"type", "url"})
@@ -88,7 +90,8 @@ def worker_env(environ: Mapping[str, str], account: Account, config_root: Path) 
     """The environment a worker process on `account` starts with, derived from `environ` without changing it.
 
     Drops the parent session's pointers and every auth name that outranks a config dir's login, points
-    `CLAUDE_CONFIG_DIR` at the account and `SHIPYARD_CONFIG_ROOT` at `config_root`, and lets a `claude -p`
+    `CLAUDE_CONFIG_DIR` at the account and `SHIPYARD_CONFIG_ROOT` at `config_root`, records the parent's
+    messaging address in `SHIPYARD_PARENT_MESSAGE_ADDRESS` when it has one, and lets a `claude -p`
     worker wait on its background subagents. When `SHIPYARD_LAUNCH_PATH` is set, the one pixi activation the
     server runs inside is undone: `PATH` becomes that value, the backups at the current `CONDA_SHLVL` are
     restored, the activation's own names are removed and `CONDA_SHLVL` drops by one.
@@ -97,8 +100,11 @@ def worker_env(environ: Mapping[str, str], account: Account, config_root: Path) 
     launch_path = env.pop(LAUNCH_PATH, None)
     if launch_path is not None:
         _undo_activation(env, launch_path)
-    for name in (*SESSION_NAMES, *AUTH_NAMES):
+    for name in (*SESSION_NAMES, *AUTH_NAMES, PARENT_ADDRESS):
         env.pop(name, None)
+    socket = environ.get("CLAUDE_CODE_MESSAGING_SOCKET", "")
+    if socket:
+        env[PARENT_ADDRESS] = f"uds:{socket}"
     env["CLAUDE_CONFIG_DIR"] = str(account.config_dir)
     env["CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS"] = "0"
     env["SHIPYARD_CONFIG_ROOT"] = str(config_root)
@@ -504,6 +510,11 @@ def _action(row: dict[str, Any], on_seat: bool) -> str:
         return (
             f"logged in as the same seat as {row['same_seat_as']}: run `{row['login_command']}` and open the "
             "login link in a private browser window"
+        )
+    if not (claude_config_dir() / "settings.json").is_file():
+        return (
+            f"create the primary account's user settings.json in {claude_config_dir()}, then call `worker_setup` "
+            f"with name {row['name']!r}"
         )
     if not row["set_up"] or row["settings_override"] == ["settings.json"]:
         return f"call `worker_setup` with name {row['name']!r}"

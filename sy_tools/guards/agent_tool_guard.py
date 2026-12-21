@@ -24,10 +24,12 @@ from __future__ import annotations
 import ast
 from functools import cache
 import json
+import os
 from pathlib import Path
 import sys
 
 from sy_tools import config
+from sy_tools.accounts import PARENT_ADDRESS
 from sy_tools.guards.actor import event_agent, shipyard_agent
 
 SY_PREFIXES = ("mcp__plugin_sy_sy__", "mcp__sy__")
@@ -66,11 +68,9 @@ def decision(event: dict) -> str | None:
         return _dispatch_reason(event)
     if tool in HARNESS_TOOLS:
         agent = event_agent(event)
-        return (
-            None
-            if agent is None
-            else f"agent_tool_guard: sy:{agent} may not call `{tool}`; the parent session owns it."
-        )
+        if agent is None or _replies_to_parent(agent, tool, event):
+            return None
+        return f"agent_tool_guard: sy:{agent} may not call `{tool}`; the parent session owns it."
     write = next((tool[len(p) :] for p in SY_PREFIXES if tool.startswith(p)), None)
     if write is None or write not in writes():
         return None
@@ -84,6 +84,13 @@ def decision(event: dict) -> str | None:
     if write in WRITE_GRANTS.get(agent, frozenset()):
         return None
     return f"agent_tool_guard: sy:{agent} may not call `{write}`; the parent session owns that write."
+
+
+def _replies_to_parent(agent: str, tool: str, event: dict) -> bool:
+    """A launched `ship-gate` worker's `SendMessage` to the launching session's address, and nothing else."""
+    parent = os.environ.get(PARENT_ADDRESS, "")
+    to = (event.get("tool_input") or {}).get("to")
+    return agent == "ship-gate" and tool == "SendMessage" and bool(parent) and to == parent
 
 
 @cache

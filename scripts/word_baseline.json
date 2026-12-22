@@ -1,5 +1,5 @@
 {
-  "base": "957ecb0a9596aeb4c96a604dbe1d1f19eca35d19",
+  "base": "eb91e74ef665fb0715627bba2637cc2104e8e5fc",
   "core_workflow_names": 97,
   "phases": {
     "agent:comment-tag": {
@@ -84,8 +84,8 @@
     },
     "agent:spec-gate": {
       "own": 644,
-      "refs": 1936,
-      "total": 2580
+      "refs": 1923,
+      "total": 2567
     },
     "agent:sweep": {
       "own": 233,
@@ -114,8 +114,8 @@
     },
     "skill:doit": {
       "own": 1121,
-      "refs": 11720,
-      "total": 12841
+      "refs": 11707,
+      "total": 12828
     },
     "skill:explain": {
       "own": 285,
@@ -170,8 +170,8 @@
     },
     "skill:spec": {
       "own": 3839,
-      "refs": 15342,
-      "total": 19181
+      "refs": 15329,
+      "total": 19168
     },
     "skill:spike": {
       "own": 812,

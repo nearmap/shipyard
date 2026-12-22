@@ -1,9 +1,11 @@
-"""The one durable-write primitive, shared by every module that rewrites a file readers depend on."""
+"""The durable file primitives: a write no reader sees half of, and a read of a JSONL log a write may have torn."""
 
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
+from typing import Any
 
 
 def atomic_write(path: Path, text: str) -> None:
@@ -15,3 +17,19 @@ def atomic_write(path: Path, text: str) -> None:
     except BaseException:
         tmp.unlink(missing_ok=True)
         raise
+
+
+def read_jsonl(path: Path) -> tuple[list[dict[str, Any]], int]:
+    """The JSON objects in `path`, one a line, and how many lines are not one, such as a write cut short."""
+    rows: list[dict[str, Any]] = []
+    torn = 0
+    for line in path.read_text(encoding="utf-8", errors="replace").splitlines() if path.is_file() else []:
+        try:
+            row = json.loads(line)
+        except json.JSONDecodeError:
+            row = None
+        if isinstance(row, dict):
+            rows.append(row)
+        else:
+            torn += 1
+    return rows, torn

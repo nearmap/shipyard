@@ -29,21 +29,39 @@
   },
   "tracker_config": {},
   "limits": {
-    "max_depth_agents": 3
+    "max_depth_agents": 3,
+    "dispatch_warning": 80
+  },
+  "context": {
+    "recycle_tokens": 250000,
+    "band_tokens": 150000
+  },
+  "run_state": {
+    "max_threads": 6
   },
   "plan": {
     "max_active_tasks": 4
   },
   "spec": {
-    "max_spec_gate_rounds": 5
+    "max_spec_gate_rounds": 5,
+    "debate": "adversary",
+    "review_effort": {
+      "min": "low",
+      "max": "high"
+    }
   },
   "ship": {
     "request_ci_reviewer": true,
     "merge_strategy": "squash",
     "merge_admin": false,
+    "build": {
+      "decisions": "within_invariants",
+      "ownership": "owner"
+    },
     "gate": {
       "delta_effort": null,
-      "repo_review": "separate"
+      "repo_review": "lenses",
+      "dispositions": "triage"
     },
     "escalation": {
       "max_needs_decision": 3,
@@ -66,6 +84,15 @@
     "extra_words": []
   },
   "models": {
+    "sessions": {
+      "spec": { "model": "standard", "effort": "high" },
+      "doit": { "model": "standard", "effort": "high" },
+      "plan": { "effort": "high" },
+      "mvp": { "effort": "high" },
+      "spike": { "effort": "high" },
+      "explain": { "effort": "high" },
+      "whiteboard": { "effort": "high" }
+    },
     "max_effort": null,
     "tiers": {
       "frontier": "fable",
@@ -75,25 +102,25 @@
     },
     "agents": {
       "delegate": { "model": "cheap", "effort": "medium" },
-      "debate": { "model": "standard", "effort": "high" },
-      "debater": { "model": "standard", "effort": "high" },
-      "explain-author": { "model": "standard", "effort": "high" },
-      "gate": { "model": "frontier", "effort": "max" },
-      "gate-triage": { "model": "standard", "effort": "high" },
-      "hunt": { "model": "standard", "effort": "medium" },
-      "img-inspector": { "model": "cheap", "effort": "medium" },
-      "session-read": { "model": "cheap", "effort": "medium" },
-      "comment-tag": { "model": "cheap", "effort": "medium" },
-      "repo-review": { "model": "frontier", "effort": "max" },
-      "repo-standards": { "model": "standard", "effort": "high" },
-      "seam": { "model": "standard", "effort": "high" },
-      "ship-build": { "model": "standard", "effort": "high" },
-      "ship-gate": { "model": "cheap", "effort": "low" },
-      "ship-start": { "model": "cheap", "effort": "high" },
-      "slice": { "model": "standard", "effort": "high" },
-      "spec-gate": { "model": "standard", "effort": "high" },
-      "sweep": { "model": "cheap", "effort": "high" },
-      "trace": { "model": "standard", "effort": "high" }
+      "debate": { "model": "standard", "effort": "high", "min_model": "standard", "min_effort": "medium" },
+      "debater": { "model": "standard", "effort": "high", "min_model": "standard", "min_effort": "medium" },
+      "explain-author": { "model": "standard", "effort": "high", "min_model": "cheap", "min_effort": "medium" },
+      "gate": { "model": "standard", "effort": "high", "min_model": "standard", "min_effort": "medium" },
+      "gate-triage": { "model": "standard", "effort": "high", "min_model": "standard", "min_effort": "medium" },
+      "hunt": { "model": "standard", "effort": "medium", "min_model": "cheap", "min_effort": "low" },
+      "img-inspector": { "model": "cheap", "effort": "medium", "min_model": "cheap", "min_effort": "low" },
+      "session-read": { "model": "cheap", "effort": "medium", "min_model": "cheap", "min_effort": "low" },
+      "comment-tag": { "model": "cheap", "effort": "medium", "min_model": "cheap", "min_effort": "low" },
+      "repo-review": { "model": "standard", "effort": "high", "min_model": "standard", "min_effort": "medium" },
+      "repo-standards": { "model": "standard", "effort": "high", "min_model": "cheap", "min_effort": "medium" },
+      "seam": { "model": "standard", "effort": "high", "min_model": "cheap", "min_effort": "medium" },
+      "ship-build": { "model": "standard", "effort": "high", "min_model": "standard", "min_effort": "medium" },
+      "ship-gate": { "model": "cheap", "effort": "low", "min_model": "cheap", "min_effort": "low" },
+      "ship-start": { "model": "cheap", "effort": "high", "min_model": "cheap", "min_effort": "low" },
+      "slice": { "model": "standard", "effort": "high", "min_model": "standard", "min_effort": "medium" },
+      "spec-gate": { "model": "standard", "effort": "high", "min_model": "standard", "min_effort": "medium" },
+      "sweep": { "model": "cheap", "effort": "high", "min_model": "cheap", "min_effort": "low" },
+      "trace": { "model": "standard", "effort": "high", "min_model": "cheap", "min_effort": "medium" }
     }
   }
 }

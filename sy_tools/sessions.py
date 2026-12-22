@@ -17,8 +17,9 @@ from pathlib import Path
 import re
 from typing import Any, NoReturn
 
-from . import gate_stop
-from .usage import Usage, cache_tokens, context_tokens, own_usage, price_key, summarize
+from . import gate_stop, session_versions
+from .request_tokens import cache_tokens, context_tokens, own_usage
+from .usage import Usage, price_key, summarize
 
 ACTIVE_GAP = timedelta(minutes=15)
 # Host-neutral: any `https://<host>/<owner>/<repo>/pull/<n>`, so an enterprise host links the same way.
@@ -27,11 +28,16 @@ PR_CREATE = re.compile(r"\bpr create\b")
 ISSUE_KEY = re.compile(r"[A-Z][A-Z0-9]+-\d+")
 # `git commit` prints `[branch sha] subject`, or `[branch (root-commit) sha] subject` for a first commit.
 COMMIT_BRACKET = re.compile(r"^\[[^\]\n]*?\b([0-9a-f]{7,40})\]", re.M)
+# Claude Code writes this line above every skill it loads; an installed plugin's path holds its version.
+INSTALLED_SKILL = re.compile(r"Base directory for this skill: \S*/sy/(\d+\.\d+\.\d+)/skills/")
 LEADING_SHA = re.compile(r"^([0-9a-f]{7,40})(?:\s|$)", re.M)
 WRAPPER = re.compile(r"<(local-command-[\w-]+|command-[\w-]+|system-reminder|task-notification)>.*?</\1>", re.S)
 INTERRUPT = "[Request interrupted by user"
 USER_DENIAL = "The user doesn't want to"
 AGENT_TOOLS = {"Agent", "Task"}
+RETURNING_WORKERS = {"sy:ship-build": "BUILD", "sy:ship-gate": "GATE"}
+"""The ship workers whose every return goes through `ship_phase`, and their phase; a fresh START's never does."""
+NOT_RECORDED = "not_recorded"
 NO_SKILL = "none"
 # Slash commands that run between skills rather than starting one; `clear` ends the current one.
 HOUSEKEEPING = {"compact", "clear", "model", "effort", "config", "login", "mcp", "resume", "plain", "export", "list"}
@@ -99,6 +105,11 @@ def session_row(main: Path, registry: Registry | None = None) -> dict[str, Any]:
     `registry` holds the records earlier sessions own; a record another session owns is copied history and counts
     nowhere in this row, but the skill it leaves running is the row's `inherited_skill` (`None` when there is none).
     `None` reads the session on its own.
+    `worker_returns` counts the outcomes `ship_phase` recorded; `not_recorded` counts the `/sy:ship` worker runs that
+    have none, such as every run on a version that did not record it.
+    `plugin_versions` lists each Shipyard version the session ran, in order, as `{at, version, sha, dirty, derived}`:
+    `derived` ones were read off the installed plugin's path in the transcript, for the time before the session's
+    first `session_versions` record. An empty list means unknown.
     """
     scan = _Scan(registry=registry or Registry(), owner=str(main.resolve()))
     scan.read(main, is_main=True)
@@ -128,6 +139,7 @@ def session_row(main: Path, registry: Registry | None = None) -> dict[str, Any]:
     tokens_split = _token_split(main, usage["by_transcript"], scan)
     gate_rounds = _gate_dispatches(main, usage["by_transcript"], scan)
 
+    versions, torn = _plugin_versions(main.stem, scan.derived_versions)
     stamps = sorted(scan.timestamps)
     active = sum((b - a for a, b in pairwise(stamps) if b - a < ACTIVE_GAP), timedelta())
     branches = sorted(scan.branches - {"HEAD", ""})
@@ -135,6 +147,7 @@ def session_row(main: Path, registry: Registry | None = None) -> dict[str, Any]:
     return {
         "session_id": main.stem,
         "project_dir": main.parent.name,
+        "plugin_versions": versions,
         "cwd": scan.cwd,
         "entrypoint": scan.entrypoint,
         "started_at": _iso(stamps[0]) if stamps else None,
@@ -162,6 +175,7 @@ def session_row(main: Path, registry: Registry | None = None) -> dict[str, Any]:
         "by_skill": {k: dict(v) for k, v in scan.by_skill.items()},
         "compactions": scan.compactions,
         "gate_dispatches": gate_rounds,
+        "worker_returns": scan.worker_returns(),
         "dispatch_bindings": [
             {"agent": a, "model": m or None, "effort": e or None, "count": n}
             for (a, m, e), n in sorted(scan.bindings.items())
@@ -174,7 +188,7 @@ def session_row(main: Path, registry: Registry | None = None) -> dict[str, Any]:
             "pr_urls_linked": sorted(scan.pr_linked),
             "issue_keys": sorted({key for b in branches for key in ISSUE_KEY.findall(b)}),
         },
-        "warnings": scan.warnings,
+        "warnings": scan.warnings + torn,
         "forked_from": Path(scan.copied_from[0]).stem if scan.copied_from else None,
         "copied_from_transcripts": scan.copied_from,
         "copied_records": scan.copied_records,
@@ -243,6 +257,8 @@ class _Scan:
     copied_requests: set[str] = field(default_factory=set)
     copied_from: list[str] = field(default_factory=list)
     bindings: Counter[tuple[str, str, str]] = field(default_factory=Counter)
+    phase_returns: dict[str, Counter[str]] = field(default_factory=dict)
+    derived_versions: list[dict[str, Any]] = field(default_factory=list)
     started: dict[str, str] = field(default_factory=dict)
     _path: str = ""
 
@@ -344,6 +360,9 @@ class _Scan:
             self.compactions += 1
             return
         text = _user_text(content)
+        installed = INSTALLED_SKILL.match(text) if record.get("isMeta") else None
+        if installed and [d["version"] for d in self.derived_versions[-1:]] != [installed[1]]:
+            self.derived_versions.append({"at": record["timestamp"], "version": installed[1]})
         for name in _slash_names(text):
             self.slash[name] += 1
             self._switch_skill(name)
@@ -399,10 +418,13 @@ class _Scan:
                 self._tally("permission_denials", issued_under)
         elif name == "AskUserQuestion" and is_main:
             self.ask_answers += 1
+        elif name.endswith("ship_phase") and tool_input.get("action") == "return" and is_main:
+            outcome = str(_result_field(text, "outcome") or NOT_RECORDED).replace("-", "_")
+            self.phase_returns.setdefault(str(tool_input.get("phase")).strip().upper(), Counter())[outcome] += 1
         elif name.endswith("ship_gate_round") and tool_input.get("entry"):
             self._put_round(_gate_entry(tool_input["entry"], text))
         elif name.endswith("ship_gate_round") and tool_input.get("findings"):
-            number = _round_number(text)
+            number = _result_field(text, "rounds_total")
             rounds = self.gate_entries.setdefault(self._path, {})
             rounds.setdefault(number, {"round": number, "findings": []})["findings"] += _labels(tool_input["findings"])
         elif name.endswith("ship_state_update") and (legacy := _legacy_round(tool_input)):
@@ -425,6 +447,13 @@ class _Scan:
 
     def _tally(self, what: str, skill: str | None = None) -> None:
         self.by_skill.setdefault(skill or self.skill, Counter())[what] += 1
+
+    def worker_returns(self) -> dict[str, int]:
+        counts = sum(self.phase_returns.values(), Counter())
+        for agent, phase in RETURNING_WORKERS.items():
+            returned = self.phase_returns.get(phase, Counter()).total()
+            counts[NOT_RECORDED] += max(self.dispatched[agent] - returned, 0)
+        return dict(+counts)
 
     def cache_profile(self) -> dict[str, Any]:
         """Peak main-session context, the cache writes on the first main request after each idle gap, and cache breaks.
@@ -476,6 +505,16 @@ class _Scan:
                 },
             },
         }
+
+
+def _plugin_versions(session_id: str, derived: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], int]:
+    recorded, torn = session_versions.recorded(session_id)
+    first = parse_ts(recorded[0]["at"]) if recorded else None
+    before = [d for d in derived if first is None or parse_ts(d["at"]) < first]
+    return [
+        *({"at": d["at"], "version": d["version"], "sha": None, "dirty": None, "derived": True} for d in before),
+        *({**r, "derived": False} for r in recorded),
+    ], torn
 
 
 def _token_split(main: Path, by_transcript: dict[str, dict[str, dict[str, int]]], scan: _Scan) -> dict[str, Any]:
@@ -588,12 +627,12 @@ def _gate_entry(entry: Any, result: str) -> dict[str, Any]:
         except json.JSONDecodeError:
             entry = {}
     findings = entry.get("findings") if isinstance(entry, dict) else None
-    return {"round": _round_number(result), "findings": _labels(findings)}
+    return {"round": _result_field(result, "rounds_total"), "findings": _labels(findings)}
 
 
-def _round_number(result: str) -> int | None:
+def _result_field(result: str, key: str) -> Any:
     try:
-        return json.loads(result).get("rounds_total")
+        return json.loads(result).get(key)
     except (json.JSONDecodeError, AttributeError):
         return None
 

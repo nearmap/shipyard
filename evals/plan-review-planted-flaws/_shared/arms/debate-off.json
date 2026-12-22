@@ -1,0 +1,22 @@
+{
+  "spec": {
+    "debate": "off"
+  },
+  "models": {
+    "max_effort": "max",
+    "agents": {
+      "debate": {
+        "model": "opus",
+        "effort": "high"
+      },
+      "debater": {
+        "model": "opus",
+        "effort": "high"
+      },
+      "spec-gate": {
+        "model": "opus",
+        "effort": "high"
+      }
+    }
+  }
+}

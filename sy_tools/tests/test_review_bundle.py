@@ -162,3 +162,70 @@ def test_generated_paths_reads_the_attributes_of_a_named_commit_not_the_working_
     paths = ["gen/a.py", "src/b.py"]
     assert review_bundle.generated_paths(repo, paths, source="HEAD") == {"gen/a.py"}
     assert review_bundle.generated_paths(repo, paths) == set(), "without source the working tree's attributes apply"
+
+
+@pytest.mark.parametrize(
+    ("change", "sources", "off_branch", "expected"),
+    [
+        ({}, ["CLAUDE.md", ".claude/rules"], False, {"scope": "since", "files": ["b.py"]}),
+        ({}, ["./CLAUDE.md", "./.claude/rules/"], False, {"scope": "since", "files": ["b.py"]}),
+        ({"CLAUDE.md": "edited\n"}, ["./CLAUDE.md"], False, "full"),
+        ({".claude/rules/new.md": "new\n"}, [".claude/rules/py.md"], False, "full"),
+        ({"pkg/AGENTS.md": "new\n"}, ["CLAUDE.md"], False, "full"),
+        ({}, [], False, "full"),
+        ({}, ["CLAUDE.md", "rules.md"], False, "full"),
+        ({"CLAUDE.md": "edited\n"}, ["CLAUDE.md", ".claude/rules"], False, "full"),
+        ({".claude/rules/new.md": "new\n"}, ["CLAUDE.md", ".claude/rules"], False, "full"),
+        ({"pkg/CONTRIBUTING.md": "new\n"}, ["CLAUDE.md", ".claude/rules"], False, "full"),
+        ({"pkg/.claude/rules/x.md": "new\n"}, ["CLAUDE.md", ".claude/rules"], False, "full"),
+        ({}, ["CLAUDE.md", ".claude/rules"], True, "full"),
+    ],
+    ids=[
+        "narrows",
+        "dot-slash-narrows",
+        "dot-slash-source-edited",
+        "new-sibling-rule",
+        "new-agents-doc",
+        "sha-without-sources",
+        "source-absent",
+        "source-edited",
+        "doc-in-source-dir",
+        "new-doc",
+        "nested-rules",
+        "rebased",
+    ],
+)
+def test_the_standards_pass_narrows_to_what_moved_since_its_last_head_only_while_its_rules_stand(
+    tmp_path, monkeypatch, change, sources, off_branch, expected
+):
+    repo = tmp_path / "repo"
+    (repo / ".claude" / "rules").mkdir(parents=True)
+    (repo / "pkg").mkdir()
+    _git(repo, "init", "-q", "-b", "main")
+    for name in ("CLAUDE.md", ".claude/rules/py.md", "a.py", "b.py", "pkg/c.py"):
+        (repo / name).write_text("v1\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "base")
+    base = _git(repo, "rev-parse", "HEAD")
+    (repo / "a.py").write_text("v2\n")
+    _git(repo, "commit", "-qam", "cleared by the earlier standards pass")
+    since = _git(repo, "rev-parse", "HEAD")
+    if off_branch:
+        _git(repo, "checkout", "-q", "-b", "rebased", base)
+        (repo / "a.py").write_text("v2\n")
+        _git(repo, "commit", "-qam", "same change, rebased away from the cleared head")
+    (repo / "b.py").write_text("v2\n")
+    for name, text in change.items():
+        (repo / name).parent.mkdir(parents=True, exist_ok=True)
+        (repo / name).write_text(text)
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "head")
+    monkeypatch.setattr(config, "repo_scratch_dir", lambda start=None: tmp_path / "scratch")
+
+    standards = server.review_bundle(str(repo), base, "HEAD", standards_reviewed_sha=since, standards_sources=sources)[
+        "standards"
+    ]
+    if expected == "full":
+        assert standards["scope"] == "full" and standards["reason"], standards
+    else:
+        assert standards == expected, "a.py changed only before the cleared head, so only b.py is reviewed again"

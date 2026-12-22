@@ -47,6 +47,7 @@ TOOL_NAMES = {
     "memory_add",
     "memory_list",
     "memory_refute",
+    "report_problem",
     "memory_search",
     "plan_file",
     "post-comment",
@@ -1787,7 +1788,25 @@ async def test_usage_summarize_returns_the_roll_up_the_retired_subcommand_printe
     assert payload["session_id"] == "t1", payload
     assert payload["task"] == "PROJ-1", payload
     assert payload["totals"]["input_tokens"] == 11, payload
+    assert payload["dispatches"]["unusual"] is False, payload
     assert json.loads(destination.read_text(encoding="utf-8")) == payload, "the written file must match the result"
+
+
+def test_usage_summarize_reports_a_dispatch_count_only_above_the_configured_warning(tmp_path, monkeypatch):
+    monkeypatch.setattr(server.usage, "LEDGER_ROOT", tmp_path / "ledger")
+    real = server.config.get
+    monkeypatch.setattr(
+        server.config, "get", lambda key, **kw: 2 if key == "limits.dispatch_warning" else real(key, **kw)
+    )
+    main = tmp_path / "s.jsonl"
+    main.write_text("")
+    nested = tmp_path / "s" / "subagents" / "workflows"
+    nested.mkdir(parents=True)
+    seen = []
+    for path in (nested.parent / "agent-a.jsonl", nested.parent / "agent-b.jsonl", nested / "agent-c.jsonl"):
+        path.write_text("")
+        seen.append(server.usage_summarize(transcript=str(main))["dispatches"])
+    assert [(d["count"], d["unusual"]) for d in seen] == [(1, False), (2, False), (3, True)], seen
 
 
 @pytest.mark.anyio
@@ -2400,6 +2419,7 @@ gate_round_log:
 - round: 1
   verdict: CHANGES
 worktree: null
+ship_session_started_at: 2026-12-01T09:00:00Z
 field_from_another_build: keep me
 """
 """A run's state as the ship START phase seeds it, carrying the shapes an update must survive: a

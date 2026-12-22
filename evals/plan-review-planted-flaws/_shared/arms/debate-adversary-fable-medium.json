@@ -1,0 +1,24 @@
+{
+  "spec": {
+    "debate": "adversary"
+  },
+  "models": {
+    "max_effort": "max",
+    "agents": {
+      "debate": {
+        "model": "opus",
+        "effort": "high"
+      },
+      "debater": {
+        "model": "fable",
+        "effort": "medium",
+        "min_effort": "medium"
+      },
+      "spec-gate": {
+        "model": "fable",
+        "effort": "medium",
+        "min_effort": "medium"
+      }
+    }
+  }
+}

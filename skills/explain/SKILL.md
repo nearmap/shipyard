@@ -7,7 +7,7 @@ description: >-
   — never a lecture — as the endpoint. Never reads or writes the tracker.
 argument-hint: "[topic to investigate | path to an existing explainer doc to run]"
 disable-model-invocation: true
-effort: max
+effort: high
 ---
 
 Two modes. If `$ARGUMENTS` names an existing explainer doc, **run** it. If it names a topic, **author** one first, then offer to run it.

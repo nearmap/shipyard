@@ -8,7 +8,7 @@ section per goal; `report` writes `analysis-agents.md` and, when the person used
 """
 
 from collections import Counter, defaultdict
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from datetime import UTC, date, datetime, time, timedelta
 from fnmatch import fnmatch
 from functools import cache
@@ -25,10 +25,11 @@ from zoneinfo import ZoneInfo
 
 import jsonschema
 
-from . import config, review_bundle, sessions
+from . import config, problems, review_bundle, session_versions, sessions
 from .atomic import atomic_write
 from .pr import outcomes as pr_outcomes
-from .usage import claude_config_dir, context_tokens
+from .request_tokens import context_tokens
+from .usage import claude_config_dir
 
 COMMENT_BATCH = 50
 DIGEST_CHARS = 40_000
@@ -78,7 +79,7 @@ _COMMAND_NAME = re.compile(r"<command-name>/?([^<]*)</command-name>")
 BUILTIN_AGENTS = {"general-purpose", "Explore", "Plan", "statusline-setup", "claude-code-guide", "claude", "fork"}
 OWN_SKILLS = 8
 OWN_SKILL_SOURCES = "own-skills-sources.json"
-SESSION_TABLE_VERSION = 10
+SESSION_TABLE_VERSION = 12
 OLD_GIT = "git is older than 2.40, so code_lines skips only generated file names, not linguist-generated attributes"
 HEADLESS = frozenset({"sdk-cli", "sdk-ts", "sdk-py"})
 REUSED_COMMENTS = "reused-comments.json"
@@ -771,13 +772,18 @@ def report(out: Path) -> dict[str, Any]:
             f"| {w['week']} | {w['sessions']} | {w['chats']} | {w['achieved_share']} | {w['usd_estimate']:.0f} "
             f"| {' | '.join(fr)} |"
         )
-    md += ["", "## Costliest 25 sessions", "| session | usd | work_type | approach | outcome | friction | summary |"]
-    md.append("|---|---|---|---|---|---|---|")
+    md += [
+        "",
+        "## Costliest 25 sessions",
+        "| session | usd | shipyard | work_type | approach | outcome | friction | summary |",
+    ]
+    md.append("|---|---|---|---|---|---|---|---|")
     for s in sorted(cost, key=lambda s: -cost[s])[:25]:
         f = facets[s]
         fr = ",".join(f"{k}:{n}" for k, n in Counter(f.get("friction") or {}).most_common(2))
         md.append(
-            f"| {s[:8]} | {cost[s]:.0f} | {f.get('work_type')} | {','.join(_stages(f))} | {f.get('outcome')} | {fr} "
+            f"| {s[:8]} | {cost[s]:.0f} | {_versions([rows[s]]) if _ran_shipyard(rows[s]) else '-'} "
+            f"| {f.get('work_type')} | {','.join(_stages(f))} | {f.get('outcome')} | {fr} "
             f"| {_cell(f.get('summary'))} |"
         )
     md += ["", "## Sessions short of their goal"]
@@ -991,6 +997,9 @@ def shipyard_signals(out: Path) -> dict[str, Any] | None:
         "summary": prev.get("summary", "unknown"),
         "signals": {"sessions": per, "totals": _signal_totals(per)},
         "findings": findings,
+        "problem_reports": problems.grouped(date.fromisoformat(window["since"]), date.fromisoformat(window["until"]))
+        if (window := disc.get("window"))
+        else [],
     }
     disc_path.write_text(json.dumps(disc, indent=1) + "\n", encoding="utf-8")
     return disc["shipyard_feedback"]
@@ -1084,6 +1093,7 @@ def _goal_metrics(
     by_sid = {r["session_id"]: r for r in rows}
     merged = [p for p in disc["prs"] if p["outcome"]["state"] == "MERGED"]
     sy = {s for s, r in by_sid.items() if _ran_shipyard(r)}
+    fills, unreadable_fills = config.dispatch_fills()
 
     def tally(key: str, sids: Any = None) -> dict[str, int]:
         c: Counter = Counter()
@@ -1105,8 +1115,8 @@ def _goal_metrics(
         rated = [facets[s]["outcome"] for s in sids if s in facets and facets[s].get("outcome") != "unclear"]
         return round(sum(o in ("fully_achieved", "mostly_achieved") for o in rated) / len(rated), 2) if rated else None
 
-    def per_pr(fn: Any) -> float | None:
-        vals = [fn(p) for p in merged]
+    def per_pr(fn: Any, prs: list[dict[str, Any]] | None = None) -> float | None:
+        vals = [fn(p) for p in (merged if prs is None else prs)]
         vals = [v for v in vals if v is not None]
         return round(median(vals), 2) if vals else None
 
@@ -1124,6 +1134,12 @@ def _goal_metrics(
 
     def human_turns(p: dict[str, Any]) -> float | None:
         return sum(chat_turns.get(c, 0) / shares[c] for c in pr_chats(p)) if pr_chats(p) else None
+
+    def usd(p: dict[str, Any]) -> float | None:
+        return (p.get("tokens") or {}).get("usd_estimate")
+
+    def hours(p: dict[str, Any]) -> float | None:
+        return p["outcome"].get("hours_to_merge")
 
     interventions: dict[str, Counter] = {}
     for r in rows:
@@ -1155,6 +1171,19 @@ def _goal_metrics(
         or p["outcome"].get("followed_up")
     ]
     tagged = Counter(k for p in disc["prs"] for k, n in p["outcome"].get("rules_hit", {}).items() for _ in range(n))
+    session_prs = Counter(s for p in disc["prs"] for s in p["sessions"])
+    spawned = {s: sum(((r.get("agents") or {}).get("spawned") or {}).values()) for s, r in by_sid.items()}
+    warn_above = int(str(config.get("limits.dispatch_warning")))
+
+    def dispatches(p: dict[str, Any]) -> float | None:
+        return sum(spawned[s] / session_prs[s] for s in p["sessions"] if s in by_sid) if pr_chats(p) else None
+
+    version_medians = {
+        "median_cost_usd": usd,
+        "median_dispatches": dispatches,
+        "median_human_turns": human_turns,
+        "median_hours_to_merge": hours,
+    }
     comments = [sum(p["outcome"].get("comments_by_kind", {}).values()) for p in merged]
     return {
         "sessions": len(rows),
@@ -1178,6 +1207,7 @@ def _goal_metrics(
             "P2": {
                 "shipyard_level": disc["sessions"]["shipyard"]["level"],
                 "outcome_achieved_share": {"shipyard": achieved(sy), "other": achieved(set(by_sid) - sy)},
+                "sessions_by_plugin_version": dict(Counter(_versions([by_sid[s]]) for s in sorted(sy)).most_common()),
                 "evidence": sorted(sy)[:5],
             },
             "P3": {
@@ -1199,7 +1229,7 @@ def _goal_metrics(
                 "merged_prs": len(merged),
                 "median_chats_per_pr": per_pr(lambda p: len(pr_chats(p)) or None),
                 "median_human_turns_per_pr": per_pr(human_turns),
-                "median_hours_to_merge": per_pr(lambda p: p["outcome"].get("hours_to_merge")),
+                "median_hours_to_merge": per_pr(hours),
                 "median_ci_failed_commits": per_pr(lambda p: p["outcome"].get("ci_failed_commits")),
             },
             "P6": {
@@ -1217,17 +1247,34 @@ def _goal_metrics(
                 "evidence": list(
                     dict.fromkeys(where("friction", "wrong_approach") + where("friction", "review_rework"))
                 ),
+                "by_plan_path": _plan_paths(merged, by_sid, set(rework), session_prs),
+                "by_plugin_version": {
+                    "versions": {
+                        version: {
+                            **_pr_group(prs, by_sid, set(rework), session_prs),
+                            **{k: per_pr(fn, prs) for k, fn in version_medians.items()},
+                        }
+                        for version, prs in _grouped(merged, lambda p: _pr_version(p, by_sid)).items()
+                    },
+                    "caveat": "each version shipped different work: compare, and check the work before naming a cause",
+                },
             },
             "T3": {
                 **cost,
-                "median_cost_per_merged_pr_usd": per_pr(lambda p: (p.get("tokens") or {}).get("usd_estimate")),
+                "median_cost_per_merged_pr_usd": per_pr(usd),
                 "merged_prs_unpriced": sum(1 for p in merged if (p.get("tokens") or {}).get("unpriced_models")),
                 "median_peak_context": round(
                     median([r["cache"]["peak_context"] for r in rows if r.get("cache")] or [0])
                 ),
                 "compactions": sum(r.get("compactions", 0) for r in rows),
                 "gate_rounds": _gate_round_costs(rows, disc["prs"], _prices()),
-                "below_default_dispatches": _below_default(rows, disc["prs"], config.dispatch_fills()),
+                "below_default_dispatches": _below_default(rows, disc["prs"], fills),
+                "review_efforts": _review_efforts(rows, disc["prs"]),
+                "unreadable_fill_lines": unreadable_fills,
+                "unusual_dispatch_counts": {
+                    "warn_above": warn_above,
+                    "sessions": {s: n for s, n in sorted(spawned.items(), key=lambda kv: -kv[1]) if n > warn_above},
+                },
             },
         },
         "friction": {k: {"count": v, "evidence": where("friction", k, 3)} for k, v in tally("friction").items()},
@@ -1237,8 +1284,76 @@ def _goal_metrics(
     }
 
 
+def _plan_paths(
+    merged: list[dict[str, Any]], by_sid: dict[str, dict[str, Any]], rework: set[str], shares: Counter[str]
+) -> dict[str, Any]:
+    """`_pr_group` over the merged PRs of each plan path: the PR's `Approach:` marker, else `unknown`.
+
+    Paths carry different work, so `caveat` says to read them side by side, never as a trend or a verdict.
+    """
+    paths = _grouped(merged, lambda p: p.get("approach_marker") or "unknown")
+    return {
+        "paths": {path: _pr_group(prs, by_sid, rework, shares) for path, prs in paths.items()},
+        "caveat": "paths carry different work, so a difference has more causes than the path: compare, never trend",
+    }
+
+
+def _grouped(prs: list[dict[str, Any]], key: Callable[[dict[str, Any]], str]) -> dict[str, list[dict[str, Any]]]:
+    """PRs by `key`, the largest group first."""
+    groups: dict[str, list[dict[str, Any]]] = {}
+    for p in prs:
+        groups.setdefault(key(p), []).append(p)
+    return dict(sorted(groups.items(), key=lambda kv: -len(kv[1])))
+
+
+def _pr_group(
+    prs: list[dict[str, Any]], by_sid: dict[str, dict[str, Any]], rework: set[str], shares: Counter[str]
+) -> dict[str, Any]:
+    """One group's review rounds, rework after review, and the `/sy:ship` workers' `needs-decision` and `bail-to-spec`
+    returns in its PRs' sessions, a session that `shares` links to n PRs giving each 1/n.
+
+    Both returns are None when none in the group has a recorded outcome and `returns_not_recorded` counts some without
+    one. A PR with no known review rounds is left out of their median.
+    """
+    totals: Counter = Counter()
+    for p in prs:
+        for s in p["sessions"]:
+            returns = (by_sid.get(s) or {}).get("worker_returns") or {}
+            totals.update({k: n / shares[s] for k, n in returns.items()})
+    returned = {k: round(n, 2) for k, n in totals.items()}
+    missing = returned.pop(sessions.NOT_RECORDED, 0)
+    known = bool(returned) or not missing
+    rounds = [r for p in prs if (r := p["outcome"].get("review_rounds")) is not None]
+    return {
+        "prs": len(prs),
+        "median_review_rounds": _median(rounds),
+        "reworked": sum(p["ref"] in rework for p in prs),
+        **{k: returned.get(k, 0) if known else None for k in ("needs_decision", "bail_to_spec")},
+        "returns_not_recorded": missing,
+        "evidence": [p["ref"] for p in prs[:3]],
+    }
+
+
+def _pr_version(p: dict[str, Any], by_sid: dict[str, dict[str, Any]]) -> str:
+    """The Shipyard version that shipped a PR: its `/sy:ship` sessions', else its other Shipyard sessions'."""
+    ran = [by_sid[s] for s in p["sessions"] if s in by_sid]
+    if not ran:
+        return "unknown"
+    ours = [r for r in ran if _ran_shipyard(r)]
+    return _versions([r for r in ours if "sy:ship" in _skill_names(r)] or ours) if ours else "no shipyard"
+
+
+def _versions(rows: list[dict[str, Any]]) -> str:
+    """Every version these sessions ran, oldest first, with `unknown` for a session none is known for."""
+    found: dict[str, None] = {}
+    for r in sorted(rows, key=lambda r: r.get("started_at") or ""):
+        known = [session_versions.label(v) for v in r.get("plugin_versions") or []]
+        found.update(dict.fromkeys(known or ["unknown"]))
+    return ", ".join(found)
+
+
 def _gate_round_costs(rows: list[dict[str, Any]], prs: list[dict[str, Any]], prices: dict[str, Any]) -> dict[str, Any]:
-    """Cost of each GATE round against the breaking findings it accepted, by round, repository and path.
+    """Cost of each GATE round against the breaking findings it accepted, by round, repository, path and version.
 
     A round is the `ship-gate` dispatch that recorded it or ran a `sy:gate` to a verdict, costed with every agent
     it ran, plus any earlier dispatch in the session that did neither: a worker that ends its turn while its
@@ -1260,7 +1375,7 @@ def _gate_round_costs(rows: list[dict[str, Any]], prs: list[dict[str, Any]], pri
         "unlogged": 0,
         "evidence": [],
     }
-    by: dict[str, dict[str, dict[str, Any]]] = {"round": {}, "repo": {}, "path": {}}
+    by: dict[str, dict[str, dict[str, Any]]] = {"round": {}, "repo": {}, "path": {}, "version": {}}
     sources: Counter[str] = Counter()
     kinds: Counter[str] = Counter()
     seen: dict[str, str | None] = {}
@@ -1294,7 +1409,8 @@ def _gate_round_costs(rows: list[dict[str, Any]], prs: list[dict[str, Any]], pri
                 broke.add(n)
             sources.update(f.get("source") or "unrecorded" for f in breaking)
             kinds.update(f.get("kind") or "unrecorded" for f in accepted)
-            for axis, key in (("round", label), ("repo", repo), ("path", pr.get("approach_marker") or "unknown")):
+            path = pr.get("approach_marker") or "unknown"
+            for axis, key in (("round", label), ("repo", repo), ("path", path), ("version", _versions([r]))):
                 b = by[axis].setdefault(key, {**empty, "evidence": []})
                 b["dispatches"] += 0 if repeat else 1
                 b["usd"] += usd
@@ -1328,6 +1444,7 @@ def _gate_round_costs(rows: list[dict[str, Any]], prs: list[dict[str, Any]], pri
         "by_round": dict(sorted(by["round"].items())),
         "by_repo": by["repo"],
         "by_path": by["path"],
+        "by_version": by["version"],
         "accepted_breaking_by_source": dict(sources.most_common()),
         "accepted_by_kind": dict(kinds.most_common()),
     }
@@ -1339,14 +1456,16 @@ def _below_default(
     """Shipyard dispatches whose model or effort sat below the shipped default, per agent, with their PRs' outcomes.
 
     Models compare through the shipped tiers. A field a dispatch left out counts only through `fills`, the guard's
-    log of what it filled in below the shipped default.
+    log of what it filled in below the shipped default. An effort passed to a `config.REVIEW_EFFORT_AGENTS` agent is
+    the session's choice, which `_review_efforts` reports, so it does not count here.
     """
     shipped = json.loads((config.plugin_root() / "config" / "defaults.json").read_text(encoding="utf-8"))["models"]
     tiers, order, efforts = shipped["tiers"], config.MODEL_ORDER, config.EFFORT_ORDER
     outcomes = {s: p["outcome"]["state"] for p in prs for s in p["sessions"]}
     out: dict[str, dict[str, Any]] = {}
     for r in rows:
-        for b in [*(r.get("dispatch_bindings") or []), *(fills or {}).get(r["session_id"], [])]:
+        passed, filled = r.get("dispatch_bindings") or [], (fills or {}).get(r["session_id"], [])
+        for b, chosen in [*((b, True) for b in passed), *((b, False) for b in filled)]:
             name = b["agent"].split(":")[-1]
             want = shipped["agents"].get(name) if b["agent"].startswith("sy:") else None
             if not want:
@@ -1355,7 +1474,8 @@ def _below_default(
             model, floor = tiers.get(b["model"], b["model"]), tiers.get(want["model"], want["model"])
             if model in order and floor in order and order.index(model) < order.index(floor):
                 low.append("model")
-            if b["effort"] in efforts and want.get("effort") in efforts:
+            chosen = chosen and name in config.REVIEW_EFFORT_AGENTS
+            if not chosen and b["effort"] in efforts and want.get("effort") in efforts:
                 low += ["effort"] * (efforts.index(b["effort"]) < efforts.index(want["effort"]))
             if not low:
                 continue
@@ -1366,6 +1486,32 @@ def _below_default(
                 e["sessions"].append(r["session_id"])
                 e["pr_outcomes"][outcomes.get(r["session_id"], "no PR")] += 1
     return {k: {**v, "pr_outcomes": dict(v["pr_outcomes"])} for k, v in sorted(out.items())}
+
+
+def _review_efforts(rows: list[dict[str, Any]], prs: list[dict[str, Any]]) -> dict[str, Any]:
+    """The efforts plan reviews were dispatched at, per workflow, agent and effort, with their PRs' outcomes.
+
+    A session that ran several planning skills counts under all of them joined by `+`, and one that ran none under
+    `other`. An effort the dispatch left out is `unset`: it ran at the agent's binding.
+    """
+    outcomes = {s: p["outcome"]["state"] for p in prs for s in p["sessions"]}
+    out: dict[str, dict[str, dict[str, Any]]] = {}
+    for r in rows:
+        ran = _skill_names(r)
+        workflow = "+".join(s.removeprefix("sy:") for s in PLANNING_SKILLS if s in ran) or "other"
+        efforts: Counter[tuple[str, str]] = Counter()
+        for b in r.get("dispatch_bindings") or []:
+            name = b["agent"].removeprefix("sy:")
+            if b["agent"].startswith("sy:") and name in config.REVIEW_EFFORT_AGENTS:
+                efforts[name, b["effort"] or "unset"] += b["count"]
+        for (name, effort), count in efforts.items():
+            e = out.setdefault(workflow, {}).setdefault(name, {})
+            e = e.setdefault(effort, {"dispatches": 0, "sessions": [], "pr_outcomes": {}})
+            state = outcomes.get(r["session_id"], "no PR")
+            e["dispatches"] += count
+            e["sessions"].append(r["session_id"])
+            e["pr_outcomes"][state] = e["pr_outcomes"].get(state, 0) + 1
+    return out
 
 
 def _weekly(rows: list[dict[str, Any]], facets: dict[str, dict[str, Any]], tz: str) -> list[dict[str, Any]]:
@@ -1588,6 +1734,13 @@ def _feedback_md(disc: dict[str, Any]) -> str:
         if hits:
             md += ["", f"### {c} ({len(hits)})"]
             md += [f"- [{f['skill']}] {f['what']} Evidence: {'; '.join(f['evidence'])}. Fix: {f['fix']}" for f in hits]
+    reports = fb.get("problem_reports") or []
+    if reports:
+        md += ["", f"## Problem reports ({len(reports)})", "", "Reported by agents through `report_problem`."]
+        md += [
+            f"- {r['count']}x {r['what']} (where: {r['where'] or 'unknown'}; runs: {', '.join(r['runs'])})"
+            for r in reports
+        ]
     return "\n".join(md) + "\n"
 
 

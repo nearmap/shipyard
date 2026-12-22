@@ -8,7 +8,10 @@
 # the first run puts `detached-environments` into this checkout's own `.pixi/config.toml`, and from then
 # on any `pixi ... --manifest-path <plugin>/pyproject.toml` builds and reads its environment under
 # ${XDG_CACHE_HOME:-$HOME/.cache}/shipyard/pixi-envs. Project-local only: the same key in pixi's global
-# config would move every other project's environment out of its `.pixi/envs` too.
+# config would move every other project's environment out of its `.pixi/envs` too. A later run keeps the
+# key, except that a `<base>/shipyard/pixi-envs` value whose `<base>` is gone (a first run under a since
+# removed HOME) is re-pointed to the current cache; any other value is never changed. A missing `<base>` under
+# an empty or unsearchable directory is kept, since a filesystem that is not mounted looks the same.
 #
 # Each run then prunes the `.../shipyard/pixi-envs` directory the config names, never another. pixi names
 # an entry `<name>-<hash of its path>` and records the manifest each environment came from in
@@ -29,6 +32,7 @@ main() {
     local base cache
     base="$(cache_base)"
     write_config "$base/shipyard/pixi-envs"
+    repoint_if_gone "$base/shipyard/pixi-envs"
     cache="$(sed -n 's/^detached-environments = "\(\/[^"\\]*\/shipyard\/pixi-envs\)"$/\1/p' "$CONFIG")"
     if [[ -n "$cache" ]]; then
         warn_if_network "$cache"
@@ -86,6 +90,24 @@ write_config() {
         END { exit !(n == 1 && !nested) }' "$CONFIG" \
         || { echo "plugin_pixi.sh: $CONFIG must set detached-environments once, before any table;" \
             "remove the duplicate line, or delete the file and restart" >&2; return 1; }
+}
+
+repoint_if_gone() {
+    local cache="$1" tmp="$CONFIG.$$" pinned found
+    pinned="$(sed -nE "s/$KEY_LINE[[:space:]]*(\"([^\"\\\\]*)\"|'([^']*)')[[:space:]]*\$/\\2\\3/p" "$CONFIG")"
+    [[ "$pinned" == /*/shipyard/pixi-envs && "$pinned" != "$cache" && ! -e "${pinned%/shipyard/pixi-envs}" ]] \
+        || return 0
+    found="${pinned%/shipyard/pixi-envs}"
+    until [[ -e "$found" ]]; do found="${found%/*}"; found="${found:-/}"; done
+    if [[ ! -x "$found" || -z "$(ls -A "$found" 2>/dev/null)" ]]; then
+        echo "plugin_pixi.sh: $pinned, which $CONFIG names, is missing under $found, which is empty or cannot be" \
+            "searched, so it may only be unmounted; keeping it (delete $CONFIG to move the environment)" >&2
+        return 0
+    fi
+    [[ "$cache" != *[\"\\]* ]] || { echo "plugin_pixi.sh: cannot write '$cache' as a TOML string" >&2; return 1; }
+    { printf 'detached-environments = "%s"\n' "$cache"; awk -v key="$KEY_LINE" '$0 !~ key' "$CONFIG"; } > "$tmp"
+    mv "$tmp" "$CONFIG"
+    echo "plugin_pixi.sh: re-pointed detached-environments in $CONFIG from $pinned, which is gone, to $cache" >&2
 }
 
 prune_envs() {

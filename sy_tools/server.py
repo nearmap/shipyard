@@ -44,7 +44,20 @@ from mcp.server.mcpserver.exceptions import ToolError as MCPToolError
 from pydantic import AliasChoices, BeforeValidator, Field, ValidationError
 import yaml
 
-from . import SERVER_NAME, SERVER_VERSION, accounts, config, memory, retro, secrets, ship_events, tracker, usage
+from . import (
+    SERVER_NAME,
+    SERVER_VERSION,
+    accounts,
+    config,
+    dispatch_check,
+    memory,
+    problems,
+    retro,
+    secrets,
+    ship_events,
+    tracker,
+    usage,
+)
 from . import preflight as preflight_cache  # aliased: the `preflight` tool below shadows the module name
 from . import retro_collate as retro_collate_module  # aliased: the `retro_collate` tool below shadows the module name
 from . import review_bundle as review_bundle_module  # aliased: the `review_bundle` tool below shadows the module name
@@ -1236,12 +1249,19 @@ def review_bundle(
     head_sha: Annotated[str, Field(description="The reviewed head, REVIEWED_SHA.")],
     description: Annotated[str, Field(description="The change's purpose or PR description, for intent.")] = "",
     task: Annotated[str, Field(description="The ship's task key, to add the findings earlier rounds recorded.")] = "",
+    standards_reviewed_sha: Annotated[
+        str, Field(description="STANDARDS_REVIEWED_SHA: the head an earlier full-resolve standards pass cleared.")
+    ] = "",
+    standards_sources: Annotated[
+        list[str] | None, Field(description="STANDARDS_SOURCES: the repo paths of the rules that pass resolved.")
+    ] = None,
 ) -> dict[str, Any]:
     """Build one review scope's bundle once per GATE round, for `sy:gate` and the repository's review skills.
 
     Writes `metadata.json`, `diff.patch`, `files.txt` and, with `task`, `known.json` into a directory under
     the repository's scratch root named for the head, and returns that directory. Lock, generated and binary
-    files are listed but left out of the diff.
+    files are listed but left out of the diff. `standards` is the scope the standards conformance pass reviews:
+    `since` with the `files` to pass it, or `full` with the `reason` it could not narrow.
     """
     root = Path(tree)
     if not root.is_absolute() or not root.is_dir():
@@ -1250,8 +1270,11 @@ def review_bundle(
     if state is not None and not state.is_file():
         raise ToolError(f"no ship state for {task!r} at {state}")
     try:
+        standards = review_bundle_module.standards_scope(
+            root, base_sha, head_sha, standards_reviewed_sha.strip(), standards_sources or []
+        )
         out = review_bundle_module.build(root, base_sha, head_sha, description, state)
-    except (AssertionError, subprocess.CalledProcessError, config.ConfigError) as exc:
+    except (AssertionError, ValueError, subprocess.CalledProcessError, config.ConfigError) as exc:
         raise ToolError(f"review_bundle refused: {exc}") from None
     loaded = json.loads((out / "metadata.json").read_text(encoding="utf-8"))
     return {
@@ -1259,6 +1282,7 @@ def review_bundle(
         "files": sum(not f["skip"] for f in loaded["files"]),
         "skipped": [f["path"] for f in loaded["files"] if f["skip"]],
         "governing": [g["doc"] for g in loaded["governing"]],
+        "standards": standards,
     }
 
 
@@ -1588,7 +1612,10 @@ def ship_gate_round(
     ] = None,
     next_round_causes: Annotated[
         list[str] | None,
-        Field(description="With `human_thread_fix`: why another pass follows; `[]` when the round converged."),
+        Field(
+            description="With `human_thread_fix`: every reason another pass follows, each one of "
+            f"{', '.join(sorted(ship_events.NEXT_ROUND_CAUSES))}; `[]` only when the round converged."
+        ),
     ] = None,
     findings: Annotated[
         list[dict[str, Any]] | None,
@@ -1604,8 +1631,10 @@ def ship_gate_round(
     `ship.escalation.max_gate_rounds` (substantive rounds only), each root cause's count of rounds that
     accepted it, the breaking recurrences in the last round, the `recurrence_deferred` keys (those whose accepting
     findings, in the latest round that accepted them, are all recurrence deferrals: accepted non-breaking, two
-    earlier rounds accepted it, recorded `deferred` with `reason: recurrence`), and whether the next pass is
-    terminal. A transition the contract forbids is logged in `transition_log` and still applied.
+    earlier rounds accepted it, recorded `deferred` with `reason: recurrence`), whether the next pass is
+    terminal, and `elapsed_seconds` since the run's `ship_session_started_at`: pace a wait against a deadline by
+    it. A state file with no such time is refused, and nothing is written. A transition the contract forbids is
+    logged in `transition_log` and still applied.
     """
     if sum(x is not None for x in (entry, findings, human_thread_fix)) > 1:
         raise ToolError(
@@ -1622,6 +1651,10 @@ def ship_gate_round(
     with locked(state):
         loaded = _load_state(state)
         try:
+            elapsed = run_states.elapsed_seconds(loaded.get("ship_session_started_at"))
+        except ValueError as exc:
+            raise ToolError(f"{exc}. Nothing was written.") from None
+        try:
             if entry is not None:
                 fields = ship_events.record_round(loaded, entry, phase_checkpoint, standards_reviewed_sha or None)
             elif findings is not None:
@@ -1636,7 +1669,12 @@ def ship_gate_round(
         if fields:
             atomic_write(state, yaml.safe_dump(after, sort_keys=False))
     cap = int(str(config.get("ship.escalation.max_gate_rounds")))
-    return {"path": str(state), **ship_events.derive(after, cap), "illegal": _new_illegal(loaded, after)}
+    return {
+        "path": str(state),
+        **ship_events.derive(after, cap),
+        "elapsed_seconds": elapsed,
+        "illegal": _new_illegal(loaded, after),
+    }
 
 
 @tool("ship_phase", writes=True)
@@ -1648,19 +1686,27 @@ def ship_phase(
     phase: Annotated[str, Field(description="START, BUILD or GATE.")],
     path: StatePath = "",
     task: StateTask = "",
+    outcome: Annotated[
+        Literal["done", "needs-decision", "needs-trace", "handover", "bail-to-spec", "blocked"] | None,
+        Field(description="With `return`: the value the worker returned. Omit it only when no return was ever seen."),
+    ] = None,
 ) -> dict[str, Any]:
     """Stamp or clear `phase_active` around one ship worker dispatch.
 
     The parent calls `dispatch` immediately before the worker and `return` as the first step of
-    processing what it returned. A dispatch over an unreturned phase, or a return of a phase that is not
+    processing what it returned, with that return's value as `outcome`: it is kept in the state's `worker_returns`,
+    and `/sy:retro` counts it from this result. A dispatch over an unreturned phase, or a return of a phase that is not
     active, is logged in `transition_log` and still applied.
     """
+    if action == "dispatch" and outcome is not None:
+        raise ToolError("'outcome' goes with 'return'; nothing was written")
     state = _state_path("ship_phase", path, task)
     with locked(state):
         loaded = _load_state(state)
-        after = {**loaded, **ship_events.phase(loaded, action, phase.strip().upper())}
+        after = {**loaded, **ship_events.phase(loaded, action, phase.strip().upper(), outcome)}
         atomic_write(state, yaml.safe_dump(after, sort_keys=False))
-    return {"path": str(state), "phase_active": after["phase_active"], "illegal": _new_illegal(loaded, after)}
+    result = {"path": str(state), "phase_active": after["phase_active"], "illegal": _new_illegal(loaded, after)}
+    return result if action == "dispatch" else {**result, "outcome": outcome}
 
 
 def _new_illegal(before: dict[str, Any], after: dict[str, Any]) -> list[str]:
@@ -1772,11 +1818,21 @@ def usage_summarize(
     the caller never saw. Every copy of one API request is aggregated into one count — output is the
     largest copy, and a request no copy finalized also gets an `output_tokens_estimated` share — then
     grouped by agent type and model with the efforts each group ran at, small enough to post as a
-    standalone machine-log comment. A session id is also found under every `accounts.workers` config
-    directory, and `account` names the account whose directory holds the transcript, or `primary`.
+    standalone machine-log comment. `dispatch_mismatches` lists each agent under the session the `SubagentStop`
+    hook found served on another model, or below its dispatched effort capped at the runtime's ceiling;
+    `dispatch_mismatches_unreadable_lines` appears when that log has lines nobody can read, any of which may be one.
+    `dispatches` counts the session's subagents, nested ones included; `unusual` is true above
+    `limits.dispatch_warning`, which reports a run to look into and refuses nothing.
+    A session id is also found under every `accounts.workers` config directory, and `account` names the account
+    whose directory holds the transcript, or `primary`.
     """
     main = _transcript_source(session_id, transcript)
     result = usage.summarize(main, phase=phase, task=task)
+    result["dispatch_mismatches"], torn = dispatch_check.mismatches(main)
+    if torn:
+        result["dispatch_mismatches_unreadable_lines"] = torn
+    count, warn_above = result["transcripts"]["subagents"], int(str(config.get("limits.dispatch_warning")))
+    result["dispatches"] = {"count": count, "warn_above": warn_above, "unusual": count > warn_above}
     result["account"] = accounts.account_of(main)
     present = {row["agent_type"] for row in result["by_agent"]}
     missing = sorted({_bare_agent(a) for a in require_agent} - present)
@@ -1957,6 +2013,37 @@ def memory_add(
         return {"path": str(memory.add(title, scope, tags, body))}
     except MEMORY_REFUSALS as exc:
         raise ToolError(str(exc)) from None
+
+
+@tool("report_problem", writes=False)
+def report_problem(
+    what: Annotated[
+        str,
+        Field(
+            description="What is broken, in one or two sentences: the tool, hook, guard or instruction and how it "
+            "fails. Never paste secrets, credentials or file contents."
+        ),
+    ],
+    where: Annotated[str, Field(description="The skill, agent, tool or file it happened in, if known.")] = "",
+    run: Annotated[
+        str,
+        Field(
+            description='Your Claude Code session id: exactly what `echo "$CLAUDE_CODE_SESSION_ID"` prints in '
+            "your own Bash tool."
+        ),
+    ] = "",
+) -> dict[str, Any]:
+    """Report a Shipyard problem you hit during an unattended run, so the person sees it in `/sy:retro`.
+
+    Use it when something in Shipyard itself is broken or contradicts itself and you worked around it or stopped:
+    a refused tool call the instructions say should work, a guard blocking a step the workflow requires, two
+    instructions that conflict. Nobody answers during the run. Repeats of the same problem group together.
+    Returns `{ack, key}`.
+    """
+    try:
+        return problems.record(what, where, run)
+    except (AssertionError, config.ConfigError) as exc:
+        raise ToolError(f"report_problem refused: {exc}") from None
 
 
 @tool("memory_refute", writes=True)

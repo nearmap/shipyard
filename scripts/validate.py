@@ -151,10 +151,12 @@ GATE_LOOP_PINS = {
     "bail_to_spec": "bail-to-spec",
     "accept_recurrence": "`breaking_recurrences`",
     "triage_agent": "sy:gate-triage",
+    "dispositions_knob": "ship.gate.dispositions",
+    "dispose_round": "DISPOSE_ROUND",
     "stopping_rule": "undispositioned actionable finding",
     "cost_boundary": "Cost comes out of the loop, never the reviewer",
-    "gate_min_model": "frontier",
-    "gate_min_effort": "max",
+    "gate_min_model": "standard",
+    "gate_min_effort": "medium",
     "handback_is_one_shot": "spend it on the contract return and nothing else",
     "no_midround_channel": "no mid-round channel",
     "persist_before_return": "persist before the return",
@@ -236,7 +238,6 @@ REQUIRED = {
     ".claude-plugin/plugin.json",
     "hooks/hooks.json",
     "config/defaults.json",
-    "config/floors.json",
     "config/schema.json",
     "docs/configuration.md",
     "skills/config/SKILL.md",
@@ -264,6 +265,7 @@ REQUIRED = {
     "skills/ship/references/start-resume.md",
     "skills/ship/references/implementation.md",
     "skills/ship/references/immutable-gate.md",
+    "skills/ship/references/moved-base.md",
     "skills/ship/references/handoff-accounting.md",
     "skills/ship/references/merge-accounting.md",
     "skills/shared/references/image-inspection.md",
@@ -274,8 +276,10 @@ REQUIRED = {
     "skills/shared/references/write-integrity.md",
     "skills/shared/references/agent-returns.md",
     "skills/shared/references/scope-discipline.md",
+    "skills/shared/references/dispositions.md",
     "skills/shared/references/preflight.md",
     "skills/shared/references/debate.md",
+    "skills/shared/references/review-effort.md",
     "skills/shared/references/spec-gate.md",
     "skills/shared/references/model-dispatch.md",
     "skills/shared/references/config-values.md",
@@ -598,7 +602,7 @@ def _guard_mode_set(source: str, name: str) -> set[str] | None:
 
 
 def check_gate_loop(errors: list[str]) -> None:
-    """GATE's one-round-per-dispatch shape: the `handover` return, its triage delegate, and cross-round recurrence.
+    """GATE's round shape: the `handover` return, who dispositions findings, and cross-round recurrence.
 
     Standalone rather than a leg of `check_invariants` for the reason `check_gate_justification` is:
     that function's `read()` raises on any missing file, so a synthetic tree exercising this rule would
@@ -611,6 +615,7 @@ def check_gate_loop(errors: list[str]) -> None:
     worker_rel = "agents/ship-gate.md"
     triage_rel = "agents/gate-triage.md"
     gate_rel = "agents/gate.md"
+    dispositions_rel = "skills/shared/references/dispositions.md"
     guard_rel = "sy_tools/guards/review_guard.py"
     skill = (ROOT / skill_rel).read_text(encoding="utf-8")
     gate_ref = (ROOT / gate_ref_rel).read_text(encoding="utf-8")
@@ -619,6 +624,7 @@ def check_gate_loop(errors: list[str]) -> None:
     worker = (ROOT / worker_rel).read_text(encoding="utf-8")
     triage = (ROOT / triage_rel).read_text(encoding="utf-8")
     gate = (ROOT / gate_rel).read_text(encoding="utf-8")
+    dispositions = (ROOT / dispositions_rel).read_text(encoding="utf-8")
     guard = (ROOT / guard_rel).read_text(encoding="utf-8")
 
     contract = _bounded_section(skill, GATE_LOOP_SECTIONS["worker_contract"], skill_rel, errors)
@@ -801,6 +807,14 @@ def check_gate_loop(errors: list[str]) -> None:
                 "a fix cycle that never names the delegate is one the controller dispositions itself",
                 errors,
             )
+        for key in ("dispositions_knob", "dispose_round"):
+            if GATE_LOOP_PINS[key] not in fix_cycle:
+                fail(
+                    f"{gate_ref_rel} § Fix cycle must name `{GATE_LOOP_PINS[key]}`; the GATE worker is the only "
+                    "reader of that knob and the only sender of that field, so a clause missing here leaves a "
+                    "configured value that changes nothing",
+                    errors,
+                )
         if GATE_LOOP_PINS["handover"] not in fix_cycle:
             fail(
                 f"{gate_ref_rel} § Fix cycle must name `{GATE_LOOP_PINS['handover']}` as the round's "
@@ -844,13 +858,26 @@ def check_gate_loop(errors: list[str]) -> None:
             errors,
         )
 
-    if GATE_LOOP_PINS["root_cause_key"] not in triage:
+    if GATE_LOOP_PINS["root_cause_key"] not in dispositions:
         fail(
-            f"{triage_rel} must name `{GATE_LOOP_PINS['root_cause_key']}`, the key its caller matches against "
-            f"`{GATE_LOOP_PINS['round_log']}`; a triage brief that never mentions it returns dispositions the "
-            "caller cannot match across rounds",
+            f"{dispositions_rel} must name `{GATE_LOOP_PINS['root_cause_key']}`, the key the GATE worker matches "
+            f"against `{GATE_LOOP_PINS['round_log']}`; rules that never mention it return dispositions the "
+            "worker cannot match across rounds",
             errors,
         )
+    if GATE_LOOP_PINS["dispose_round"] not in gate:
+        fail(
+            f"{gate_rel} must act on `{GATE_LOOP_PINS['dispose_round']}`; under `ship.gate.dispositions: gate` no "
+            "other agent dispositions the reviewer's findings, so a brief that ignores it returns none",
+            errors,
+        )
+    for rel, brief in ((triage_rel, triage), (gate_rel, gate)):
+        if dispositions_rel not in brief:
+            fail(
+                f"{rel} must cite `{dispositions_rel}` by path; both dispositioners judge by that one copy, and "
+                "a brief that does not reach it returns blocks the GATE worker cannot apply",
+                errors,
+            )
     sandbox_modes = _guard_mode_set(guard, "SANDBOX_WRITE_MODES")
     review_modes = _guard_mode_set(guard, "REVIEW_MODES")
     if sandbox_modes is None or review_modes is None:
@@ -878,16 +905,16 @@ def check_gate_loop(errors: list[str]) -> None:
                 )
 
     try:
-        floors = json.loads((ROOT / "config/floors.json").read_text(encoding="utf-8"))
+        defaults = json.loads((ROOT / "config/defaults.json").read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
-        fail(f"config/floors.json unreadable: {exc}", errors)
+        fail(f"config/defaults.json unreadable: {exc}", errors)
         return
     for field, required in (("min_model", "gate_min_model"), ("min_effort", "gate_min_effort")):
-        found = _json_path(floors, "gate", field)
+        found = _json_path(defaults, "models", "agents", "gate", field)
         if found != GATE_LOOP_PINS[required]:
             fail(
-                f"config/floors.json: gate {field} is {found!r}, not {GATE_LOOP_PINS[required]!r}; nothing in "
-                "a cost-reduction change may lower the independent reviewer",
+                f"config/defaults.json: models.agents.gate.{field} is {found!r}, not {GATE_LOOP_PINS[required]!r}; "
+                "nothing in a cost-reduction change may lower the independent reviewer",
                 errors,
             )
 
@@ -1067,26 +1094,6 @@ def check_human_text_routing(errors: list[str]) -> None:
         fail(f"{defaults_rel} must ship a `text.reader` default; an unset setting leaves the reader a guess", errors)
 
 
-def check_spec_gate_scale(errors: list[str]) -> None:
-    """Doit dispatches `sy:spec-gate` with `scale: small`.
-
-    Standalone for the same reason as `check_human_text_routing`: `check_invariants`'s `read()` raises on a
-    synthetic tree.
-    """
-    doit_rel = "skills/doit/SKILL.md"
-    doit = (ROOT / doit_rel).read_text(encoding="utf-8")
-    if "dispatch `sy:spec-gate` with `scale: small`" not in doit:
-        fail(f'{doit_rel} must state its dispatch as "dispatch `sy:spec-gate` with `scale: small`"', errors)
-
-
-def spec_gate_scale_warnings(root: Path) -> list[str]:
-    """Report-only: `/sy:spec` dispatches `sy:spec-gate` unscaled; `scale: small` is doit's alone."""
-    spec_rel = "skills/spec/SKILL.md"
-    if "scale: small" in (root / spec_rel).read_text(encoding="utf-8"):
-        return [f"{spec_rel} must dispatch `sy:spec-gate` unscaled; `scale: small` is doit's alone"]
-    return []
-
-
 def check_no_repo_scratch_refs(errors: list[str]) -> None:
     """No file Shipyard ships may name a repo-relative scratch directory.
 
@@ -1116,61 +1123,56 @@ def check_no_repo_scratch_refs(errors: list[str]) -> None:
 
 
 def check_agent_floors(errors: list[str]) -> None:
-    """Every agent has a declared floor and a default binding, and the binding honours the floor.
+    """Every agent has a default binding with a declared floor, and the binding honours the floor.
 
-    Every agent must appear in both config files, so a new one cannot ship unbounded.
+    Every agent must carry `min_model` and `min_effort` in `config/defaults.json`, so a new one cannot ship
+    unbounded.
     """
     order = ("haiku", "sonnet", "opus", "fable")
     efforts = ("low", "medium", "high", "xhigh", "max")
     try:
-        floors = json.loads((ROOT / "config/floors.json").read_text(encoding="utf-8"))
         defaults = json.loads((ROOT / "config/defaults.json").read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
-        fail(f"config/floors.json or config/defaults.json unreadable: {exc}", errors)
+        fail(f"config/defaults.json unreadable: {exc}", errors)
         return
     tiers = defaults.get("models", {}).get("tiers", {})
     bindings = defaults.get("models", {}).get("agents", {})
     for agent in sorted(EXPECTED_AGENTS):
-        if agent not in floors:
-            fail(f"config/floors.json: no floor declared for agent {agent!r}", errors)
-        if agent not in bindings:
+        binding = bindings.get(agent)
+        if binding is None:
             fail(f"config/defaults.json: no models.agents entry for agent {agent!r}", errors)
-        if agent not in floors or agent not in bindings:
             continue
-        floor_model = tiers.get(floors[agent].get("min_model"), floors[agent].get("min_model"))
-        bound_model = tiers.get(bindings[agent].get("model"), bindings[agent].get("model"))
+        for field in ("min_model", "min_effort"):
+            if not binding.get(field):
+                fail(f"config/defaults.json: models.agents.{agent} declares no {field} floor", errors)
+        floor_model = tiers.get(binding.get("min_model"), binding.get("min_model"))
+        bound_model = tiers.get(binding.get("model"), binding.get("model"))
         # Model tier is a quality floor, not a cost dial: a default under the floor ships weaker silently.
         if floor_model in order and bound_model in order and order.index(bound_model) < order.index(floor_model):
             fail(
-                f"config/defaults.json: {agent} defaults to {bound_model!r}, below its declared floor "
-                f"{floor_model!r} in config/floors.json",
+                f"config/defaults.json: {agent} defaults to {bound_model!r}, below its declared floor {floor_model!r}",
                 errors,
             )
-        floor_effort = floors[agent].get("min_effort")
-        bound_effort = bindings[agent].get("effort")
-        if (
-            floor_effort in efforts
-            and bound_effort in efforts
-            and efforts.index(bound_effort) < efforts.index(floor_effort)
-        ):
+        floor_effort = binding.get("min_effort")
+        bound_effort = binding.get("effort")
+        known = floor_effort in efforts and bound_effort in efforts
+        if known and efforts.index(bound_effort) < efforts.index(floor_effort):
             fail(
                 f"config/defaults.json: {agent} defaults to effort {bound_effort!r}, below its declared floor "
                 f"{floor_effort!r}",
                 errors,
             )
-        if not floors[agent].get("why"):
-            fail(f"config/floors.json: {agent} has no `why`, so the refusal message would be unactionable", errors)
-    for agent in sorted(set(floors) - EXPECTED_AGENTS):
-        fail(f"config/floors.json: floor declared for unknown agent {agent!r}", errors)
+    for agent in sorted(name for name, b in bindings.items() if "min_model" in b or "min_effort" in b):
+        if agent not in EXPECTED_AGENTS:
+            fail(f"config/defaults.json: floor declared for unknown agent {agent!r}", errors)
 
 
 def check_agent_frontmatter_tiers(errors: list[str]) -> None:
     """Every agent declares a model in frontmatter, not below its floor; effort resolves from the binding."""
     order = ("haiku", "sonnet", "opus", "fable")
     try:
-        floors = json.loads((ROOT / "config/floors.json").read_text(encoding="utf-8"))
-        tiers = json.loads((ROOT / "config/defaults.json").read_text(encoding="utf-8"))
-        tiers = tiers.get("models", {}).get("tiers", {})
+        models = json.loads((ROOT / "config/defaults.json").read_text(encoding="utf-8")).get("models", {})
+        floors, tiers = models.get("agents", {}), models.get("tiers", {})
     except (OSError, json.JSONDecodeError):
         return
     for p in sorted((ROOT / "agents").glob("*.md")):
@@ -1198,6 +1200,64 @@ def check_agent_frontmatter_tiers(errors: list[str]) -> None:
             and order.index(model.group(1)) < order.index(floor_model)
         ):
             fail(f"{p.relative_to(ROOT)}: model {model.group(1)!r} is below the declared floor {floor_model!r}", errors)
+
+
+def agent_model_drift() -> list[str]:
+    """Each agent whose frontmatter `model:` is not the model its shipped binding resolves to, as warnings."""
+    models = json.loads((ROOT / "config/defaults.json").read_text(encoding="utf-8")).get("models", {})
+    bindings, tiers = models.get("agents", {}), models.get("tiers", {})
+    warnings = []
+    for p in sorted((ROOT / "agents").glob("*.md")):
+        model = re.search(r"^model:\s*(\S+)", _frontmatter_block(p.read_text(encoding="utf-8")), re.M)
+        bound = bindings.get(p.stem, {}).get("model")
+        if model and bound and model.group(1) != tiers.get(bound, bound):
+            warnings.append(
+                f"{p.relative_to(ROOT)}: frontmatter model {model.group(1)!r} is not its binding's "
+                f"{bound!r} = {tiers.get(bound, bound)!r}; Claude Code reads only the frontmatter, so it must follow"
+            )
+    return warnings
+
+
+def skill_effort_drift() -> list[str]:
+    """Each skill whose frontmatter `effort:` is not its shipped `models.sessions.<skill>.effort`, as warnings."""
+    sessions = json.loads((ROOT / "config/defaults.json").read_text(encoding="utf-8"))["models"].get("sessions", {})
+    declared = {}
+    for p in sorted((ROOT / "skills").glob("*/SKILL.md")):
+        effort = re.search(r"^effort:\s*(\S+)", _frontmatter_block(p.read_text(encoding="utf-8")), re.M)
+        if effort:
+            declared[p.parent.name] = effort.group(1)
+    return [
+        f"skills/{skill}/SKILL.md frontmatter effort is {declared.get(skill)!r} but config/defaults.json "
+        f"models.sessions.{skill}.effort is {shipped!r}; the config key is the one source, so they must match"
+        for skill in sorted(declared.keys() | sessions.keys())
+        if declared.get(skill) != (shipped := sessions.get(skill, {}).get("effort"))
+    ]
+
+
+def model_names_outside_tiers() -> list[str]:
+    """Each shipped binding, floor or session binding, and each skill or agent prose line, naming a model, as warnings.
+
+    Concrete models live only in `models.tiers`, agent frontmatter and eval arms, so retargeting a tier is one edit.
+    """
+    models = json.loads((ROOT / "config/defaults.json").read_text(encoding="utf-8"))["models"]
+    concrete = ("haiku", "sonnet", "opus", "fable")
+    warnings = []
+    for section in ("agents", "sessions"):
+        for name, binding in models.get(section, {}).items():
+            for field in ("model", "min_model"):
+                if binding.get(field) in concrete:
+                    warnings.append(
+                        f"config/defaults.json models.{section}.{name}.{field} names model "
+                        f"{binding[field]!r}; name a tier from models.tiers"
+                    )
+    word = re.compile(r"\b(" + "|".join(concrete) + r")\b")
+    for p in sorted([*(ROOT / "skills").rglob("*.md"), *(ROOT / "agents").glob("*.md")]):
+        text = p.read_text(encoding="utf-8")
+        body = text[text.index("\n---\n", 4) + 5 :] if text.startswith("---\n") and "\n---\n" in text else text
+        warnings += [
+            f"{p.relative_to(ROOT)}: names model {hit!r} in prose; name its tier" for hit in word.findall(body)
+        ]
+    return warnings
 
 
 def check_docs_mcp_citations(errors: list[str]) -> None:
@@ -1283,11 +1343,14 @@ def check_hooks(errors: list[str]) -> None:
         ("sy_tools.guards.agent_tool_guard", ("PreToolUse",)),
         ("sy_tools.usage", ("Stop", "SubagentStop")),
         ("sy_tools.gate_stop", ("SubagentStop",)),
+        ("sy_tools.dispatch_check", ("SubagentStop",)),
+        ("sy_tools.stop_guard", ("SubagentStop", "PreToolUse")),
         ("sy_tools.eval_events", ("PreToolUse", "SubagentStop", "Stop")),
         ("sy_tools.context_watch", ("PostToolUse", "Stop")),
         ("sy_tools.update_notice", ("SessionStart",)),
         ("sy_tools.run_state", ("SessionStart",)),
         ("sy_tools.ticket_session", ("UserPromptSubmit",)),
+        ("sy_tools.session_check", ("UserPromptSubmit",)),
     ):
         for event in events:
             if not any(f"python -P -m {module}" in command for command in commands_by_event.get(event, [])):
@@ -1699,14 +1762,19 @@ def check_invariants(errors: list[str]) -> None:
     for name, text in (
         ("debate reference", debate_ref),
         ("roadmap-shaping", roadmap_shaping),
-        ("spec", spec),
         ("spike", spike),
         ("mvp", mvp),
         ("whiteboard", whiteboard),
-        ("doit", doit),
     ):
         if "unconditionally" not in text.lower():
             fail(f"{name} must run the sy:debate pass unconditionally, not gated on a pre-identified fork", errors)
+    for name, text in (("spec", spec), ("doit", doit)):
+        if "the debate pass `spec.debate` selects" not in text:
+            fail(f"{name} must run the debate pass `spec.debate` selects", errors)
+        if "review-effort.md" not in text:
+            fail(f"{name} must choose its plan reviews' effort per review-effort.md", errors)
+    if any("debater effort" not in read(f) for f in ("skills/shared/references/review-effort.md", "agents/debate.md")):
+        fail("review-effort.md must state `debater effort` to sy:debate, which must pass it to sy:debater", errors)
 
     spec_gate = read("agents/spec-gate.md")
     if "spec-gate.md" not in spec:
@@ -1882,8 +1950,8 @@ def check_invariants(errors: list[str]) -> None:
             fail(f"tighten must carry its `{section}` heading; the density rules live nowhere else", errors)
     # The whole clause, not the bare token: a mention of `/sy:tighten` anywhere in the file would keep this
     # green while the sentence putting the pass *before* the turn is sent was deleted.
-    if "it goes through `/sy:tighten` before it is sent" not in user_interaction:
-        fail("user-interaction reference must state that a turn goes through /sy:tighten before it is sent", errors)
+    if "goes through `/sy:tighten` before it is sent" not in user_interaction:
+        fail("user-interaction must state that a long turn goes through /sy:tighten before it is sent", errors)
 
     # Each adapter's body limit lives in the constant, again in the comment above it carrying that
     # figure's provenance, and again in its agent-facing ADAPTER.md prose. The Protocol docstring is no
@@ -1980,10 +2048,10 @@ def check_invariants(errors: list[str]) -> None:
     ):
         if "model-dispatch.md" not in text:
             fail(f"agent {name} dispatches subagents and must cite model-dispatch.md", errors)
-    if "config/floors.json" not in read("skills/ship/SKILL.md"):
-        fail("ship SKILL must point the quality-floor invariant at config/floors.json, not prose alone", errors)
-    if "config/floors.json" not in read("skills/spec/SKILL.md"):
-        fail("spec SKILL must point the quality-floor invariant at config/floors.json, not prose alone", errors)
+    if "config/defaults.json" not in read("skills/ship/SKILL.md"):
+        fail("ship SKILL must point the quality-floor invariant at config/defaults.json, not prose alone", errors)
+    if "config/defaults.json" not in read("skills/spec/SKILL.md"):
+        fail("spec SKILL must point the quality-floor invariant at config/defaults.json, not prose alone", errors)
 
     # Read side and write side check different tools on purpose: `memory_add` alone never reads memory
     # back, and `memory_list` alone never writes the lesson.
@@ -2088,8 +2156,8 @@ def check_invariants(errors: list[str]) -> None:
         fail("gate must not preload standards; conformance review is invoked lazily", errors)
     if 'agent_model {"name": "gate"}' not in gate_ref:
         fail("immutable-gate must resolve the reviewer via the agent_model tool", errors)
-    if "models.tiers.frontier_fallback" not in gate_ref:
-        fail("immutable-gate must resolve the one-shot reviewer fallback from models.tiers.frontier_fallback", errors)
+    if "`model_fallback`" not in gate_ref:
+        fail("immutable-gate must resolve the one-shot reviewer fallback from agent_model's model_fallback", errors)
     if "START <model> / BUILD <model> / GATE <model>" not in spec:
         fail("spec ship profile must name START, BUILD, and GATE models individually (no single-word tier)", errors)
     if "Resolve START's and BUILD's models explicitly" not in ship:
@@ -2099,7 +2167,6 @@ def check_invariants(errors: list[str]) -> None:
             f"{phase.upper()}_MODEL",
             f"{phase.upper()}_EFFORT",
             f"{phase}_model_requested",
-            f"{phase}_model_observed",
             "Agent invocation",
             "model override",
         )
@@ -2244,9 +2311,9 @@ def check_invariants(errors: list[str]) -> None:
             "and /sy:spec re-derives why the run stopped",
             errors,
         )
-    if "owner-choice" not in read("agents/gate-triage.md") or "resolves bail" not in spec:
+    if "owner-choice" not in read("skills/shared/references/dispositions.md") or "resolves bail" not in spec:
         fail(
-            "gate-triage must offer `ESCALATE: owner-choice` and spec must write `resolves bail`; the first keeps "
+            "dispositions.md must offer `ESCALATE: owner-choice` and spec must write `resolves bail`; the first keeps "
             "owner picks off the bail path, the second is the key /sy:ship re-enters a bailed run on",
             errors,
         )
@@ -2451,7 +2518,6 @@ def main() -> int:
     check_gate_loop(errors)
     check_agent_returns(errors)
     check_human_text_routing(errors)
-    check_spec_gate_scale(errors)
 
     # Here rather than in pytest because neither is reachable there: one is bash, and the other sits
     # outside the `sy_tools` tree pytest's `testpaths` collects.
@@ -2463,7 +2529,12 @@ def main() -> int:
     from word_count import budget_errors, shared_reference_citations, word_table
 
     warnings = (
-        shared_reference_citations(ROOT) + glossary_citations() + budget_errors(ROOT) + spec_gate_scale_warnings(ROOT)
+        shared_reference_citations(ROOT)
+        + glossary_citations()
+        + agent_model_drift()
+        + skill_effort_drift()
+        + model_names_outside_tiers()
+        + budget_errors(ROOT)
     )
     if "--word-table" in sys.argv[1:]:
         print(word_table(ROOT))

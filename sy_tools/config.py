@@ -26,15 +26,15 @@ import re
 import subprocess
 
 from . import usage
+from .atomic import read_jsonl
+from .layer_scan import CONFIG_DIRNAME, CONFIG_FILENAME, LOCAL_FILENAME, ROOT_POINTERS
 from .secrets import looks_like_secret_name
-
-CONFIG_DIRNAME = ".shipyard"
-CONFIG_FILENAME = "config.json"
-LOCAL_FILENAME = "config.local.json"
 
 MODEL_ORDER = ("haiku", "sonnet", "opus", "fable")
 EFFORT_ORDER = ("low", "medium", "high", "xhigh", "max")
 EFFORT_CAPABLE = frozenset({"sonnet", "opus", "fable"})
+REVIEW_EFFORT_AGENTS = frozenset({"spec-gate", "debate", "debater"})
+"""The plan reviewers whose effort a `/sy:spec` or `/sy:doit` session chooses within `spec.review_effort`."""
 
 CANONICAL_COLUMNS = ("backlog", "ready", "in_progress", "in_review", "done")
 REQUIRED_PATHS = (*(f"columns.{name}" for name in CANONICAL_COLUMNS), "tracker")
@@ -70,7 +70,6 @@ class _Resolved:
     values: dict
     provenance: dict[str, str]
     root: Path
-    refused_locks: list[str]
 
 
 _STATE: _Resolved | None = None
@@ -118,7 +117,7 @@ def repo_root() -> Path:
         try:
             # Pointers first: unlike cwd they survive a `pixi run <task>` dispatch, which resets the launched
             # process's working directory to the manifest's own. A worker-account process sets the first.
-            pointer = next((n for n in ("SHIPYARD_CONFIG_ROOT", "CLAUDE_PROJECT_DIR") if os.environ.get(n)), None)
+            pointer = next((n for n in ROOT_POINTERS if os.environ.get(n)), None)
             if pointer:
                 project_dir = os.environ[pointer]
                 root = _git_toplevel(Path(project_dir))
@@ -445,8 +444,9 @@ def dispatch_binding(name: str, model: str | None = None, effort: str | None = N
     """The model and effort one agent is dispatched with: `agent_binding` without the runtime's effort ceiling.
 
     Resolves the configured binding, applies `model`/`effort` overrides, clamps both up to `agent_floor`,
-    and reports in `below_shipped_default` each value that sits below the shipped default. It never reads
-    transcripts, so a per-dispatch caller pays no ceiling scan. Raises `ConfigError` on an unknown agent,
+    and reports in `below_shipped_default` each value that sits below the shipped default. `model_fallback` is
+    the model for the one retry when `model` is unavailable, or None when no other model may take it. It never
+    reads transcripts, so a per-dispatch caller pays no ceiling scan. Raises `ConfigError` on an unknown agent,
     an unknown override, or an overridden effort on a model that is not effort-capable.
     """
     values, provenance = resolve()
@@ -472,6 +472,7 @@ def dispatch_binding(name: str, model: str | None = None, effort: str | None = N
     return {
         "agent": name,
         "model": resolved_model,
+        "model_fallback": _fallback_model(resolved_model, resolved_effort, floors, tiers),
         "effort": resolved_effort,
         "model_requested": requested_model,
         "effort_requested": requested_effort,
@@ -485,24 +486,29 @@ def dispatch_binding(name: str, model: str | None = None, effort: str | None = N
 def agent_floor(name: str, values: dict | None = None) -> dict:
     """The lowest model and effort `name` may dispatch at, and where each came from.
 
-    `models.agents.<name>.min_model` and `min_effort` in any config layer replace the shipped floor in
-    `config/floors.json`, lower included: the shipped values are defaults, and a lower one is reported by
+    The shipped floor is `models.agents.<name>.min_model` and `min_effort` in `config/defaults.json`. Any
+    config layer, `config.local.json` included, replaces it, lower included: a lower one is reported by
     `below_shipped_default` rather than refused.
     """
     values = resolve()[0] if values is None else values
     tiers = values.get("models", {}).get("tiers", {})
-    shipped = _load_json(plugin_root() / "config" / "floors.json").get(name, {})
+    shipped = _load_json(plugin_root() / "config" / "defaults.json").get("models", {}).get("agents", {}).get(name, {})
     binding = values.get("models", {}).get("agents", {}).get(name, {})
     return {
-        "min_model": _resolve_tier(binding.get("min_model", shipped.get("min_model")), tiers),
-        "min_model_declared": binding.get("min_model", shipped.get("min_model")),
-        "min_effort": binding.get("min_effort", shipped.get("min_effort")),
+        "min_model": _resolve_tier(binding.get("min_model"), tiers),
+        "min_model_declared": binding.get("min_model"),
+        "min_effort": binding.get("min_effort"),
         "shipped": {
             "min_model": _resolve_tier(shipped.get("min_model"), _shipped_tiers()),
             "min_effort": shipped.get("min_effort"),
         },
-        "why": shipped.get("why"),
     }
+
+
+def review_efforts(values: dict | None = None) -> tuple[str, ...]:
+    """The efforts a session may choose for `REVIEW_EFFORT_AGENTS`, or none when the range is inverted."""
+    bounds = (resolve()[0] if values is None else values)["spec"]["review_effort"]
+    return EFFORT_ORDER[EFFORT_ORDER.index(bounds["min"]) : EFFORT_ORDER.index(bounds["max"]) + 1]
 
 
 def weakened() -> list[str]:
@@ -533,29 +539,33 @@ def record_dispatch_fill(session_id: str, agent: str, model: str | None, effort:
         ledger.write(json.dumps(entry) + "\n")
 
 
-def dispatch_fills() -> dict[str, list[dict]]:
-    """Every logged guard fill, by session id, shaped like a session row's `dispatch_bindings`."""
-    path, out = _fill_ledger(), {}
-    for line in path.read_text(encoding="utf-8").splitlines() if path.is_file() else []:
-        entry = json.loads(line)
+def dispatch_fills() -> tuple[dict[str, list[dict]], int]:
+    """Every logged guard fill, by session id, shaped like a session row's `dispatch_bindings`.
+
+    The second value is how many lines of the log could not be read.
+    """
+    entries, torn = read_jsonl(_fill_ledger())
+    out: dict[str, list[dict]] = {}
+    for entry in entries:
         out.setdefault(entry.pop("session_id"), []).append(entry)
-    return out
+    return out, torn
 
 
-def effort_ceiling() -> tuple[str, str]:
+def effort_ceiling(exclude: Path | None = None) -> tuple[str, str]:
     """The highest effort this runtime grants a subagent, and where that answer came from.
 
     `models.max_effort`, when a layer sets it, wins outright, the way `models.tiers.frontier` names the
     strongest model. Unset, the ceiling is read off the newest subagent transcript that decides it
-    (`usage.observed_effort_ceiling`), and with no such transcript it is the top of the effort order.
-    An observed effort is checked against a floor capped at it: "this effort, or the ceiling when lower".
+    (`usage.observed_effort_ceiling`), never the run whose `meta.json` is `exclude`, and with no such transcript
+    it is the top of the effort order. An observed effort is checked against a floor capped at it: "this effort,
+    or the ceiling when lower".
     """
     configured = resolve()[0].get("models", {}).get("max_effort")
     if configured is not None:
         if configured not in EFFORT_ORDER:
             raise ConfigError(f"models.max_effort {configured!r} is not one of {', '.join(EFFORT_ORDER)}.")
         return configured, "config"
-    observed = usage.observed_effort_ceiling(EFFORT_ORDER)
+    observed = usage.observed_effort_ceiling(EFFORT_ORDER, exclude=exclude)
     if observed is None:
         return EFFORT_ORDER[-1], "none"
     return observed[0], f"observed:{observed[1]}"
@@ -756,9 +766,6 @@ def validate() -> list[str]:
         values, provenance = resolve()
     except ConfigError as exc:
         return [str(exc), *errors]
-    assert _STATE is not None
-    errors.extend(_STATE.refused_locks)
-
     # Everything past resolution reports its own read failure as an error too, warm or cold: the server
     # resolves once per process, so a layer edited into invalid JSON afterwards raised out of the one
     # tool whose whole job is diagnosing that fault.
@@ -790,8 +797,8 @@ def _outranking_env_conflicts() -> list[str]:
     errors: list[str] = []
     if os.environ.get("CLAUDE_CODE_SUBAGENT_MODEL"):
         errors.append(
-            "CLAUDE_CODE_SUBAGENT_MODEL is set. It outranks the per-invocation model parameter on Claude Code "
-            "before 2.1.251, or when CLAUDE_CODE_SUBAGENT_MODEL_FORCE=1, and would silently reroute every "
+            "CLAUDE_CODE_SUBAGENT_MODEL is set. It outranks the per-invocation model parameter when "
+            "CLAUDE_CODE_SUBAGENT_MODEL_FORCE=1, and would silently reroute every "
             "agent off the model this config resolved. Unset it."
         )
     if os.environ.get("CLAUDE_CODE_EFFORT_LEVEL"):
@@ -880,8 +887,17 @@ def _post_resolution_violations(values: dict, provenance: dict[str, str]) -> lis
         errors.append(f"{relative} (from {provenance.get('scratch.dir')})")
     errors.extend(_tracker_violations(flat))
     errors.extend(_validate_models(values, provenance))
+    errors.extend(_review_effort_violations(flat))
     errors.extend(_worker_account_violations(values, provenance))
     return errors
+
+
+def _review_effort_violations(flat: dict[str, object]) -> list[str]:
+    """An inverted `spec.review_effort` range; the layer schema already names an unknown effort."""
+    low, high = flat.get("spec.review_effort.min"), flat.get("spec.review_effort.max")
+    if not _below(high, low, EFFORT_ORDER):
+        return []
+    return [f"spec.review_effort.min is {low!r}, above spec.review_effort.max {high!r}."]
 
 
 def _worker_account_violations(values: dict, provenance: dict[str, str]) -> list[str]:
@@ -1001,38 +1017,7 @@ def _resolve_uncached(root: Path) -> _Resolved:
     values.pop("$schema", None)
     _check_model_shapes(loaded)
     _apply_derived_defaults(values, provenance, root)
-    lock_tiers = _shipped_tiers()
-    for label in ("user-global", "repo-committed"):
-        lock_tiers |= loaded.get(label, {}).get("models", {}).get("tiers", {})
-    refused = _hold_committed_floors(values, provenance, loaded.get("repo-committed", {}), lock_tiers)
-    return _Resolved(values=values, provenance=provenance, root=root, refused_locks=refused)
-
-
-def _hold_committed_floors(values: dict, provenance: dict[str, str], committed: dict, lock_tiers: dict) -> list[str]:
-    """Restore each committed `min_model`/`min_effort` the repo-local layer lowered, one refusal per restore.
-
-    A `min_model` lock resolves through `lock_tiers`, the tiers without the repo-local layer, so a local tier
-    remap lowers it as surely as a local `min_model` does. `min_effort` compares raw: effort has no tiers.
-    """
-    tiers = values.get("models", {}).get("tiers", {})
-    refused = []
-    for name, locked in sorted(committed.get("models", {}).get("agents", {}).items()):
-        binding = values["models"]["agents"][name]
-        model_lock = _resolve_tier(locked.get("min_model"), lock_tiers)
-        for field, order, held, effective in (
-            ("min_model", MODEL_ORDER, model_lock, _resolve_tier(binding.get("min_model"), tiers)),
-            ("min_effort", EFFORT_ORDER, locked.get("min_effort"), binding.get("min_effort")),
-        ):
-            if held not in order or (effective in order and order.index(effective) >= order.index(held)):
-                continue
-            key = f"models.agents.{name}.{field}"
-            refused.append(
-                f"{key} is {binding[field]!r} (from {provenance.get(key)}) and resolves to {effective!r}, but the "
-                f"committed config locks it at {locked[field]!r}, which resolves to {held!r}; the committed floor "
-                "holds. Remove the repo-local value or tier, or lower the committed one."
-            )
-            binding[field], provenance[key] = held, "repo-committed"
-    return refused
+    return _Resolved(values=values, provenance=provenance, root=root)
 
 
 def _check_model_shapes(loaded: dict[str, dict]) -> None:
@@ -1040,12 +1025,13 @@ def _check_model_shapes(loaded: dict[str, dict]) -> None:
         models = layer.get("models", {})
         if not isinstance(models, dict):
             raise ConfigError(f"{label}: models must be an object")
-        for key in ("tiers", "agents"):
+        for key in ("tiers", "agents", "sessions"):
             if not isinstance(models.get(key, {}), dict):
                 raise ConfigError(f"{label}: models.{key} must be an object")
-        for name, binding in models.get("agents", {}).items():
-            if not isinstance(binding, dict):
-                raise ConfigError(f"{label}: models.agents.{name} must be an object")
+        for key in ("agents", "sessions"):
+            for name, binding in models.get(key, {}).items():
+                if not isinstance(binding, dict):
+                    raise ConfigError(f"{label}: models.{key}.{name} must be an object")
 
 
 def _apply_derived_defaults(values: dict, provenance: dict[str, str], root: Path) -> None:
@@ -1073,6 +1059,11 @@ def _validate_models(values: dict, provenance: dict[str, str]) -> list[str]:
             errors.append(f"models.tiers.{tier} is named after a model; a model alias always means that model.")
         elif alias not in MODEL_ORDER:
             errors.append(f"models.tiers.{tier} is {alias!r}, which is not a known model.")
+    for name, binding in sorted(models.get("sessions", {}).items()):
+        if "effort" not in binding:
+            errors.append(f"models.sessions.{name} names no effort in any layer.")
+        if "model" in binding and _resolve_tier(binding["model"], tiers) not in MODEL_ORDER:
+            errors.append(f"models.sessions.{name}.model is {binding['model']!r}, not a known model or tier.")
     for name, binding in sorted(models.get("agents", {}).items()):
         source = provenance.get(f"models.agents.{name}.model", "shipped-default")
         alias = _resolve_tier(binding.get("model"), tiers)
@@ -1218,6 +1209,24 @@ def _below(value: object, floor: object, order: tuple[str, ...]) -> bool:
 
 def _resolve_tier(value: object, tiers: dict) -> object:
     return tiers.get(value, value) if isinstance(value, str) and value not in MODEL_ORDER else value
+
+
+def _fallback_model(failed: object, effort: object, floor: dict, tiers: dict) -> object:
+    """`frontier_fallback`, else `frontier`: the first that is not `failed`, meets `floor` and can run `effort`."""
+    fallback = _resolve_tier("frontier_fallback", tiers)
+    # A floor declared as the `frontier` tier admits the fallback, as the agent tool guard does.
+    floor_model = fallback if floor["min_model_declared"] == "frontier" else floor["min_model"]
+    return next(
+        (
+            model
+            for model in (fallback, _resolve_tier("frontier", tiers))
+            if model != failed
+            and model in MODEL_ORDER
+            and not _below(model, floor_model, MODEL_ORDER)
+            and (effort is None or model in EFFORT_CAPABLE)
+        ),
+        None,
+    )
 
 
 def _shipped_tiers() -> dict:

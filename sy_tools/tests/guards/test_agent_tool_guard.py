@@ -68,7 +68,11 @@ def _event(tool: str, agent_type: str | None = None, agent_id: str | None = None
 @pytest.fixture
 def bindings(monkeypatch) -> None:
     tiers = {"frontier": "fable", "frontier_fallback": "opus", "standard": "opus", "cheap": "sonnet"}
-    monkeypatch.setattr(config, "resolve", lambda: ({"models": {"tiers": tiers}}, {}))
+    agents = {
+        "gate": {"min_model": "frontier", "min_effort": "max"},
+        "trace": {"min_model": "cheap", "min_effort": "medium"},
+    }
+    monkeypatch.setattr(config, "resolve", lambda: ({"models": {"tiers": tiers, "agents": agents}}, {}))
 
 
 @pytest.mark.parametrize(
@@ -297,3 +301,20 @@ def test_the_configured_delta_effort_lets_a_gate_dispatch_run_below_its_effort_f
     assert decision(_event("Agent", subagent_type="sy:hunt", effort="high")) is not None, "gate only"
     gate["delta_effort"] = None
     assert decision(_event("Agent", subagent_type="sy:gate", effort="high")) is not None, "only when set"
+
+
+def test_a_plan_reviewer_may_be_dispatched_at_any_effort_in_the_configured_range(monkeypatch) -> None:
+    values = {"models": {"tiers": {}}, "spec": {"review_effort": {"min": "medium", "max": "high"}}}
+    monkeypatch.setattr(config, "resolve", lambda: (values, {}))
+    floor = {"min_model": "opus", "min_model_declared": "opus", "min_effort": "xhigh"}
+    monkeypatch.setattr(config, "agent_floor", lambda name, v: floor)
+
+    def allowed(agent: str, caller: str | None = None, **args: str) -> bool:
+        return decision(_event("Agent", caller, caller and "a1", subagent_type=f"sy:{agent}", **args)) is None
+
+    for agent in ("spec-gate", "debate", "debater"):
+        got = {effort: allowed(agent, effort=effort) for effort in config.EFFORT_ORDER}
+        assert got == {"low": False, "medium": True, "high": True, "xhigh": True, "max": True}, (agent, got)
+        assert not allowed(agent, model="sonnet", effort="medium"), "the model floor does not move"
+    assert allowed("debater", caller="sy:debate", effort="medium"), "a nested debater takes the choice too"
+    assert not allowed("gate", effort="medium"), "every other agent keeps its floor"

@@ -744,6 +744,36 @@
               }
             }
           }
+        },
+        "problem_reports": {
+          "type": "array",
+          "description": "report_problem reports dated inside the window, one entry per distinct problem, most reported first.",
+          "items": {
+            "type": "object",
+            "required": [
+              "what",
+              "where",
+              "count",
+              "runs"
+            ],
+            "properties": {
+              "what": {
+                "type": "string"
+              },
+              "where": {
+                "type": "string"
+              },
+              "count": {
+                "type": "integer"
+              },
+              "runs": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
+          }
         }
       }
     },

@@ -57,17 +57,27 @@ show_config {}
 | `ci.poll_timeout` | no | Seconds before the CI poller gives up. Raise it for matrices that routinely run longer, so one poll call spans the wait. |
 | `ci.poll_interval` | no | Seconds between CI poll attempts. |
 | `models.tiers.*` | no | Named tiers mapped to concrete model aliases. |
+| `models.sessions.<skill>` | no | The effort, and optionally the model (tier or alias), a main session should run a workflow skill at; the shipped value is the one source for the skill's frontmatter `effort:`. When the skill starts, a hook compares the session's own model and effort and, on a mismatch, tells you what to switch to with `/model`. It never blocks. |
 | `models.agents.<name>.model` | no | Which tier or model an agent runs at. **Live at dispatch.** |
 | `models.agents.<name>.effort` | no | Effort an agent is dispatched at, clamped to its floor — see [Effort](#effort-is-set-per-dispatch). |
 | `models.max_effort` | no | The highest effort this runtime grants a subagent; observed efforts are checked against floors capped at it. Null reads it from transcripts — see [The effort ceiling](#the-effort-ceiling). |
 | `limits.max_depth_agents` | no | Cross-cutting cap on simultaneous depth-investigation subagents (`sy:trace`/`sy:hunt`/etc.) in flight per phase — `/sy:ship`, `/sy:spec`, `/sy:spike`, `/sy:mvp`, `/sy:whiteboard`, and `sy:gate` all read this one key. |
+| `limits.dispatch_warning` | no | Subagents one session may dispatch, nested ones included, before `usage_summarize` (`dispatches.unusual`) and `/sy:retro` report the count as unusual. It only reports: no dispatch is refused. |
+| `context.recycle_tokens` | no | Main-thread context tokens at which the `context_watch` hook first points the model at `skills/shared/references/context-recycle.md`. |
+| `context.band_tokens` | no | Each further step above `context.recycle_tokens` at which it does so again. |
+| `run_state.max_threads` | no | Open threads the run-state resume block lists; the rest are only counted. |
 | `plan.max_active_tasks` | no | Cap on `/sy:spec`-ready Tasks a roadmap keeps active under one Epic at once. `/sy:plan` and the `/sy:mvp` harvest read it. |
 | `spec.max_spec_gate_rounds` | no | How many times `/sy:spec` or `/sy:doit` may dispatch `sy:spec-gate` for the same session before the guard denies a further dispatch and the session must stop and ask you how to proceed. Per session, not per plan — a session that runs `/sy:spec` or `/sy:doit` on two tickets in a row shares one budget. A dispatch consumes a round even if later aborted. |
+| `spec.debate` | no | The debate pass `/sy:spec` and `/sy:doit` run over a plan's core decision: `full` dispatches `sy:debate` (opening, attack, rebuttal); `adversary` dispatches one `sy:debater` in adversary mode against the drafted approach; `off` runs none, and `sy:spec-gate` then reviews the core decision too. Other workflows always run the full debate. |
+| `spec.review_effort.min`, `spec.review_effort.max` | no | The range `/sy:spec` and `/sy:doit` choose the effort of each `sy:spec-gate`, `sy:debate` and `sy:debater` dispatch from, by what the plan puts at risk; the session says which it chose and why. It may reach below those agents' floors, and `validate_config` refuses a `min` above `max`. Set both to one value to fix the effort. `/sy:retro` reports the efforts chosen per workflow and agent with their PRs' outcomes, and does not count a choice as below the shipped default. Efforts below `high` are unmeasured for these reviews: the `medium` and `low` arms of `plan-review-planted-flaws` exist to compare them. |
 | `ship.request_ci_reviewer` | no | Whether GATE requests an automated code-review bot (e.g. Copilot) on the draft PR at each full-review scope, on top of `sy:gate`'s own independent review. Safe to disable: `sy:gate` remains the non-negotiable floor either way, this is an additive second opinion. |
 | `ship.merge_strategy` | no | `squash`, `merge`, or `rebase`, passed to `gh pr merge`. Only `squash` composes a subject/body from the PR description. A squash keeps the description's `Claude-Code-Session-Id:` trailer only through that composed body or a repository squash default of "Pull request title and description", which is the recommended setting. |
 | `ship.merge_admin` | no | Whether an authorized merge passes `--admin` to `gh pr merge`, for a repo whose ruleset (e.g. a required approval) the author cannot satisfy alone. It bypasses the ruleset, never CI or review freshness, and never authorizes a merge on its own. |
+| `ship.build.decisions` | no | Which build decisions `sy:ship-build` and `sy:slice` return as `needs-decision`: `escalate` returns any decision the plan, standards and code do not ground; `within_invariants` has them decide and record any choice that keeps the plan's design invariants and acceptance criteria, and return only a contract-level fork. The `build-planted-task` eval compares the two. |
+| `ship.build.ownership` | no | How `sy:ship-build` and `sy:slice` treat the code they change: `owner` treats the repository as their own and restructures, consolidates and reuses existing code where that keeps it clean, within the plan's invariants and scope; `minimal` makes the smallest additive change, for shared code the team does not own. `owner` is the default because restructuring to keep the code clean serves long-term repository health better than minimal additive changes; expect longer build output. |
 | `ship.gate.delta_effort` | no | `sy:gate`'s effort on a delta round; null keeps the resolved effort. May sit below the floor; the retro reports it. |
 | `ship.gate.repo_review` | no | `separate` runs `sy:repo-review`; `lenses` has `sy:gate` apply `skills.reviewer`, falling back to `separate` when its SKILL.md lacks `## Checks` or `## Run`. |
+| `ship.gate.dispositions` | no | Who decides which of a GATE round's review findings are fixed and which are rejected: `triage` dispatches `sy:gate-triage` over them, so the finder and the judge stay independent; `gate` has `sy:gate` decide on the findings it reports, `sy:repo-review`'s included, which saves that dispatch. `sy:gate-triage` handles the automated reviewer's threads either way. |
 | `ship.escalation.max_needs_decision` | no | A ship phase exceeding this many `needs-decision` returns without reaching `done` escalates to `/sy:spec` as underspecified. |
 | `ship.escalation.max_needs_trace` | no | A ship phase exceeding this many `needs-trace` returns without reaching `done` escalates to `/sy:spec` as missing evidence, on its own separate count. |
 | `ship.escalation.max_gate_rounds` | no | A GATE phase whose substantive rounds (one that accepted a breaking finding or pushed a human-thread fix) reach this many returns `needs-decision` (tagged `max_gate_rounds`) instead of starting another. Only a raise-budget disposition or a re-spec's re-entry resets it. A terminal pass runs past the cap. |
@@ -132,14 +142,24 @@ An agent's `model` is either a tier name or a concrete alias (`haiku`, `sonnet`,
 
 ### Floors have strong defaults, and lowering one is visible
 
-`config/floors.json` ships a `min_model` and `min_effort` per agent. Every dispatch is clamped up to the agent's floor, and the agent tool guard denies one passed below it. A binding below its floor is refused by name:
+The floors ship in `config/defaults.json` as `models.agents.<name>.min_model` and `min_effort`. Every dispatch is clamped up to the agent's floor, and the agent tool guard denies one passed below it. A binding below its floor is refused by name:
 
 ```
-models.agents.gate.model is 'sonnet' (from repo-local) but gate has a floor of 'fable'.
+models.agents.gate.model is 'sonnet' (from repo-local) but gate has a floor of 'opus'.
 Lower the floor itself with models.agents.gate.min_model to dispatch below it.
 ```
 
-Any config layer may set `models.agents.<name>.min_model` and `min_effort`, which replace the shipped floor, lower included, so a repo can trial a cheaper reviewer. Nothing below what Shipyard ships is silent: `agent_model` returns it in `below_shipped_default`, `validate_config` lists it with the layer that set it, and `/sy:retro` counts dispatches below the shipped default per agent, beside their PRs' outcomes, guard-filled ones included. A committed `min_model` or `min_effort` cannot be lowered by a repo-local layer, a remapped `models.tiers` entry included, except by re-declaring the floor as `frontier`: the committed value holds, and `validate_config` reports the refusal. `validate_config` also refuses a `models.tiers.frontier_fallback` that ranks below the floor of any agent, whichever layer set either; a `frontier` floor counts as `frontier_fallback` here.
+Any config layer, `config.local.json` included, may set `models.agents.<name>.min_model` and `min_effort`, which replace the shipped floor, lower included, so a repo can trial a cheaper reviewer. A value below the shipped one is reported, not refused. Nothing below what Shipyard ships is silent: `agent_model` returns it in `below_shipped_default`, `validate_config` lists it with the layer that set it, and `/sy:retro` counts dispatches below the shipped default per agent, beside their PRs' outcomes, guard-filled ones included. `validate_config` also refuses a `models.tiers.frontier_fallback` that ranks below the floor of any agent, whichever layer set either; a `frontier` floor counts as `frontier_fallback` here.
+
+When the model an agent was dispatched on is unavailable, the dispatch is retried once, on the `model_fallback` that `agent_model` reports: `models.tiers.frontier_fallback`, or the `frontier` tier when the fallback is the model that failed. It is never below the agent's floor, and null when no other model qualifies, which returns `blocked`.
+
+`show_config` reports each agent's floor. An effort floor sits at least one level below the agent's default (`low` is the lowest), so a dispatch can ask for a cheaper pass without a config change. Why the higher model floors sit where they do:
+
+- `gate`: the independent reviewer is the one thing a plan's cost-scaling never touches, because a weaker reviewer silently weakens every verdict. At this floor Claude Opus 5.6 caught every planted defect in the `gate-planted-defects` eval's hard diff; Claude Opus 5.5 missed one in both of its runs. Where `opus` still means the older model, set `models.agents.gate.model` to `frontier`.
+- `ship-build` and `slice`: they write the diff the reviewer then trusts, and nothing reviews a slice before it reaches the branch.
+- `gate-triage`, `debate`, `debater`, `spec-gate` and `repo-review`: judgment tasks, where a weaker model agrees instead of judging. `sy:gate` still reviews the shipped code.
+
+The rest are low because their output is mechanical, or because the caller or `sy:gate` checks it.
 
 `python scripts/validate.py` fails when a shipped default sits below a shipped floor. Most agents have permissive floors, so `{"models": {"agents": {"hunt": {"model": "cheap"}}}}` is fine.
 
@@ -160,7 +180,7 @@ Some runtimes cap subagent effort below `max` — an account's `maxEffortLevel`,
 - `observed:<meta.json path>`: unset, the ceiling is read off the newest run that decides it among the 200 most recent subagent runs (by `meta.json` mtime) under `$CLAUDE_CONFIG_DIR/projects` (default `~/.claude/projects`) — one that ran below the effort its `meta.json` requested (the ceiling is what it ran at), or one that requested `max` and ran at `max` (no ceiling). It is re-read on every `agent_model` call.
 - `none`: none of those 200 runs decides it, so `effort_expected` equals `effort`.
 
-The requested-versus-observed check compares against the `effort_expected` recorded when the gate was dispatched (the lowest across a ship's gate dispatches), so a gate that ran at or above `effort_expected` passes, and only one that ran below it fails. The dispatch is never capped: a capped request that is granted proves nothing about the ceiling, so capping it would hide a runtime that starts granting `max` again. Set `models.max_effort` when detection guesses wrong, for example on a fresh machine whose only gate round would otherwise be checked against `max`.
+The `dispatch_check` SubagentStop hook records an agent served on another model, or below its dispatched effort capped at the ceiling (read without that agent's own run), in `usage_summarize`'s `dispatch_mismatches` and the `report_problem` log. The dispatch is never capped: a capped request that is granted proves nothing about the ceiling, so capping it would hide a runtime that starts granting `max` again. Set `models.max_effort` when detection guesses wrong, for example on a fresh machine whose only gate round would otherwise be checked against `max`.
 
 One related trap the resolver does guard: effort is silently dropped for a model Claude Code does not treat as effort-capable, so an agent pinned to such a model loses its declared effort with no error and inherits the session's. Binding an agent with a declared effort to a non-effort-capable model is refused by name.
 
@@ -225,7 +245,7 @@ Silent precedence is exactly what made the old boundary illegible: `ACLI_TOKEN` 
 
 There is no escape hatch, including for CI and for scripts run outside a session: `install.sh` and `docs/smoke_mcp.py` read through the resolver like everything else.
 
-`CLAUDE_CODE_SUBAGENT_MODEL` is also a hard failure. It outranks the per-invocation model parameter on Claude Code before 2.1.251, or when `CLAUDE_CODE_SUBAGENT_MODEL_FORCE=1`, so setting it silently reroutes every agent off whatever the resolver decided — including the independent reviewer. `CLAUDE_CODE_EFFORT_LEVEL` is a hard failure for the same reason: it outranks every per-invocation effort.
+`CLAUDE_CODE_SUBAGENT_MODEL` is also a hard failure. It outranks the per-invocation model parameter when `CLAUDE_CODE_SUBAGENT_MODEL_FORCE=1`, so setting it silently reroutes every agent off whatever the resolver decided — including the independent reviewer. `CLAUDE_CODE_EFFORT_LEVEL` is a hard failure for the same reason: it outranks every per-invocation effort.
 
 ## Worker accounts
 

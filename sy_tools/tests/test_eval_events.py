@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
+import subprocess
 
 import pytest
 
@@ -50,7 +52,7 @@ def test_the_ledger_keys_on_session_id_alone_never_on_the_caller_s_cwd(tmp_path,
             "hook_event_name": "Stop",
         }
     )
-    lines = eval_events.events_path("s1").read_text(encoding="utf-8").splitlines()
+    lines = Path(eval_events.events_path("s1")).read_text(encoding="utf-8").splitlines()
     assert len(lines) == 2, lines
     first = json.loads(lines[0])
     assert first["tool"] == "Skill", first
@@ -61,31 +63,63 @@ def test_the_ledger_keys_on_session_id_alone_never_on_the_caller_s_cwd(tmp_path,
     assert "tool" not in second, second
 
 
-def test_enabled_degrades_to_off_when_the_config_cannot_be_resolved(tmp_path, monkeypatch):
-    """An unresolvable config must leave the log off, never crash a hook that fires on every tool call."""
-    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(tmp_path))  # exists, but is no checkout
-    config.reset_cache()
-    try:
-        # Refused first so this cannot pass vacuously: a crashed `PreToolUse` hook is fail-open, which
-        # takes the gate around it quiet too.
-        with pytest.raises(config.ConfigError):
-            config.get("debug.evals")
-        assert eval_events.enabled() is False, "an unresolvable config must leave the event log off"
-    finally:
-        config.reset_cache()
-
-
-@pytest.mark.parametrize("configured", [True, False], ids=["on", "off"])
-def test_enabled_reads_debug_evals_from_the_resolved_config(tmp_path, monkeypatch, configured):
-    """Off by default is the whole cost argument, so the read has to be wired to the real key."""
-    home = tmp_path / "home"
+@pytest.fixture
+def checkout(tmp_path, monkeypatch):
+    """A session in a subdirectory of a fresh checkout, over the shipped defaults and an empty home."""
     repo = tmp_path / "repo"
-    (home / ".shipyard").mkdir(parents=True)
-    (repo / ".shipyard").mkdir(parents=True)
-    (repo / ".shipyard" / "config.json").write_text(json.dumps({"debug": {"evals": configured}}), encoding="utf-8")
-    monkeypatch.setattr(config, "repo_root", lambda: repo)
+    (repo / "sub").mkdir(parents=True)
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    monkeypatch.setenv("CLAUDE_PLUGIN_ROOT", str(Path(__file__).resolve().parents[2]))
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(repo / "sub"))
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
     config.reset_cache()
-    try:
-        assert eval_events.enabled() is configured, f"debug.evals={configured} must decide the log"
-    finally:
-        config.reset_cache()
+    yield tmp_path
+    config.reset_cache()
+
+
+def _layer(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+
+
+def test_the_off_path_resolves_no_config(checkout, monkeypatch):
+    """The hook fires on every tool call, so an off log must not pay for the resolver."""
+    _layer(checkout / "repo/.shipyard/config.json", '{"debug": {"evals": false}}')
+    monkeypatch.setattr(config, "resolve", lambda: pytest.fail("the off path resolved the config"))
+    assert eval_events.enabled() is False
+
+
+@pytest.mark.parametrize(
+    "layer", ["home/.shipyard/config.json", "repo/.shipyard/config.json", "repo/.shipyard/config.local.json"]
+)
+@pytest.mark.parametrize("key", ["evals", "\\u0065vals"], ids=["plain", "escaped"])
+def test_a_layer_that_turns_the_log_on_is_seen(checkout, layer, key):
+    assert eval_events.enabled() is False
+    _layer(checkout / layer, f'{{"debug": {{"{key}": true}}}}')
+    assert eval_events.enabled() is True, f"{layer} turned the log on"
+
+
+def test_a_higher_layer_turns_the_log_back_off(checkout):
+    _layer(checkout / "home/.shipyard/config.json", '{"debug": {"evals": true}}')
+    _layer(checkout / "repo/.shipyard/config.local.json", '{"debug": {"evals": false}}')
+    assert eval_events.enabled() is False
+
+
+def test_enabled_degrades_to_off_when_the_config_cannot_be_resolved(checkout, monkeypatch):
+    """An unresolvable config must leave the log off, never crash a hook that fires on every tool call."""
+    _layer(checkout / "home/.shipyard/config.json", '{"debug": {"evals": true}}')
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(checkout))  # exists, but is no checkout
+    with pytest.raises(config.ConfigError):
+        config.get("debug.evals")
+    assert eval_events.enabled() is False, "an unresolvable config must leave the event log off"
+
+
+def test_the_fast_path_reads_the_layers_of_the_root_the_resolver_picks(checkout, monkeypatch):
+    """A worker-account session runs in a worktree while `SHIPYARD_CONFIG_ROOT` names the main checkout."""
+    main = checkout / "main"
+    subprocess.run(["git", "init", "-q", str(main)], check=True)
+    _layer(main / ".shipyard/config.local.json", '{"debug": {"evals": true}}')
+    assert eval_events.enabled() is False
+    monkeypatch.setenv("SHIPYARD_CONFIG_ROOT", str(main))
+    config.reset_cache()
+    assert eval_events.enabled() is True

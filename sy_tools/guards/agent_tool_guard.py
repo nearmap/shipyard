@@ -180,7 +180,8 @@ def _binding_reason(agent: str, model: object, effort: object) -> str | None:
     """Why a dispatch of `agent` passing `model`/`effort` below its resolved floor is denied, or None.
 
     Only the floor binds: a ship profile may pass a value below the repo's configured binding but at or above
-    the floor. A value left out is allowed, and `_filled_input` sets it to the binding.
+    the floor. `gate` may also run down to `ship.gate.delta_effort`, and the plan reviewers at any effort in
+    `spec.review_effort`. A value left out is allowed, and `_filled_input` sets it to the binding.
     """
     if model is None and effort is None:
         return None
@@ -196,6 +197,7 @@ def _binding_reason(agent: str, model: object, effort: object) -> str | None:
         or want_effort is None
         or _at_least(effort, want_effort, config.EFFORT_ORDER)
         or (delta is not None and _at_least(effort, delta, config.EFFORT_ORDER))
+        or (agent in config.REVIEW_EFFORT_AGENTS and effort in config.review_efforts(values))
     )
     if model_ok and effort_ok:
         return None

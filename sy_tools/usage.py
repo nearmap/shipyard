@@ -29,6 +29,8 @@ from pathlib import Path
 import sys
 from typing import Any
 
+from .request_tokens import context_tokens, nonnegative_int
+
 LEDGER_ROOT = Path.home() / ".claude" / "shipyard" / "usage-agent-map"
 TOKEN_KEYS = (
     "input_tokens",
@@ -58,19 +60,19 @@ class Usage:
 
     def add_mapping(self, usage: dict[str, Any]) -> None:
         # Both cache_*_input_tokens and cache_*_tokens spellings occur across surfaces; accept either.
-        self.input_tokens += _nonnegative_int(usage.get("input_tokens", 0))
-        self.output_tokens += _nonnegative_int(usage.get("output_tokens", 0))
-        self.cache_read_input_tokens += _nonnegative_int(
+        self.input_tokens += nonnegative_int(usage.get("input_tokens", 0))
+        self.output_tokens += nonnegative_int(usage.get("output_tokens", 0))
+        self.cache_read_input_tokens += nonnegative_int(
             usage.get("cache_read_input_tokens", usage.get("cache_read_tokens", 0))
         )
-        self.cache_creation_input_tokens += _nonnegative_int(
+        self.cache_creation_input_tokens += nonnegative_int(
             usage.get("cache_creation_input_tokens", usage.get("cache_creation_tokens", 0))
         )
         # The TTL split prices a write: 1.25x input for 5 minutes, 2x for an hour. Older records lack it.
         ttl = usage.get("cache_creation")
         ttl = ttl if isinstance(ttl, dict) else {}
-        self.cache_write_5m_input_tokens += _nonnegative_int(ttl.get("ephemeral_5m_input_tokens", 0))
-        self.cache_write_1h_input_tokens += _nonnegative_int(ttl.get("ephemeral_1h_input_tokens", 0))
+        self.cache_write_5m_input_tokens += nonnegative_int(ttl.get("ephemeral_5m_input_tokens", 0))
+        self.cache_write_1h_input_tokens += nonnegative_int(ttl.get("ephemeral_1h_input_tokens", 0))
 
     def add(self, other: Usage) -> None:
         for key in TOKEN_KEYS:
@@ -80,49 +82,11 @@ class Usage:
         return {key: getattr(self, key) for key in TOKEN_KEYS}
 
 
-def context_tokens(usage: dict[str, Any]) -> int:
-    """The tokens in one request's context window: input plus cache reads and cache writes.
-
-    An advisor call sums every `usage.iterations` entry into the top-level usage, so the last `message` iteration is
-    the request's own; without iterations the top level is.
-    """
-    own = own_usage(usage)
-    return _nonnegative_int(own.get("input_tokens")) + sum(cache_tokens(usage))
-
-
-def cache_tokens(usage: dict[str, Any]) -> tuple[int, int]:
-    """One request's own cache reads and cache writes, read the way `context_tokens` reads them."""
-    own = own_usage(usage)
-    return (
-        _nonnegative_int(own.get("cache_read_input_tokens", own.get("cache_read_tokens"))),
-        _nonnegative_int(own.get("cache_creation_input_tokens", own.get("cache_creation_tokens"))),
-    )
-
-
-def own_usage(usage: dict[str, Any]) -> dict[str, Any]:
-    """One request's own usage: the last `message` iteration of an advisor call, else the top level."""
-    iterations = usage.get("iterations")
-    messages = (
-        [i for i in iterations if isinstance(i, dict) and i.get("type") == "message"]
-        if isinstance(iterations, list)
-        else []
-    )
-    return messages[-1] if messages else usage
-
-
 def price_key(model: str, context: int) -> str:
     """The key one request's tokens are priced under: `long:<model>` when `context` exceeds the model's
     `LONG_PROMPT_TOKENS` threshold, else `model` unchanged."""
     threshold = LONG_PROMPT_TOKENS.get(model)
     return f"long:{model}" if threshold is not None and context > threshold else model
-
-
-def _nonnegative_int(value: Any) -> int:
-    try:
-        result = int(value or 0)
-    except (TypeError, ValueError):
-        return 0
-    return max(result, 0)
 
 
 def _ledger_path(session_id: str) -> Path:
@@ -228,19 +192,21 @@ def resolve_main_transcript(
 
 
 def observed_effort_ceiling(
-    order: tuple[str, ...], projects: Path | None = None, limit: int = 200
+    order: tuple[str, ...], projects: Path | None = None, limit: int = 200, exclude: Path | None = None
 ) -> tuple[str, str] | None:
     """The highest effort the runtime grants subagents, read off the newest decisive subagent run.
 
     Returns `(effort, evidence_path)`, or None when no run among the newest `limit` decides it. A run
     decides it when it ran below the effort its `meta.json` requested (the ceiling is what it ran at),
     or when it requested the top of `order` and ran there (no ceiling below the top). A run granted a
-    lower request says nothing about the ceiling and is skipped.
+    lower request says nothing about the ceiling and is skipped, and so is the run whose `meta.json` is `exclude`.
     """
     root = projects or claude_config_dir() / "projects"
     if not root.is_dir():
         return None
     for meta_path in _newest_metas(root, limit):
+        if exclude is not None and meta_path == exclude:
+            continue
         try:
             requested = json.loads(meta_path.read_text(encoding="utf-8")).get("effort")
         except (OSError, UnicodeDecodeError, json.JSONDecodeError, AttributeError):
@@ -395,7 +361,7 @@ class _Request:
 
     def add_copy(self, record: dict[str, Any], message: dict[str, Any]) -> None:
         self.usage.output_tokens = max(
-            self.usage.output_tokens, _nonnegative_int(message["usage"].get("output_tokens", 0))
+            self.usage.output_tokens, nonnegative_int(message["usage"].get("output_tokens", 0))
         )
         self.finalized = self.finalized or message.get("stop_reason") is not None
         self.efforts.update(

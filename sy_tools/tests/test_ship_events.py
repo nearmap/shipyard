@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 import io
 import json
 from pathlib import Path
@@ -14,8 +15,15 @@ from typing import Any
 import pytest
 import yaml
 
-from sy_tools import gate_stop, server, ship_events
+from sy_tools import gate_stop, run_state, server, ship_events
 from sy_tools.state_lock import locked
+
+SEED = {
+    "phase_active": "GATE",
+    "gate_rounds_total": 0,
+    "gate_round_log": [],
+    "ship_session_started_at": "2026-12-01T09:00:00Z",
+}
 
 
 def _finding(key: str, disposition: str = "accepted", impact: str = "breaking") -> dict[str, Any]:
@@ -36,7 +44,7 @@ def _round(*findings: dict[str, Any]) -> dict[str, Any]:
 @pytest.fixture
 def state(tmp_path: Path, monkeypatch) -> Path:
     path = tmp_path / "ship-state.yaml"
-    path.write_text(yaml.safe_dump({"phase_active": "GATE", "gate_rounds_total": 0, "gate_round_log": []}))
+    path.write_text(yaml.safe_dump(SEED))
     monkeypatch.setattr(server.config, "get", lambda key: 3 if key == "ship.escalation.max_gate_rounds" else None)
     return path
 
@@ -189,6 +197,26 @@ def test_a_breaking_finding_beside_a_capped_one_keeps_its_key_off_the_deferred_l
     assert derived["recurrence_deferred"] == [] and derived["breaking_recurrences"] == ["k"], derived
 
 
+@pytest.mark.parametrize(
+    ("started", "elapsed"),
+    [("2026-12-01T09:00:00Z", 9030), ("2026-12-01T20:00:00+11:00", 9030), ("2026-12-01", 41430)],
+    ids=["utc", "offset", "date-only"],
+)
+def test_every_gate_round_return_carries_the_seconds_since_the_run_started(state, monkeypatch, started, elapsed):
+    monkeypatch.setattr(run_state, "_now", lambda: datetime(2026, 12, 1, 11, 30, 30, tzinfo=UTC))
+    state.write_text(yaml.safe_dump({**SEED, "ship_session_started_at": started}))
+    assert server.ship_gate_round(str(state))["elapsed_seconds"] == elapsed
+
+
+@pytest.mark.parametrize("started", [None, "yesterday"])
+def test_a_gate_round_on_a_state_with_no_start_time_is_refused_whole(state, started):
+    state.write_text(yaml.safe_dump({**SEED, "ship_session_started_at": started}))
+    before = state.read_text()
+    with pytest.raises(server.ToolError, match=r"ship_session_started_at .* ship_state_update"):
+        server.ship_gate_round(str(state), entry=_round())
+    assert state.read_text() == before
+
+
 def test_a_gate_return_stamps_its_worker_run_so_a_later_dispatch_is_not_re_attached(state):
     p = str(state)
     saved = yaml.safe_load(state.read_text())
@@ -198,6 +226,19 @@ def test_a_gate_return_stamps_its_worker_run_so_a_later_dispatch_is_not_re_attac
     saved = yaml.safe_load(state.read_text())
     assert saved["phase_active"] == "GATE", saved
     assert saved["worker_runs"] == [{"phase": "GATE", "run_id": "r1", "account": "w", "returned": True}], saved
+
+
+def test_each_return_keeps_its_outcome_in_the_state_and_a_dispatch_takes_none(state):
+    p = str(state)
+    assert server.ship_phase("return", "GATE", p, outcome="needs-decision")["outcome"] == "needs-decision"
+    server.ship_phase("dispatch", "GATE", p)
+    server.ship_phase("return", "GATE", p)
+    kept = [(r["phase"], r["outcome"]) for r in yaml.safe_load(state.read_text())["worker_returns"]]
+    assert kept == [("GATE", "needs-decision"), ("GATE", None)], kept
+    before = state.read_text()
+    with pytest.raises(server.ToolError, match="'outcome' goes with 'return'"):
+        server.ship_phase("dispatch", "GATE", p, outcome="done")
+    assert state.read_text() == before
 
 
 def test_an_illegal_transition_is_logged_and_still_applied(state):
@@ -331,7 +372,7 @@ def test_a_breaking_finding_at_any_grade_keeps_the_next_pass_from_being_terminal
 
 
 def test_budget_counts_rounds_numbered_past_the_base_even_when_the_log_is_shorter(state):
-    seed = {"phase_active": "GATE", "gate_rounds_total": 6, "gate_rounds_budget_base": 5}
+    seed = {**SEED, "gate_rounds_total": 6, "gate_rounds_budget_base": 5}
     log = [{"round": "1-4", "human_thread_fix": False}, {"round": "5", "human_thread_fix": False}]
     state.write_text(yaml.safe_dump({**seed, "gate_round_log": log}))
     p = str(state)
@@ -375,7 +416,7 @@ def test_a_finished_gate_opens_its_round_once_and_the_worker_entry_fills_it(tmp_
     root = tmp_path / "scratch"
     state = root / "TASK-1" / "ship-state.yaml"
     state.parent.mkdir(parents=True)
-    state.write_text(yaml.safe_dump({"phase_active": "GATE", "gate_rounds_total": 0, "gate_round_log": []}))
+    state.write_text(yaml.safe_dump(SEED))
     monkeypatch.setattr(gate_stop.config, "get", lambda key: str(root) if key == "scratch.dir" else 3)
 
     def stop(sha: str, verdict_file: str) -> Path | None:
@@ -435,7 +476,7 @@ def test_a_re_sent_round_entry_never_adds_a_round(tmp_path, monkeypatch):
     root = tmp_path / "scratch"
     state = root / "TASK-1" / "ship-state.yaml"
     state.parent.mkdir(parents=True)
-    state.write_text(yaml.safe_dump({"phase_active": "GATE", "gate_rounds_total": 0, "gate_round_log": []}))
+    state.write_text(yaml.safe_dump(SEED))
     monkeypatch.setattr(server.config, "get", lambda key: 3)
     log = yaml.safe_load(state.read_text())
     opened = ship_events.open_round(log, "abc", "not safe", "/v/v1")

@@ -1,0 +1,27 @@
+{
+  "ship": {
+    "build": {
+      "decisions": "escalate",
+      "ownership": "owner"
+    }
+  },
+  "models": {
+    "max_effort": "max",
+    "agents": {
+      "ship-build": {
+        "model": "fable",
+        "effort": "medium",
+        "min_effort": "medium"
+      },
+      "slice": {
+        "model": "fable",
+        "effort": "medium",
+        "min_effort": "medium"
+      },
+      "gate": {
+        "model": "fable",
+        "effort": "high"
+      }
+    }
+  }
+}

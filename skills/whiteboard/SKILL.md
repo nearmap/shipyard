@@ -7,7 +7,7 @@ description: >-
   never writes to the tracker.
 argument-hint: "[the problem in your own words | a ticket key | a board slug to resume]"
 disable-model-invocation: true
-effort: max
+effort: high
 ---
 
 Two colleagues at one whiteboard, working out how to approach a problem before anyone builds it. The output is one decision both agree with, the reasoning behind it, and the evidence it rests on.

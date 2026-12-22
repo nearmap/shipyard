@@ -1,6 +1,6 @@
 # Spec-gate: reviewing the drafted plan before sign-off
 
-A plan can survive its own author's judgment and still be the wrong shape, more complicated than the problem, quietly incorrect, or missing an obligation nobody will notice until ship. `sy:spec-gate` is the standing check against that: a fresh reviewer reads the fully drafted plan and reports what it finds, before a human is asked to sign it off.
+`sy:spec-gate` is a fresh reviewer that reads the fully drafted plan and reports what it finds, before a human is asked to sign it off.
 
 It is not a second debate. `sy:debate` has already settled the core decision and the user has already steered it; a spec-gate finding that reduces to "choose the other approach" is out of scope and gets dropped, not triaged. This pass reviews the plan *built on* that decision.
 
@@ -18,7 +18,7 @@ Three are reviewer judgment — the reviewer has to think, and a pass with nothi
 
 Three are required-field completeness — the plan's `/sy:ship` section either carries the field or it does not:
 
-4. **Docs-sync.** `docs requiring updates` must be present and honest: every doc, README, guide, or reference whose content the change makes stale, or the literal `none`. A change to a documented surface with `none` here is a finding; so is a field listing files the change never touches.
+4. **Docs-sync.** `docs requiring updates` must be present and honest: every doc, README, guide, or reference whose content the change makes stale, or the literal `none`. A change to a documented surface with `none` here is a finding; so is a field listing files the change never touches. A condition added to a command must be planned at every place that offers the command, docstrings and printed messages included.
 5. **Visual-debug flagging.** `visual-debug obligations` must be present and honest: every figure, screenshot, plot, or rendered visual the work produces, regenerates, selects among, or invalidates — each one a verification obligation whose named evidence is an `sy:img-inspector` text verdict — or the literal `none`. Work that touches a visual with `none` here is a finding.
 6. **Pre-gate-checkpoint flagging.** `pre-gate checkpoint` must be present, naming a channel (`draft PR` or `running preview`) or the literal `none`. Checked for presence only: whether a task warrants a human checkpoint is the plan author's call, not a fact this axis checks against the diff, so — unlike axes 4–5 — a `none` here is never itself a finding; an *omitted* field is.
 

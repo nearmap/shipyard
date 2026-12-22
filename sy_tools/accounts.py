@@ -7,7 +7,7 @@ login inside them.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Iterator, Mapping
 import contextlib
 from dataclasses import dataclass
 import json
@@ -15,6 +15,7 @@ import os
 from pathlib import Path
 import re
 import shlex
+import signal
 import subprocess
 import time
 from typing import Any
@@ -23,7 +24,7 @@ import uuid
 
 import yaml
 
-from . import config
+from . import config, dispatch_check
 from .atomic import atomic_write
 from .guards.agent_tool_guard import PARENT_ADDRESS
 from .state_lock import locked
@@ -35,12 +36,13 @@ SEAT_LOGIN = "claude.ai"
 USAGE_LIMIT_STATUS = 429
 USAGE_LIMIT_ERROR = "usage_limit_reached"
 STATUS_TIMEOUT_SECONDS = 30
+NONE_READY = "no worker account is ready: call `accounts` for the action"
 POLL_SECONDS = 2
 WAIT_TIMEOUT_SECONDS = 3300
 STDERR_TAIL_CHARS = 600
 LAUNCH_PATH = "SHIPYARD_LAUNCH_PATH"
 LINKED = ("settings.json", "CLAUDE.md", "agents", "hooks")
-"""What a worker dir links from the primary, besides each skill; login, transcripts and plugins stay its own."""
+"""What a worker dir links from the primary, besides each skill; login and transcripts stay its own."""
 PLAIN_MCP_FIELDS = frozenset({"type", "url"})
 SESSION_NAMES = (
     "CLAUDE_PROJECT_DIR",
@@ -100,9 +102,12 @@ def worker_env(environ: Mapping[str, str], account: Account, config_root: Path) 
     Drops the parent session's pointers and every auth name that outranks a config dir's login, points
     `CLAUDE_CONFIG_DIR` at the account and `SHIPYARD_CONFIG_ROOT` at `config_root`, records the parent's
     messaging address in `SHIPYARD_PARENT_MESSAGE_ADDRESS` when it has one, and lets a `claude -p`
-    worker wait on its background subagents. When `SHIPYARD_LAUNCH_PATH` is set, the one pixi activation the
-    server runs inside is undone: `PATH` becomes that value, the backups at the current `CONDA_SHLVL` are
-    restored, the activation's own names are removed and `CONDA_SHLVL` drops by one.
+    worker wait on its background subagents. `CLAUDE_CODE_PLUGIN_CACHE_DIR` names the parent's plugin folder, so
+    the worker loads the plugins the primary enables, and claude.ai connectors are off.
+
+    When `SHIPYARD_LAUNCH_PATH` is set, the one pixi activation the server runs inside is undone: `PATH` becomes
+    that value, the backups at the current `CONDA_SHLVL` are restored, the activation's own names are removed and
+    `CONDA_SHLVL` drops by one.
     """
     env = dict(environ)
     launch_path = env.pop(LAUNCH_PATH, None)
@@ -114,6 +119,10 @@ def worker_env(environ: Mapping[str, str], account: Account, config_root: Path) 
     if socket:
         env[PARENT_ADDRESS] = f"uds:{socket}"
     env["CLAUDE_CONFIG_DIR"] = str(account.config_dir)
+    env["CLAUDE_CODE_PLUGIN_CACHE_DIR"] = environ.get("CLAUDE_CODE_PLUGIN_CACHE_DIR") or str(
+        claude_config_dir(environ) / "plugins"
+    )
+    env["ENABLE_CLAUDEAI_MCP_SERVERS"] = "false"
     env["CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS"] = "0"
     env["SHIPYARD_CONFIG_ROOT"] = str(config_root)
     return env
@@ -126,13 +135,17 @@ def report() -> dict[str, Any]:
     earlier account holds, `worker_setup` has linked the primary's files into it, and its user-level
     `settings.json` carries no `apiKeyHelper` and no auth name in `env`. Project and managed settings are not
     checked. `unidentified` names the claude.ai login, the primary's or the worker's own, that reports no email
-    or organization, so its seat cannot be compared. A not-ready worker carries the `action` that fixes it and
-    its `login_command`.
+    or organization, so its seat cannot be compared. `mcp_missing` lists the primary's user-scope MCP servers that
+    `setup` would copy and the worker does not hold; it does not change `ready`. A not-ready worker carries the
+    `action` that fixes it and its `login_command`. A row on this session's own config directory is never ready and
+    has no `login_command`.
     """
     primary = _auth_status(dict(os.environ))
     primary_unidentified = _on_seat(primary) and not _identified(primary)
     seen = {_identity(primary): PRIMARY} if primary["logged_in"] and _identified(primary) else {}
     root = config.resolved_root()
+    own_dir = claude_config_dir().resolve()
+    copyable = {name for name, definition in _user_mcp_servers().items() if _copyable(definition)}
     rows = []
     for account in workers():
         row: dict[str, Any] = {
@@ -146,6 +159,14 @@ def report() -> dict[str, Any]:
         row["same_seat_as"] = seen.get(_identity(row), "") if on_seat else ""
         row["set_up"] = all((account.config_dir / r).exists() for r in _missing_links(account.config_dir))
         row["settings_override"] = _settings_override(account.config_dir)
+        row["mcp_missing"] = sorted(copyable - set(_mcp_servers(account.config_dir / ".claude.json")))
+        if account.config_dir.resolve() == own_dir:
+            row["ready"] = False
+            row["action"] = (
+                f"config_dir {account.config_dir} is this session's own: name another directory in accounts.workers"
+            )
+            rows.append(row)
+            continue
         distinct = on_seat and not row["unidentified"] and not row["same_seat_as"]
         row["ready"] = distinct and row["set_up"] and not row["settings_override"]
         if on_seat and _identified(row) and not row["same_seat_as"]:
@@ -165,7 +186,8 @@ def report() -> dict[str, Any]:
 def setup(name: str) -> dict[str, Any]:
     """Link the primary's settings, instructions, agents, hooks and skills into worker `name`'s config dir.
 
-    An entry the worker dir already holds is kept and reported, never replaced. The primary's user-scope MCP
+    An entry the worker dir already holds is kept and reported, never replaced, except a symlink whose target does
+    not exist, which is linked again. The primary's user-scope MCP
     servers are added with `claude mcp add-json --scope user` and listed in `mcp_added`. One the worker already
     has by name stays as it is, in `mcp_kept_own`. One whose definition has more than a type and a URL, or whose
     URL carries userinfo, a query or a fragment, may carry a credential and is not copied, in `mcp_not_copied`.
@@ -178,19 +200,20 @@ def setup(name: str) -> dict[str, Any]:
     linked, kept = [], []
     for relative in _missing_links(account.config_dir):
         target = account.config_dir / relative
-        if target.exists() or target.is_symlink():
+        if target.exists():
             kept.append(relative)
-        else:
-            target.symlink_to(primary / relative)
-            linked.append(relative)
+            continue
+        target.unlink(missing_ok=True)
+        target.symlink_to(primary / relative)
+        linked.append(relative)
     env = worker_env(os.environ, account, config.resolved_root())
     held = _mcp_servers(account.config_dir / ".claude.json")
     added, held_own, skipped, failed = [], [], [], {}
-    for server, definition in _user_mcp_servers(primary).items():
+    for server, definition in _user_mcp_servers().items():
         if server in held:
             held_own.append(server)
             continue
-        if not set(definition) <= PLAIN_MCP_FIELDS or _url_carries_credential(str(definition.get("url", ""))):
+        if not _copyable(definition):
             skipped.append(server)
             continue
         done = subprocess.run(
@@ -230,8 +253,13 @@ def launch(
     """Start `agent` (as `sy:<name>`) as a detached `claude -p` process on the first ready worker account.
 
     A run for the same `(agent, cwd)` that is still running is returned with `already_running: true` instead
-    of a second one. With `task`, `{phase, run_id, account}` (and `retry_of`) is appended to `worker_runs` in
-    that task's ship state before this returns. A `retry_of` run that is itself a retry is refused.
+    of a second one. A launch beside any other live worker in `cwd`, whatever its agent and whether or not its
+    wrapper still runs, is refused, naming its pid. A launch that raises leaves no new worker running.
+    With `task`, `{phase, run_id, account}` (and `retry_of`) is appended to `worker_runs` in that task's ship state
+    before the worker starts, and an account whose newest run for the task hit its usage limit is tried last.
+    A `retry_of` run must have a recorded end. Its chain of retries is walked: accounts that hit their usage limit
+    in it are left out, and two runs in it that ended any other way refuse a third. `account` names the one account
+    to use. With no account left to start on, returns `{status: no_account, reason}` and starts nothing.
     """
     if not prompt.strip():
         raise AccountError("prompt is required")
@@ -239,26 +267,39 @@ def launch(
         raise AccountError(f"cwd {cwd!r} is not an absolute path to a directory")
     if permission_mode not in PERMISSION_MODES:
         raise AccountError(f"permission_mode {permission_mode!r} is not one of {', '.join(PERMISSION_MODES)}")
-    if not workers():
-        raise AccountError("no worker account is configured: set accounts.workers, or dispatch in-process")
     bare = agent.removeprefix("sy:")
     binding = config.dispatch_binding(bare, model or None, effort or None)
-    order = list(report()["ready"])
-    if account:
-        if account not in order:
-            raise AccountError(f"account {account!r} is not a ready worker account; ready: {order}")
-        order = order[order.index(account) :]
-    if not order:
-        raise AccountError("no worker account is ready: call `accounts` for the action, or dispatch in-process")
     resolved_cwd = str(Path(cwd).resolve())
     root = _runs_root()
     with locked(root / "launch"):
-        if retry_of and _load_meta(_run_dir(retry_of)).get("retry_of"):
-            raise AccountError(f"run {retry_of!r} is itself a retry: a lost retry goes to the user, not a third run")
         live = _live_run(root, agent, resolved_cwd)
         if live is not None:
+            if live["task"]:
+                try:
+                    _update_state(_state_file(live["task"]), lambda runs: _run_entry(runs, live))
+                except (AccountError, OSError, yaml.YAMLError) as exc:
+                    raise AccountError(
+                        f"run {live['run_id']} on {live['attempts'][-1]['account']} still runs, but its worker_runs "
+                        f"entry could not be written: {exc}"
+                    ) from exc
             return {**_running(live), "already_running": True}
+        _refuse_beside_a_live_worker(root, resolved_cwd)
+        if not workers():
+            raise AccountError("no worker account is configured: set accounts.workers, or dispatch in-process")
         state = _state_file(task) if task else None
+        limited = _limited_in_chain(retry_of)
+        ready = list(report()["ready"])
+        if account and account not in ready:
+            raise AccountError(f"account {account!r} is not a ready worker account; ready: {ready}")
+        if account in limited:
+            raise AccountError(f"account {account!r} hit its usage limit in the runs {retry_of!r} retries")
+        order = [name for name in ([account] if account else ready) if name not in limited]
+        if not order:
+            reason = "every ready worker account hit its usage limit" if ready else NONE_READY
+            return {"status": "no_account", "reason": reason}
+        if state is not None:
+            order = _limited_last(order, _worker_runs(state))
+        chosen = _account(order[0])
         run_id = uuid.uuid4().hex[:12]
         run = root / run_id
         run.mkdir()
@@ -272,25 +313,25 @@ def launch(
             "permission_mode": permission_mode,
             "task": task,
             "retry_of": retry_of,
-            "remaining": list(order),
-            "attempts": [],
+            "attempts": [
+                {"account": chosen.name, "config_dir": str(chosen.config_dir), "session_id": str(uuid.uuid4())}
+            ],
         }
-        _start_attempt(run, meta)
-        if state is not None:
-            entry = {"phase": _phase(bare), "run_id": run_id, "account": meta["attempts"][0]["account"]}
-            if retry_of:
-                entry["retry_of"] = retry_of
-            _update_state(state, lambda runs: [*runs, entry])
+        with locked(run / "meta.json"):
+            _save_meta(run, meta)
+            if state is not None:
+                _update_state(state, lambda runs: _run_entry(runs, meta))
+            _start_attempt(run, meta, chosen)
     return _running(meta)
 
 
 def result(run_id: str, wait_seconds: int = 0) -> dict[str, Any]:
     """The state of one launched run after waiting up to `wait_seconds` for its current attempt to exit.
 
-    `running` carries a fresh `wait_command`. An attempt that stopped on a confirmed usage limit (API status
-    429 and the transcript's last assistant record `usage_limit_reached`) is restarted on the next account and
-    the run stays `running`; `exhausted` means every remaining account was limited. `lost` is a process gone
-    with no exit recorded. Every finished attempt is written to the run's `worker_runs` entry.
+    `running` carries a fresh `wait_command`. `limited` is a worker that stopped on a confirmed usage limit (API
+    status 429 and the transcript's last assistant record `usage_limit_reached`); it starts nothing. `lost` is a
+    wrapper gone with no exit recorded; when its worker process outlived it, `note` names that pid. How the run ended
+    is recorded once, in its `worker_runs` entry, and never while its worker process lives.
     """
     run = _run_dir(run_id)
     deadline = time.monotonic() + max(0, wait_seconds)
@@ -305,16 +346,18 @@ def result(run_id: str, wait_seconds: int = 0) -> dict[str, Any]:
         if not exit_file.exists() and _alive(attempt):
             return {**_running(meta), **base}
         if not exit_file.exists():
-            _finish(run, meta, attempt, attempt["session_id"])
-            return {"status": "lost", **base, "note": "The worker's process is gone and it recorded no exit."}
+            survivor = _worker_pid(run, meta)
+            if survivor is None:
+                _finish(run, meta, attempt, {})
+                note = "The worker's process is gone and it recorded no exit."
+            else:
+                note = f"Worker process {survivor} outlived its launcher: read this result again once it is gone."
+            return {"status": "lost", **base, "note": note}
         out = _parse_output(run / f"stdout.{n}.json")
-        session_id, transcript = _finish(run, meta, attempt, str(out.get("session_id") or attempt["session_id"]))
-        if _usage_limited(out, transcript):
-            if not meta["remaining"]:
-                return {"status": "exhausted", **base}
-            _start_attempt(run, meta)
-            attempts = [a["account"] for a in meta["attempts"]]
-            return {**_running(meta), "attempts": attempts, "failed_over_to": attempts[-1]}
+        finished = _finish(run, meta, attempt, out)
+        ended = {"session_id": finished["session_id"], "transcript": finished["transcript"]}
+        if finished.get("limited"):
+            return {"status": "limited", **base, **ended}
         stderr_file = run / f"stderr.{n}.log"
         stderr = stderr_file.read_text(encoding="utf-8", errors="replace") if stderr_file.is_file() else ""
         exit_text = exit_file.read_text(encoding="utf-8").strip()
@@ -324,13 +367,36 @@ def result(run_id: str, wait_seconds: int = 0) -> dict[str, Any]:
             "result": out.get("result", ""),
             "is_error": bool(out.get("is_error", True)),
             "exit_code": int(exit_text) if exit_text.lstrip("-").isdigit() else -1,
-            "session_id": session_id,
-            "transcript": transcript,
+            **ended,
             "models": sorted(out.get("modelUsage") or {}),
             "total_cost_usd": out.get("total_cost_usd"),
             "permission_denials": len(out.get("permission_denials") or []),
             "stderr_tail": stderr[-STDERR_TAIL_CHARS:],
         }
+
+
+def recorded_sessions(task: str) -> list[dict[str, str]]:
+    """Every worker session in `task`'s `worker_runs`: its phase, agent, account, session id and transcript, once each.
+
+    `transcript` is "" for a worker that left none. A run whose end was never read is an error, since the session
+    it spent would be missing.
+    """
+    sessions: dict[str, dict[str, str]] = {}
+    for entry in _worker_runs(_state_file(task)):
+        if not entry.get("attempts"):
+            raise AccountError(
+                f"run {entry.get('run_id')} in {task}'s worker_runs has no recorded end: call `worker_result` for it"
+            )
+        for attempt in entry["attempts"]:
+            session = {
+                "phase": entry["phase"],
+                "agent": f"ship-{entry['phase'].lower()}",
+                "account": attempt["account"],
+                "session_id": attempt["session_id"],
+                "transcript": attempt["transcript"],
+            }
+            sessions.setdefault(attempt["session_id"], session)
+    return list(sessions.values())
 
 
 def account_of(transcript: Path) -> str:
@@ -356,12 +422,11 @@ def _undo_activation(env: dict[str, str], launch_path: str) -> None:
     env["CONDA_SHLVL"] = str(int(level) - 1)
 
 
-def _start_attempt(run: Path, meta: dict[str, Any]) -> None:
-    account = _account(meta["remaining"].pop(0))
-    n = len(meta["attempts"]) + 1
-    session_id = str(uuid.uuid4())
+def _start_attempt(run: Path, meta: dict[str, Any], account: Account) -> None:
+    n = len(meta["attempts"])
+    attempt = meta["attempts"][-1]
     command = ["claude", "-p", "--agent", meta["agent"], "--plugin-dir", str(config.plugin_root())]
-    command += ["--session-id", session_id]
+    command += ["--session-id", attempt["session_id"]]
     command += ["--output-format", "json", "--permission-mode", meta["permission_mode"]]
     for flag in ("model", "effort"):
         if meta[flag]:
@@ -382,35 +447,55 @@ def _start_attempt(run: Path, meta: dict[str, Any]) -> None:
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
     )
-    started = _start_time(process.pid)
-    meta["attempts"].append({"account": account.name, "pid": process.pid, "started": started, "session_id": session_id})
-    atomic_write(run / "meta.json", json.dumps(meta, indent=2) + "\n")
+    try:
+        attempt |= {"pid": process.pid, "started": _start_time(process.pid)}
+        _save_meta(run, meta)
+    except BaseException:
+        os.killpg(process.pid, signal.SIGKILL)
+        process.wait()
+        raise
 
 
-def _finish(run: Path, meta: dict[str, Any], attempt: dict[str, Any], session_id: str) -> tuple[str, str]:
-    """Record `attempt`'s session and transcript once, in the run's meta.json and the task's ship state; return both."""
-    transcript = _transcript(_account(attempt["account"]).config_dir, session_id)
+def _finish(run: Path, meta: dict[str, Any], attempt: dict[str, Any], out: dict[str, Any]) -> dict[str, Any]:
+    """How `attempt` ended, recorded once in the run's meta.json and the task's ship state."""
     if "finished" not in attempt:
-        attempt["finished"] = {"account": attempt["account"], "session_id": session_id, "transcript": transcript}
+        session_id = str(out.get("session_id") or attempt["session_id"])
+        transcript = _transcript(_config_dir(attempt), session_id)
+        finished = {"account": attempt["account"], "session_id": session_id, "transcript": transcript}
+        if _usage_limited(out, transcript):
+            finished["limited"] = True
+        # Before the end is saved, so that a check that fails runs again on the next read.
+        if transcript:
+            dispatch_check.compare(meta["agent"].removeprefix("sy:"), meta, Path(transcript), session_id)
         if meta["task"]:
-            _record_attempt(meta, attempt["finished"])
-        atomic_write(run / "meta.json", json.dumps(meta, indent=2) + "\n")
-    return session_id, transcript
+            _record_attempt(meta, finished)
+        attempt["finished"] = finished
+        _save_meta(run, meta)
+    return attempt["finished"]
 
 
 def _running(meta: dict[str, Any]) -> dict[str, Any]:
     attempt = meta["attempts"][-1]
     n = len(meta["attempts"])
     run = _runs_root() / meta["run_id"]
-    script = config.plugin_root() / "scripts" / "worker_wait.sh"
-    wait = [str(script), str(run), str(n), str(attempt["pid"]), str(WAIT_TIMEOUT_SECONDS)]
     return {
         "status": "running",
         "run_id": meta["run_id"],
         "account": attempt["account"],
-        "wait_command": "bash " + shlex.join(wait),
-        "message_address": _message_address(run, n, _account(attempt["account"]).config_dir),
+        "wait_command": _wait_command(run, n, attempt["pid"]),
+        "message_address": _message_address(run, n, _config_dir(attempt)),
     }
+
+
+def _config_dir(attempt: dict[str, Any]) -> Path:
+    """The config dir the attempt started with; the configured one for a record from a version that stored none."""
+    recorded = attempt.get("config_dir")
+    return Path(recorded) if recorded else _account(attempt["account"]).config_dir
+
+
+def _wait_command(run: Path, n: int, pid: int) -> str:
+    script = config.plugin_root() / "scripts" / "worker_wait.sh"
+    return "bash " + shlex.join([str(script), str(run), str(n), str(pid), str(WAIT_TIMEOUT_SECONDS)])
 
 
 def _message_address(run: Path, n: int, config_dir: Path) -> str:
@@ -424,18 +509,69 @@ def _message_address(run: Path, n: int, config_dir: Path) -> str:
         return ""
 
 
-def _live_run(root: Path, agent: str, cwd: str) -> dict[str, Any] | None:
+def _unended_runs(root: Path, cwd: str) -> Iterator[tuple[Path, dict[str, Any]]]:
+    """Each run in `cwd` whose last attempt recorded no exit, whatever its agent."""
     for meta_file in root.glob("*/meta.json"):
-        meta = json.loads(meta_file.read_text(encoding="utf-8"))
-        if (meta["agent"], meta["cwd"]) != (agent, cwd) or not meta["attempts"]:
-            continue
-        if not (meta_file.parent / f"exit.{len(meta['attempts'])}").exists() and _alive(meta["attempts"][-1]):
-            return meta
-    return None
+        run, meta = meta_file.parent, _load_meta(meta_file.parent)
+        if meta["cwd"] == cwd and not (run / f"exit.{len(meta['attempts'])}").exists():
+            yield run, meta
+
+
+def _live_run(root: Path, agent: str, cwd: str) -> dict[str, Any] | None:
+    runs = (meta for _, meta in _unended_runs(root, cwd) if meta["agent"] == agent)
+    return next((meta for meta in runs if _alive(meta["attempts"][-1])), None)
+
+
+def _refuse_beside_a_live_worker(root: Path, cwd: str) -> None:
+    for run, meta in _unended_runs(root, cwd):
+        attempt = meta["attempts"][-1]
+        pid = _worker_pid(run, meta) or (attempt["pid"] if _alive(attempt) else None)
+        if pid is not None:
+            raise AccountError(
+                f"worker process {pid} of run {meta['run_id']} ({meta['agent']}) still runs in {cwd}: wait until it is "
+                f"gone with `{_wait_command(run, len(meta['attempts']), pid)}`, then read that run with "
+                "`worker_result` before launching again"
+            )
+
+
+def _worker_pid(run: Path, meta: dict[str, Any]) -> int | None:
+    """The pid of the last attempt's own worker process while that lives, whether or not its wrapper does."""
+    pid_file = run / f"pid.{len(meta['attempts'])}"
+    pid = pid_file.read_text(encoding="utf-8").strip() if pid_file.is_file() else ""
+    if not pid:
+        return None
+    done = subprocess.run(["ps", "-ww", "-p", pid, "-o", "args="], capture_output=True, text=True, check=False)
+    return int(pid) if meta["attempts"][-1]["session_id"] in done.stdout else None
+
+
+def _limited_in_chain(run_id: str) -> set[str]:
+    """The accounts that hit their usage limit in `run_id` and the runs it retries; refuses a chain with two losses."""
+    limited: set[str] = set()
+    losses = 0
+    while run_id:
+        meta = _load_meta(_run_dir(run_id))
+        finished = meta["attempts"][-1].get("finished")
+        if finished is None:
+            raise AccountError(f"run {run_id!r} has no recorded end: call `worker_result` for it before a retry")
+        if finished.get("limited"):
+            limited.add(finished["account"])
+        else:
+            losses += 1
+        run_id = meta["retry_of"]
+    if losses > 1:
+        raise AccountError("two runs in this chain already ended without a return: the user decides, not a third run")
+    return limited
+
+
+def _limited_last(order: list[str], runs: list[dict[str, Any]]) -> list[str]:
+    newest = {a["account"]: bool(a.get("limited")) for entry in runs for a in entry.get("attempts") or [entry]}
+    return sorted(order, key=lambda name: newest.get(name, False))
 
 
 def _alive(attempt: dict[str, Any]) -> bool:
-    """The attempt's wrapper still runs: its pid exists, is not a zombie, and started when recorded."""
+    """The attempt's wrapper still runs: its pid is recorded, is not a zombie, and started when recorded."""
+    if "pid" not in attempt:
+        return False
     pid = int(attempt["pid"])
     with contextlib.suppress(ChildProcessError):
         os.waitpid(pid, os.WNOHANG)
@@ -455,7 +591,7 @@ def _usage_limited(out: dict[str, Any], transcript: str) -> bool:
     if out.get("api_error_status") != USAGE_LIMIT_STATUS or not transcript:
         return False
     last = None
-    with Path(transcript).open(encoding="utf-8") as lines:
+    with Path(transcript).open(encoding="utf-8", errors="replace") as lines:
         for line in lines:
             with contextlib.suppress(json.JSONDecodeError):
                 record = json.loads(line)
@@ -464,24 +600,45 @@ def _usage_limited(out: dict[str, Any], transcript: str) -> bool:
     return last is not None and last.get("apiError") == USAGE_LIMIT_ERROR
 
 
-def _record_attempt(meta: dict[str, Any], finished: dict[str, str]) -> None:
-    def add(runs: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        entry = next((r for r in runs if r.get("run_id") == meta["run_id"]), None)
-        if entry is None:
-            raise AccountError(f"worker_runs in {meta['task']}'s ship state has no entry for run {meta['run_id']}")
+def _record_attempt(meta: dict[str, Any], finished: dict[str, Any]) -> None:
+    def add(runs: list[dict[str, Any]]) -> None:
+        entry = _run_entry(runs, meta)
         entry["attempts"] = [*entry.get("attempts", []), finished]
-        return runs
 
     _update_state(_state_file(meta["task"]), add)
 
 
-def _update_state(state: Path, change: Any) -> None:
+def _run_entry(runs: list[dict[str, Any]], meta: dict[str, Any]) -> dict[str, Any]:
+    """The run's entry in `runs`, appended when a failed state write left none."""
+    entry = next((r for r in runs if r.get("run_id") == meta["run_id"]), None)
+    if entry is None:
+        phase = meta["agent"].removeprefix("sy:").removeprefix("ship-").upper()
+        entry = {"phase": phase, "run_id": meta["run_id"], "account": meta["attempts"][0]["account"]}
+        if meta["retry_of"]:
+            entry["retry_of"] = meta["retry_of"]
+        runs.append(entry)
+    return entry
+
+
+def _update_state(state: Path, change: Callable[[list[dict[str, Any]]], object]) -> None:
+    """Apply `change`, which edits the list it is given, to the ship state's `worker_runs`."""
     with locked(state):
-        loaded = yaml.safe_load(state.read_text(encoding="utf-8"))
-        if not isinstance(loaded, dict):
-            raise AccountError(f"ship state at {state} is not a mapping")
-        loaded["worker_runs"] = change(list(loaded.get("worker_runs") or []))
+        loaded = _load_state(state)
+        runs = list(loaded.get("worker_runs") or [])
+        change(runs)
+        loaded["worker_runs"] = runs
         atomic_write(state, yaml.safe_dump(loaded, sort_keys=False))
+
+
+def _worker_runs(state: Path) -> list[dict[str, Any]]:
+    return list(_load_state(state).get("worker_runs") or [])
+
+
+def _load_state(state: Path) -> dict[str, Any]:
+    loaded = yaml.safe_load(state.read_text(encoding="utf-8"))
+    if not isinstance(loaded, dict):
+        raise AccountError(f"ship state at {state} is not a mapping")
+    return loaded
 
 
 def _state_file(task: str) -> Path:
@@ -489,10 +646,6 @@ def _state_file(task: str) -> Path:
     if not state.is_file():
         raise AccountError(f"no ship state for task {task!r} at {state}")
     return state
-
-
-def _phase(bare_agent: str) -> str:
-    return bare_agent.removeprefix("ship-").upper()
 
 
 def _account(name: str) -> Account:
@@ -511,7 +664,12 @@ def _auth_status(env: dict[str, str]) -> dict[str, Any]:
         timeout=STATUS_TIMEOUT_SECONDS,
         check=False,
     )
-    status = json.loads(done.stdout)
+    try:
+        status = json.loads(done.stdout)
+    except json.JSONDecodeError:
+        raise AccountError(
+            f"`claude auth status` for {claude_config_dir(env)} printed no JSON: {done.stderr[-STDERR_TAIL_CHARS:]}"
+        ) from None
     return {
         "logged_in": bool(status.get("loggedIn")),
         "email": status.get("email") or "",
@@ -549,12 +707,18 @@ def _settings_override(config_dir: Path) -> list[str]:
     settings = config_dir / "settings.json"
     if not settings.is_file():
         return ["settings.json"]
-    loaded = json.loads(settings.read_text(encoding="utf-8"))
+    loaded = _read_object(settings)
     env = loaded.get("env") or {}
     return (["apiKeyHelper"] if "apiKeyHelper" in loaded else []) + sorted(n for n in env if n in AUTH_NAMES)
 
 
 def _action(row: dict[str, Any], on_seat: bool) -> str:
+    settings = Path(row["config_dir"]) / "settings.json"
+    if row["settings_override"] and row["settings_override"] != ["settings.json"]:
+        keys = ", ".join(row["settings_override"])
+        if settings.is_symlink():
+            return f"replace the link {settings} with a copy that lacks {keys}"
+        return f"remove {keys} from {settings}"
     if not row["logged_in"] or not on_seat:
         return f"run `{row['login_command']}` in a terminal and log in with a claude.ai subscription"
     if row["unidentified"]:
@@ -569,14 +733,12 @@ def _action(row: dict[str, Any], on_seat: bool) -> str:
             f"logged in as the same seat as {row['same_seat_as']}: run `{row['login_command']}` and open the "
             "login link in a private browser window"
         )
-    if row["settings_override"] == ["settings.json"] and not (claude_config_dir() / "settings.json").is_file():
+    if row["settings_override"] and not (claude_config_dir() / "settings.json").is_file():
         return (
             f"create the primary account's user settings.json in {claude_config_dir()}, then call `worker_setup` "
             f"with name {row['name']!r}"
         )
-    if not row["set_up"] or row["settings_override"] == ["settings.json"]:
-        return f"call `worker_setup` with name {row['name']!r}"
-    return f"remove {', '.join(row['settings_override'])} from {row['config_dir']}/settings.json"
+    return f"call `worker_setup` with name {row['name']!r}"
 
 
 def _missing_links(config_dir: Path) -> list[str]:
@@ -588,13 +750,27 @@ def _missing_links(config_dir: Path) -> list[str]:
     return [r for r in wanted if (config_dir / r).resolve() != (primary / r).resolve()]
 
 
-def _user_mcp_servers(primary: Path) -> dict[str, dict[str, Any]]:
+def _copyable(definition: dict[str, Any]) -> bool:
+    return set(definition) <= PLAIN_MCP_FIELDS and not _url_carries_credential(str(definition.get("url", "")))
+
+
+def _user_mcp_servers() -> dict[str, dict[str, Any]]:
     # Claude Code keeps `.claude.json` inside a set config dir, and in the home directory otherwise.
-    return _mcp_servers((primary if os.environ.get("CLAUDE_CONFIG_DIR") else Path.home()) / ".claude.json")
+    return _mcp_servers((claude_config_dir() if os.environ.get("CLAUDE_CONFIG_DIR") else Path.home()) / ".claude.json")
 
 
 def _mcp_servers(state: Path) -> dict[str, dict[str, Any]]:
-    return json.loads(state.read_text(encoding="utf-8")).get("mcpServers", {}) if state.is_file() else {}
+    return _read_object(state).get("mcpServers", {}) if state.is_file() else {}
+
+
+def _read_object(path: Path) -> dict[str, Any]:
+    try:
+        loaded = json.loads(path.read_text(encoding="utf-8"))
+    except ValueError as exc:
+        raise AccountError(f"{path} is not readable JSON: {exc}") from None
+    if not isinstance(loaded, dict):
+        raise AccountError(f"{path} does not hold a JSON object")
+    return loaded
 
 
 def _runs_root() -> Path:
@@ -612,6 +788,10 @@ def _run_dir(run_id: str) -> Path:
 
 def _load_meta(run: Path) -> dict[str, Any]:
     return json.loads((run / "meta.json").read_text(encoding="utf-8"))
+
+
+def _save_meta(run: Path, meta: dict[str, Any]) -> None:
+    atomic_write(run / "meta.json", json.dumps(meta, indent=2) + "\n")
 
 
 def _parse_output(path: Path) -> dict[str, Any]:

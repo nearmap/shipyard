@@ -1,23 +1,28 @@
-# Worker accounts: GATE as a process worker
+# Worker accounts: BUILD and GATE as process workers
 
-Load before a GATE dispatch when `get_config {"key": "accounts.workers"}` is non-empty (`${CLAUDE_PLUGIN_ROOT}/skills/ship/SKILL.md` § Worker contract). The GATE worker then runs as a separate Claude Code process signed in to another claude.ai seat. The tools write `worker_runs`, choose the account, bound the retry and fail over; the parent reads only the worker's return block.
+Load before a BUILD or GATE dispatch when `get_config {"key": "accounts.workers"}` is non-empty (`${CLAUDE_PLUGIN_ROOT}/skills/ship/SKILL.md` § Worker contract). That phase's worker then runs as a separate Claude Code process signed in to another claude.ai seat. The tools write `worker_runs`, choose the account and bound the retries; the parent reads only the worker's return block.
 
 ## Dispatch
 
-1. Call `accounts`. When its `ready` list is empty, tell the user each worker's `action` and that GATE runs on this session's account, then dispatch GATE through the Agent tool and stop reading this file.
-2. Call `ship_phase` `dispatch` for GATE, then `worker_launch {agent: "ship-gate", prompt, cwd: <recorded build worktree>, task}` with the prompt the Agent dispatch would carry. That one `ship_phase` `dispatch` also covers the retry and the Agent-tool fallback below.
+1. Call `accounts`. Tell the user which `mcp_missing` servers a worker lacks until `worker_setup` adds them. When `ready` is empty, tell the user each worker's `action` and that the phase runs on this session's account, then dispatch it through the Agent tool and stop reading this file.
+2. Call `ship_phase` `dispatch` for the phase, then `worker_launch {agent: "ship-build" or "ship-gate", prompt, cwd: <recorded build worktree>, task, model, effort}` with the Agent dispatch's prompt, `model` and `effort`, and these two lines added to the prompt. That one `ship_phase` `dispatch` also covers every retry and the Agent-tool fallback below.
+   - `Give every background command an explicit timeout: claude -p stops one without it after 10 minutes.`
+   - `Run slice-worktree commands in a subshell: (cd <slice worktree> && <command>).`
 3. Run the returned `wait_command` as one `run_in_background` Bash call. On its notification, whatever its exit code, call `worker_result {run_id, wait_seconds: 0}`. On `running`, run the new `wait_command` the same way.
-4. `SendMessage` to a `running` result's `message_address` reaches the worker at its next tool round, and the worker may `SendMessage` back to this session; with `notify_when_idle`, its idle notice arrives at your next turn boundary. An idle notice is not a return: `worker_result` stays the source of truth.
+4. `SendMessage` to a `running` result's `message_address` reaches the worker at its next tool round, and the worker may reply. Its `notify_when_idle` notice is not a return: only `worker_result` is.
 
 ## Results
 
-- `done` with a `result` that ends in one status block of `${CLAUDE_PLUGIN_ROOT}/agents/ship-gate.md` § Return contract: process that block as the worker's return. An exit code of 0 without that block is not a return.
-- `done` without that block, `done` with `is_error`, or `lost`: the worker stopped with no contract value. Reconcile (`references/resume-checks.md` § Reconcile against ground truth), then call `worker_launch` once more with `retry_of: <run_id>`. When `worker_launch` refuses it because that run was itself a retry, ask the user with `AskUserQuestion`.
-- `exhausted`: tell the user every worker account is at its usage limit and GATE runs on this session's account, then dispatch GATE through the Agent tool.
-- A ToolError from `accounts`, `worker_launch` (other than the retry-of-a-retry refusal) or `worker_result`: show the user its message and ask with `AskUserQuestion` whether to dispatch GATE through the Agent tool.
+- `done` with a `result` that ends in one status block of the phase agent's § Return contract (`${CLAUDE_PLUGIN_ROOT}/agents/ship-build.md` or `${CLAUDE_PLUGIN_ROOT}/agents/ship-gate.md`): process that block as the worker's return.
+- `limited`, `lost`, `done` without that block, or `done` with `is_error`: the worker returned nothing, so call no `ship_phase` `return`. Run `references/resume-checks.md` § Reconcile against ground truth and § Adopt in-flight work, then call `worker_launch` with `retry_of: <run_id>` and a continuation prompt that carries the adopted work.
+- `no_account` from `worker_launch`: tell the user its `reason` and that the phase runs on this session's account, then send that same prompt through the Agent tool.
+- `worker_launch` refuses, naming a live worker pid: run the wait command it names with `run_in_background`, then reconcile, adopt and launch again. Never use the Agent tool while it lives: two workers would write one worktree.
+- `worker_launch` refuses because two runs ended without a return: ask the user with `AskUserQuestion`.
+- `worker_launch` or `usage_summarize` refuses because a run has no recorded end: call `worker_result` for it and act on its status before calling again.
+- Any other ToolError from `accounts`, `worker_launch` or `worker_result`: show the user its message and ask with `AskUserQuestion` whether to dispatch the phase through the Agent tool. Never do so while a worker of that run may still live.
 
-`worker_handbacks` does not cover a process worker; the `worker_result` read replaces it.
+`worker_result` replaces `worker_handbacks` for a process worker.
 
 ## Accounting
 
-HANDOFF runs `usage_summarize` once for the parent session and once per `session_id` in the `attempts` of every `worker_runs` entry, each with the `require_agent` names of its own tree and its own `output` file, and posts each with `post-log`. Each summary names its `account`. No total is summed by hand. `require_agent` names `gate`, never `ship-gate`, only for an attempt whose `transcript` contains `"subagent_type":"sy:gate"` (check with `grep -c`); that session's `ship-gate` usage is the `main` row, and any other attempt names none. An attempt whose `transcript` is empty is not summarised; its post-log names its session and account and says it left no transcript.
+`usage_summarize` with `workers_of` (`references/handoff-accounting.md` § 2) covers every worker session.

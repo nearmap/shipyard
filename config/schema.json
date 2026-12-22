@@ -354,7 +354,7 @@
       "properties": {
         "workers": {
           "type": "array",
-          "description": "Other Claude accounts that run a /sy:ship GATE worker as a separate `claude` process, tried in this order; a later one is used only when an earlier one hits its usage limit. Each names a Claude Code config directory holding that account's own login. Empty: every worker runs in-process on the session's own account. Per-person: set it in ~/.shipyard/config.json or config.local.json.",
+          "description": "Other Claude accounts that run /sy:ship's BUILD and GATE workers as separate `claude` processes, tried in this order; a later one is used only when an earlier one is not ready or hit its usage limit. Each names a Claude Code config directory holding that account's own login. Empty: every worker runs in-process on the session's own account. Per-person: set it in ~/.shipyard/config.json or config.local.json.",
           "items": {
             "type": "object",
             "additionalProperties": false,

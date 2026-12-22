@@ -47,7 +47,7 @@ The vision and the goals (P1 to P6, T1 to T3) live in [`docs/vision.md`](vision.
 - `plan_file` keeps its heading parser until Phase 6 makes it a record-store read by ID.
 - The transition table runs first as an observer. Run state moves to an append-only event log only when the observer data supports it.
 - Evaluation has two parts. Fixed tests run weekly on the costliest leaf agents. Retros measure real work. Replays of whole past tasks are out of scope. `claude plugin eval` runs the fixed tests.
-- Ship's GATE worker can run as a separate process on another claude.ai seat (`accounts.workers`). Delivered for GATE. Routing BUILD the same way and rolling usage up across accounts come next.
+- Ship's BUILD and GATE workers can each run as a separate process on another claude.ai seat (`accounts.workers`), with their usage rolled up across accounts. Delivered.
 
 ## Handover formats
 

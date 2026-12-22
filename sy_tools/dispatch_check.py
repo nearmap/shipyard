@@ -6,6 +6,8 @@ agent tool guard filled any omitted `model` or `effort`, is the agent's `meta.js
 effort on each assistant record of its transcript. A mismatch is appended to this module's ledger, which the
 `usage_summarize` tool reports as `dispatch_mismatches`, and to the `report_problem` log.
 
+A worker-account process has no SubagentStop, so `accounts.result` has it checked when it reads the worker's end.
+
 An effort above the runtime's ceiling (`config.effort_ceiling`, read without this run) that served at the ceiling is
 not a mismatch, and neither is one that served above its dispatch.
 
@@ -43,11 +45,20 @@ def check(event: dict[str, Any]) -> dict[str, Any] | None:
     transcript = Path(str(transcript))
     meta_path = transcript.with_name(transcript.stem + ".meta.json")
     meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    return compare(agent, meta, transcript, str(event.get("session_id") or ""), exclude=meta_path)
+
+
+def compare(
+    agent: str, meta: dict[str, Any], transcript: Path, session: str, exclude: Path | None = None
+) -> dict[str, Any] | None:
+    """Record and return a new mismatch between `meta`'s `model` and `effort` and what served `transcript`, or None.
+
+    `exclude` is the `meta.json` of the run being checked, which is no evidence of the effort ceiling.
+    """
     models, efforts = served(transcript)
-    found = mismatch(meta, models, efforts, lambda: config.effort_ceiling(exclude=meta_path))
+    found = mismatch(meta, models, efforts, lambda: config.effort_ceiling(exclude=exclude))
     if found is None:
         return None
-    session = str(event.get("session_id") or "")
     entry = {
         "ts": datetime.now(UTC).isoformat(timespec="seconds"),
         "session_id": session,
@@ -99,20 +110,22 @@ def mismatch(
 
 
 def mismatches(main: Path) -> tuple[list[dict[str, Any]], int]:
-    """Every recorded mismatch for an agent under the session whose main transcript is `main`, oldest first.
+    """Every recorded mismatch for the session whose main transcript is `main` or an agent under it, oldest first.
 
     The second value is how many ledger lines could not be read; any of them may have been this session's.
     """
-    session_dir = main.resolve().with_suffix("")
+    main = main.resolve()
+    session_dir = main.with_suffix("")
     rows, torn = read_jsonl(_ledger())
-    return [r for r in rows if Path(r["transcript"]).resolve().is_relative_to(session_dir)], torn
+    paths = [Path(r["transcript"]).resolve() for r in rows]
+    return [r for r, p in zip(rows, paths, strict=True) if p == main or p.is_relative_to(session_dir)], torn
 
 
 def served(transcript: Path) -> tuple[set[str], set[str]]:
     """The models and efforts on the transcript's assistant records, leaving out Claude Code's synthetic turns."""
     models: set[str] = set()
     efforts: set[str] = set()
-    for line in transcript.read_text(encoding="utf-8").splitlines():
+    for line in transcript.read_text(encoding="utf-8", errors="replace").splitlines():
         try:
             record = json.loads(line)
         except json.JSONDecodeError:

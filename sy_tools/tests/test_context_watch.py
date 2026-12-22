@@ -100,6 +100,13 @@ def test_subagent_sidechain_and_synthetic_records_never_count_as_the_main_thread
     assert context_watch.hook_output(_stop(synthetic)) is None, "a zero-usage synthetic record is not drift"
 
 
+def test_a_launched_worker_s_main_thread_hears_nothing(tmp_path):
+    path = _transcript(tmp_path, _request(1, 300_000))
+    assert context_watch.hook_output(_post(path, agent_type="sy:ship-build")) is None
+    assert context_watch.hook_output(_stop(str(tmp_path), agent_type="sy:ship-build")) is None, "no drift report either"
+    assert context_watch.hook_output(_post(path, agent_type="other:helper")) is not None, "only Shipyard's agents"
+
+
 def test_stop_never_warns_on_size(tmp_path):
     for one_hour in (False, True):
         out = context_watch.hook_output(_stop(_transcript(tmp_path, _request(0, 300_000, one_hour=one_hour))))

@@ -26,6 +26,7 @@ import re
 import sys
 
 from . import layer_scan
+from .guards.actor import event_agent
 from .request_tokens import context_tokens
 
 # Enough tail to hold the last few main-thread requests; one tool result can be a few hundred KB.
@@ -34,8 +35,11 @@ MARKER_ROOT = Path.home() / ".claude" / "shipyard" / "context-watch"
 
 
 def hook_output(event: dict) -> dict | None:
-    """The hook JSON to print for one hook event, or None when there is nothing to say."""
-    if event.get("agent_id") or not event.get("transcript_path"):
+    """The hook JSON to print for one hook event, or None when there is nothing to say.
+
+    Silent in a launched worker, whose main thread is a Shipyard agent: the line addresses its parent.
+    """
+    if event.get("agent_id") or event_agent(event) or not event.get("transcript_path"):
         return None
     name = event.get("hook_event_name")
     requests, problem = recent_requests(Path(event["transcript_path"]))

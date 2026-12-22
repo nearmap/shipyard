@@ -16,14 +16,14 @@ A seeded memory anchor this phase's own direct observation contradicts is handle
 
 ## Resolve build model
 
-Parent-owned, resolved once before BUILD is dispatched (this worker never picks its own model or effort), from the plan's ship profile through the resolver, live:
+Parent-owned, resolved once before BUILD is dispatched, from the plan's ship profile through the resolver, live:
 
 ```
 BUILD_MODEL, BUILD_EFFORT   = the model and effort `agent_model {"name": "ship-build", "model": <the plan's stated BUILD model>, "effort": <the profile's effort; omit when the profile states none>}` reports
 BUILD_MODEL_FALLBACK        = the `model_fallback` that same call reports
 ```
 
-Pass `BUILD_MODEL` and `BUILD_EFFORT` as the Agent invocation's **model override** and `effort` parameter and record them as `build_model_requested`; the `dispatch_check` hook checks what served (`${CLAUDE_PLUGIN_ROOT}/skills/shared/references/model-dispatch.md` § Requested is not observed); the resolver has already clamped both to `ship-build`'s floor. The parent also states the resolved `BUILD_MODEL` in BUILD's dispatch prompt alongside the model override, since the worker's own state brief carries no field for it.
+Pass `BUILD_MODEL` and `BUILD_EFFORT` as the Agent invocation's **model override** and `effort` parameter (`worker_launch`'s `model` and `effort` on a worker account) and record them as `build_model_requested`; the `dispatch_check` hook checks what served (`${CLAUDE_PLUGIN_ROOT}/skills/shared/references/model-dispatch.md` § Requested is not observed); the resolver has already clamped both to `ship-build`'s floor. The parent also states `BUILD_MODEL` in BUILD's dispatch prompt, since the state brief has no field for it.
 
 If BUILD cannot run at the requested model, re-dispatch once at `BUILD_MODEL_FALLBACK` and `BUILD_EFFORT` per model-dispatch.md's "Unavailability falls back once". A plan written in the old single-word profile format, or one whose BUILD tier is otherwise ambiguous, is never guessed upward: the call omits `model`, so it resolves to `ship-build`'s configured binding, clamped to its floor.
 
@@ -33,7 +33,7 @@ For a Bug, the regression test precedes any fix, integrated or delegated: write 
 
 Delegate only bounded, low-design-ambiguity slices:
 
-1. create and record the dedicated slice branch/worktree from the integration base, under the resolved worktree root (`get_config {"key": "worktree.root"}`; defaults to the sibling directory beside the repo, never inside it);
+1. create the dedicated slice branch/worktree from the integration base, under the resolved worktree root (`get_config {"key": "worktree.root"}`; defaults to the sibling directory beside the repo, never inside it) and, before dispatch, record its `worktree` and `branch` in its `phase_checkpoint` entry;
 2. prompt `sy:slice` with plan step, anchors, acceptance criteria, sibling interfaces, and relevant standards contract;
 3. add `sy:slice` to local `agents_used` accounting state;
 4. receive committed SHA and compact evidence brief;
@@ -42,7 +42,7 @@ Delegate only bounded, low-design-ambiguity slices:
 7. run integration-relevant tests;
 8. remove only the exact recorded slice worktree/branch after successful integration.
 
-Track build progress as a slice manifest in `phase_checkpoint` (per slice: `pending|committed|integrated`, with SHAs), written through `ship_state_update` after each integration and so durable before the return, so a `needs-decision` or `needs-trace` return — or a return that never reaches the parent at all — resumes at the next pending slice and re-does no integrated work. A slice's `source` is `plan` by default — its content is the cited plan step — or `pregate_revision`, whose content is the slice's own `spec` field instead (see below); nothing else about a slice's shape changes.
+Track build progress as a slice manifest in `phase_checkpoint` (per slice: `pending|committed|integrated`, with SHAs), written through `ship_state_update` before each slice dispatch and after each integration, and so durable before the return: any return, even one that never reaches the parent, resumes at the next pending slice and re-does no integrated work. A slice's `source` is `plan` by default — its content is the cited plan step — or `pregate_revision`, whose content is the slice's own `spec` field instead (see below); nothing else about a slice's shape changes.
 
 At the very start of any continuation, before resuming at the next pending slice, check the state brief's `pregate_checkpoint_request_text`. When it is set, the `/sy:ship` parent is relaying a pre-gate-checkpoint "request changes" reply. Fold it in **unless** your manifest already carries a `pregate_revision` entry whose `spec` is that exact text — that entry is this same reply already folded in, and the manifest being durable before the return is why a set field no longer means "not folded in yet" by construction (`${CLAUDE_PLUGIN_ROOT}/skills/ship/SKILL.md` § Pre-gate checkpoint). When that dedup match fires the drop is never silent: this continuation's return must report that the relayed request is already folded in, naming the matching `pregate_revision` entry by `id` and status, so a user restating a request can see which entry answered it — in the `CHECKPOINT` field on the return forms that carry one, and inline in `done`'s own existing field on the form that does not (`DIVERGENCE` for `agents/ship-build.md`; for the `BAIL-TO-SPEC` and `BLOCKED` forms, which carry neither `CHECKPOINT` nor `DIVERGENCE`, their own `ANCHORS` and `NEEDS` fields respectively — see `agents/ship-build.md` § Return contract). Folding it in is one new entry appended to your own manifest with `source: pregate_revision`, `status: pending`, and `spec` set to that text verbatim; its `id` and SHAs follow however you already key a slice. From there it is an ordinary slice: run it through the delegated protocol above using `spec` in place of a plan-step citation, and your own judgment (recorded as an `accepted_deviation`) for anchors and acceptance criteria, since a checkpoint reply names neither. `phase_checkpoint` stays entirely worker-authored: the parent never writes a slice itself, only the `pregate_checkpoint_request_text` field it hands off. The new pending entry is part of whatever `phase_checkpoint` this continuation eventually returns — `done`, `needs-decision`, `needs-trace`, `bail-to-spec`, or `blocked` alike — never something added only on a clean `done`.
 

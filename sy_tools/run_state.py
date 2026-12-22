@@ -23,6 +23,7 @@ from typing import Any
 
 from . import config
 from .atomic import atomic_write
+from .guards.actor import event_agent
 
 FILENAME = "run-state.json"
 SHIP_FILENAME = "ship-state.yaml"
@@ -240,11 +241,16 @@ def block(path: Path, state: dict[str, Any]) -> str:
 
 
 def main() -> int:
-    """Run the `hook` command: silent with no active run, the block on stdout with one, loud on a broken file."""
+    """Run the `hook` command: silent with no active run, the block on stdout with one, loud on a broken file.
+
+    Silent in a launched worker, whose main thread is a Shipyard agent: the block addresses its parent.
+    """
     if sys.argv[1:] != ["hook"]:
         print("usage: python -m sy_tools.run_state hook", file=sys.stderr)
         return 2
     event = json.load(sys.stdin)
+    if event_agent(event):
+        return 0
     cwd = Path(event.get("cwd") or os.getcwd())
     transcript = event.get("transcript_path")
     own = session_run(Path(transcript)) if transcript else None

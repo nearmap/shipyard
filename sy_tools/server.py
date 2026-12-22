@@ -1814,6 +1814,10 @@ def usage_summarize(
         str | None,
         Field(description="Path to also write the summary JSON to. The summary is returned either way."),
     ] = None,
+    workers_of: Annotated[
+        str,
+        Field(description="Ship task key whose recorded worker-account sessions are added; empty adds none."),
+    ] = "",
 ) -> dict[str, Any]:
     """Roll up token usage across one session's main transcript and every subagent transcript under it.
 
@@ -1828,15 +1832,22 @@ def usage_summarize(
     `limits.dispatch_warning`, which reports a run to look into and refuses nothing.
     A session id is also found under every `accounts.workers` config directory, and `account` names the account
     whose directory holds the transcript, or `primary`.
+
+    With `workers_of`, the totals, `dispatches` and `dispatch_mismatches` also cover every worker session in that
+    task's `worker_runs`: each `by_agent` row then carries its `account`, `sessions` lists the worker sessions, and a
+    worker that left no transcript is a `worker_transcript_missing:<session_id>` warning. A run whose end
+    `worker_result` never read is an error.
     """
     main = _transcript_source(session_id, transcript)
     result = usage.summarize(main, phase=phase, task=task)
+    result["account"] = accounts.account_of(main)
     result["dispatch_mismatches"], torn = dispatch_check.mismatches(main)
     if torn:
         result["dispatch_mismatches_unreadable_lines"] = torn
+    if workers_of.strip():
+        result = _with_workers(result, workers_of.strip())
     count, warn_above = result["transcripts"]["subagents"], int(str(config.get("limits.dispatch_warning")))
     result["dispatches"] = {"count": count, "warn_above": warn_above, "unusual": count > warn_above}
-    result["account"] = accounts.account_of(main)
     present = {row["agent_type"] for row in result["by_agent"]}
     missing = sorted({_bare_agent(a) for a in require_agent} - present)
     if missing:
@@ -1847,6 +1858,25 @@ def usage_summarize(
         except OSError as exc:
             raise ToolError(f"summary could not be written to {output}: {exc}") from None
     return result
+
+
+def _with_workers(parent: dict[str, Any], task: str) -> dict[str, Any]:
+    try:
+        sessions = accounts.recorded_sessions(task)
+    except ACCOUNT_REFUSALS as exc:
+        raise ToolError(f"usage_summarize refused workers_of {task!r}: {exc}") from None
+    summaries = []
+    mismatches = list(parent["dispatch_mismatches"])
+    for s in (s for s in sessions if s["transcript"]):
+        main = Path(s["transcript"])
+        summary = usage.summarize(main, phase=parent["phase"], task=None, main_agent=s["agent"])
+        summaries.append({**summary, "account": s["account"]})
+        mismatches += dispatch_check.mismatches(main)[0]
+    combined = usage.combine(parent, summaries)
+    combined["dispatch_mismatches"] = mismatches
+    combined["sessions"] = [{k: v for k, v in s.items() if k != "transcript"} for s in sessions]
+    combined["warnings"] += [f"worker_transcript_missing:{s['session_id']}" for s in sessions if not s["transcript"]]
+    return combined
 
 
 @tool("worker_handbacks", writes=False)
@@ -1887,7 +1917,9 @@ async def accounts_report() -> dict[str, Any]:
     """Report the login state of the primary Claude account and of each `accounts.workers` account.
 
     `ready` lists, in the configured order, the worker accounts a `worker_launch` can use. Each worker that is
-    not ready carries the `action` that fixes it and its `login_command`, run by the user in a terminal.
+    not ready carries the `action` that fixes it and, unless its config directory is this session's own, a
+    `login_command` that the user runs in a terminal. A worker's `mcp_missing` names the MCP servers `worker_setup`
+    would add to it.
     Reports names, emails, organizations and settings key names, never a credential.
     """
     try:
@@ -1903,7 +1935,8 @@ async def worker_setup(
     """Link the primary's settings, CLAUDE.md, agents, hooks and skills into one worker account's config directory.
 
     Also adds the primary's user-scope MCP servers that carry no credential. Changes no login. An entry the
-    worker directory already holds is kept and listed under `kept_own`. Safe to call again.
+    worker directory already holds is kept and listed under `kept_own`, except a symlink whose target does not
+    exist, which is linked again. Safe to call again.
     """
     try:
         return await to_thread.run_sync(lambda: accounts.setup(name.strip()))
@@ -1924,15 +1957,23 @@ async def worker_launch(
         Literal["acceptEdits", "auto", "bypassPermissions", "manual", "dontAsk", "plan"],
         Field(description="Permission mode the worker runs in."),
     ] = "auto",
-    account: Annotated[str, Field(description="Start at this ready worker account instead of the first.")] = "",
+    account: Annotated[str, Field(description="Use this ready worker account and no other.")] = "",
     task: Annotated[str, Field(description="Ship task key whose `worker_runs` records this run.")] = "",
-    retry_of: Annotated[str, Field(description="The `run_id` this run retries; a retry of a retry is refused.")] = "",
+    retry_of: Annotated[
+        str,
+        Field(
+            description="The `run_id` this run retries, once `worker_result` has read its end. Accounts that hit "
+            "their usage limit in its chain of retries are skipped; two other ends in the chain refuse the launch."
+        ),
+    ] = "",
 ) -> dict[str, Any]:
     """Start one agent as a separate `claude` process on a worker account, so it spends that account's usage.
 
     Returns at once with `{status: running, run_id, account, wait_command, message_address}`. Run `wait_command` in the
     background and call `worker_result` when it exits. A run for the same agent and `cwd` that is still running
-    is returned with `already_running: true`.
+    is returned with `already_running: true`, and a launch beside any other live worker in that `cwd` is refused,
+    naming its pid and the command that waits for it to end. When no account is ready, or each one hit its
+    usage limit in the runs this one retries, returns `{status: no_account, reason}` and starts nothing.
     """
     _required(agent=agent, prompt=prompt, cwd=cwd)
     try:
@@ -1958,13 +1999,13 @@ async def worker_result(
     run_id: Annotated[str, Field(description="The `run_id` that `worker_launch` returned.")],
     wait_seconds: Annotated[int, Field(description="Wait up to this long for the worker to exit.", ge=0, le=540)] = 0,
 ) -> dict[str, Any]:
-    """Read one launched run: `running`, `done`, `lost` or `exhausted`.
+    """Read one launched run: `running`, `done`, `limited` or `lost`. Never starts another.
 
     `running` carries a fresh `wait_command` and the worker's `message_address` for `SendMessage` ("" until its
-    session registers); a run that hit a confirmed usage limit has already moved to the next account. `done`
-    carries the worker's final `result`, `is_error`, `exit_code`, `session_id`, `account` and `transcript`; an
-    exit code of 0 is not a return, so read `result` for one. `lost`: the process is gone with no exit recorded.
-    `exhausted`: every remaining account hit its usage limit.
+    session registers). `done` carries the worker's final `result`, `is_error`, `exit_code`, `session_id`, `account`
+    and `transcript`; an exit code of 0 is not a return, so read `result` for one. `limited`: the worker stopped on
+    a confirmed usage limit. `lost`: the launcher is gone with no exit recorded; `note` names a worker
+    process that outlived it.
     """
     try:
         return await to_thread.run_sync(lambda: accounts.result(run_id.strip(), wait_seconds))

@@ -19,7 +19,7 @@ from __future__ import annotations
 # server needs; the dependency runs one way, `server.py` imports this and never the reverse.
 import argparse
 from collections import defaultdict
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 import contextlib
 from dataclasses import dataclass, field, replace
 import hashlib
@@ -154,9 +154,9 @@ def _iter_jsonl(path: Path, warnings: list[str]) -> Iterable[dict[str, Any]]:
             yield value
 
 
-def claude_config_dir() -> Path:
-    """Claude Code's config dir: `$CLAUDE_CONFIG_DIR` when set and non-empty, else `~/.claude`."""
-    return Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude").expanduser()
+def claude_config_dir(environ: Mapping[str, str] = os.environ) -> Path:
+    """Claude Code's config dir under `environ`: `$CLAUDE_CONFIG_DIR` when set and non-empty, else `~/.claude`."""
+    return Path(environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude").expanduser()
 
 
 def resolve_main_transcript(
@@ -498,6 +498,7 @@ def summarize(
     by_transcript: bool = False,
     long_prompt: bool = False,
     skip_requests: frozenset[str] = frozenset(),
+    main_agent: str = "main",
 ) -> dict[str, Any]:
     """The `shipyard.claude_usage.v1` roll-up for one session: totals plus a row per agent and model.
 
@@ -511,6 +512,7 @@ def summarize(
     `by_transcript` by `price_key`, so a long-context request sits under `long:<model>`; every other output stays
     keyed by the plain model. A request whose identity (`message.id`, else `requestId`, `request_id`, `uuid`) is in
     `skip_requests` is not counted anywhere: a forked chat passes the requests it copied from its parent.
+    `main_agent` is the `agent_type` of the main transcript's own rows, for a session an agent ran as its main thread.
     """
     session_id = _session_id_from_path(main)
     warnings: list[str] = []
@@ -525,7 +527,7 @@ def summarize(
             path, requests=requests, warnings=warnings, skip_requests=skip_requests
         )
         if path == main_resolved:
-            agent_of[path] = "main"
+            agent_of[path] = main_agent
         else:
             agent_of[path] = (
                 by_path.get(path)
@@ -585,6 +587,48 @@ def summarize(
     # Always present: an absent key once made an unreadable tree look like a healthy zero.
     result["warnings"] = sorted(set(warnings))
     return result
+
+
+def combine(parent: dict[str, Any], workers: Iterable[dict[str, Any]]) -> dict[str, Any]:
+    """`parent`'s roll-up with each of `workers`' added; every summary carries the `account` it ran on.
+
+    `totals` and `transcripts` are sums. `by_agent` holds one row per agent type, model and account. `warnings` are
+    joined, and every other field is the parent's.
+    """
+    totals = Usage()
+    transcripts: dict[str, int] = defaultdict(int)
+    warnings: list[str] = []
+    grouped: dict[tuple[str, str, str], Usage] = defaultdict(Usage)
+    invocations: dict[tuple[str, str, str], int] = defaultdict(int)
+    efforts: dict[tuple[str, str, str], set[str]] = defaultdict(set)
+    for summary in (parent, *workers):
+        totals.add(Usage(**summary["totals"]))
+        for kind, count in summary["transcripts"].items():
+            transcripts[kind] += count
+        warnings += summary["warnings"]
+        for row in summary["by_agent"]:
+            key = (row["agent_type"], row["model"], summary["account"])
+            grouped[key].add(Usage(**{name: row[name] for name in TOKEN_KEYS}))
+            invocations[key] += row["invocations"]
+            efforts[key].update(row["efforts"])
+    by_agent = [
+        {
+            "agent_type": key[0],
+            "model": key[1],
+            "account": key[2],
+            "invocations": invocations[key],
+            "efforts": sorted(efforts[key]),
+            **grouped[key].as_dict(),
+        }
+        for key in sorted(grouped)
+    ]
+    return {
+        **parent,
+        "transcripts": dict(transcripts),
+        "totals": totals.as_dict(),
+        "by_agent": by_agent,
+        "warnings": warnings,
+    }
 
 
 def handbacks(main: Path) -> dict[str, Any]:

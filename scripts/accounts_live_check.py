@@ -25,6 +25,9 @@ def main() -> int:
     if "launch" not in sys.argv[1:]:
         return 0
     started = accounts.launch("sy:sweep", PROMPT, str(Path.cwd()))
+    if started["status"] == "no_account":
+        print(started["reason"])
+        return 1
     print(json.dumps(started))
     outcome = accounts.result(started["run_id"], wait_seconds=WAIT_SECONDS)
     while outcome["status"] == "running":

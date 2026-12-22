@@ -32,8 +32,8 @@ def _checkout(tmp_path: Path, branch: str) -> Path:
     return repo
 
 
-def _hook(monkeypatch, capsys, cwd: Path, transcript: Path | None = None) -> tuple[int, str, str]:
-    event = {"hook_event_name": "SessionStart", "cwd": str(cwd)}
+def _hook(monkeypatch, capsys, cwd: Path, transcript: Path | None = None, **extra) -> tuple[int, str, str]:
+    event = {"hook_event_name": "SessionStart", "cwd": str(cwd), **extra}
     if transcript:
         event["transcript_path"] = str(transcript)
     monkeypatch.setattr(sys, "argv", ["run_state", "hook"])
@@ -118,6 +118,9 @@ def test_the_hook_derives_a_ship_block_without_writing_the_state(tmp_path, scrat
     assert "elapsed: 7205 seconds since 2026-11-01" in out, out
     assert "`/sy:ship TASK-123`" in out and "phase_active: GATE" in out and "pull/42" in out, out
     assert "gate rounds so far: 2" in out and "next: Round 2 dispositioned" in out, out
+    assert _hook(monkeypatch, capsys, cwd, agent_type="sy:ship-build") == (0, "", ""), (
+        "a launched worker resumes nothing"
+    )
     parsed = yaml.safe_load(seeded_ship)
     read = run_state.load(shipped)
     assert {k: str(v) for k, v in read.items()} == {k: str(parsed[k]) for k in run_state.SHIP_KEYS}, read

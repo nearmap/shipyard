@@ -52,6 +52,8 @@ those that start a session, search, and judge a hit. Search it for each conventi
 before you rely on source for it, and judge every hit. With no such server, or when nothing in the task turns on the \
 docs, go on without it."""
 DISPATCHERS = frozenset({"debate", "gate", "ship-build", "ship-gate", "ship-start"})
+LAUNCHED = frozenset({"ship-build", "ship-gate"})
+"""The agents `/sy:ship` starts as a worker process, which may answer the session that launched them."""
 # Harness controls every agent was deny-listed before the per-agent `disallowedTools` lines were removed, plus
 # `PowerShell`, a shell the review guard's `Bash` checks never see.
 HARNESS_TOOLS = frozenset(
@@ -97,10 +99,10 @@ def decision(event: dict) -> str | None:
 
 
 def _replies_to_parent(agent: str, tool: str, event: dict) -> bool:
-    """A launched `ship-gate` worker's `SendMessage` to the launching session's address, and nothing else."""
+    """A `LAUNCHED` worker's `SendMessage` to the launching session's address, and nothing else."""
     parent = os.environ.get(PARENT_ADDRESS, "")
     to = (event.get("tool_input") or {}).get("to")
-    return agent == "ship-gate" and tool == "SendMessage" and bool(parent) and to == parent
+    return agent in LAUNCHED and tool == "SendMessage" and bool(parent) and to == parent
 
 
 @cache

@@ -233,16 +233,18 @@ def test_harness_tools_are_denied_to_shipyard_agents_only(tool: str, agent: str)
     assert decision(_event(tool, "other:trace", "a1")) is None
 
 
-def test_ship_gate_may_send_a_message_only_to_its_launching_parent(monkeypatch) -> None:
+@pytest.mark.parametrize("worker", ["sy:ship-build", "sy:ship-gate"])
+def test_a_launched_worker_may_send_a_message_only_to_its_launching_parent(monkeypatch, worker) -> None:
     parent = "uds:/tmp/cc-socks/1.sock"
     monkeypatch.setenv(PARENT_ADDRESS, parent)
-    assert decision(_event("SendMessage", "sy:ship-gate", "a1", to=parent)) is None
-    assert decision(_event("SendMessage", "sy:ship-gate", "a1", to="uds:/tmp/cc-socks/2.sock")) is not None
-    assert decision(_event("SendMessage", "sy:ship-gate", "a1")) is not None
-    assert decision(_event("SendMessage", "sy:gate", "a1", to=parent)) is not None, "every other agent stays denied"
-    assert decision(_event("Monitor", "sy:ship-gate", "a1", to=parent)) is not None
+    assert decision(_event("SendMessage", worker, "a1", to=parent)) is None
+    assert decision(_event("SendMessage", worker, "a1", to="uds:/tmp/cc-socks/2.sock")) is not None
+    assert decision(_event("SendMessage", worker, "a1")) is not None
+    for other in ("sy:gate", "sy:slice", "sy:ship-start"):
+        assert decision(_event("SendMessage", other, "a1", to=parent)) is not None, "every other agent stays denied"
+    assert decision(_event("Monitor", worker, "a1", to=parent)) is not None
     monkeypatch.delenv(PARENT_ADDRESS)
-    assert decision(_event("SendMessage", "sy:ship-gate", "a1", to="")) is not None, "no recorded parent, no exception"
+    assert decision(_event("SendMessage", worker, "a1", to="")) is not None, "no recorded parent, no exception"
 
 
 def test_the_hook_matcher_hits_every_governed_tool_and_no_other() -> None:

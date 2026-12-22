@@ -32,7 +32,7 @@ Shipyard used to be configured through the `env` block of `.claude/settings.json
 validate_config {}
 ```
 
-It names, per variable, the retired name that is still set and the config key it now resolves to, plus any `SY_*` name no setting answers to at all (a typo, or something stale). Move each value into the file step 5 would put it in, then unset the variable and delete the key from the `env` block: a retired variable left set is a hard validation failure rather than an override, because two live resolution paths for one key is exactly what this replaced. Two exceptions to where a value lands: a credential stays in the environment and never enters a config file at all, and a genuinely per-person value (an account email, a machine-specific worktree root) goes down into `.shipyard/config.local.json` rather than the shared file. `docs/configuration.md` carries the full retired-name-to-key table.
+It names, per variable, the retired name that is still set and the config key it now resolves to, plus any `SY_*` name no setting answers to at all (a typo, or something stale). Move each value into the file step 5 would put it in, then unset the variable and delete the key from the `env` block: a retired variable left set is a hard validation failure rather than an override, because two live resolution paths for one key is exactly what this replaced. Two exceptions to where a value lands: a credential stays in the environment and never enters a config file at all, and a genuinely per-person value (an account email, a machine-specific worktree root) goes down into `.shipyard/config.local.json` rather than the shared file.
 
 ## 2. Resolve the tracker
 

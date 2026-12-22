@@ -1,4 +1,4 @@
-# Review effort under /sy:spec and /sy:doit
+# Plan review effort
 
 Choose the `effort` of each `sy:spec-gate`, `sy:debate` and `sy:debater` dispatch yourself, from what the plan puts at risk and how uncertain it is, and pass it. The range is `spec.review_effort.min` to `spec.review_effort.max` (`get_config`), which may reach below the agent's floor. Leave `model` out.
 

@@ -8,7 +8,7 @@ Run `references/loop.md` § Ready to close first.
 
 Run `git status --porcelain --ignored` in the MVP worktree. Before pushing, put the untracked or ignored files the reference depends on — generators, data builders — to the user in one `AskUserQuestion`: an approved file is committed; a declined one becomes a `do not port` row with its reason. Never force-add a secret or credential file (`.env`, keys, tokens): each one becomes a `do not port` row naming what production needs instead.
 
-Push the MVP branch and take its head as the reference SHA. No tag: the branch is never rebased or force-pushed, so the SHA stays reachable for as long as the branch lives, and `/sy:shutdown` deletes the branch once every Task the manifest names is done. A later harvest posts a newer SHA the same way.
+Push the MVP branch and take its head as the reference SHA. No tag: the SHA stays reachable while the branch lives. A later harvest posts a newer SHA the same way.
 
 ## 2. Inputs
 

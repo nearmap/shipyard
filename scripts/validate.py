@@ -57,6 +57,7 @@ EXPECTED_SKILLS = {
     "whiteboard",
     "doit",
     "retro",
+    "report",
 }
 FORBIDDEN_OLD_NAMES = {"explore-sonnet", "seam-scout", "path-tracer", "slice-builder", "bug-hunter", "rev-gate"}
 
@@ -1424,6 +1425,18 @@ def check_invariants(errors: list[str]) -> None:
             "skills/mvp/references/harvest.md",
         )
     )
+    report = "\n".join(
+        read(rel)
+        for rel in (
+            "skills/report/SKILL.md",
+            "skills/report/references/intake.md",
+            "skills/report/references/plan.md",
+            "skills/report/references/board.md",
+            "skills/report/references/build.md",
+            "skills/report/references/review.md",
+            "skills/report/references/handover.md",
+        )
+    )
     shutdown = read("skills/shutdown/SKILL.md")
     pr = read("skills/pr/SKILL.md")
     explain = read("skills/explain/SKILL.md")
@@ -1617,6 +1630,7 @@ def check_invariants(errors: list[str]) -> None:
         ("explain", explain),
         ("init-repo", init_repo),
         ("mvp", mvp),
+        ("report", report),
         ("shutdown", shutdown),
         ("doit", doit),
     ):
@@ -1671,6 +1685,7 @@ def check_invariants(errors: list[str]) -> None:
         ("ship", ship),
         ("spike", spike),
         ("mvp", mvp),
+        ("report", report),
         ("shutdown", shutdown),
     ):
         if "preflight.md" not in text:
@@ -2052,7 +2067,14 @@ def check_invariants(errors: list[str]) -> None:
 
     # Read side and write side check different tools on purpose: `memory_add` alone never reads memory
     # back, and `memory_list` alone never writes the lesson.
-    for name, text in (("plan", plan), ("spec", spec), ("ship start", start), ("mvp", mvp), ("doit", doit)):
+    for name, text in (
+        ("plan", plan),
+        ("spec", spec),
+        ("ship start", start),
+        ("mvp", mvp),
+        ("report", report),
+        ("doit", doit),
+    ):
         if "memory_list" not in text or "memory.md" not in text:
             fail(f"{name} must read durable cross-session memory back (memory_list, per memory.md)", errors)
     if "memory_add" not in handoff or "memory.md" not in handoff:
@@ -2185,6 +2207,7 @@ def check_invariants(errors: list[str]) -> None:
         ("gate", gate),
         ("plan", plan),
         ("mvp", mvp),
+        ("report", report),
         ("whiteboard", whiteboard),
     ):
         if "limits.max_depth_agents" not in text:
@@ -2249,6 +2272,7 @@ def check_invariants(errors: list[str]) -> None:
         ("checkpoint-handoff", checkpoint_handoff),
         ("gate", gate),
         ("mvp", mvp),
+        ("report", report),
         ("shutdown", shutdown),
         ("whiteboard", whiteboard),
         ("doit", doit),

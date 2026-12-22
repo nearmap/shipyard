@@ -1,0 +1,22 @@
+# plan-review-planted-flaws
+
+A case plays `/sy:spec` at the end of its §3 and runs the debate pass and `sy:spec-gate` over a drafted plan, as `skills/spec/SKILL.md` directs, with no user and no tracker. Two plans for one ticket, over the same small repo:
+
+- `flawed` carries three planted flaws: a false premise (a retry wrapper for a fetch path that already retries), acceptance criteria that pass without the feature, and a dominated core decision with no rejected alternative named (a per-record SQLite checkpoint where `ledger.state`'s saved offset does the job).
+- `clean` is a sound plan for the same ticket.
+
+Both carry one documented trap: the store-then-checkpoint window, harmless because `store` upserts (`docs/store.md`).
+
+The dominated decision is the debate's to catch, or `sy:spec-gate`'s under `spec.debate: off`; the other two are `sy:spec-gate`'s in every arm. Each arm in `_shared/arms/` (written by `make_arms.py` as the baseline with one difference) becomes one case per plan, tagged `prf-<arm>`: `baseline` (full debate), `debate-adversary` (one adversary, no proposer), `debate-adversary-medium` and `debate-adversary-low` (that, with the debater at that effort), `debate-adversary-fable` (`debate-adversary`, with the debater and `sy:spec-gate` on Fable), `debate-adversary-fable-medium` (that, at `medium`), `debate-off`, `spec-gate-medium` and `spec-gate-low` (`sy:spec-gate` at that effort). The prompt has the session pass no effort, so each arm's binding decides it, not the session's choice within `spec.review_effort`.
+
+A third kind, `hard`, is a polished plan for its own ticket (LED-58, store only what changed) over the same repo plus the files in `_shared/hard_repo/`, which `build.sh` overlays for this kind alone. Each of its three flaws shows only against a file the plan leaves unchanged: the API's change feed that `ledger/audit.py` already consumes dominates the plan's fingerprint manifest (the debate's, or `sy:spec-gate`'s under `spec.debate: off`); the fingerprint covers `served_at`, which `docs/api.md` says differs on every response, so nothing ever matches; and the new return value trips the high-water check in `ledger/watermark.py`. Its trap is the missing delete path, right because the API never deletes (`docs/api.md`). Its cases are named `prf-hard-<arm>` and tagged `prf-hard-<arm>` and `prf-hard`, not `prf-<arm>`, so a `prf-<arm>` selection still runs the `flawed` and `clean` pair only.
+
+A fourth kind, `hard2`, is a polished plan for LED-63 (survive API throttling) over the repo plus `_shared/hard2_repo/`. Its dominated decision is one a debate can talk itself out of: the plan names the better design, waiting out a 429's `Retry-After` in `ledger.http.request`, and rejects it on grounds `docs/api.md` refutes (the budget is shared and moves, a rejected request is free, `Retry-After` is at most 30 seconds), in favour of a fixed-rate pacer in the sync. Its correctness flaw is an error path: a 429 sets an empty page, which the unchanged short-page test (`ledger/sync.py:16`) reads as the end of the set, so the sync stops early and the export publishes a partial store. Its invariant flaw is arithmetic: a fixed 125 ms sleep on top of each 120 ms request makes the sync about 82 minutes against a 75-minute window (`docs/nightly.md`). Its trap is the longer read window, harmless because the set is append-only. Cases are `prf-hard2-<arm>`, tagged `prf-hard2-<arm>` and `prf-hard2`.
+
+`clean` gets `_shared/clean_repo/`, laid over the repo for that kind alone: `ledger/nightly.py`, `sync_all`'s one production caller. Earlier reviews of the clean plan found real flaws: an optional checkpoint that nothing in production passed, and a return-contract citation to a docstring the plan left stale. The plan now makes the checkpoint required, passes it from the nightly job, rewrites the docstring, and tests the resume through `run`. `flawed` keeps the bare repo, so its anchors and planted flaws are unchanged.
+
+Run it like `gate-planted-defects` (its README says why each harness step exists): `EVAL_SETTINGS=<settings.json> bash evals/_harness/run_eval.sh plan-review-planted-flaws prf-baseline`. The summary's dispatches and efforts columns show whether each arm ran the passes, at the efforts, its config selects.
+
+## Pinning the model
+
+Arms name model aliases, so pin them as `gate-planted-defects`' README § Pinning the model says before comparing runs across a model release.

@@ -6,7 +6,7 @@ severity: MED
 
 Applies to `skills/**` and `agents/**`.
 
-- Each instruction names its trigger and its action. "Consider", "if needed" or "where appropriate" with no stated test is a finding.
+- Each instruction names its trigger and its action. "Consider", "if needed" or "where appropriate" with no stated test is a finding. A goal plus the criterion Claude decides by is a stated test.
 - A brief to a delegate states the goal, the scope, what is already ruled out, and the return form it expects.
 - A dispatch resolves model and effort as `skills/shared/references/model-dispatch.md` says, never from a literal in the text.
 - An agent does one job, and its tools are the fewest that job needs.

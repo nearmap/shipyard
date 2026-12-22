@@ -52,6 +52,39 @@ def test_an_existing_config_keeps_its_content_and_gains_the_key_only_when_missin
     assert config.read_text().endswith('index-url = "https://example.invalid"\n'), config.read_text()
 
 
+def test_a_pin_whose_cache_base_is_gone_is_repointed_to_the_current_cache(tmp_path: Path) -> None:
+    root = _plugin_copy(tmp_path)
+    config = root / ".pixi" / "config.toml"
+    config.parent.mkdir()
+    gone = tmp_path / "gone-home" / ".cache" / "shipyard" / "pixi-envs"
+    rest = '[pypi-config]\nindex-url = "https://example.invalid"\n'
+    for key in ("detached-environments", '"detached-environments"', "'detached-environments'"):
+        config.write_text(f'{key} = "{gone}"\n{rest}')
+        done = _launch(tmp_path, root, tmp_path / "xdg")
+        assert done.returncode == 0 and (tmp_path / "argv").exists(), done.stderr
+        assert config.read_text() == f'detached-environments = "{tmp_path}/xdg/shipyard/pixi-envs"\n{rest}', key
+        assert f"from {gone}, which is gone" in done.stderr, done.stderr
+
+
+def test_a_pin_that_may_only_be_unmounted_or_unsearchable_is_kept(tmp_path: Path) -> None:
+    root = _plugin_copy(tmp_path)
+    config = root / ".pixi" / "config.toml"
+    config.parent.mkdir()
+    mount_point, locked = tmp_path / "mnt", tmp_path / "locked"
+    mount_point.mkdir()
+    (locked / "home" / ".cache").mkdir(parents=True)
+    locked.chmod(0)
+    try:
+        for base in (mount_point / "home" / ".cache", locked / "home" / ".cache"):
+            pin = f'detached-environments = "{base}/shipyard/pixi-envs"\n'
+            config.write_text(pin)
+            done = _launch(tmp_path, root, tmp_path / "xdg")
+            assert done.returncode == 0 and config.read_text() == pin, done.stderr
+            assert "may only be unmounted; keeping it" in done.stderr, done.stderr
+    finally:
+        locked.chmod(0o755)
+
+
 def test_a_config_setting_the_key_twice_fails_loudly(tmp_path: Path) -> None:
     root = _plugin_copy(tmp_path)
     config = root / ".pixi" / "config.toml"
@@ -65,7 +98,7 @@ def test_a_config_setting_the_key_twice_fails_loudly(tmp_path: Path) -> None:
 def test_losing_the_first_start_race_keeps_the_winners_config(tmp_path: Path) -> None:
     root = _plugin_copy(tmp_path)
     config = root / ".pixi" / "config.toml"
-    winner = 'detached-environments = "/winner/shipyard/pixi-envs"\n'
+    winner = f'detached-environments = "{tmp_path}/shipyard/pixi-envs"\n'
     ln = tmp_path / "bin" / "ln"
     ln.write_text(f"#!/bin/sh\nprintf '%s' '{winner}' > \"$2\"\nexec /bin/ln \"$@\"\n")
     ln.chmod(0o755)

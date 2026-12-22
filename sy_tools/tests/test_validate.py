@@ -614,57 +614,11 @@ def test_the_human_text_routing_check_is_registered_in_the_validation_run():
     )
 
 
-_SCALED_DOIT = "- Then dispatch `sy:spec-gate` with `scale: small`.\n"
-
-
-def _scale_check(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, doit: str, spec: str) -> list[str]:
-    """Build the two-file tree `check_spec_gate_scale` reads and return its errors."""
-    for rel, text in (("skills/doit/SKILL.md", doit), ("skills/spec/SKILL.md", spec)):
-        path = tmp_path / rel
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text, encoding="utf-8")
-    monkeypatch.setattr(validate, "ROOT", tmp_path)
-    errors: list[str] = []
-    validate.check_spec_gate_scale(errors)
-    return errors
-
-
-def test_a_doit_dispatching_spec_gate_scaled_and_an_unscaled_spec_pass(tmp_path, monkeypatch):
-    errors = _scale_check(tmp_path, monkeypatch, _SCALED_DOIT, "- Dispatch `sy:spec-gate`.\n")
-    assert not errors, f"a scaled doit and an unscaled spec must pass: {errors}"
-
-
-def test_a_doit_without_the_scaled_spec_gate_dispatch_is_refused(tmp_path, monkeypatch):
-    doit = "Doit runs its `sy:debate` pass and `sy:spec-gate` review with `scale: small`.\n"
-    errors = _scale_check(tmp_path, monkeypatch, doit, "")
-    assert any("skills/doit/SKILL.md must state its dispatch" in error for error in errors), (
-        f"a doit that never dispatches a scaled spec-gate must be refused: {errors}"
-    )
-
-
-def test_a_spec_carrying_scale_small_warns_without_failing(tmp_path, monkeypatch):
-    spec = "- Dispatch `sy:spec-gate` with `scale: small`.\n"
-    errors = _scale_check(tmp_path, monkeypatch, _SCALED_DOIT, spec)
-    warnings = validate.spec_gate_scale_warnings(tmp_path)
-    assert not errors, f"the spec half is report-only: {errors}"
-    assert any("skills/spec/SKILL.md must dispatch" in w for w in warnings), (
-        f"a scaled spec-gate in /sy:spec narrows the full review: {warnings}"
-    )
-
-
-def test_the_spec_gate_scale_check_is_registered_in_the_validation_run():
-    """A check nothing calls protects nothing, and `main()` is its only caller."""
-    assert "check_spec_gate_scale(errors)" in inspect.getsource(validate.main), (
-        "the spec-gate scale check must be registered in main()"
-    )
-
-
 def _tier_check(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stem: str, declared_name: str) -> list[str]:
     """`check_agent_frontmatter_tiers` over one synthetic agent, with the real floors and tiers in scope."""
-    for rel in ("config/floors.json", "config/defaults.json"):
-        target = tmp_path / rel
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text((REAL_ROOT / rel).read_text(encoding="utf-8"), encoding="utf-8")
+    target = tmp_path / "config/defaults.json"
+    target.parent.mkdir(parents=True)
+    target.write_text((REAL_ROOT / "config/defaults.json").read_text(encoding="utf-8"), encoding="utf-8")
     agents = tmp_path / "agents"
     agents.mkdir()
     (agents / f"{stem}.md").write_text(
@@ -687,8 +641,23 @@ def test_a_frontmatter_name_drifted_from_its_filename_stem_is_refused(tmp_path, 
     assert any("is not the filename stem" in e for e in errors), errors
 
 
+def test_a_skill_effort_off_its_shipped_session_binding_is_warned(tmp_path, monkeypatch):
+    """`models.sessions.<skill>.effort` is the one source: a frontmatter effort that drifts from it is reported."""
+    (tmp_path / "config").mkdir()
+    sessions = {"plan": {"effort": "high"}, "spike": {"effort": "max"}}
+    (tmp_path / "config/defaults.json").write_text(json.dumps({"models": {"sessions": sessions}}), encoding="utf-8")
+    for skill, effort in (("plan", "high"), ("spike", "high"), ("pr", None)):
+        (tmp_path / "skills" / skill).mkdir(parents=True)
+        line = f"effort: {effort}\n" if effort else ""
+        (tmp_path / "skills" / skill / "SKILL.md").write_text(f"---\nname: {skill}\n{line}---\nbody\n")
+    monkeypatch.setattr(validate, "ROOT", tmp_path)
+    errors = validate.skill_effort_drift()
+    assert len(errors) == 1 and "skills/spike/SKILL.md frontmatter effort is 'high'" in errors[0], errors
+
+
 _LOOP_PINS = validate.GATE_LOOP_PINS
 _LOOP_SECTIONS = validate.GATE_LOOP_SECTIONS
+_DISPOSITIONS = "skills/shared/references/dispositions.md"
 
 
 def _loop_skill() -> str:
@@ -715,6 +684,7 @@ def _loop_gate_ref() -> str:
         f"`{_LOOP_PINS['triage_agent']}` delegate and carries a `{_LOOP_PINS['root_cause_key']}` matched "
         f"against `{_LOOP_PINS['round_log']}`, a match {_LOOP_PINS['accept_recurrence']} returning "
         f"`{_LOOP_PINS['bail_to_spec']}`.\n"
+        f"`{_LOOP_PINS['dispositions_knob']}` is read here, and `{_LOOP_PINS['dispose_round']}` is sent.\n"
         f"It converges only with no {_LOOP_PINS['stopping_rule']} standing.\n"
         f"The round's state write lands {_LOOP_PINS['round_write_ordering']}, never at end of round.\n"
         f"It carries the round's checkpoint, so the checkpoint is {_LOOP_PINS['checkpoint_before_return']}.\n"
@@ -767,6 +737,7 @@ def _loop_gate() -> str:
         "TL;DR: <safe to ship | not safe to ship, and why>\n"
         f"{_LOOP_PINS['gate_verdict_file']} <absolute path>\n"
         "```\n"
+        f"On `{_LOOP_PINS['dispose_round']}`, disposition under `{_DISPOSITIONS}`.\n"
     )
 
 
@@ -784,15 +755,17 @@ def _loop_guard() -> str:
 
 def _loop_triage() -> str:
     return (
-        "---\nname: gate-triage\nmodel: opus\neffort: high\n---\n"
-        f"Every finding gets one disposition and a `{_LOOP_PINS['root_cause_key']}`.\n"
+        f"---\nname: gate-triage\nmodel: opus\neffort: high\n---\nDisposition each finding under `{_DISPOSITIONS}`.\n"
     )
 
 
-def _loop_floors() -> str:
-    return json.dumps(
-        {"gate": {"min_model": _LOOP_PINS["gate_min_model"], "min_effort": _LOOP_PINS["gate_min_effort"]}}
-    )
+def _loop_dispositions() -> str:
+    return f"Every finding gets one disposition and a `{_LOOP_PINS['root_cause_key']}`.\n"
+
+
+def _loop_defaults(min_model: str = _LOOP_PINS["gate_min_model"]) -> str:
+    gate = {"model": "standard", "effort": "high", "min_model": min_model, "min_effort": _LOOP_PINS["gate_min_effort"]}
+    return json.dumps({"models": {"agents": {"gate": gate}}})
 
 
 def _loop_check(
@@ -805,9 +778,10 @@ def _loop_check(
     build: str | None = None,
     worker: str | None = None,
     triage: str | None = None,
+    dispositions: str | None = None,
     gate: str | None = None,
     guard: str | None = None,
-    floors: str | None = None,
+    defaults: str | None = None,
     standards: str | None = None,
 ) -> list[str]:
     """Build the tree `check_gate_loop` reads and return its errors; each keyword replaces one file.
@@ -822,9 +796,10 @@ def _loop_check(
         "skills/ship/references/implementation.md": _loop_build() if build is None else build,
         "agents/ship-gate.md": _loop_worker() if worker is None else worker,
         "agents/gate-triage.md": _loop_triage() if triage is None else triage,
+        _DISPOSITIONS: _loop_dispositions() if dispositions is None else dispositions,
         "agents/gate.md": _loop_gate() if gate is None else gate,
         "sy_tools/guards/review_guard.py": _loop_guard() if guard is None else guard,
-        "config/floors.json": _loop_floors() if floors is None else floors,
+        "config/defaults.json": _loop_defaults() if defaults is None else defaults,
         "agents/repo-standards.md": _loop_standards() if standards is None else standards,
     }
     for rel, text in files.items():
@@ -920,10 +895,9 @@ def test_a_gate_reference_that_drops_the_cost_boundary_is_refused(tmp_path, monk
 
 
 def test_a_lowered_gate_reviewer_floor_is_refused(tmp_path, monkeypatch):
-    floors = json.dumps({"gate": {"min_model": "standard", "min_effort": _LOOP_PINS["gate_min_effort"]}})
-    errors = _loop_check(tmp_path, monkeypatch, floors=floors)
-    assert any("may lower the independent reviewer" in e and "'standard'" in e for e in errors), (
-        f"a gate floor below frontier must be refused, naming what it found: {errors}"
+    errors = _loop_check(tmp_path, monkeypatch, defaults=_loop_defaults(min_model="cheap"))
+    assert any("may lower the independent reviewer" in e and "'cheap'" in e for e in errors), (
+        f"a gate floor below standard must be refused, naming what it found: {errors}"
     )
 
 
@@ -943,12 +917,30 @@ def test_a_build_procedure_that_names_handover_is_refused(tmp_path, monkeypatch)
     )
 
 
-def test_a_triage_brief_that_never_names_the_root_cause_key_is_refused(tmp_path, monkeypatch):
-    triage = _loop_triage().replace(_LOOP_PINS["root_cause_key"], "label")
-    errors = _loop_check(tmp_path, monkeypatch, triage=triage)
+def test_disposition_rules_that_never_name_the_root_cause_key_are_refused(tmp_path, monkeypatch):
+    dispositions = _loop_dispositions().replace(_LOOP_PINS["root_cause_key"], "label")
+    errors = _loop_check(tmp_path, monkeypatch, dispositions=dispositions)
     assert any("cannot match across rounds" in e for e in errors), (
-        f"a triage brief with no stable key must be refused: {errors}"
+        f"disposition rules with no stable key must be refused: {errors}"
     )
+
+
+@pytest.mark.parametrize("carrier, builder", [("triage", _loop_triage), ("gate", _loop_gate)])
+def test_a_dispositioner_that_does_not_cite_the_shared_rules_is_refused(tmp_path, monkeypatch, carrier, builder):
+    errors = _loop_check(tmp_path, monkeypatch, **{carrier: builder().replace(_DISPOSITIONS, "its own rules")})
+    assert [e for e in errors if "both dispositioners judge by that one copy" in e] == errors != [], errors
+
+
+@pytest.mark.parametrize("key", ["dispositions_knob", "dispose_round"])
+def test_a_fix_cycle_that_ignores_a_gate_loop_knob_is_refused(tmp_path, monkeypatch, key):
+    errors = _loop_check(tmp_path, monkeypatch, gate_ref=_loop_gate_ref().replace(_LOOP_PINS[key], "a setting"))
+    assert any("a configured value that changes nothing" in e and _LOOP_PINS[key] in e for e in errors), errors
+
+
+def test_a_reviewer_that_ignores_the_dispose_field_is_refused(tmp_path, monkeypatch):
+    gate = _loop_gate().replace(_LOOP_PINS["dispose_round"], "that")
+    errors = _loop_check(tmp_path, monkeypatch, gate=gate)
+    assert any("no other agent dispositions the reviewer's findings" in e for e in errors), errors
 
 
 def test_a_section_appended_after_the_fix_cycle_is_refused(tmp_path, monkeypatch):
@@ -1382,3 +1374,43 @@ def test_an_agent_tool_guard_hook_that_does_not_block_on_failure_is_refused(tmp_
     assert errors == [
         'hooks/hooks.json: the `python -P -m sy_tools.guards.agent_tool_guard` hook must set "onFailure": "block"'
     ], errors
+
+
+def test_an_agent_whose_default_binding_declares_no_floor_is_refused(tmp_path, monkeypatch):
+    defaults = json.loads((REAL_ROOT / "config/defaults.json").read_text(encoding="utf-8"))
+    del defaults["models"]["agents"]["gate"]["min_effort"]
+    (tmp_path / "config").mkdir()
+    (tmp_path / "config/defaults.json").write_text(json.dumps(defaults), encoding="utf-8")
+    monkeypatch.setattr(validate, "ROOT", tmp_path)
+    errors: list[str] = []
+    validate.check_agent_floors(errors)
+    assert errors == ["config/defaults.json: models.agents.gate declares no min_effort floor"], errors
+
+
+def test_frontmatter_that_drifts_from_its_binding_tier_is_warned(tmp_path, monkeypatch):
+    """`ship-build` binds `standard` (opus); the synthetic frontmatter says fable, which Claude Code would run."""
+    assert _tier_check(tmp_path, monkeypatch, "ship-build", "ship-build") == [], "a new check reports, never fails"
+    warnings = validate.agent_model_drift()
+    assert len(warnings) == 1 and "is not its binding's 'standard'" in warnings[0], warnings
+
+
+@pytest.mark.parametrize(
+    ("defaults_edit", "prose", "expect"),
+    [
+        (lambda m: m["agents"]["gate"].update(model="fable"), "", "models.agents.gate.model names model 'fable'"),
+        (lambda m: m["sessions"]["spec"].update(min_model="opus"), "", "models.sessions.spec.min_model names model"),
+        (lambda m: None, "Run BUILD at opus.\n", "names model 'opus' in prose"),
+    ],
+    ids=["binding", "session-floor", "prose"],
+)
+def test_shipped_config_and_prose_name_tiers_not_models(tmp_path, monkeypatch, defaults_edit, prose, expect):
+    defaults = json.loads((REAL_ROOT / "config/defaults.json").read_text(encoding="utf-8"))
+    defaults_edit(defaults["models"])
+    (tmp_path / "config").mkdir()
+    (tmp_path / "config/defaults.json").write_text(json.dumps(defaults), encoding="utf-8")
+    (tmp_path / "skills/x").mkdir(parents=True)
+    (tmp_path / "skills/x/SKILL.md").write_text(f"---\nname: x\nmodel: opus\n---\n{prose}", encoding="utf-8")
+    (tmp_path / "agents").mkdir()
+    monkeypatch.setattr(validate, "ROOT", tmp_path)
+    errors = validate.model_names_outside_tiers()
+    assert len(errors) == 1 and expect in errors[0], errors

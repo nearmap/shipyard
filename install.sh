@@ -82,7 +82,7 @@ if [[ -n "${CLAUDE_CODE_SUBAGENT_MODEL:-}" ]]; then
   exit 1
 fi
 
-# The `show_config` report verbatim as JSON: reformatting it here would be a second renderer to keep in step.
+# The `get_config {}` report verbatim as JSON: reformatting it here would be a second renderer to keep in step.
 echo "Resolved configuration:"
 _resolver 'import json; from sy_tools.config import show; print(json.dumps(show(), indent=2))'
 

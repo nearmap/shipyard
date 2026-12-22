@@ -26,6 +26,7 @@ from functools import cache
 import json
 import os
 from pathlib import Path
+import re
 import sys
 
 from sy_tools import config
@@ -41,6 +42,15 @@ WRITE_GRANTS = {
     "ship-gate": frozenset({"set-status", "ship_state_update", "ship_gate_round", "pr_comment"}),
 }
 DISPATCH_TOOLS = frozenset({"Agent", "Task"})
+DOCS_READERS = frozenset({"debater", "gate", "gate-triage", "hunt", "seam", "slice", "spec-gate", "sweep", "trace"})
+"""The specialists that read source and may miss what the repository's docs say about it."""
+DOCS_NAMED = re.compile(r"\bmcp__\w*search|\bDocs first:")
+DOCS_STEP = """
+
+Docs first: if this repository's CLAUDE.md names a docs MCP server, load its tools now with one `ToolSearch` call: \
+those that start a session, search, and judge a hit. Search it for each convention or behaviour your task rests on \
+before you rely on source for it, and judge every hit. With no such server, or when nothing in the task turns on the \
+docs, go on without it."""
 DISPATCHERS = frozenset({"debate", "gate", "ship-build", "ship-gate", "ship-start"})
 # Harness controls every agent was deny-listed before the per-agent `disallowedTools` lines were removed, plus
 # `PowerShell`, a shell the review guard's `Bash` checks never see.
@@ -48,7 +58,6 @@ HARNESS_TOOLS = frozenset(
     {
         "PowerShell",
         "SendMessage",
-        "TaskStop",
         "CronCreate",
         "CronDelete",
         "CronList",
@@ -150,21 +159,28 @@ def main() -> None:
 def _filled_input(event: dict) -> dict | None:
     """A Shipyard agent dispatch's input with an omitted `model` or `effort` set to its binding, or None.
 
+    A brief to one of `DOCS_READERS` that does not name the docs search gets `DOCS_STEP` appended: a brief that names
+    the calls is what makes a specialist search.
+
     The binding is what `agent_model` reports, so a dispatcher passes either only to raise it. A filled field
     below the shipped default is recorded in the fill ledger, since the transcript keeps the dispatch as written.
     """
     args = event.get("tool_input") or {}
     target = shipyard_agent(args.get("subagent_type"))
-    omitted = args.get("model") is None or args.get("effort") is None
-    if str(event.get("tool_name")) not in DISPATCH_TOOLS or target is None or not omitted:
+    if str(event.get("tool_name")) not in DISPATCH_TOOLS or target is None:
         return None
+    prompt = args.get("prompt")
+    if target in DOCS_READERS and isinstance(prompt, str) and not DOCS_NAMED.search(prompt):
+        args = {**args, "prompt": prompt + DOCS_STEP}
+    if args.get("model") is not None and args.get("effort") is not None:
+        return args if args.get("prompt") != prompt else None
     binding = config.dispatch_binding(target)
     filled = {**args, **{k: args.get(k) or binding[k] for k in ("model", "effort") if args.get(k) or binding[k]}}
     low = {k: filled[k] for k in binding["below_shipped_default"] if not args.get(k)}
     if low:
         session = str(event.get("session_id") or "")
         config.record_dispatch_fill(session, f"sy:{target}", low.get("model"), low.get("effort"))
-    return filled if filled != args else None
+    return filled if filled != event["tool_input"] else None
 
 
 def _dispatch_reason(event: dict) -> str | None:
@@ -180,7 +196,8 @@ def _binding_reason(agent: str, model: object, effort: object) -> str | None:
     """Why a dispatch of `agent` passing `model`/`effort` below its resolved floor is denied, or None.
 
     Only the floor binds: a ship profile may pass a value below the repo's configured binding but at or above
-    the floor. A value left out is allowed, and `_filled_input` sets it to the binding.
+    the floor. `gate` may also run down to `ship.gate.delta_effort`, and the plan reviewers at any effort in
+    `spec.review_effort`. A value left out is allowed, and `_filled_input` sets it to the binding.
     """
     if model is None and effort is None:
         return None
@@ -196,6 +213,7 @@ def _binding_reason(agent: str, model: object, effort: object) -> str | None:
         or want_effort is None
         or _at_least(effort, want_effort, config.EFFORT_ORDER)
         or (delta is not None and _at_least(effort, delta, config.EFFORT_ORDER))
+        or (agent in config.REVIEW_EFFORT_AGENTS and effort in config.review_efforts(values))
     )
     if model_ok and effort_ok:
         return None

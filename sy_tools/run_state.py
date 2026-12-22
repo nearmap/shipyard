@@ -49,8 +49,16 @@ STATE_TOOLS = tuple(
     for prefix in ("mcp__plugin_sy_sy__", "mcp__sy__")
     for name in ("run_state", "ship_phase", "ship_state_update", "ship_gate_round")
 )
-SHIP_KEYS = ("task", "worktree", "pr", "phase_active", "phase_checkpoint", "gate_rounds_total", "bail")
-MAX_THREADS = 6
+SHIP_KEYS = (
+    "task",
+    "worktree",
+    "pr",
+    "phase_active",
+    "phase_checkpoint",
+    "gate_rounds_total",
+    "bail",
+    "ship_session_started_at",
+)
 TICKET = re.compile(r"[A-Za-z][A-Za-z0-9_]*-\d+")
 _TOP_KEY = re.compile(r"([A-Za-z_][\w-]*):(?:\s+(.*))?$")
 
@@ -179,6 +187,24 @@ def session_run(transcript: Path) -> Path | None:
     return newest
 
 
+def elapsed_seconds(started_at: object) -> int:
+    """Whole seconds since `started_at`, a ship state's `ship_session_started_at`.
+
+    A stamp with no offset is UTC, and one with no time of day counts from 00:00. A missing stamp, or one that is
+    not an ISO 8601 time, raises `ValueError` naming the call that sets it.
+    """
+    try:
+        started = datetime.fromisoformat(str(started_at))
+    except ValueError:
+        raise ValueError(
+            f"ship_session_started_at is {started_at!r}, not an ISO 8601 time; set it to when the run started "
+            "with ship_state_update"
+        ) from None
+    if started.tzinfo is None:
+        started = started.replace(tzinfo=UTC)
+    return int((_now() - started).total_seconds())
+
+
 def block(path: Path, state: dict[str, Any]) -> str:
     """The short resume block for one state file."""
     if path.name == SHIP_FILENAME:
@@ -187,12 +213,14 @@ def block(path: Path, state: dict[str, Any]) -> str:
             f"sy: active run /sy:ship {task}; resume with `/sy:ship {task}`. State: {path} (read-only here).",
             f"phase_active: {state.get('phase_active')}; pr: {state.get('pr')}",
             f"gate rounds so far: {state.get('gate_rounds_total') or 0}",
+            _elapsed_line(state.get("ship_session_started_at")),
             f"next: {state.get('phase_checkpoint')}",
         ]
         if state.get("bail"):
             lines.append(f"bail: {state['bail']}")
         return "\n".join(lines)
     threads = [str(t) for t in state.get("open_threads") or []]
+    shown, limit_unknown = _max_threads(len(threads))
     lines = [
         f"sy: active run {state.get('workflow')} {state.get('ticket')}; resume with `{state.get('resume_command')}`. "
         f"Run-state: {path}, updated {state.get('updated_at')}.",
@@ -203,8 +231,9 @@ def block(path: Path, state: dict[str, Any]) -> str:
             else []
         ),
         *(["open threads:"] if threads else []),
-        *(f"- {t}" for t in threads[:MAX_THREADS]),
-        *([f"- (+{len(threads) - MAX_THREADS} more in the run-state)"] if len(threads) > MAX_THREADS else []),
+        *(f"- {t}" for t in threads[:shown]),
+        *([f"- (+{len(threads) - shown} more in the run-state)"] if len(threads) > shown else []),
+        *limit_unknown,
         f"tracker record: {state.get('tracker_record') or 'none'}",
     ]
     return "\n".join(lines)
@@ -228,6 +257,29 @@ def main() -> int:
     if found:
         print(block(*found))
     return 0
+
+
+def _now() -> datetime:
+    return datetime.now(UTC)
+
+
+def _max_threads(every: int) -> tuple[int, list[str]]:
+    """How many open threads the block lists; when config cannot say, `every` one and the line naming why."""
+    try:
+        shown = config.get("run_state.max_threads")
+    except config.ConfigError as exc:
+        return every, [f"open-thread limit: unknown; {exc}"]
+    if not isinstance(shown, int):
+        return every, [f"open-thread limit: unknown; run_state.max_threads is {shown!r}, not an integer"]
+    return shown, []
+
+
+def _elapsed_line(started_at: object) -> str:
+    try:
+        return f"elapsed: {elapsed_seconds(started_at)} seconds since {started_at}"
+    # A run is resumable without its clock, so the block says what is missing instead of withholding the rest.
+    except ValueError as exc:
+        return f"elapsed: unknown; {exc}"
 
 
 def _check(fields: dict[str, Any]) -> None:

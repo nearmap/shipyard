@@ -155,6 +155,69 @@ def test_an_unfinished_gate_return_is_no_verdict(tmp_path, text):
     assert d["verdicts"] == [], "a split, or a return without REVIEWED_SHA, finished no verdict"
 
 
+def test_worker_returns_count_from_what_ship_phase_recorded_and_the_rest_are_not_recorded(tmp_path):
+    def phase(n: int, name: str, outcome: str | None) -> tuple[dict, dict]:
+        given = {"action": "return", "phase": name, "task": "AM-1", "outcome": outcome}
+        result = {"path": "/s/ship-state.yaml", "phase_active": None, "illegal": [], "outcome": outcome}
+        call = {"type": "tool_use", "id": f"p{n}", "name": "mcp__plugin_sy_sy__ship_phase", "input": given}
+        return call, {"type": "tool_result", "tool_use_id": f"p{n}", "content": json.dumps(result)}
+
+    dispatches = [
+        {"type": "tool_use", "id": f"d{n}", "name": "Agent", "input": {"subagent_type": agent}}
+        for n, agent in enumerate(("sy:ship-start", "sy:ship-build", "sy:ship-build", "sy:ship-gate"))
+    ]
+    quoted = {"type": "tool_result", "tool_use_id": "d1", "content": "NEEDS-DECISION: which key; OPTIONS: a, b"}
+    calls, results = zip(
+        *(phase(n, *r) for n, r in enumerate((("BUILD", "needs-decision"), ("BUILD", "done"), ("GATE", None)))),
+        strict=True,
+    )
+
+    def returns(name: str, *blocks: dict, results: tuple[dict, ...] = ()) -> dict[str, int]:
+        main = tmp_path / f"{name}.jsonl"
+        reply = {"type": "user", "timestamp": "2026-01-05T10:01:00Z", "message": {"content": [quoted, *results]}}
+        _jsonl(main, _usage("m1", 1, *dispatches, *blocks), reply)
+        return sessions.session_row(main)["worker_returns"]
+
+    assert returns("new", *calls, results=results) == {"needs_decision": 1, "done": 1, "not_recorded": 1}, (
+        "a cleared GATE dispatch whose return nobody saw has no outcome; a fresh START's return is never stamped"
+    )
+    assert returns("old") == {"not_recorded": 3}, "a session from before the field: unknown, whatever its text says"
+
+
+def test_versions_come_from_the_ledger_and_before_it_from_installed_skill_paths(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+
+    def skill(minute: int, path: str, *, meta: bool = True) -> dict:
+        text = f"Base directory for this skill: {path}\n\nbody"
+        stamp = f"2026-01-05T10:{minute:02}:00Z"
+        return {"type": "user", "isMeta": meta, "timestamp": stamp, "message": {"content": [_text(text)]}}
+
+    cache = "/h/.claude/plugins/cache/shipyard/sy"
+    main = tmp_path / "s.jsonl"
+    _jsonl(
+        main,
+        skill(1, f"{cache}/1.56.0/skills/spec"),
+        skill(2, f"{cache}/1.56.0/skills/ship"),
+        skill(3, f"{cache}/9.9.9/skills/ship", meta=False),
+        skill(4, "/w/shipyard/skills/ship"),
+        skill(5, f"{cache}/1.57.0/skills/ship"),
+        skill(30, f"{cache}/1.58.0/skills/ship"),
+    )
+    ledger = tmp_path / "home" / ".claude" / "shipyard" / "session-versions" / "s.jsonl"
+
+    def versions() -> list[tuple[str, bool]]:
+        return [(v["version"], v["derived"]) for v in sessions.session_row(main)["plugin_versions"]]
+
+    assert versions() == [("1.56.0", True), ("1.57.0", True), ("1.58.0", True)], "a person's quote names no version"
+    ledger.parent.mkdir(parents=True)
+    ledger.write_text(json.dumps({"at": "2026-01-05T10:29:00+00:00", "version": "1.58.0", "sha": None, "dirty": None}))
+    assert versions() == [("1.56.0", True), ("1.57.0", True), ("1.58.0", False)], "a record replaces what it covers"
+
+
+def _text(text: str) -> dict[str, str]:
+    return {"type": "text", "text": text}
+
+
 def test_replayed_transcript_records_count_once(tmp_path):
     def user(uuid: str, content: Any) -> dict:
         return {"type": "user", "uuid": uuid, "timestamp": "2026-01-05T10:01:00Z", "message": {"content": content}}

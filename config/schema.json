@@ -105,6 +105,18 @@
           "enum": ["low", "medium", "high", "xhigh", "max", null],
           "description": "The highest effort this runtime grants a subagent, for an account or runtime that caps effort below max. An observed effort is checked against the dispatched effort capped at it; the dispatch itself is not capped. Null reads it from the newest subagent transcript that shows it (see docs/configuration.md)."
         },
+        "sessions": {
+          "type": "object",
+          "description": "The effort, and optionally the model (tier or alias), a main session should run a workflow skill at, keyed by skill name. The one source for a skill's frontmatter `effort:`, which validation keeps equal to the shipped value. A hook compares the session's own model and effort when the skill starts and tells the person what to switch to; it never blocks.",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "model": { "type": "string", "minLength": 1 },
+              "effort": { "type": "string", "enum": ["low", "medium", "high", "xhigh", "max"] }
+            }
+          }
+        },
         "tiers": {
           "type": "object",
           "description": "Named tiers mapped to concrete model aliases, so raising the frontier tier is one edit rather than one per agent.",
@@ -122,11 +134,11 @@
                 "type": "string",
                 "enum": ["low", "medium", "high", "xhigh", "max"]
               },
-              "min_model": { "type": "string", "minLength": 1, "description": "Replaces the shipped floor in config/floors.json; a value below it is reported, not refused." },
+              "min_model": { "type": "string", "minLength": 1, "description": "Replaces the shipped floor in config/defaults.json; a value below it is reported, not refused." },
               "min_effort": {
                 "type": "string",
                 "enum": ["low", "medium", "high", "xhigh", "max"],
-                "description": "Replaces the shipped effort floor in config/floors.json; a value below it is reported, not refused."
+                "description": "Replaces the shipped effort floor in config/defaults.json; a value below it is reported, not refused."
               }
             }
           }
@@ -141,6 +153,38 @@
           "type": "integer",
           "minimum": 1,
           "description": "Cross-cutting cap on simultaneous depth-investigation subagents (sy:trace/sy:hunt/etc.) in flight per phase — ship, spec, spike, whiteboard, and sy:gate all read this same key."
+        },
+        "dispatch_warning": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Subagents one session may dispatch, nested ones included, before usage_summarize and /sy:retro report the count as unusual. It only reports: no dispatch is refused."
+        }
+      }
+    },
+    "context": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "recycle_tokens": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Main-thread context size at which the context_watch hook first tells the model to apply skills/shared/references/context-recycle.md."
+        },
+        "band_tokens": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Each further step above context.recycle_tokens at which context_watch says it again, once per session."
+        }
+      }
+    },
+    "run_state": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "max_threads": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Open threads the run_state resume block lists before it points to the run-state for the rest."
         }
       }
     },
@@ -163,6 +207,28 @@
           "type": "integer",
           "minimum": 1,
           "description": "How many times /sy:spec or /sy:doit may dispatch sy:spec-gate for the same session before the guard denies a further dispatch and the session must stop and ask you how to proceed. Per session, not per plan — a session that runs /sy:spec or /sy:doit on two tickets in a row shares one budget. A dispatch consumes a round even if later aborted."
+        },
+        "debate": {
+          "type": "string",
+          "enum": ["full", "adversary", "off"],
+          "description": "The debate pass /sy:spec and /sy:doit run over a plan's core decision: full dispatches sy:debate (opening, attack, rebuttal); adversary dispatches one sy:debater in adversary mode against the drafted approach; off runs none, and sy:spec-gate then reviews the core decision too. Other workflows always run the full debate."
+        },
+        "review_effort": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "The range /sy:spec and /sy:doit choose the effort of each sy:spec-gate, sy:debate and sy:debater dispatch from. It may reach below those agents' floors.",
+          "properties": {
+            "min": {
+              "type": "string",
+              "enum": ["low", "medium", "high", "xhigh", "max"],
+              "description": "The lowest effort a session may choose."
+            },
+            "max": {
+              "type": "string",
+              "enum": ["low", "medium", "high", "xhigh", "max"],
+              "description": "The highest effort a session may choose. Never below min."
+            }
+          }
         }
       }
     },
@@ -183,6 +249,22 @@
           "type": "boolean",
           "description": "Whether an authorized merge passes `--admin` to `gh pr merge`, for a repository whose ruleset the author cannot satisfy alone. It bypasses the ruleset, never CI or review freshness, and never authorizes a merge by itself."
         },
+        "build": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "decisions": {
+              "type": "string",
+              "enum": ["escalate", "within_invariants"],
+              "description": "Which build decisions sy:ship-build and sy:slice return as needs-decision: escalate returns any decision the plan, standards and code do not ground; within_invariants has them decide and record any choice that keeps the plan's design invariants and acceptance criteria, and return only a contract-level fork."
+            },
+            "ownership": {
+              "type": "string",
+              "enum": ["owner", "minimal"],
+              "description": "How sy:ship-build and sy:slice treat the code they change: owner treats the repository as their own, restructuring, consolidating and reusing existing code where that keeps it clean, within the plan's invariants and scope; minimal makes the smallest additive change, for shared code the team does not own."
+            }
+          }
+        },
         "gate": {
           "type": "object",
           "additionalProperties": false,
@@ -196,6 +278,11 @@
               "type": "string",
               "enum": ["separate", "lenses"],
               "description": "How sy:gate uses the repository's skills.reviewer: separate dispatches sy:repo-review on each full review; lenses has sy:gate apply that skill itself as review lenses, with any step that must run something as one sy:hunt; a skill lacking `## Checks` or `## Run` falls back to separate."
+            },
+            "dispositions": {
+              "type": "string",
+              "enum": ["triage", "gate"],
+              "description": "Who dispositions sy:gate's and sy:repo-review's findings in a GATE round: triage dispatches sy:gate-triage; gate has sy:gate disposition its own surviving findings. sy:gate-triage dispositions automated-reviewer findings either way."
             }
           }
         },

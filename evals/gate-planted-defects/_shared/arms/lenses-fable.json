@@ -1,0 +1,23 @@
+{
+  "skills": {
+    "reviewer": "sy:house-reviewer"
+  },
+  "ship": {
+    "gate": {
+      "repo_review": "lenses"
+    }
+  },
+  "models": {
+    "max_effort": "max",
+    "agents": {
+      "gate": {
+        "model": "fable",
+        "effort": "max"
+      },
+      "repo-review": {
+        "model": "fable",
+        "effort": "max"
+      }
+    }
+  }
+}

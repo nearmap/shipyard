@@ -1,0 +1,26 @@
+{
+  "skills": {
+    "reviewer": "sy:house-reviewer"
+  },
+  "ship": {
+    "gate": {
+      "repo_review": "separate"
+    }
+  },
+  "models": {
+    "max_effort": "max",
+    "agents": {
+      "gate": {
+        "model": "opus",
+        "effort": "high",
+        "min_model": "opus",
+        "min_effort": "high"
+      },
+      "repo-review": {
+        "model": "opus",
+        "effort": "high",
+        "min_effort": "high"
+      }
+    }
+  }
+}

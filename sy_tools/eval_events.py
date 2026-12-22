@@ -13,30 +13,29 @@ Commands:
 
 from __future__ import annotations
 
-# A hook runs this on whatever bare `python` is on `PATH`, so the import graph
-# stays stdlib-only and reaches nothing the MCP server needs. `sy_tools/usage.py`
-# is the sibling under the same constraint.
-from datetime import UTC, datetime
-import json
+# A hook runs this on whatever bare `python` is on `PATH`, so the import graph stays stdlib-only. It runs on
+# every tool call and is off by default, so what only an enabled log needs is imported where it is used.
 import os
-from pathlib import Path
 import sys
 
-from .config import ConfigError
-from .config import get as config_get
+from . import layer_scan
 
 SCHEMA = "shipyard.eval_events.v1"
 AGENT_TOOL_NAMES = {"Agent", "Task"}
 # Keyed by session id: an eval must read exactly one run, and a coarser key interleaves concurrent ones.
-EVENTS_ROOT = Path.home() / ".claude" / "shipyard" / "eval-events"
+EVENTS_ROOT = os.path.join(os.path.expanduser("~"), ".claude", "shipyard", "eval-events")
 
 
 def enabled() -> bool:
     """Whether the event log is on, per `debug.evals`; an unresolvable config leaves it off."""
+    if layer_scan.agreed("evals") == "false":
+        return False
+    from . import config  # startup time: the off path never needs the resolver
+
     try:
-        return bool(config_get("debug.evals"))
+        return bool(config.get("debug.evals"))
     # A misconfigured repo must cost a trace, not the tool call; `OSError` too — the resolver runs `git`.
-    except (ConfigError, OSError):
+    except (config.ConfigError, OSError):
         return False
 
 
@@ -59,6 +58,8 @@ def detail(tool_name: str, tool_input: dict) -> dict:
 
 
 def build_event(payload: dict) -> dict | None:
+    from datetime import UTC, datetime  # startup time
+
     session_id = str(payload.get("session_id") or "").strip()
     if not session_id:
         return None
@@ -81,17 +82,19 @@ def build_event(payload: dict) -> dict | None:
     return event
 
 
-def events_path(session_id: str) -> Path:
+def events_path(session_id: str) -> str:
     safe = "".join(ch for ch in session_id if ch.isalnum() or ch in "-_") or "unknown"
-    return EVENTS_ROOT / f"{safe}.jsonl"
+    return os.path.join(EVENTS_ROOT, f"{safe}.jsonl")
 
 
 def record(payload: dict) -> None:
+    import json  # startup time
+
     event = build_event(payload)
     if event is None:
         return
     path = events_path(event["session_id"])
-    path.parent.mkdir(parents=True, exist_ok=True)
+    os.makedirs(EVENTS_ROOT, exist_ok=True)
     line = json.dumps(event, separators=(",", ":"), sort_keys=True) + "\n"
     # O_APPEND keeps each small event write atomic on normal local filesystems.
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
@@ -109,6 +112,8 @@ def main() -> int:
         return 2
     if not enabled():
         return 0
+    import json  # startup time
+
     try:
         payload = json.load(sys.stdin)
     # A non-zero exit on an unparseable payload would interrupt the session this log exists to observe.

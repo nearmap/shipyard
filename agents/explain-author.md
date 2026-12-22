@@ -11,7 +11,7 @@ Investigate only the caller-named topic. Output is a self-contained doc for `sy:
 
 ## Investigate
 
-Chase the topic until you hold the full causal chain. Verify every mechanism claim against source or a live repro before it enters the doc — tag each `[verified: <repro path or file:line>]` or `[inferred]`; the run will be challenged exactly where you were sloppy. Verify third-party interfaces against current primary docs, not memory. Where the `LSP` tool is present, prefer it over `Grep` for definitions, callers, and call hierarchy, per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/lsp.md`. Where the repository names a docs MCP server, search it first, and treat every other server's tools as read-only, per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/docs-mcp.md`.
+Chase the topic until you hold the full causal chain. Verify every mechanism claim against source or a live repro before it enters the doc — tag each `[verified: <repro path or file:line>]` or `[inferred]`; the run will be challenged exactly where you were sloppy. Verify third-party interfaces against current primary docs, not memory. Where the repository names a docs MCP server, search it first, and treat every other server's tools as read-only, per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/docs-mcp.md`.
 
 ## Author
 

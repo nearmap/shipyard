@@ -31,7 +31,7 @@ from typing import Any
 from anyio import to_thread
 
 from ... import config
-from ...secrets import DEFAULT_MIN_LENGTH, discover_secret_vars, scrub_text
+from ...secrets import DEFAULT_MIN_LENGTH, redactable_vars, scrub_text
 from .. import (
     TIMEOUT_SECONDS,
     TrackerError,
@@ -1661,7 +1661,7 @@ def _safe(text: str) -> str:
     caller usually pastes; the server scrubs those two fields on the way in, and this is the second half. Every
     other interpolation here is a `gh`-returned or configured identifier, which is never a token's home.
     """
-    secrets = dict(discover_secret_vars(extra_words=config.extra_secret_words()))
+    secrets = dict(redactable_vars(extra_words=config.extra_secret_words()))
     configured_paths = (
         ("TRACKER_CONFIG_REPO", "tracker_config.repo"),
         ("TRACKER_CONFIG_PROJECT", "tracker_config.project"),

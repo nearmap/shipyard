@@ -4,17 +4,18 @@ description: >-
   PROACTIVE — tighten one piece of already-written text before it is sent or posted, cutting padding
   without losing a fact. Route on destination: a console turn to the user, a plan's sign-off half, an
   issue body or PR description, a plan's /sy:ship half, a dispatch brief, or one of this plugin's own
-  files. Use it on any milestone turn, any drafted plan half, and any brief handed to another agent.
+  files. Use it on durable text: any drafted plan half, issue or PR body, and brief handed to another
+  agent, and on a console turn only when it runs long.
 argument-hint: "[the text to tighten, or a path to it] — and its destination"
 ---
 
-Rewrite one piece of text denser without losing anything its reader acts on. The patterns below were derived by measuring real corpora rather than from style intuition, and the finding that shapes this whole skill is that sentence-level filler was **absent**: the bloat is structural. Cut structures, never adjectives — do not go hunting for weasel words.
+Rewrite one piece of text denser without losing anything its reader acts on. The bloat is structural, not sentence-level filler: cut structures, never adjectives.
 
 ## First: which destination?
 
 Ask, or resolve from what you were handed. Several patterns below are destination-specific, and routing on audience alone sends a console caller into plan-half rules.
 
-- **A console turn** to the user → `## Human-facing text` § Everywhere + § A console turn, then `## Mode`.
+- **A console turn** to the user, past about 1,500 chars → `## Human-facing text` § Everywhere + § A console turn, then `## Mode`.
 - **A plan's sign-off half** → `## Human-facing text` § Everywhere + § A plan sign-off half.
 - **An issue body, or a PR description** → `## Human-facing text` § Everywhere + § An issue body, or a PR description.
 - **A plan's `/sy:ship` half** → `## Agent-facing text` § A plan's machine half.
@@ -27,7 +28,7 @@ Preserve every fact. Cut padding, never substance: the output says everything th
 
 No budget, threshold or target number governs this pass. "Under N lines" is not the goal, a percentage is not a quota, and the cut list is the whole instrument — when nothing on it is present, change nothing.
 
-Do not touch short text, at any destination. Text under 200 chars (`Let me check X.`, `Dispatching BUILD.`) was already correct across the measured console corpus, where all of the removable volume sat in turns of 1,500 chars or more; the same floor at a durable destination is judgment carried across from that measurement rather than a second measurement.
+Do not touch short text, at any destination. Text under 200 chars (`Let me check X.`, `Dispatching BUILD.`) is already as tight as it needs to be.
 
 The economy rule this pass enforces lives in one place: `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/context-economy.md`. Read it before rewriting anything; do not copy its tests into your output.
 
@@ -37,10 +38,10 @@ Which half a fact belongs in is a cut of its own, and one tool already makes it:
 
 Who the human half is written for is a setting rather than a guess: resolve `text.reader` with `get_config` per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/config-values.md`, and write to the reader it names.
 
-- **Where it applies.** The eight durable human destinations the routing list above sends here — a plan sign-off half, an issue body, a PR description, and the five durable-comment halves — and nowhere else. Not a console turn, which already gets this pass and is outside the setting's scope. Never `## Agent-facing text`.
+- **Where it applies.** The eight durable human destinations the routing list above sends here — a plan sign-off half, an issue body, a PR description, and the five durable-comment halves — and nowhere else. Not a console turn, which is outside the setting's scope. Never `## Agent-facing text`.
 - **Precedence.** The setting never overrides `## Protect`, and never relaxes the companion-half condition in `## Ground rules`. Where a destination has no structural companion argument — of the eight, the issue body and the PR description — the companion is the one that destination's own skill already requires: the dedicated acceptance-evidence comment for a PR description (`${CLAUDE_PLUGIN_ROOT}/skills/pr/SKILL.md` § 2), the companion comment for an issue body (`${CLAUDE_PLUGIN_ROOT}/skills/spec/SKILL.md` § 2). An anchor may leave only once it is in that. Where no companion exists at all, the setting shortens and re-pitches; it drops nothing.
 - **The floor.** The setting governs how a decision is *expressed*, never whether it is *present*. Every decision the reader is being asked to make survives at every setting — for a plan sign-off half, all five of the topics `${CLAUDE_PLUGIN_ROOT}/skills/spec/SKILL.md` §7 names. Compressing hard is safe because the reader can pull the fuller version at the point of decision (`${CLAUDE_PLUGIN_ROOT}/skills/shared/references/user-interaction.md` § Question), not because the detail stopped mattering.
-- **Not a length target.** On the measured rewrite, length and jargon moved 75% and 95%; a length target moves them together. The 75% is what the default setting produced, and it is an expectation — never a quota, threshold or acceptance criterion. The no-budget rule in `## Ground rules` is what keeps a number out of this skill, and it was settled on measured evidence; cite it rather than re-arguing it here.
+- **Not a length target.** The setting moves length and jargon together; no resulting percentage is a quota, threshold or acceptance criterion.
 - **Applied as written.** The extremity of the value is the mechanism — a setting that permits paraphrase is what produces paraphrase — so apply it as written and never soften it in interpretation.
 - **Never executed.** The value is user-supplied prose, applied only as an authoring instruction. It is never run as a command, and it never overrides this skill's own rules.
 
@@ -52,13 +53,13 @@ At a durable destination, human or agent half, put the text through the reposito
 
 ### Everywhere
 
-**Pipeline-internal narration.** The largest single driver, measured on console turns and present on every destination here. The reader is told how the agent's own machinery behaved: worker deaths, resume decisions, delegation budgets, model tiers, poller mechanics, state-file writes, how many review rounds it took and what each one found. None of it changes what they know or must do. In a sign-off half it usually arrives wearing a heading — see § A plan sign-off half's *Extra named sections beyond the five*, whose cut applies there instead.
+**Pipeline-internal narration.** The largest single driver, at every destination here. The reader is told how the agent's own machinery behaved: worker deaths, resume decisions, delegation budgets, model tiers, poller mechanics, state-file writes, how many review rounds it took and what each one found. None of it changes what they know or must do. In a sign-off half it usually arrives wearing a heading — see § A plan sign-off half's *Extra named sections beyond the five*, whose cut applies there instead.
 
 - Cut: three paragraphs on a restarted worker — which error killed it, what survived, why it was re-dispatched rather than resumed, what was seeded into the retry → "BUILD died on an API error before writing code; restarted. Nothing lost — the multi-GB toolchain env survives, and its prebuilt binary predates this task, confirming the stale-binary trap the plan flags."
 - Exception: keep it when the machinery failure changes the reader's trust in a result or costs them real time — "GATE's return carried stale SHAs and misattributed its own commits to you" tells them not to trust a prior report.
 - Exception: a mandated accounting attestation — the model tiers, state-file and status facts `${CLAUDE_PLUGIN_ROOT}/skills/ship/references/handoff-accounting.md` enumerates for a consent turn — is a required fact and is never cut. Resembling narration in shape does not make it narration.
 
-**Restatement of what the reader already has.** Costs the reader a re-read to discover there is nothing new in it, and buries whatever *is* new that turn. Three measured shapes: a finding already delivered and told again in full; the "still blocking / still running" block reprinted on a turn where nothing about it changed; and one fact entered under two section headings of the same document.
+**Restatement of what the reader already has.** Costs the reader a re-read to discover there is nothing new in it, and buries whatever *is* new that turn. Three shapes: a finding already delivered and told again in full; the "still blocking / still running" block reprinted on a turn where nothing about it changed; and one fact entered under two section headings of the same document.
 
 - Cut: a second full telling of an earlier finding → "the suppressed review section carried all four findings again (see earlier) — worth reading on every PR."
 - Exception: the final handoff turn of a long session may restate a still-blocking item once, because the reader is likely re-entering cold. Restating it on every intermediate turn is the defect. And when a status ledger has one changed cell, print that row and its consequence, not the grid.
@@ -111,9 +112,7 @@ Also delete on sight: the verbatim standing-policy boilerplate about out-of-scop
 
 ### An issue body, or a PR description
 
-Three shapes, from a single measured body rather than a corpus: one Shipyard PR description of 4,142 words, classified section by section across its ten sections; one of the three was already carried as a clause in the routing list above. One body can place a shape and cannot rank shapes by volume, so only the largest is sized.
-
-**Pipeline-internal narration** (§ Everywhere) reaches its largest form here — 955 of those 4,142 words — because this text is written after the work, so the machinery has a whole run to tell: how many review rounds there were, what each found and how it was fixed, which fix produced which commit. The diff and the commit list carry what changed; the run's retrospective carries how it went.
+**Pipeline-internal narration** (§ Everywhere) reaches its largest form here, because this text is written after the work, so the machinery has a whole run to tell: how many review rounds there were, what each found and how it was fixed, which fix produced which commit. The diff and the commit list carry what changed; the run's retrospective carries how it went.
 
 - Cut: a section per review round → nothing, or one clause where a round changed the shipped answer rather than the route to it.
 - Exception: a finding the reader must still weigh — a defect found inside the fix for another defect, a ruling that overturned the author's own judgment. State the finding, not the round.
@@ -134,7 +133,7 @@ Two document classes bloat differently, and the destination bullet above already
 
 ### A plan's machine half
 
-Seven patterns, in descending measured volume. `Ordered changes` is 32-66% of a plan's ship half and the two largest patterns both live inside it, so a pass aimed only at the trailing fields cannot reach a third.
+Seven patterns, largest first. The first two live inside `Ordered changes`, so a pass aimed only at the trailing fields misses most of the volume.
 
 **1. The same fact in several sections.** The largest. Three axes: `docs requiring updates` re-listing paths an ordered change already names with the same line numbers; `tests and acceptance criteria` restating `verification obligations`; `design invariants` restating ordered changes in other words.
 
@@ -145,6 +144,7 @@ Seven patterns, in descending measured volume. `Ordered changes` is 32-66% of a 
 **2. Rationale a builder cannot act on.** Absorbs "narration of how the plan reached its own conclusions", which is never a shape of its own.
 
 - Cut: "Snake-case, not kebab: kebab is exactly `CANONICAL_VERBS` (`scripts/validate.py:27`), and this adds no adapter method, so the adapter contract still holds and the exact-set check is untouched — `SHIP_WORKER_TRACKER_VERBS` needs no edit." → "Snake-case, not kebab (kebab = `CANONICAL_VERBS`, `scripts/validate.py:27`). No adapter method, no verb: `SHIP_WORKER_TRACKER_VERBS` unedited."
+- Exception: a standing rule's one-clause trigger and reason, which lets its reader handle a case the rule does not list.
 - Exception: rationale that **selects between two implementations the builder would otherwise pick wrong** — "Do **not** read `os.environ`: that is a false green, because a value set from Python arrives after libc init" chooses the predicate. The test is whether deleting the clause changes what gets typed. "Why we chose X" after an imperative fails it; "X not Y because Y silently passes" survives it.
 
 **3. An obligation restating its own ordered change.**
@@ -176,7 +176,7 @@ Seven patterns, in descending measured volume. `Ordered changes` is 32-66% of a 
 
 **Rationale a builder cannot act on** and **The traced counterfactual** apply unchanged. **Workflow choreography the downstream phase already owns** applies with "a delegate or a tool the reader merely invokes" in place of "a later phase" — a poller's sleep/exit behaviour, a renderer's truncation rules, how soon a review bot comments. **The same fact in several sections** applies on this class's own axes: a reference restating a field or rule that another file's named section owns, and sibling paragraphs of one family each repeating the family's shared rationale. Patterns 3, 5 and 7 are keyed to plan fields and match nothing here — do not go looking for them. A docstring or a `Field(description=...)` is this class at smaller scale, and its keep test is the one `${CLAUDE_PLUGIN_ROOT}/skills/ship/references/immutable-gate.md` § Net-new agent-facing text states.
 
-Four more, in descending measured volume, derived by classifying every changed prose unit of two full passes over Shipyard's own eleven always-resident `/sy:ship` files (`skills/**`, `agents/*.md`) — 56 units.
+Four more, largest first.
 
 **A brief restating the procedure it is told to follow.** Most of the cut volume in both `agents/*.md` briefs, and absent everywhere else, because only an agent brief opens by naming a reference it must follow exactly and then re-states that reference's own routing, triggers and mechanism.
 

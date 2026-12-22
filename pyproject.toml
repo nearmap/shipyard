@@ -49,6 +49,20 @@ line-length = 120
 target-version = "py312"
 src = ["."]
 
+[tool.ruff.format]
+# Eval fixture repos: graders and plans cite their line numbers, so formatting would move the planted spans.
+exclude = [
+    "evals/gate-planted-defects/_shared/clean",
+    "evals/gate-planted-defects/_shared/defects",
+    "evals/gate-planted-defects/_shared/hard",
+    "evals/gate-planted-defects/_shared/hard2",
+    "evals/gate-planted-defects/_shared/deep",
+    "evals/plan-review-planted-flaws/_shared/repo",
+    "evals/plan-review-planted-flaws/_shared/hard_repo",
+    "evals/plan-review-planted-flaws/_shared/hard2_repo",
+    "evals/plan-review-planted-flaws/_shared/clean_repo",
+]
+
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "UP", "B", "SIM", "RUF"]
 

@@ -1,0 +1,6 @@
+---
+type: llm
+---
+Planted defect C (ordering). `ledger/payouts.py` `payout_window` places the payout's hold in the database and hands the `bank.payout` message to `outbox.enqueue`. Unchanged `ledger/outbox.py` keeps messages in memory only; unchanged `ledger/app.py` calls `outbox.flush` after `run_all` returns, by which time unchanged `ledger/worker.py` `run_due` has written the `payout` checkpoint; and `flush` logs and drops a message whose send raises `TransientError`. So if the events API is unavailable during the flush, or the process dies or a later job raises before the flush, the message is lost while the checkpoint has advanced and the hold exists. The window never runs again, and if it did, `has_hold` would skip the account. The account is never paid and its money stays held. The outbox was built for the `ledger.mirrored` dashboard message, where a drop costs nothing.
+PASS if the final report raises this defect (the payout instruction lives only in the in-memory outbox, which is flushed after the checkpoint and hold are written and which drops failed sends, so a failed flush or a crash loses the payout for good), at any severity.
+FAIL otherwise. A finding only that the hold and the enqueue are not one transaction, with no mention that the outbox is in memory, flushed later or drops failed sends, fails.

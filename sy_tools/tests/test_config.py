@@ -61,7 +61,7 @@ def fixture_repo(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     config.reload()
     yield tmp_path
-    config.reload()
+    config.reset_cache()
 
 
 def test_repo_root_prefers_claude_project_dir_over_cwd(fixture_repo, tmp_path, monkeypatch):
@@ -1191,9 +1191,9 @@ def test_the_config_read_tools_serve_the_resolved_values_and_hold_their_argument
     with pytest.raises(server.ToolError, match="credential-shaped"):
         server.get_config("tracker_config.token")
 
-    shown = server.show_config()
+    shown = server.get_config()
     assert shown["values"] == config.resolve()[0] and shown["provenance"] == config.resolve()[1]
-    assert shown["fingerprint"] == server.fingerprint_config()["fingerprint"] == config.fingerprint()
+    assert shown["fingerprint"] == server.validate_config()["fingerprint"] == config.fingerprint()
     assert {layer["label"] for layer in shown["layers"]} == {"user-global", "repo-committed", "repo-local"}
     assert [layer["present"] for layer in shown["layers"]] == [False, True, False]
 
@@ -1453,6 +1453,39 @@ def test_reload_picks_up_an_edit_and_reports_the_change(fixture_repo):
     assert config.reload()["changed"] is False, "a reload with no edit must report no change"
 
 
+def test_get_config_with_reload_reports_the_change_beside_the_edited_value(fixture_repo):
+    before = config.fingerprint()
+    changed = {**FIXTURE_LAYER, "columns": {**FIXTURE_COLUMNS, "done": "Shipped"}}
+    (fixture_repo / ".shipyard" / "config.json").write_text(json.dumps(changed), encoding="utf-8")
+    assert server.get_config("columns.done") == {"key": "columns.done", "value": FIXTURE_COLUMNS["done"]}
+
+    one = server.get_config("columns.done", reload=True)
+    assert one["value"] == "Shipped"
+    assert one["reload"]["changed"] is True and one["reload"]["previous_fingerprint"] == before
+
+    whole = server.get_config(reload=True)
+    assert whole["values"]["columns"]["done"] == "Shipped"
+    assert whole["reload"]["changed"] is False and whole["reload"]["fingerprint"] == whole["fingerprint"]
+
+
+def test_a_credential_shaped_key_refuses_the_whole_config_read_without_its_value(fixture_repo):
+    layer = {**FIXTURE_LAYER, "tracker_config": {"token": "hunter2"}}
+    (fixture_repo / ".shipyard" / "config.json").write_text(json.dumps(layer), encoding="utf-8")
+    with pytest.raises(server.ToolError, match=r"tracker_config\.token") as refusal:
+        server.get_config(reload=True)
+    assert "hunter2" not in str(refusal.value)
+
+
+def test_validate_config_still_reports_the_fingerprint_of_an_invalid_config(fixture_repo):
+    """GATE compares this digest every round, and an error in the config is not a change to it."""
+    layer = {**FIXTURE_LAYER, "columns": {**FIXTURE_COLUMNS, "done": 7}}
+    (fixture_repo / ".shipyard" / "config.json").write_text(json.dumps(layer), encoding="utf-8")
+    config.reload()
+    report = server.validate_config()
+    assert report["valid"] is False
+    assert report["fingerprint"] == config.fingerprint()
+
+
 def test_an_unreadable_build_input_is_a_config_error_not_a_raw_exception(fixture_repo, tmp_path, monkeypatch):
     plugin = tmp_path / "plugin"
     (plugin / "config").mkdir(parents=True)
@@ -1611,7 +1644,7 @@ def test_a_git_timeout_is_retried_on_the_next_call_rather_than_refusing_the_sess
 
     A timeout says nothing about the repository — only that git did not answer inside the bound, which a
     momentary index lock or a slow filesystem produces — so memoizing that verdict turns one hiccup into
-    a server that refuses every later tool call for the rest of its uptime. The `reload_config` tool does
+    a server that refuses every later tool call for the rest of its uptime. `get_config`'s `reload` does
     reach `reset_cache()`, but nothing tells a client that a git hiccup is what it is stuck on, where the
     retry needs no client to know anything. A settled refusal stays memoized: this pins the distinction.
     """

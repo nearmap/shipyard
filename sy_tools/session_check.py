@@ -6,7 +6,8 @@ Commands:
       When the prompt runs a skill bound under `models.sessions`, compare the session's newest assistant record
       (`message.model`, `effort`) with that binding (its model only when it names one) and print a `systemMessage`
       naming what to switch to. Silent when they match or the prompt runs no bound skill. A session with no reply
-      yet cannot be checked, and says so. A version that cannot be recorded is said in the same message.
+      yet cannot be checked, and says so. A version that cannot be recorded is said in the same message. The same
+      process gives the model the reminder `advisories.note_stop` left when the last turn asked the user in prose.
 """
 
 from __future__ import annotations
@@ -17,9 +18,11 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+from typing import Any
 
 from . import config, session_versions
 from .dispatch_check import SYNTHETIC
+from .guards import advisories
 
 SKILL_PROMPT = re.compile(r"^\s*/(?:sy:)?(\w[\w-]*)\b")
 
@@ -34,8 +37,12 @@ def main() -> int:
         _record_version(str(event.get("session_id") or "")),
         check(str(event.get("prompt") or ""), Path(str(event.get("transcript_path") or ""))),
     ]
-    if said := "\n".join(n for n in notices if n):
-        print(json.dumps({"systemMessage": said}))
+    said = "\n".join(n for n in notices if n)
+    out: dict[str, Any] = {"systemMessage": said} if said else {}
+    if reminder := advisories.take_reminder(event):
+        out["hookSpecificOutput"] = {"hookEventName": "UserPromptSubmit", "additionalContext": reminder}
+    if out:
+        print(json.dumps(out))
     return 0
 
 

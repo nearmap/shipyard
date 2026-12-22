@@ -208,6 +208,17 @@ than narrowing it, which is why it is worth fixing here rather than deferring wi
 known gaps: this hook gates every review agent."""
 
 
+_ADVISED = re.compile(r"\bsleep |\bgh (?:pr|api) ")
+"""The commands `advisories.bash_warning` may have something to say about."""
+_STREAM_EDITOR = re.compile(r"""\b(sed(?=\s)|perl(?=\s+-))((?:'[^']*'|"(?:\\.|[^"\\])*"|\\.|[^;&|\n'"\\])*)""", re.S)
+"""A `sed` or `perl` call and its words: a separator inside quotes, as in `'s/(a|b)/c/'`, does not end them."""
+_IN_PLACE = {
+    "sed": re.compile(r"-[bEnrsuz]*i.*|--in-place(?:=.*)?", re.S),
+    "perl": re.compile(r"-[0-7aFlnpsStTuUwWX]*i.*", re.S),
+}
+"""The in-place flag, bundled or not, with any backup suffix: `-i`, `-i.bak`, `-ni`, `-Ei`, `-0pi`."""
+
+
 def deny(reason: str) -> None:
     print(
         json.dumps(
@@ -306,16 +317,20 @@ def main() -> None:
     if not isinstance(event, dict):
         return
     mode = arg if arg in REVIEW_MODES else _mode_from_event(event)
-    if mode not in REVIEW_MODES:
-        return  # fail open: the guard restricts only review agents, never the build agents
-    reason = decision(
-        mode,
-        event.get("tool_name", ""),
-        event.get("tool_input") or {},
-        event.get("cwd") or os.getcwd(),
-    )
+    tool, tool_input = event.get("tool_name", ""), event.get("tool_input") or {}
+    # fail open: the guard restricts only review agents, never the build agents
+    reason = decision(mode, tool, tool_input, event.get("cwd") or os.getcwd()) if mode in REVIEW_MODES else None
     if reason:
         deny(reason)
+    elif tool == "Bash" and _ADVISED.search(tool_input.get("command", "")):
+        _advise(event)
+
+
+def _advise(event: dict) -> None:
+    from . import advisories  # startup time: this process runs on every Bash call and every edit
+
+    if warning := advisories.bash_warning(event):
+        print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": warning}}))
 
 
 def _mode_from_event(event: dict) -> str | None:
@@ -333,7 +348,7 @@ def _retro_write_reason(mode: str, path: str, cwd: str) -> str | None:
 
 
 def _classify_bash(command: str, mode: str, cwd: str, root: Path | None) -> str | None:
-    if re.search(r"\bsed\s+-[^\n;]*i\b", command) or re.search(r"\bperl\s+-[^\n;]*pi\b", command):
+    if _edits_in_place(command):
         return f"{mode} review: in-place edit mutates files"
     for segment in re.split(r"[;&|\n]+", command):
         if mode in SANDBOX_WRITE_MODES and _removes_only_inside(segment, cwd, root):
@@ -360,6 +375,13 @@ def _classify_bash(command: str, mode: str, cwd: str, root: Path | None) -> str 
             f"({', '.join(sorted(SANDBOX_WRITE_MODES))}) under {_sandbox(root)}"
         )
     return None
+
+
+def _edits_in_place(command: str) -> bool:
+    """Whether a `sed` or `perl` call carries its in-place flag among its own words, up to the end of its segment."""
+    return any(
+        _IN_PLACE[tool].fullmatch(word) for tool, words in _STREAM_EDITOR.findall(command) for word in _tokens(words)
+    )
 
 
 def _segment_reason(segment: str) -> str | None:
@@ -771,7 +793,35 @@ def _run_cases(root: Path) -> None:
         ("gate", "Bash", {"command": 'echo x > "/dev/null)"'}, False),
         ("gate", "Bash", {"command": "echo x | tee src/a.py"}, True),
         ("gate", "Bash", {"command": "cd /tmp && git commit -m x"}, True),
-        ("gate", "Bash", {"command": "sed -i 's/a/b/' src/a.py"}, True),
+        *[
+            ("gate", "Bash", {"command": command}, True)
+            for command in (
+                "sed -i 's/a/b/' src/a.py",
+                "sed -i.bak 's/a/b/' src/a.py",
+                "sed -ni '1,5p' src/a.py",
+                "sed -Ei 's/a/b/' src/a.py",
+                "sed --in-place=.bak 's/a/b/' src/a.py",
+                "sed -E 's/(a|b)/c/' -i src/a.py",
+                "grep -rl a src | xargs sed -i 's/a/b/'",
+                "find src -name '*.py' -exec sed -n -i 1p {} +",
+                "bash -c \"sed -i 's/a/b/' src/a.py\"",
+                "perl -pi -e 's/a/b/' src/a.py",
+                "perl -0pi.bak -e 's/a/b/' src/a.py",
+                "perl -i -pe 's/a/b/' src/a.py",
+            )
+        ],
+        # A later `i` at a word end is not the in-place flag.
+        *[
+            ("gate", "Bash", {"command": command}, False)
+            for command in (
+                "sed -n 1,80p x.py | grep -i y",
+                "sed -n 1,5p scripts/a-ci",
+                "sed -e 's/x -i y/z/' src/a.py",
+                "sed -n 1,5p a.py && rg -i foo src/",
+                "perl -ne 'print if /a|b/' src/a.py | grep api",
+                "perl -pe 's/api/x/' src/pi",
+            )
+        ],
     ]
     for mode, tool, tool_input, want_deny in cases:
         got = decision(mode, tool, tool_input, cwd="/repo")

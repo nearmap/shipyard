@@ -46,7 +46,6 @@ Repo overlay: when the dispatch names a `severity_overlay_path`, read that file 
 First verify worktree HEAD equals `REVIEWED_SHA`; otherwise return `BLOCKED: review scope moved`. Then call `review_bundle` once (worktree, both SHAs, the purpose as `description`, the ship's task key when named, and `STANDARDS_REVIEWED_SHA` and `STANDARDS_SOURCES` when the dispatch names both); read its files, never rebuild the diff, and pass its path to each reviewing delegate.
 
 - Small cohesive scope: read diff/module/context directly. Large/verbose scope: `sy:sweep` to map — never point `sy:sweep` at the tracker — then `sy:hunt` by coherent area; at most the resolved `limits.max_depth_agents` cap in flight — resolve per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/config-values.md`. Seed their prompts with known anchors and already-covered ground.
-- Where the `LSP` tool is present, prefer it over `Grep` for definitions, callers, and call hierarchy, per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/lsp.md`.
 - Where the repository names a docs MCP server, search it first, and treat every other server's tools as read-only, per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/docs-mcp.md`.
 - Agent findings are candidates: read decisive spans before promotion. Every non-obvious bug candidate gets `sy:hunt` refute mode; drop killed candidates.
 - On a focused delta seeded with the previous round's accepted findings, check each was fixed at `REVIEWED_SHA`; one that was not is a finding with its original key.

@@ -49,7 +49,7 @@ plan_path: <absolute path the parent's `plan_file` call reported>
 plan_comment_id: <the comment id that call reported>
 plan_version: <the version that call reported>
 ship_base_sha: <fresh origin/main>
-config_fingerprint: <the `fingerprint` that `fingerprint_config {}` reports>
+config_fingerprint: <the `fingerprint` that `validate_config {}` reports>
 pr: null
 head_sha: null
 ci_green_sha: null

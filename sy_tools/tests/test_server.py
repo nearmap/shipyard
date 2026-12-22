@@ -40,13 +40,13 @@ TOOL_NAMES = {
     "check_env",
     "create-issue",
     "find-issues",
-    "fingerprint_config",
     "get-issue",
     "get_config",
     "link-parent",
     "memory_add",
     "memory_list",
     "memory_refute",
+    "memory_remove",
     "report_problem",
     "memory_search",
     "plan_file",
@@ -54,7 +54,6 @@ TOOL_NAMES = {
     "post-log",
     "pr_comment",
     "preflight",
-    "reload_config",
     "retro_analyze",
     "retro_collate",
     "retro_facets",
@@ -72,7 +71,6 @@ TOOL_NAMES = {
     "ship_gate_round",
     "ship_phase",
     "ship_state_update",
-    "show_config",
     "type-convert",
     "update-issue",
     "usage_summarize",
@@ -1586,6 +1584,12 @@ async def test_pr_comment_scrubs_the_body_and_forwards_every_argument(monkeypatc
     assert _payload(result)["scrub"]["redactions"] == 2, _payload(result)
     assert FAKE_SECRET not in str(result), "the result disclosed the value it had just redacted"
 
+    async with mcp.Client(server.mcp) as client:
+        split = {**arguments, "body": "Two findings.", "agent_detail": f"HEAD {FAKE_SECRET}"}
+        assert (await client.call_tool("pr_comment", split)).is_error is False
+    lead, _, detail = sent[-1][1].partition(server._AGENT_DETAIL_OPEN)
+    assert (lead, detail) == ("Two findings.", f"HEAD <REDACTED:{FAKE_SECRET_VAR}>\n\n</details>\n"), sent[-1]
+
     def refuse(*_args):
         raise server.pr_comments.CommentError("refused: may already be posted")
 
@@ -2379,13 +2383,17 @@ def test_get_config_refuses_an_unknown_key_unless_a_default_or_optional_covers_i
 @pytest.mark.parametrize(
     ("kwargs", "match"),
     [
-        ({}, "either `key` or `keys`"),
+        ({"keys": ()}, "is empty"),
+        ({"key": " "}, "is empty"),
         ({"key": "columns.ready", "keys": ("worktree.root",)}, "either `key` or `keys`"),
         ({"keys": ("columns.ready", " ")}, "'keys' is required"),
+        ({"repo": "/elsewhere"}, "apply to named keys"),
+        ({"optional": True}, "apply to named keys"),
+        ({"key": "columns.ready", "repo": "/elsewhere", "reload": True}, "this session's own config"),
     ],
-    ids=["neither", "both", "blank entry"],
+    ids=["empty keys", "blank key", "both", "blank entry", "repo alone", "optional alone", "repo with reload"],
 )
-def test_get_config_refuses_a_call_that_names_no_readable_key(fixed_config, kwargs, match):
+def test_get_config_refuses_arguments_that_do_not_say_what_to_read(fixed_config, kwargs, match):
     with pytest.raises(server.ToolError, match=match):
         server.get_config(**kwargs)
 

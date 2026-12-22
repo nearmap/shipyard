@@ -89,3 +89,10 @@ def test_the_feedback_markdown_lists_problem_reports():
     md = retro._feedback_md(disc)
     assert "## Problem reports (1)" in md
     assert "- 3x guard blocked push (where: unknown; runs: r1, r2)" in md
+
+
+def test_a_once_report_is_logged_once_per_run():
+    for run in ("s-1", "s-1", "s-2"):
+        problems.record("waits by hand", "main session", run, once=True)
+    today = datetime.now(UTC).date()
+    assert [(g["count"], g["runs"]) for g in problems.grouped(today, today)] == [(2, ["s-1", "s-2"])]

@@ -151,11 +151,10 @@ def test_stop_blocks_are_bounded(tmp_path: Path, reports) -> None:
 
 
 def test_the_advice_can_be_followed(tmp_path: Path) -> None:
-    ours = _handback(tmp_path, _launched(), "sy:debate")["hookSpecificOutput"]["permissionDecisionReason"]
-    assert "TaskStop" not in ours, "agent_tool_guard refuses TaskStop to a Shipyard agent"
+    for agent in ("sy:debate", "general-purpose"):
+        reason = _handback(tmp_path, _launched(), agent)["hookSpecificOutput"]["permissionDecisionReason"]
+        assert "TaskStop" in reason, reason
     assert stop_guard.WAIT_SECONDS < 180, "Claude Code moves a longer foreground command to the background"
-    other = _handback(tmp_path, _launched(), "general-purpose")["hookSpecificOutput"]["permissionDecisionReason"]
-    assert "TaskStop" in other, other
 
 
 def test_every_unchecked_return_is_recorded(tmp_path: Path, reports, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -29,7 +29,7 @@
         ]
       },
       {
-        "matcher": "^(Agent|Task|mcp__plugin_sy_sy__.*|mcp__sy__.*|SendMessage|TaskStop|Cron.*|RemoteTrigger|PushNotification|EnterWorktree|ExitWorktree|ListAgents|Monitor|PowerShell)$",
+        "matcher": "^(Agent|Task|mcp__plugin_sy_sy__.*|mcp__sy__.*|SendMessage|Cron.*|RemoteTrigger|PushNotification|EnterWorktree|ExitWorktree|ListAgents|Monitor|PowerShell)$",
         "hooks": [
           {
             "type": "command",

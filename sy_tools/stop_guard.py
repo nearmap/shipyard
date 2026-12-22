@@ -25,7 +25,6 @@ import sys
 from typing import Any
 
 from . import config, problems
-from .guards.actor import event_agent
 
 MARKER = "sy stop_guard:"
 MAX_BLOCKS = 6
@@ -89,7 +88,7 @@ def decide(event: dict[str, Any]) -> dict[str, Any] | None:
     if spent >= bound:
         return _record(event, f"{act} let through after {bound} refusals with a background agent still running")
     _record(event, f"{act} refused: background agent still running")
-    reason = _reason(pending, None if handback else Path(str(path)).parent, may_stop_tasks=event_agent(event) is None)
+    reason = _reason(pending, None if handback else Path(str(path)).parent)
     if handback:
         return {
             "hookSpecificOutput": {
@@ -225,7 +224,7 @@ def _handback_transcript(event: dict[str, Any]) -> str | None:
     return str(Path(str(session)).with_suffix("") / "subagents" / f"agent-{agent}.jsonl")
 
 
-def _reason(pending: list[Launch], transcripts: Path | None, *, may_stop_tasks: bool) -> str:
+def _reason(pending: list[Launch], transcripts: Path | None) -> str:
     """Why the return is refused and how to wait: by ending the turn, or on the files in `transcripts` when headless."""
     lines = [
         f"{MARKER} an agent you launched is still running, and returning now loses its report. Running:",
@@ -245,8 +244,7 @@ def _reason(pending: list[Launch], transcripts: Path | None, *, may_stop_tasks: 
             "Exit code 124 means one is still running: run the same command again."
         )
     lines.append("Use the reports, then return. If one never comes, return and say which is missing.")
-    if may_stop_tasks:
-        lines.append("An agent whose report you no longer need can be stopped with TaskStop instead.")
+    lines.append("An agent whose report you no longer need can be stopped with TaskStop instead.")
     return "\n".join(lines)
 
 

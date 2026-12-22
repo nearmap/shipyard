@@ -15,7 +15,7 @@ Config keys resolve per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/config-v
 
 ## Resolve gate model
 
-At the start of each round, compare `fingerprint_config {}`'s `fingerprint` with state's `config_fingerprint`. On a mismatch **stop and report**, since the review would run at quietly different settings; re-running `/sy:ship` takes up an intentional change. Then resolve live:
+At the start of each round, compare `validate_config {}`'s `fingerprint` with state's `config_fingerprint`, whatever its `valid` says. On a mismatch, or no `fingerprint` because the config cannot be resolved, **stop and report**, since the review would run at quietly different settings; re-running `/sy:ship` takes up an intentional change. Then resolve live:
 
 ```
 REVIEW_MODEL, REVIEW_EFFORT = the model and effort `agent_model {"name": "gate"}` reports
@@ -122,7 +122,7 @@ On `SPLIT_REQUIRED`, re-dispatch in the delegate's own partitions. For `VERDICT_
 
 **Applying them:**
 
-- Run each accepted fix's `ENUMERATE` before and after, and put `<root_cause_key>: <before> → <after>` in the commit message. Finish a non-zero after-count before the push, or explain it there per hit. Pass `ENUMERATE` to any `sy:slice`.
+- Run each accepted fix's `ENUMERATE` before and after, and give both counts for its `root_cause_key` in the commit message, in any form. Finish a non-zero after-count before the push, or explain it there per hit. Pass `ENUMERATE` to any `sy:slice`.
 - Fold a small, adjacent, low-risk out-of-scope finding into this round and record the scope extension in `accepted_deviations`; only a fix that earns its own ticket waits.
 - A finding that sets a lasting convention gets the standards edit in the same round (`${CLAUDE_PLUGIN_ROOT}/skills/ship/references/implementation.md`), so it is reviewed.
 - A finding or observation that contradicts a seeded memory anchor becomes a `MEMORY_REFUTE` candidate in the return and in state's `memory_refutations`, never carried forward or left to HANDOFF; the parent writes it.
@@ -150,7 +150,12 @@ This checkpoint is durable before the return; its SHA is pre-fix, so the return'
 
 ### Review threads
 
-**Repository reviewer's report.** When a pass returned a `REPO_REVIEW_REPORT` path, post that file as one standalone `pr_comment` before any `sy:gate-triage` call or fix: it records what the reviewer said, not what was decided. The comment names its `REVIEWED_SHA`, and a re-dispatch in the same scope checks for it before posting. Retry a failed post once, then return `blocked` naming the path.
+**Repository reviewer's report.** When a pass returned a `REPO_REVIEW_REPORT` path, post it as one standalone `pr_comment` before any `sy:gate-triage` call or fix: it records what the reviewer said, not what was decided. Which form depends on `gh repo view <the PR's base repository> --json visibility -q .visibility`:
+
+- `PRIVATE` or `INTERNAL`: the file itself.
+- `PUBLIC`, or no answer: a summary you write from the file. `body` says for a human how many findings there are at each severity and what each means; `agent_detail` lists each finding's severity and `file:line`, and `REVIEWED_SHA`. Both are public, so neither names an internal tool, skill, ticket, local path or a gap in live settings. A finding that cannot be told without one is counted, not described. The file stays in local scratch.
+
+Either comment names its `REVIEWED_SHA`, and a re-dispatch in the same scope checks for it before posting. Retry a failed post once, then return `blocked` naming the path.
 
 **Request.** When `ship.request_ci_reviewer` resolves true, a `/sy:pr` delegate requests the automated reviewer (`/sy:pr` §3) on the draft:
 

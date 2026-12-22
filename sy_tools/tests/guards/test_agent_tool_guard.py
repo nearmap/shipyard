@@ -39,6 +39,7 @@ WRITES = {
     "run_state",
     "memory_add",
     "memory_refute",
+    "memory_remove",
     "attachment-download",
     "usage_summarize",
     "worker_launch",
@@ -89,6 +90,7 @@ def bindings(monkeypatch) -> None:
         _event("Agent", "other:trace", "a1"),
         _event("mcp__plugin_sy_sy__get-issue", "sy:trace", "a1"),
         _event("Bash", "sy:trace", "a1"),
+        _event("TaskStop", "sy:slice", "a1"),
         _event("Agent", subagent_type="sy:gate", model="fable", effort="max"),
         _event("Agent", "sy:ship-gate", "a1", subagent_type="trace", model="fable", effort="max"),
         _event("Agent", subagent_type="sy:gate", model="opus", effort="max"),
@@ -109,6 +111,7 @@ def bindings(monkeypatch) -> None:
         "other plugin dispatch",
         "leaf read",
         "leaf built-in",
+        "stopping its own background loop",
         "dispatch at the binding",
         "dispatch above the binding",
         "frontier dispatch at the fallback",
@@ -175,8 +178,8 @@ async def test_every_registered_tool_is_marked_and_the_guard_reads_the_same_writ
     assert writes() == {n for n, w in server.TOOL_WRITES.items() if w}
 
 
-def test_the_write_set_is_exactly_the_thirty_four_writes() -> None:
-    assert len(WRITES) == 34
+def test_the_write_set_is_exactly_the_thirty_five_writes() -> None:
+    assert len(WRITES) == 35
     assert writes() == WRITES, writes() ^ WRITES
     assert {n for n, w in server.TOOL_WRITES.items() if w} == WRITES
 
@@ -237,7 +240,7 @@ def test_ship_gate_may_send_a_message_only_to_its_launching_parent(monkeypatch) 
     assert decision(_event("SendMessage", "sy:ship-gate", "a1", to="uds:/tmp/cc-socks/2.sock")) is not None
     assert decision(_event("SendMessage", "sy:ship-gate", "a1")) is not None
     assert decision(_event("SendMessage", "sy:gate", "a1", to=parent)) is not None, "every other agent stays denied"
-    assert decision(_event("TaskStop", "sy:ship-gate", "a1", to=parent)) is not None
+    assert decision(_event("Monitor", "sy:ship-gate", "a1", to=parent)) is not None
     monkeypatch.delenv(PARENT_ADDRESS)
     assert decision(_event("SendMessage", "sy:ship-gate", "a1", to="")) is not None, "no recorded parent, no exception"
 
@@ -249,7 +252,7 @@ def test_the_hook_matcher_hits_every_governed_tool_and_no_other() -> None:
     governed |= {f"{p}get-issue" for p in agent_tool_guard.SY_PREFIXES}
     missed = [t for t in governed if not re.search(matcher, t)]
     assert not missed, f"matcher misses {missed}"
-    hit = [t for t in ("TaskCreate", "TaskUpdate") if re.search(matcher, t)]
+    hit = [t for t in ("TaskCreate", "TaskUpdate", "TaskStop") if re.search(matcher, t)]
     assert not hit, f"matcher hits {hit}"
 
 
@@ -270,9 +273,24 @@ def test_an_omitted_model_or_effort_is_filled_with_the_binding_and_a_passed_one_
     assert out is not None and out["permissionDecision"] == "deny", "the effort given is still held to the floor"
     out = run(_event("Agent", "sy:ship-gate", "a1", subagent_type="sy:gate", prompt="p"))
     assert out is not None and out["permissionDecision"] == "allow", out
-    assert out["updatedInput"] == {"subagent_type": "sy:gate", "prompt": "p", "model": "fable", "effort": "max"}
+    prompt = "p" + agent_tool_guard.DOCS_STEP
+    assert out["updatedInput"] == {"subagent_type": "sy:gate", "prompt": prompt, "model": "fable", "effort": "max"}
     assert run(_event("Agent", subagent_type="sy:gate", model="fable", effort="max")) is None
     assert run(_event("Agent", subagent_type="general-purpose")) is None
+
+
+@pytest.mark.parametrize(
+    ("agent", "prompt", "added"),
+    [
+        ("sy:hunt", "Read the merge code.", True),
+        ("sy:hunt", "Call search_docs for tile masks first.", False),
+        ("sy:img-inspector", "Read the figure.", False),
+    ],
+)
+def test_a_specialist_brief_that_names_no_docs_search_gets_the_step(agent: str, prompt: str, added: bool) -> None:
+    args = {"subagent_type": agent, "prompt": prompt, "model": "opus", "effort": "high"}
+    want = {**args, "prompt": prompt + agent_tool_guard.DOCS_STEP} if added else None
+    assert agent_tool_guard._filled_input(_event("Agent", **args)) == want
 
 
 def test_a_fill_below_the_shipped_default_is_logged_and_a_passed_field_is_not(monkeypatch, tmp_path) -> None:

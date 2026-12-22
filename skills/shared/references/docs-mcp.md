@@ -8,7 +8,7 @@ A repository may connect no docs server, or one that is unreachable or still con
 
 ## Search the docs first
 
-When the repository's `CLAUDE.md` names a docs MCP server, search it before reading the files it covers, and follow that file's own rules for using it — session ids, hit verdicts, feedback on a search. What the docs say is a lead: code, `LSP` where you hold it, and `Grep` verify and deepen it, and the code wins where the two disagree.
+When the repository's `CLAUDE.md` names a docs MCP server, search it before reading the files it covers, and follow that file's own rules for using it — session ids, hit verdicts, feedback on a search. What the docs say is a lead: code and `Grep` verify and deepen it, and the code wins where the two disagree.
 
 ## Read only
 

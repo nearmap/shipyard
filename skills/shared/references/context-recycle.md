@@ -8,7 +8,7 @@ A resume reads only the newest tracker record under a heading, so each such reco
 
 ## After the line: checkpoint before you wait
 
-After that line has appeared, write the workflow's checkpoint at the boundary its Recycle section names. Do not suggest clearing the session for context size.
+After that line has appeared, write the workflow's checkpoint at the boundary its Recycle section names. Suggest clearing the session only there, and only with nothing in flight.
 
 ## When you ask to clear or hand over
 

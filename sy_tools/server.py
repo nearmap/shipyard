@@ -424,15 +424,7 @@ async def post_comment(
     """
     _required(issue=issue, human=human, agent_detail=agent_detail)
     (human, agent_detail), scrub = _scrub_texts(human, agent_detail)
-    for field, half in (("human", human), ("agent_detail", agent_detail)):
-        if _AGENT_DETAIL_TAG in half:
-            raise ToolError(
-                f"'{field}' already carries the section opening this tool writes. The tool — not the "
-                "caller — writes the boundary between the two halves, so a half cannot bring its own: "
-                "pass the two parts as content and let the tool compose the boundary. If you are "
-                "quoting an earlier comment, quote the part you mean rather than its whole body."
-            )
-    body = human.strip() + _AGENT_DETAIL_OPEN + agent_detail.strip() + _AGENT_DETAIL_CLOSE
+    body = _two_part("human", human, agent_detail)
     # Kept as a defensive backstop, not as routing: `post-log` assembles and validates its own body, and
     # what this catches here is a claim that is prose-only, malformed, or ambiguous — never a valid log.
     _validate_machine_log(body)
@@ -499,16 +491,26 @@ async def pr_comment(
         int | None,
         Field(description="A review comment id to reply to in its thread; omit for a top-level comment."),
     ] = None,
+    agent_detail: Annotated[
+        str,
+        Field(
+            description="Detail a future agent session needs and a human does not, posted collapsed below `body`; "
+            "empty for none. As public as `body` is."
+        ),
+    ] = "",
 ) -> dict[str, Any]:
     """Post a comment on a pull request, marked as written by an agent in the named session.
 
     The tool appends `<!-- shipyard:agent session=<id> -->` as the body's last line, so every agent comment
     carries the session that wrote it; a body already holding that marker is refused. The body is
-    credential-scrubbed first, and the stored body is read back and must equal the one sent. A correction
+    credential-scrubbed first, `agent_detail` included, and the stored body is read back and must equal the
+    one sent. The tool writes the boundary between the two, as `post-comment` does. A correction
     is a new comment, never an edit of a posted one.
     """
     _required(pr_url=pr_url, body=body, session=session)
-    (body,), scrub = _scrub_texts(body)
+    (body, agent_detail), scrub = _scrub_texts(body, agent_detail)
+    if agent_detail.strip():
+        body = _two_part("body", body, agent_detail)
     try:
         posted = await to_thread.run_sync(pr_comments.post, pr_url, body, session, reply_to)
     except pr_comments.CommentError as exc:
@@ -532,6 +534,20 @@ _AGENT_DETAIL_TAG = _AGENT_DETAIL_OPEN.strip()
 Derived from the constant rather than written out again, so it cannot be the copy that drifts. A body
 carrying it twice is a section nested in a section, and a tracker is free to render that by dropping
 the inner content — silently, and only in durable state — so the second one is refused at the door."""
+
+
+def _two_part(lead_field: str, lead: str, agent_detail: str) -> str:
+    """`lead` with `agent_detail` collapsed below it; a half that brings its own boundary is refused by field name."""
+    for field, half in ((lead_field, lead), ("agent_detail", agent_detail)):
+        if _AGENT_DETAIL_TAG in half:
+            raise ToolError(
+                f"'{field}' already carries the section opening this tool writes. The tool — not the "
+                "caller — writes the boundary between the two halves, so a half cannot bring its own: "
+                "pass the two parts as content and let the tool compose the boundary. If you are "
+                "quoting an earlier comment, quote the part you mean rather than its whole body."
+            )
+    return lead.strip() + _AGENT_DETAIL_OPEN + agent_detail.strip() + _AGENT_DETAIL_CLOSE
+
 
 _LEGACY_AGENT_DETAIL_TAG = "\n\n---\n\n*Below this line: for a future agent session, not for your judgment.*\n\n"
 """The flat separator `post-comment` wrote before the collapsed section replaced it.
@@ -1044,15 +1060,6 @@ async def attachment_update(
     return {"issue": issue, "evidence": evidence}
 
 
-@tool("reload_config", writes=False)
-def reload_config() -> dict[str, Any]:
-    """Re-read the Shipyard configuration layer chain from disk and replace the server's hot copy.
-
-    Reports whether the resolved values changed; never reports a value.
-    """
-    return config.reload()
-
-
 @tool("check_env", writes=False)
 def check_env(
     name: Annotated[
@@ -1077,7 +1084,9 @@ def check_env(
 def validate_config() -> dict[str, Any]:
     """Report every reason the resolved configuration would be rejected.
 
-    Side-effect-free, and never prints a secret value.
+    Side-effect-free, and never prints a secret value. Also reports `fingerprint`, a digest that moves only
+    when a resolved value or a shipped config input does; it is missing only when it cannot be computed,
+    which `errors` then explains.
     """
     errors = config.validate()
     # A config with two statuses under one column name validated clean here and then broke on the first
@@ -1107,13 +1116,13 @@ def validate_config() -> dict[str, Any]:
 @tool("get_config", writes=False)
 def get_config(
     key: Annotated[
-        str,
+        str | None,
         Field(description="One dotted config key to read, e.g. `columns.ready`, `worktree.root`. Give this or `keys`."),
-    ] = "",
+    ] = None,
     keys: Annotated[
-        tuple[str, ...],
+        tuple[str, ...] | None,
         Field(description="Several dotted keys to read in one call, reported under `values`. Give this or `key`."),
-    ] = (),
+    ] = None,
     default: Annotated[
         str,
         Field(
@@ -1129,43 +1138,51 @@ def get_config(
         str,
         Field(
             description="Absolute path of another git checkout to resolve against instead of this session's "
-            "repository. Refused when it names no checkout."
+            "repository. Refused when it names no checkout. Goes with `key` or `keys`."
         ),
     ] = "",
+    reload: Annotated[
+        bool,
+        Field(
+            description="Re-read this session's config layers from disk first, so an edit made since the server "
+            "started is seen by this and every later call. Not with `repo`, which is always read from disk."
+        ),
+    ] = False,
 ) -> dict[str, Any]:
-    """Read resolved configuration values by dotted key.
+    """Read the resolved configuration: one key, several keys, or all of it when neither is given.
 
     Resolution is the merged layer chain, so this is the only correct way to learn a setting: reading a
-    layer file directly misses whatever a higher layer overrode. Exactly one of `key` and `keys` is
-    given. A missing key raises unless `optional` is true or a non-empty `default` is given. A
-    credential-shaped key is refused outright: secrets are never read from a config file, and
-    `check_env` is how to ask about one.
+    layer file directly misses whatever a higher layer overrode. A missing key raises unless `optional` is
+    true or a non-empty `default` is given. With neither `key` nor `keys`, reports every value under `values`
+    with the layer each came from (`provenance`), the digest (`fingerprint`) and the layer files with whether
+    each is present (`layers`). An empty `key` or `keys` is refused, never read as a request for everything.
+
+    With `reload`, a `reload` entry beside the values says whether they changed and gives both digests. The
+    re-read stands even when the call then fails on a key.
+
+    A credential-shaped key is refused outright, and one anywhere in the configuration refuses the whole-config
+    read, naming only the key: `check_env` is how to ask about a secret.
     """
-    if bool(key.strip()) == bool(keys):
-        raise ToolError("give either `key` or `keys`, not both and not neither")
-    names = list(keys) or [key]
-    _required(keys=names)
+    if keys and key and key.strip():
+        raise ToolError("give either `key` or `keys`, not both")
+    names = list(keys) if keys else [key] if key and key.strip() else []
+    if not names and (key is not None or keys is not None):
+        raise ToolError("`key` or `keys` was given but is empty; name a key, or omit both to read the whole config")
+    if not names and (repo or optional or default):
+        raise ToolError("`repo`, `optional` and `default` apply to named keys; give `key` or `keys` with them")
+    if repo and reload:
+        raise ToolError("`reload` re-reads this session's own config; a `repo` read always comes from disk, so drop it")
+    if names:
+        _required(keys=names)
     fallback = {"default": default} if optional or default else {}
     try:
+        reloaded = {"reload": config.reload()} if reload else {}
+        if not names:
+            return {**config.show(), **reloaded}
         values = {k: config.get(k, repo=repo, **fallback) for k in names}
     except config.ConfigError as exc:
         raise ToolError(str(exc)) from None
-    return {"values": values} if keys else {"key": key, "value": values[key]}
-
-
-@tool("show_config", writes=False)
-def show_config() -> dict[str, Any]:
-    """Report every resolved configuration value together with the layer each one came from.
-
-    The whole resolved config at once, where `get_config` answers for one key. Also reports the
-    digest of the resolved values and the layer chain on disk with whether each file is present.
-    Refuses to report anything at all when the resolved configuration carries a credential-shaped
-    key, naming only the key.
-    """
-    try:
-        return config.show()
-    except config.ConfigError as exc:
-        raise ToolError(str(exc)) from None
+    return {**({"values": values} if keys else {"key": key, "value": values[names[0]]}), **reloaded}
 
 
 @tool("agent_model", writes=False)
@@ -1741,20 +1758,6 @@ def _load_state(state: Path) -> dict[str, Any]:
     return loaded
 
 
-@tool("fingerprint_config", writes=False)
-def fingerprint_config() -> dict[str, Any]:
-    """A stable digest of every resolved configuration value and the build inputs that steer them, disclosing neither.
-
-    Equal digests mean neither the resolved configuration nor `config/*.json` nor the `model:` and `effort:`
-    frontmatter of `agents/*.md` changed. A plugin commit that touches only skills, docs or scripts leaves
-    it alone.
-    """
-    try:
-        return {"fingerprint": config.fingerprint()}
-    except config.ConfigError as exc:
-        raise ToolError(str(exc)) from None
-
-
 SessionId = Annotated[
     str,
     Field(
@@ -1970,7 +1973,7 @@ async def worker_result(
 
 
 MEMORY_REFUSALS = (ValueError, config.ConfigError)
-"""What the memory store raises for the caller's own mistake, described once for all four tools.
+"""What the memory store raises for the caller's own mistake, described once for every memory tool.
 
 A rejected field and a `memory.dir` that will not resolve are both answers the caller has to see as a
 tool result, so they are surfaced as `ToolError`; anything else (an unwritable root, say) is a real
@@ -2083,6 +2086,29 @@ def memory_refute(
     """
     try:
         return {"path": str(memory.refute(title, evidence, correction))}
+    except MEMORY_REFUSALS as exc:
+        raise ToolError(str(exc)) from None
+
+
+@tool("memory_remove", writes=True)
+def memory_remove(
+    title: Annotated[str, Field(description="The stored lesson's exact title, as `memory_list` shows it.")],
+    reason: Annotated[
+        str,
+        Field(
+            description="One line on why the lesson is no longer needed: the code that now enforces it, or the "
+            "lesson that supersedes or duplicates it."
+        ),
+    ],
+) -> dict[str, Any]:
+    """Delete one stored lesson that is no longer needed, and its index line; returns what was removed.
+
+    For a lesson that code now enforces, that was superseded, or that duplicates another. A lesson that
+    observation contradicted goes to `memory_refute` instead, which keeps the claim as a warning. The title,
+    reason and date stay in `removed.jsonl` in the store.
+    """
+    try:
+        return memory.remove(title, reason)
     except MEMORY_REFUSALS as exc:
         raise ToolError(str(exc)) from None
 

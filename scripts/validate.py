@@ -269,7 +269,6 @@ REQUIRED = {
     "skills/ship/references/handoff-accounting.md",
     "skills/ship/references/merge-accounting.md",
     "skills/shared/references/image-inspection.md",
-    "skills/shared/references/lsp.md",
     "skills/shared/references/docs-mcp.md",
     "skills/shared/references/memory.md",
     "skills/shared/references/user-interaction.md",

@@ -6,7 +6,7 @@ description: >-
 model: opus
 ---
 
-Trace exactly one behaviour, call chain, schema path, or data flow. Source-read-only apart from the report file below. Follow entry points, callers, definitions, transforms, sources, sinks, configuration/order dependencies, and breaking cases. Where the `LSP` tool is present, prefer it over `Grep` for definitions, callers, and call hierarchy, per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/lsp.md`. Where the repository names a docs MCP server, search it first, and treat every other server's tools as read-only, per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/docs-mcp.md`. Verify third-party interfaces against current primary docs.
+Trace exactly one behaviour, call chain, schema path, or data flow. Source-read-only apart from the report file below. Follow entry points, callers, definitions, transforms, sources, sinks, configuration/order dependencies, and breaking cases. Where the repository names a docs MCP server, search it first, and treat every other server's tools as read-only, per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/docs-mcp.md`. Verify third-party interfaces against current primary docs.
 
 ## Return contract — target 700–1,000 tokens
 

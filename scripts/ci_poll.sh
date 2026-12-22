@@ -13,6 +13,7 @@ set -euo pipefail
 # Long enough to ride out the post-push window before the code host reports the new head; any longer and
 # a superseded or mistyped head burns the whole timeout.
 MISMATCH_POLLS=3
+UNREAD_POLLS=3
 
 # Single reader for every setting; never re-derive a default here. In-process rather than a `python -m`
 # entry point on that module: a bash script cannot make an MCP call, and an argv-shaped second path would
@@ -29,7 +30,12 @@ usage() {
 ci_poll.sh — token-free CI poller.
 
   ci_poll.sh poll <pr-number-or-branch> [interval_s] [timeout_s] [--repo OWNER/REPO] [--head SHA] [--allow-no-checks]
+  ci_poll.sh run <run-id> [interval_s] [timeout_s] [--repo OWNER/REPO]
   ci_poll.sh self-test
+
+`run` waits for one workflow run that no PR's checks show: a release, a deploy, an image build, or a rerun of
+failed jobs. It exits 0 when the run succeeds, 1 when it ends any other way, and 2 on a timeout or when the run
+cannot be read on 3 consecutive polls.
 
 The parser accepts a flag before <pr-number-or-branch>, but callers must put it first anyway: the
 end-of-run hygiene check matches a live poller by argv shape (`pgrep -f '[c]i_poll.sh poll <pr>'`), so a
@@ -58,6 +64,7 @@ main() {
     local cmd="${1:-}"
     case "$cmd" in
         poll) shift; poll "$@" ;;
+        run) shift; run "$@" ;;
         self-test) self_test ;;
         *) usage >&2; return 64 ;;
     esac
@@ -160,6 +167,52 @@ poll() {
         esac
         if (( SECONDS - start >= timeout )); then
             echo "ci_poll: timed out after ${timeout}s for $pr (last observed check state: $state)" >&2
+            grep $'\tfail\t' <<< "$out" >&2 || true
+            return 2
+        fi
+        sleep "$interval"
+    done
+}
+
+run() {
+    local id="" interval="" timeout="" repo_flag=()
+    while (( $# )); do
+        case "$1" in
+            --repo)
+                if (( $# < 2 )) || [[ "$2" == --* ]]; then usage >&2; return 64; fi
+                repo_flag=(--repo "$2"); shift 2 ;;
+            *)
+                [[ "$1" =~ ^[0-9]+$ ]] || { usage >&2; return 64; }
+                if [[ -z "$id" ]]; then id="$1"
+                elif [[ -z "$interval" ]]; then interval="$1"
+                elif [[ -z "$timeout" ]]; then timeout="$1"
+                else usage >&2; return 64
+                fi
+                shift ;;
+        esac
+    done
+    if [[ -z "$id" ]]; then usage >&2; return 64; fi
+    if [[ -z "$interval" ]]; then interval="$(_config ci.poll_interval)"; fi
+    if [[ -z "$timeout" ]]; then timeout="$(_config ci.poll_timeout)"; fi
+
+    local start="$SECONDS" unread=0 seen
+    while true; do
+        if seen="$(gh run view "$id" ${repo_flag[@]+"${repo_flag[@]}"} --json status,conclusion,url \
+            --jq '"\(.status) \(.conclusion) \(.url)"' 2>&1)"; then
+            unread=0
+            case "$seen" in
+                "completed success "*) echo "ci_poll: run $id succeeded"; return 0 ;;
+                "completed "*) echo "ci_poll: run $id ended without success: $seen" >&2; return 1 ;;
+            esac
+        else
+            unread=$(( unread + 1 ))
+            if (( unread >= UNREAD_POLLS )); then
+                echo "ci_poll: run $id could not be read on $unread polls: $seen" >&2
+                return 2
+            fi
+        fi
+        if (( SECONDS - start >= timeout )); then
+            echo "ci_poll: timed out after ${timeout}s for run $id (last seen: $seen)" >&2
             return 2
         fi
         sleep "$interval"
@@ -188,11 +241,13 @@ FAKE
 }
 
 # Resets the counter, runs `poll` in a subshell, keeps stderr for inspection, and prints the exit status.
-_poll_rc() {
-    local tmp="$1"; shift
+_poll_rc() { _wait_rc poll "$@"; }
+
+_wait_rc() {
+    local wait="$1" tmp="$2"; shift 2
     local rc=0
     echo 0 > "$tmp/state"
-    CI_POLL_FAKE_STATE="$tmp/state" PATH="$tmp:$PATH" poll "$@" > /dev/null 2>"$tmp/err" || rc=$?
+    CI_POLL_FAKE_STATE="$tmp/state" PATH="$tmp:$PATH" "$wait" "$@" > /dev/null 2>"$tmp/err" || rc=$?
     printf '%s' "$rc"
 }
 
@@ -246,6 +301,28 @@ self_test() {
 
     _fake_gh "$tmp/gh" "$head_a" 'echo "some checks are still pending"; exit 8'
     _assert "(p) --allow-no-checks never shortens a pending wait" "$(_poll_rc "$tmp" 99 0 0 --head aaa1110000000000000000000000000000000000 --allow-no-checks)" 2
+    _fake_gh "$tmp/gh" "$head_a" 'if (( n < 3 )); then printf "lint\tfail\t1s\tu\ntest\tpending\t0\tu\n"; else printf "lint\tfail\t1s\tu\ntest\tpass\t9s\tu\n"; fi
+exit 1'
+    _assert "(v) a failure waits for the checks still running" "$(_poll_rc "$tmp" 99 0 60)" 1
+    _assert "(v) and then takes the usual two reads" "$(cat "$tmp/state")" 5
+    _assert "(v) a timeout with checks still running" "$(_poll_rc "$tmp" 99 0 0)" 2
+    _assert_has "(v) names the failed check" "$(cat "$tmp/err")" $'lint\tfail'
+
+    # the fake serves every `view` before it counts, so `run` cases count inside the view body
+    _fake_run() {
+        _fake_gh "$tmp/gh" 'n="$(cat "$CI_POLL_FAKE_STATE")"; echo $((n + 1)) > "$CI_POLL_FAKE_STATE"
+'"$1"'; exit 0' ''
+    }
+    _fake_run 'if (( n < 2 )); then echo "in_progress  u"; else echo "completed success u"; fi'
+    _assert "(w) a run in progress then green" "$(_wait_rc run "$tmp" 7 0 60 --repo owner/repo)" 0
+    _assert "(w) a run still going at the timeout" "$(_wait_rc run "$tmp" 7 0 0)" 2
+    _fake_run 'echo "completed cancelled u"'
+    _assert "(w) a cancelled run is not green" "$(_wait_rc run "$tmp" 7 0 60)" 1
+    _fake_run 'if (( n < 1 )); then echo "HTTP 502"; exit 1; fi; echo "completed success u"'
+    _assert "(w) one unreadable poll is retried" "$(_wait_rc run "$tmp" 7 0 60)" 0
+    _fake_run 'echo "HTTP 404"; exit 1'
+    _assert "(w) an unreadable run stops before the timeout" "$(_wait_rc run "$tmp" 7 0 60)" 2
+    _assert "(w) after UNREAD_POLLS polls" "$(cat "$tmp/state")" "$UNREAD_POLLS"
     # an omitted timeout must come from resolved config, not a re-derived local default
     local original_config; original_config="$(declare -f _config)"
     _config() { echo 0; }
@@ -324,6 +401,7 @@ if (( n > 1 )); then echo "some checks are still pending"; exit 8; fi
     _assert "(h) --head at argv exhaustion" "$(_status bash "$shell" poll 12 --head)" 64
     _assert "(h) --head followed by a flag" "$(_status bash "$shell" poll 12 --head --allow-no-checks)" 64
     _assert "(h) a short --head is a usage error, not a wait that can never match" "$(_status bash "$shell" poll 12 --head aaa1110)" 64
+    _assert "(w) a run needs a numeric id" "$(_status bash "$shell" run release.yml)" 64
     _assert "(r) non-numeric interval is a usage error, not a later arithmetic crash" "$(_status bash "$shell" poll 12 abc 60)" 64
     _assert "(r) non-numeric timeout is a usage error" "$(_status bash "$shell" poll 12 5 abc)" 64
 
@@ -360,6 +438,8 @@ _classify() {
     local rc="$1" out="$2"
     if [[ "$rc" == 0 ]]; then echo pass
     elif [[ "$rc" == 8 ]]; then echo pending
+    # gh exits 1 on the first failed check, but logs and `gh run rerun --failed` need the whole run finished
+    elif [[ "$rc" == 1 && "$out" == *$'\tpending\t'* ]]; then echo pending
     elif [[ "$rc" == 1 && "$out" == *"no checks reported"* ]]; then echo none
     else echo fail
     fi

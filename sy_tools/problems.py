@@ -19,10 +19,11 @@ MAX_FIELD = 600
 MAX_LINES = 2000
 
 
-def record(what: str, where: str, run: str) -> dict[str, Any]:
+def record(what: str, where: str, run: str, *, once: bool = False) -> dict[str, Any]:
     """Append one scrubbed report, keyed so repeats of the same problem group together, and return the ack.
 
-    `run` is the Claude Code session id the problem happened in, or empty when it is not known.
+    `run` is the Claude Code session id the problem happened in, or empty when it is not known. With `once`, a
+    report this run already made is not appended again, so that a frequent one cannot push others out of the log.
     """
     assert what.strip(), "say what is broken"
     secrets = discover_secret_vars(extra_words=config.extra_secret_words())
@@ -38,6 +39,8 @@ def record(what: str, where: str, run: str) -> dict[str, Any]:
     }
     path = log_path()
     with locked(path):
+        if once and any(r["key"] == key and r["run"] == line["run"] for r in read_jsonl(path)[0]):
+            return {"ack": ACK, "key": key}
         with path.open("a", encoding="utf-8") as fh:
             fh.write(json.dumps(line) + "\n")
         lines = path.read_text(encoding="utf-8").splitlines(keepends=True)

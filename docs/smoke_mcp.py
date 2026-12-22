@@ -123,17 +123,14 @@ would corrupt that figure and the self-test that pins it. It is unioned in only 
 looks like after a real tracker's rich-text round trip, which no fixture can stand in for. Its live call
 does write a file — but under the *throwaway issue's* own scratch directory, keyed by an issue this run
 created, so it touches nothing of the operator's the way a live `scratch_dir`, `memory_add` or
-`reload_config` call would."""
+`get_config` `reload` call would."""
 
 UNEXERCISED_TOOLS = frozenset(
     {
-        "reload_config",
         "check_env",
         "get_config",
-        "show_config",
         "agent_model",
         "scratch_dir",
-        "fingerprint_config",
         "usage_summarize",
         "worker_handbacks",
         "accounts",
@@ -144,6 +141,7 @@ UNEXERCISED_TOOLS = frozenset(
         "memory_search",
         "memory_list",
         "memory_refute",
+        "memory_remove",
         "report_problem",
         "ship_state_update",
         "ship_gate_round",

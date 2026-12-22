@@ -4,10 +4,10 @@ Shipyard is configured through a layered JSON file that it owns and resolves its
 
 Environment variables are reserved for **secrets**. A setting left in the environment is an error, not an override — see [Retiring the `env` block](#retiring-the-env-block).
 
-Two tools answer "what is configured" — `show_config` reports every value with the layer it came from, `validate_config` reports every problem, each naming its key and layer:
+Two tools answer "what is configured" — `get_config`, called with no key, reports every value with the layer it came from, `validate_config` reports every problem, each naming its key and layer:
 
 ```
-show_config {}
+get_config {}
 validate_config {}
 ```
 
@@ -36,7 +36,7 @@ each key does and whether it's required, not its current value, so the two can n
 what a key actually resolves to right now, in this repo, with every layer applied:
 
 ```
-show_config {}
+get_config {}
 ```
 
 | Key | Required | What it does |
@@ -153,7 +153,7 @@ Any config layer, `config.local.json` included, may set `models.agents.<name>.mi
 
 When the model an agent was dispatched on is unavailable, the dispatch is retried once, on the `model_fallback` that `agent_model` reports: `models.tiers.frontier_fallback`, or the `frontier` tier when the fallback is the model that failed. It is never below the agent's floor, and null when no other model qualifies, which returns `blocked`.
 
-`show_config` reports each agent's floor. An effort floor sits at least one level below the agent's default (`low` is the lowest), so a dispatch can ask for a cheaper pass without a config change. Why the higher model floors sit where they do:
+`get_config {}` reports each agent's floor. An effort floor sits at least one level below the agent's default (`low` is the lowest), so a dispatch can ask for a cheaper pass without a config change. Why the higher model floors sit where they do:
 
 - `gate`: the independent reviewer is the one thing a plan's cost-scaling never touches, because a weaker reviewer silently weakens every verdict. At this floor Claude Opus 5.6 caught every planted defect in the `gate-planted-defects` eval's hard diff; Claude Opus 5.5 missed one in both of its runs. Where `opus` still means the older model, set `models.agents.gate.model` to `frontier`.
 - `ship-build` and `slice`: they write the diff the reviewer then trusts, and nothing reviews a slice before it reaches the branch.
@@ -204,7 +204,7 @@ Verified against Claude Code 2.1.220:
 
 Secrets live in the environment and never in a config file: a config file is greppable and committed-adjacent, and any skill that `cat`s one burns the value into permanent transcript history.
 
-The resolver enforces the boundary three ways: `get_config` refuses to *read* a credential-shaped key, `validate_config` refuses any config layer that *declares* one, and `show_config` refuses to report anything at all rather than risk echoing one — a secret returned even once is a permanent part of whatever transcript asked for it.
+The resolver enforces the boundary three ways: `get_config` refuses to *read* a credential-shaped key, `validate_config` refuses any config layer that *declares* one, and `get_config {}` refuses to report anything at all rather than risk echoing one — a secret returned even once is a permanent part of whatever transcript asked for it.
 
 `validate_config` doesn't stop at secrets, either: every key in every layer is checked against `config/schema.json`, which declares every legitimate setting — an undeclared key is refused by name whether or not it looks like a secret (a typo like `columns.raedy` is caught the same way `api_token` is), and a declared key with the wrong type, an out-of-enum value, or a value outside its `minimum`/`pattern` is refused too. An undeclared key that *also* looks credential-shaped gets the sharper, specific reason ("keep it in the environment") rather than the generic "not a key config/schema.json declares." Detection of "looks credential-shaped" is two-layered: a word heuristic (`sy_tools/secrets.py`, shared with the tracker-write scrub, so `ACLI_TOKEN` matches and `TOKENIZER_PATH` doesn't) for a secret Shipyard never named, plus an exact match against every tracker adapter's own declared `secret_env` name for the ones it did — the word heuristic alone would miss a declared secret name that happens not to contain a trigger word.
 
@@ -276,7 +276,7 @@ The preflight cache invalidates itself: its fingerprint folds in the resolved co
 
 ## Language servers are not a Shipyard setting
 
-Claude Code, not Shipyard, runs language servers: a repository declares them in its own `lspServers` block — a plugin manifest, a plugin-root `.lsp.json`, or `.claude/settings.json` — and Claude Code exposes whatever it started to an agent as one built-in tool named `LSP`. There is no key for this: Shipyard starts no processes, so a server list here could never take effect and would compete with the repository's own. Every agent can call that tool, and `skills/shared/references/lsp.md` governs how. With no server declared, the tool is absent; that is not a fault.
+Claude Code, not Shipyard, runs language servers: a repository declares them in its own `lspServers` block — a plugin manifest, a plugin-root `.lsp.json`, or `.claude/settings.json` — and Claude Code exposes whatever it started to an agent as one built-in tool named `LSP`. There is no key for this: Shipyard starts no processes, so a server list here could never take effect and would compete with the repository's own. Every agent can call that tool, but none is told to prefer it over `Grep`: in a worktree whose packages are installed from another checkout, the server resolves to that checkout and misses real callers. With no server declared, the tool is absent; that is not a fault.
 
 ## MCP servers are not a Shipyard setting
 

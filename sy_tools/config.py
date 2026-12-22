@@ -2,9 +2,9 @@
 
 The layer chain, lowest precedence first: the shipped defaults, then the user-global, repo-committed
 and repo-local `.shipyard/config.json` layers, deep-merged in that order. It resolves once and serves
-every later read from memory for the life of the server process; `reload()` — the `reload_config`
-tool — is the only way to re-read, so a config edit is picked up deliberately rather than racing a
-call mid-flight.
+every later read from memory for the life of the server process; `reload()` — `get_config`'s
+`reload` flag — is the only way to re-read, so a config edit is picked up deliberately rather than
+racing a call mid-flight.
 
 Served alongside the values: the layer each key came from, the per-agent model and effort bindings
 after floor clamping, the scratch directories, a digest of the whole resolved config, and

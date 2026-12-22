@@ -18,12 +18,12 @@ With no argument, do `show`.
 ## show
 
 ```
-show_config {}
+get_config {}
 ```
 
 Report it as a status update. Lead with the three layers and which exist, because "my change did nothing" is nearly always a layer question — a value set in the committed layer while the gitignored local layer overrides it, or a user-global default that no repo layer touches. Then give the resolved values with their provenance, and call out anything resolving from `derived-default` (computed from the repo, not written anywhere) so the user knows it is not in a file they can grep.
 
-For one value, `get_config`. `show_config` is already machine-readable and reports the digest of the resolved values and the layer chain on disk alongside them, so there is no separate dump to ask for.
+For one value, `get_config {"key": "<key>"}`.
 
 ## validate
 
@@ -31,7 +31,7 @@ For one value, `get_config`. `show_config` is already machine-readable and repor
 validate_config {}
 ```
 
-`valid: true` comes back with the fingerprint. `valid: false` comes back with an `errors` list naming every problem, each with its key and the layer it came from. Relay the errors verbatim — they are written to be actionable — and do not paraphrase a floor refusal into "the model is too weak": the message already names the agent, the floor, and why that floor exists.
+The fingerprint comes back whenever the config resolves, valid or not. `valid: false` comes with an `errors` list naming every problem, each with its key and the layer it came from. Relay the errors verbatim — they are written to be actionable — and do not paraphrase a floor refusal into "the model is too weak": the message already names the agent, the floor, and why that floor exists.
 
 Four failure classes are worth recognising on sight, because each has a different fix:
 
@@ -46,16 +46,15 @@ Four failure classes are worth recognising on sight, because each has a differen
 A config edit needs no restart, because nothing caches a resolved value on disk: every consumer reads through the resolver. What goes stale is the resolver's own hot copy inside the running server, the resolved block sitting in this session's context, and any preflight cache keyed on the old values.
 
 ```
-reload_config {}
+get_config {"reload": true}
 validate_config {}
-show_config {}
 ```
 
-`reload_config` re-resolves the layer chain from disk, which is what makes the edit visible to every later tool call in this session without a restart.
+`reload` re-resolves the layer chain from disk before the read, which is what makes the edit visible to every later tool call in this session without a restart.
 
 Then state the scope boundary plainly, because it is the part users get wrong: **workers already dispatched keep what they were given.** The boundary is the next dispatch. A reload mid-`/sy:ship` does not retroactively change the model a running BUILD is using, and it must not silently change the reviewer between fix rounds — see below.
 
-Report the new fingerprint and name which keys changed provenance or value since the previous `show` in this session, rather than reprinting everything unchanged. The preflight cache invalidates itself: its fingerprint folds in the resolved config, so a changed setting produces a cache miss and the next tracker call re-verifies liveness for real.
+Report the new fingerprint (`reload` in the result carries both, and `changed`) and name which keys changed provenance or value since the previous `show` in this session, rather than reprinting everything unchanged. The preflight cache invalidates itself: its fingerprint folds in the resolved config, so a changed setting produces a cache miss and the next tracker call re-verifies liveness for real.
 
 ## A config change mid-ship is refused, not absorbed
 
@@ -64,7 +63,7 @@ Report the new fingerprint and name which keys changed provenance or value since
 ## set
 
 ```
-get_config {"key": "<key>"}     # confirm the current value and layer first
+get_config {}     # confirm the current value and layer first
 ```
 
 There is no `set` tool on the resolver, deliberately — writing config is a small, legible JSON edit, and a generated writer would only obscure which layer changed. Edit the file directly with `Edit`, choosing the layer by what the value *is*, not by convenience:

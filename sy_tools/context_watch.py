@@ -8,7 +8,8 @@ cache. Above `context.recycle_tokens` that re-write is the largest avoidable cos
   (`context.recycle_tokens`, then every `context.band_tokens` above it), add one line of model context naming
   the size and `skills/shared/references/context-recycle.md`. Each band is announced once per session; a drop
   below `context.recycle_tokens` (a compaction) re-arms them.
-- Stop: show the user transcript drift or an unwritable marker root; context size is not reported here.
+- Stop: show the user transcript drift or an unwritable marker root; context size is not reported here. The same
+  process hands the event to `advisories.note_stop`, which records a turn that ended asking the user in prose.
 
 Commands:
   PYTHONPATH="${CLAUDE_PLUGIN_ROOT}" python -P -m sy_tools.context_watch hook
@@ -161,8 +162,13 @@ def main() -> int:
         event = json.load(sys.stdin)
     except ValueError:
         return 0  # a broken payload must never interrupt the session
-    out = hook_output(event) if isinstance(event, dict) else None
-    if out:
+    if not isinstance(event, dict):
+        return 0
+    if event.get("hook_event_name") == "Stop":
+        from .guards import advisories  # startup time: the other event this process serves is every tool call
+
+        advisories.note_stop(event)
+    if out := hook_output(event):
         print(json.dumps(out))
     return 0
 

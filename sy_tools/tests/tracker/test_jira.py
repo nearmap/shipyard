@@ -1295,6 +1295,29 @@ async def test_a_search_item_agrees_with_the_full_read_of_the_same_issue(credent
 
 
 @pytest.mark.anyio
+async def test_statuses_that_share_a_column_read_filter_and_move_through_it(credentials, monkeypatch):
+    resolved = adapter.config.get
+    monkeypatch.setattr(
+        adapter.config,
+        "get",
+        lambda path, *, default=None: "In Review" if path == "columns.in_progress" else resolved(path, default=default),
+    )
+    shared = {"status": "in-progress", "status_also": ["in-review"]}
+    calls = _transport(monkeypatch, SEARCH_PAGE)
+    [found] = (await adapter.JiraAdapter().find_issues(status="in-review"))["issues"]
+    assert 'status = "In Review"' in _sent(calls[0])["jql"], calls
+    assert {k: found[k] for k in shared} == shared, found
+
+    _transport(monkeypatch, ISSUE, THREAD)
+    read = await adapter.JiraAdapter().get_issue("PROJ-7")
+    assert {k: read[k] for k in shared} == shared, read
+
+    _transport(monkeypatch, TRANSITIONS, (204, None), {"fields": {"status": {"name": "In Review"}}})
+    moved = await adapter.JiraAdapter().set_status("PROJ-7", "in-progress")
+    assert moved == {"id": "PROJ-7", "status": "in-progress", "native": "In Review"}, moved
+
+
+@pytest.mark.anyio
 async def test_set_status_matches_the_transition_target_not_the_transition_name(credentials, monkeypatch):
     """`to.name` is the column a transition reaches; the transition's own name is decoration."""
     calls = _transport(monkeypatch, TRANSITIONS, (204, None), STATUS_READ)

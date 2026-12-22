@@ -124,8 +124,8 @@ def repo_root() -> Path:
                 if root is None:
                     raise ConfigError(
                         f"{pointer} is {project_dir!r}, which is not a directory inside a git "
-                        "checkout, so no repository configuration can be resolved from it. Point it at the "
-                        "consuming repository, or unset it to resolve from the working directory."
+                        "checkout, so no repository configuration can be resolved from it. Start the session in the "
+                        "repository whose Shipyard settings you want; it can still work in other folders."
                     )
                 _REPO_ROOT = root
             else:

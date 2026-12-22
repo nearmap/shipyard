@@ -1154,6 +1154,33 @@ async def test_find_issues_filters_on_board_values_and_reports_is_last_honestly(
 
 
 @pytest.mark.anyio
+async def test_statuses_that_share_a_column_read_filter_and_move_through_it(monkeypatch):
+    _configure(monkeypatch, **{"columns.in_review": "In Progress"})
+    shared = {"status": "in-progress", "status_also": ["in-review"]}
+    in_column = _json(_items(status="In Progress"))
+    _install(monkeypatch, _repo_view(), in_column, *_resolution(), _json(_list_row()))
+    [found] = (await adapter.GithubAdapter().find_issues(status="in-review"))["issues"]
+    assert {k: found[k] for k in shared} == shared, found
+
+    _install(monkeypatch, _json(_issue_view()), in_column)
+    read = await adapter.GithubAdapter().get_issue("7")
+    assert {k: read[k] for k in shared} == shared, read
+
+    fake = _install(
+        monkeypatch,
+        _json({"url": ISSUE_URL}),
+        _json(PROJECT_VIEW),
+        _json(_fields()),
+        _json(_items()),
+        (0, "", ""),
+        in_column,
+    )
+    moved = await adapter.GithubAdapter().set_status("7", "in-review")
+    assert moved == {"id": ISSUE_URL, "status": "in-review", "native": "In Progress"}, moved
+    assert "o_progress" in fake.calls[4], fake.calls
+
+
+@pytest.mark.anyio
 async def test_find_issues_for_an_unset_optional_status_returns_its_stand_in_column(monkeypatch, board):
     _install(monkeypatch, _repo_view(), _json(_items(status="Backlog")), *_resolution(), _json(_list_row()))
 

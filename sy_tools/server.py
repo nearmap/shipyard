@@ -213,10 +213,12 @@ async def get_issue(
 
     Canonical verb `get-issue`. Status and type come back as canonical tokens, so a caller can branch on
     them without knowing the board's column names; a column this repo does not map passes through under
-    its own name rather than being dropped. Relations are bounded pages, and comments are too on some
-    trackers, so read `children_truncated`, `dependencies_truncated` and `comments_truncated` where
-    present before treating a result as the whole history: a clipped page reads exactly like a complete
-    short one, and an adapter that omits a flag reads as untruncated.
+    its own name rather than being dropped. `status_also`, when present, lists the
+    further statuses that share the issue's column: `status` is then only the earliest of them. Relations are
+    bounded pages, and comments are too on some trackers, so read `children_truncated`,
+    `dependencies_truncated` and `comments_truncated` where present before treating a result as the whole
+    history: a clipped page reads exactly like a complete short one, and an adapter that omits a flag reads
+    as untruncated.
     """
     _required(issue=issue)
     if latest_comment_heading.strip():
@@ -275,7 +277,8 @@ async def find_issues(
     Canonical verb `find-issues`. Every filter is optional and they combine as AND; with none set this
     lists the project's recent issues. One page only: `is_last` says whether more remain, and
     `next_page_token` is the cursor to ask for them where the tracker supports one — send it back as
-    `page_token`, unread and unmodified, to get the page after it.
+    `page_token`, unread and unmodified, to get the page after it. Where statuses share a column, a `status`
+    filter returns every issue in that column, and each carries the others in `status_also`.
     """
     return await tracker.adapter().find_issues(
         status=status, issue_type=issue_type, parent=parent, text=text, limit=limit, page_token=page_token
@@ -1086,22 +1089,22 @@ def validate_config() -> dict[str, Any]:
 
     Side-effect-free, and never prints a secret value. Also reports `fingerprint`, a digest that moves only
     when a resolved value or a shipped config input does; it is missing only when it cannot be computed,
-    which `errors` then explains.
+    which `errors` then explains. `shared_columns`, when present, maps each column that serves several statuses to
+    those statuses.
     """
     errors = config.validate()
-    # A config with two statuses under one column name validated clean here and then broke on the first
-    # `canonical_status` call, which is the one fault this tool exists to name. `column_collisions()`
-    # reports that and only that: `column_names()` answers the same question but adds a "missing required
-    # column name(s)" line for every key `config.validate()` already reported unset, naming one fault
-    # twice on any unconfigured repo. A `ConfigError` from reading those keys is itself a reason no
-    # tracker verb can use this config and `config.validate()` never reaches it, so it is reported here —
-    # but both calls raise the *same* message, so it is appended only when it is not already there.
+    # A refusal to read the column keys stops every tracker verb, and `config.validate()` can miss it. Both
+    # raise the same message, so it is appended only when it is not already there.
+    shared: dict[str, list[str]] = {}
     try:
         errors.extend(tracker.column_collisions())
+        shared = tracker.shared_columns()
     except config.ConfigError as exc:
         if str(exc) not in errors:
             errors.append(str(exc))
     report: dict[str, Any] = {"errors": errors}
+    if shared:
+        report["shared_columns"] = shared
     try:
         report["tracker"] = config.get("tracker")
         report["fingerprint"] = config.fingerprint()
@@ -1571,6 +1574,7 @@ def run_state(
 ) -> dict[str, Any]:
     """Read, or merge fields into, a workflow run's `run-state.json` resume file in its scratch directory.
 
+    A read returns the whole state; a write returns only its path and `updated_at`.
     Not for `/sy:ship`, whose run-state is `ship-state.yaml`.
     """
     _required(ticket=ticket)
@@ -1580,7 +1584,7 @@ def run_state(
         with locked(path):
             if not fields:
                 return {"path": str(path), "state": run_states.load(path) if path.is_file() else None}
-            return {"path": str(path), "state": run_states.write(directory, ticket, fields)}
+            return {"path": str(path), "updated_at": run_states.write(directory, ticket, fields)["updated_at"]}
     except (ValueError, config.ConfigError) as exc:
         raise ToolError(str(exc)) from None
 
@@ -2004,8 +2008,8 @@ async def worker_result(
     `running` carries a fresh `wait_command` and the worker's `message_address` for `SendMessage` ("" until its
     session registers). `done` carries the worker's final `result`, `is_error`, `exit_code`, `session_id`, `account`
     and `transcript`; an exit code of 0 is not a return, so read `result` for one. `limited`: the worker stopped on
-    a confirmed usage limit. `lost`: the launcher is gone with no exit recorded; `note` names a worker
-    process that outlived it.
+    a confirmed usage limit. `lost`: the launcher is gone and the worker left no complete result; `note` names a
+    worker process that still runs, so read again once it is gone.
     """
     try:
         return await to_thread.run_sync(lambda: accounts.result(run_id.strip(), wait_seconds))

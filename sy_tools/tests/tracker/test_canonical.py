@@ -68,60 +68,71 @@ def test_an_unset_ready_to_spec_column_moves_to_backlog(monkeypatch):
     assert tracker.canonical_status("Created") == "backlog"
 
 
-@pytest.mark.parametrize(
-    "shared",
-    # a case-differing name is a distinct case: the collision check compares names case-insensitively
-    [{"columns.ready": "In Progress"}, {"columns.ready": "in progress"}],
-    ids=["identical", "differing-only-in-case"],
-)
-def test_two_statuses_sharing_one_column_name_is_refused_rather_than_first_match_wins(monkeypatch, shared):
-    """`canonical_status` returns its first hit, so a shared name made one status unreachable silently."""
-    monkeypatch.setattr(tracker.config, "get", lambda key, *, default=None: {**COLUMNS, **shared}.get(key, default))
+THREE_COLUMNS = {
+    **{key: "Open" for key in ("columns.backlog", "columns.ready_to_spec", "columns.ready")},
+    "columns.in_progress": "In Progress",
+    "columns.in_review": "in progress",
+    "columns.done": "Closed",
+}
+
+
+@pytest.mark.parametrize("ready_to_spec", ["Open", None], ids=["named", "unset"])
+def test_a_board_with_fewer_columns_than_statuses_moves_and_names_every_status_it_reads(monkeypatch, ready_to_spec):
+    """The board cannot tell the sharing statuses apart, so a read must not claim only one of them."""
+    values = {**THREE_COLUMNS, "columns.ready_to_spec": ready_to_spec}
+    monkeypatch.setattr(tracker.config, "get", lambda key, *, default=None: values.get(key, default))
+    assert (tracker.native_status("ready-to-spec"), tracker.native_status("ready")) == ("Open", "Open")
+    assert tracker.native_status("in-review") == "in progress"
+    assert tracker.status_fields("Open") == {"status": "backlog", "status_also": ["ready-to-spec", "ready"]}
+    assert tracker.status_fields("In Progress") == {"status": "in-progress", "status_also": ["in-review"]}
+    assert tracker.status_fields("Closed") == {"status": "done"}, "an unshared column reads as it always did"
+    assert tracker.status_fields("On Hold") == {"status": "On Hold"}
+    assert tracker.shared_columns() == {
+        "Open": ["backlog", "ready-to-spec", "ready"],
+        "In Progress": ["in-progress", "in-review"],
+    }
+
+
+def test_an_unset_ready_to_spec_column_alone_is_not_a_shared_column(monkeypatch):
+    partial = {k: v for k, v in COLUMNS.items() if k != "columns.ready_to_spec"}
+    monkeypatch.setattr(tracker.config, "get", lambda key, *, default=None: partial.get(key, default))
+    assert tracker.shared_columns() == {}
+    assert tracker.status_fields("Created") == {"status": "backlog"}
+
+
+@pytest.mark.parametrize("name", ["Closed", "closed"], ids=["identical", "differing-only-in-case"])
+def test_a_column_shared_with_done_is_refused_naming_every_key_that_shares_it(monkeypatch, name):
+    """Detection sits in `column_names`, so the whole vocabulary refuses to resolve, not one lookup."""
+    values = {**COLUMNS, "columns.ready": name, "columns.in_review": name}
+    monkeypatch.setattr(tracker.config, "get", lambda key, *, default=None: values.get(key, default))
     with pytest.raises(tracker.TrackerError) as failure:
         tracker.column_names()
-
     message = str(failure.value)
-    assert "columns.ready" in message and "columns.in_progress" in message, (
-        f"the failure must name both colliding canonical keys: {message}"
-    )
-    assert "In Progress" in message or "in progress" in message, f"and the name they share: {message}"
+    assert all(key in message for key in ("columns.ready", "columns.in_review", "columns.done")), message
+    assert "columns.backlog" not in message, f"only the keys that share the column: {message}"
+    # One sentence feeds both: a validator that words it differently from the session's own failure misleads.
+    assert tracker.column_collisions() == [message]
+    for call in (lambda: tracker.canonical_status("Created"), lambda: tracker.native_status("done")):
+        with pytest.raises(tracker.TrackerError, match=r"columns\.done"):
+            call()
 
 
-def test_column_collisions_reports_the_same_collision_without_reporting_a_missing_column(monkeypatch):
-    """What a validator needs and `column_names()` cannot give it: the collision, reported not raised."""
-    shared = {**COLUMNS, "columns.done": "created"}
-    monkeypatch.setattr(tracker.config, "get", lambda key, *, default=None: shared.get(key, default))
-    with pytest.raises(tracker.TrackerError) as failure:
-        tracker.column_names()
-    # one grouping feeds both: a validator quoting different wording to the session's own failure is
-    # worse than not checking at all.
-    assert tracker.column_collisions() == [str(failure.value)], tracker.column_collisions()
-
-    monkeypatch.setattr(tracker.config, "get", lambda key, *, default=None: {}.get(key, default))
-    # reporting an unset column here too would name one fault twice for every unconfigured repo
-    assert tracker.column_collisions() == [], "an unset column is the required-key check's to report"
+def test_an_unconfigured_repo_has_no_collision_and_no_shared_column(monkeypatch):
+    monkeypatch.setattr(tracker.config, "get", lambda key, *, default=None: default)
+    # Reporting an unset column here too would name one fault twice for every unconfigured repo.
+    assert (tracker.column_collisions(), tracker.shared_columns()) == ([], {})
 
 
-def test_column_collisions_lets_a_refusing_config_read_propagate(monkeypatch):
-    """A config that will not answer at all must not read as "no collisions" to the validator."""
+@pytest.mark.parametrize("read", ["column_collisions", "shared_columns"])
+def test_a_refusing_config_read_propagates(monkeypatch, read):
+    """A config that will not answer at all must not read as "nothing shared" to the validator."""
 
     def refuses(key, *, default=None):
         raise tracker.config.ConfigError(f"config key {key!r} could not be read")
 
     monkeypatch.setattr(tracker.config, "get", refuses)
     with pytest.raises(tracker.config.ConfigError):
-        tracker.column_collisions()
-
-
-def test_a_collision_fails_every_caller_not_just_the_one_that_reads_the_column(monkeypatch):
-    """Detection sits in `column_names`, so the whole vocabulary refuses to resolve, not one lookup."""
-    monkeypatch.setattr(
-        tracker.config, "get", lambda key, *, default=None: {**COLUMNS, "columns.done": "Created"}.get(key, default)
-    )
-    with pytest.raises(tracker.TrackerError, match=r"columns\.backlog"):
-        tracker.canonical_status("Created")
-    with pytest.raises(tracker.TrackerError, match=r"columns\.backlog"):
-        tracker.native_status("done")
+        getattr(tracker, read)()
 
 
 def test_every_adapter_implements_the_whole_protocol():

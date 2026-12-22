@@ -329,9 +329,10 @@ def result(run_id: str, wait_seconds: int = 0) -> dict[str, Any]:
     """The state of one launched run after waiting up to `wait_seconds` for its current attempt to exit.
 
     `running` carries a fresh `wait_command`. `limited` is a worker that stopped on a confirmed usage limit (API
-    status 429 and the transcript's last assistant record `usage_limit_reached`); it starts nothing. `lost` is a
-    wrapper gone with no exit recorded; when its worker process outlived it, `note` names that pid. How the run ended
-    is recorded once, in its `worker_runs` entry, and never while its worker process lives.
+    status 429 and the transcript's last assistant record `usage_limit_reached`); it starts nothing. A worker that
+    outlived its wrapper and then finished reads as any other, with an `exit_code` of -1. `lost` is a wrapper gone
+    with no exit and no complete output recorded; while its worker process lives, `note` names that pid. How the run
+    ended is recorded once, in its `worker_runs` entry, and never while its worker process lives.
     """
     run = _run_dir(run_id)
     deadline = time.monotonic() + max(0, wait_seconds)
@@ -345,22 +346,23 @@ def result(run_id: str, wait_seconds: int = 0) -> dict[str, Any]:
         base = {"run_id": run_id, "account": attempt["account"], "attempts": [a["account"] for a in meta["attempts"]]}
         if not exit_file.exists() and _alive(attempt):
             return {**_running(meta), **base}
-        if not exit_file.exists():
-            survivor = _worker_pid(run, meta)
-            if survivor is None:
-                _finish(run, meta, attempt, {})
-                note = "The worker's process is gone and it recorded no exit."
-            else:
-                note = f"Worker process {survivor} outlived its launcher: read this result again once it is gone."
+        exited = exit_file.exists()
+        survivor = None if exited else _worker_pid(run, meta)
+        if survivor is not None:
+            note = f"Worker process {survivor} outlived its launcher: read this result again once it is gone."
             return {"status": "lost", **base, "note": note}
         out = _parse_output(run / f"stdout.{n}.json")
+        if not exited and "session_id" not in out:
+            _finish(run, meta, attempt, {})
+            note = "The worker's process is gone, and it recorded no exit and no complete output."
+            return {"status": "lost", **base, "note": note}
         finished = _finish(run, meta, attempt, out)
         ended = {"session_id": finished["session_id"], "transcript": finished["transcript"]}
         if finished.get("limited"):
             return {"status": "limited", **base, **ended}
         stderr_file = run / f"stderr.{n}.log"
         stderr = stderr_file.read_text(encoding="utf-8", errors="replace") if stderr_file.is_file() else ""
-        exit_text = exit_file.read_text(encoding="utf-8").strip()
+        exit_text = exit_file.read_text(encoding="utf-8").strip() if exited else ""
         return {
             "status": "done",
             **base,

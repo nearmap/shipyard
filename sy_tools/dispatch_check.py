@@ -125,7 +125,7 @@ def served(transcript: Path) -> tuple[set[str], set[str]]:
     """The models and efforts on the transcript's assistant records, leaving out Claude Code's synthetic turns."""
     models: set[str] = set()
     efforts: set[str] = set()
-    for line in transcript.read_text(encoding="utf-8").splitlines():
+    for line in transcript.read_text(encoding="utf-8", errors="replace").splitlines():
         try:
             record = json.loads(line)
         except json.JSONDecodeError:

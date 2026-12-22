@@ -19,10 +19,10 @@ Load before a BUILD or GATE dispatch when `get_config {"key": "accounts.workers"
 - `worker_launch` refuses, naming a live worker pid: run the wait command it names with `run_in_background`, then reconcile, adopt and launch again. Never use the Agent tool while it lives: two workers would write one worktree.
 - `worker_launch` refuses because two runs ended without a return: ask the user with `AskUserQuestion`.
 - `worker_launch` or `usage_summarize` refuses because a run has no recorded end: call `worker_result` for it and act on its status before calling again.
-- Any other ToolError from `accounts`, `worker_launch` or `worker_result`: show the user its message and ask with `AskUserQuestion` whether to dispatch the phase through the Agent tool.
+- Any other ToolError from `accounts`, `worker_launch` or `worker_result`: show the user its message and ask with `AskUserQuestion` whether to dispatch the phase through the Agent tool. Never do so while a worker of that run may still live.
 
 `worker_result` replaces `worker_handbacks` for a process worker.
 
 ## Accounting
 
-`usage_summarize` with `workers_of` (`references/handoff-accounting.md` § 2) covers every worker session. On a `worker_transcript_missing:<session_id>` warning, say in the retrospective that the totals lack that session.
+`usage_summarize` with `workers_of` (`references/handoff-accounting.md` § 2) covers every worker session.

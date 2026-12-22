@@ -15,6 +15,7 @@ import os
 from pathlib import Path
 import re
 import shlex
+import signal
 import subprocess
 import time
 from typing import Any
@@ -41,7 +42,7 @@ WAIT_TIMEOUT_SECONDS = 3300
 STDERR_TAIL_CHARS = 600
 LAUNCH_PATH = "SHIPYARD_LAUNCH_PATH"
 LINKED = ("settings.json", "CLAUDE.md", "agents", "hooks")
-"""What a worker dir links from the primary, besides each skill; login, transcripts and plugins stay its own."""
+"""What a worker dir links from the primary, besides each skill; login and transcripts stay its own."""
 PLAIN_MCP_FIELDS = frozenset({"type", "url"})
 SESSION_NAMES = (
     "CLAUDE_PROJECT_DIR",
@@ -252,9 +253,10 @@ def launch(
     """Start `agent` (as `sy:<name>`) as a detached `claude -p` process on the first ready worker account.
 
     A run for the same `(agent, cwd)` that is still running is returned with `already_running: true` instead
-    of a second one, and a launch beside a worker process that outlived its wrapper is refused, naming its pid.
+    of a second one. A launch beside any other live worker in `cwd`, whatever its agent and whether or not its
+    wrapper still runs, is refused, naming its pid. A launch that raises leaves no new worker running.
     With `task`, `{phase, run_id, account}` (and `retry_of`) is appended to `worker_runs` in that task's ship state
-    before this returns, and an account whose newest run for the task hit its usage limit is tried last.
+    before the worker starts, and an account whose newest run for the task hit its usage limit is tried last.
     A `retry_of` run must have a recorded end. Its chain of retries is walked: accounts that hit their usage limit
     in it are left out, and two runs in it that ended any other way refuse a third. `account` names the one account
     to use. With no account left to start on, returns `{status: no_account, reason}` and starts nothing.
@@ -265,8 +267,6 @@ def launch(
         raise AccountError(f"cwd {cwd!r} is not an absolute path to a directory")
     if permission_mode not in PERMISSION_MODES:
         raise AccountError(f"permission_mode {permission_mode!r} is not one of {', '.join(PERMISSION_MODES)}")
-    if not workers():
-        raise AccountError("no worker account is configured: set accounts.workers, or dispatch in-process")
     bare = agent.removeprefix("sy:")
     binding = config.dispatch_binding(bare, model or None, effort or None)
     resolved_cwd = str(Path(cwd).resolve())
@@ -275,9 +275,17 @@ def launch(
         live = _live_run(root, agent, resolved_cwd)
         if live is not None:
             if live["task"]:
-                _update_state(_state_file(live["task"]), lambda runs: _run_entry(runs, live))
+                try:
+                    _update_state(_state_file(live["task"]), lambda runs: _run_entry(runs, live))
+                except (AccountError, OSError, yaml.YAMLError) as exc:
+                    raise AccountError(
+                        f"run {live['run_id']} on {live['attempts'][-1]['account']} still runs, but its worker_runs "
+                        f"entry could not be written: {exc}"
+                    ) from exc
             return {**_running(live), "already_running": True}
-        _refuse_beside_a_live_worker(root, agent, resolved_cwd)
+        _refuse_beside_a_live_worker(root, resolved_cwd)
+        if not workers():
+            raise AccountError("no worker account is configured: set accounts.workers, or dispatch in-process")
         state = _state_file(task) if task else None
         limited = _limited_in_chain(retry_of)
         ready = list(report()["ready"])
@@ -291,6 +299,7 @@ def launch(
             return {"status": "no_account", "reason": reason}
         if state is not None:
             order = _limited_last(order, _worker_runs(state))
+        chosen = _account(order[0])
         run_id = uuid.uuid4().hex[:12]
         run = root / run_id
         run.mkdir()
@@ -304,11 +313,15 @@ def launch(
             "permission_mode": permission_mode,
             "task": task,
             "retry_of": retry_of,
-            "attempts": [],
+            "attempts": [
+                {"account": chosen.name, "config_dir": str(chosen.config_dir), "session_id": str(uuid.uuid4())}
+            ],
         }
-        _start_attempt(run, meta, _account(order[0]))
-        if state is not None:
-            _update_state(state, lambda runs: _run_entry(runs, meta))
+        with locked(run / "meta.json"):
+            _save_meta(run, meta)
+            if state is not None:
+                _update_state(state, lambda runs: _run_entry(runs, meta))
+            _start_attempt(run, meta, chosen)
     return _running(meta)
 
 
@@ -317,7 +330,8 @@ def result(run_id: str, wait_seconds: int = 0) -> dict[str, Any]:
 
     `running` carries a fresh `wait_command`. `limited` is a worker that stopped on a confirmed usage limit (API
     status 429 and the transcript's last assistant record `usage_limit_reached`); it starts nothing. `lost` is a
-    process gone with no exit recorded. How the run ended is recorded once, in its `worker_runs` entry.
+    wrapper gone with no exit recorded; when its worker process outlived it, `note` names that pid. How the run ended
+    is recorded once, in its `worker_runs` entry, and never while its worker process lives.
     """
     run = _run_dir(run_id)
     deadline = time.monotonic() + max(0, wait_seconds)
@@ -332,8 +346,13 @@ def result(run_id: str, wait_seconds: int = 0) -> dict[str, Any]:
         if not exit_file.exists() and _alive(attempt):
             return {**_running(meta), **base}
         if not exit_file.exists():
-            _finish(run, meta, attempt, {})
-            return {"status": "lost", **base, "note": "The worker's process is gone and it recorded no exit."}
+            survivor = _worker_pid(run, meta)
+            if survivor is None:
+                _finish(run, meta, attempt, {})
+                note = "The worker's process is gone and it recorded no exit."
+            else:
+                note = f"Worker process {survivor} outlived its launcher: read this result again once it is gone."
+            return {"status": "lost", **base, "note": note}
         out = _parse_output(run / f"stdout.{n}.json")
         finished = _finish(run, meta, attempt, out)
         ended = {"session_id": finished["session_id"], "transcript": finished["transcript"]}
@@ -404,10 +423,10 @@ def _undo_activation(env: dict[str, str], launch_path: str) -> None:
 
 
 def _start_attempt(run: Path, meta: dict[str, Any], account: Account) -> None:
-    n = len(meta["attempts"]) + 1
-    session_id = str(uuid.uuid4())
+    n = len(meta["attempts"])
+    attempt = meta["attempts"][-1]
     command = ["claude", "-p", "--agent", meta["agent"], "--plugin-dir", str(config.plugin_root())]
-    command += ["--session-id", session_id]
+    command += ["--session-id", attempt["session_id"]]
     command += ["--output-format", "json", "--permission-mode", meta["permission_mode"]]
     for flag in ("model", "effort"):
         if meta[flag]:
@@ -428,25 +447,30 @@ def _start_attempt(run: Path, meta: dict[str, Any], account: Account) -> None:
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
     )
-    started = _start_time(process.pid)
-    meta["attempts"].append({"account": account.name, "pid": process.pid, "started": started, "session_id": session_id})
-    atomic_write(run / "meta.json", json.dumps(meta, indent=2) + "\n")
+    try:
+        attempt |= {"pid": process.pid, "started": _start_time(process.pid)}
+        _save_meta(run, meta)
+    except BaseException:
+        os.killpg(process.pid, signal.SIGKILL)
+        process.wait()
+        raise
 
 
 def _finish(run: Path, meta: dict[str, Any], attempt: dict[str, Any], out: dict[str, Any]) -> dict[str, Any]:
     """How `attempt` ended, recorded once in the run's meta.json and the task's ship state."""
     if "finished" not in attempt:
         session_id = str(out.get("session_id") or attempt["session_id"])
-        transcript = _transcript(_account(attempt["account"]).config_dir, session_id)
+        transcript = _transcript(_config_dir(attempt), session_id)
         finished = {"account": attempt["account"], "session_id": session_id, "transcript": transcript}
         if _usage_limited(out, transcript):
             finished["limited"] = True
+        # Before the end is saved, so that a check that fails runs again on the next read.
+        if transcript:
+            dispatch_check.compare(meta["agent"].removeprefix("sy:"), meta, Path(transcript), session_id)
         if meta["task"]:
             _record_attempt(meta, finished)
         attempt["finished"] = finished
-        atomic_write(run / "meta.json", json.dumps(meta, indent=2) + "\n")
-        if transcript:
-            dispatch_check.compare(meta["agent"].removeprefix("sy:"), meta, Path(transcript), session_id)
+        _save_meta(run, meta)
     return attempt["finished"]
 
 
@@ -459,8 +483,14 @@ def _running(meta: dict[str, Any]) -> dict[str, Any]:
         "run_id": meta["run_id"],
         "account": attempt["account"],
         "wait_command": _wait_command(run, n, attempt["pid"]),
-        "message_address": _message_address(run, n, _account(attempt["account"]).config_dir),
+        "message_address": _message_address(run, n, _config_dir(attempt)),
     }
+
+
+def _config_dir(attempt: dict[str, Any]) -> Path:
+    """The config dir the attempt started with; the configured one for a record from a version that stored none."""
+    recorded = attempt.get("config_dir")
+    return Path(recorded) if recorded else _account(attempt["account"]).config_dir
 
 
 def _wait_command(run: Path, n: int, pid: int) -> str:
@@ -479,33 +509,39 @@ def _message_address(run: Path, n: int, config_dir: Path) -> str:
         return ""
 
 
-def _runs_of(root: Path, agent: str, cwd: str) -> Iterator[tuple[Path, dict[str, Any]]]:
-    """Each run of `agent` in `cwd` whose last attempt recorded no exit."""
+def _unended_runs(root: Path, cwd: str) -> Iterator[tuple[Path, dict[str, Any]]]:
+    """Each run in `cwd` whose last attempt recorded no exit, whatever its agent."""
     for meta_file in root.glob("*/meta.json"):
-        meta = _load_meta(meta_file.parent)
-        if (meta["agent"], meta["cwd"]) != (agent, cwd) or not meta["attempts"]:
-            continue
-        if not (meta_file.parent / f"exit.{len(meta['attempts'])}").exists():
-            yield meta_file.parent, meta
+        run, meta = meta_file.parent, _load_meta(meta_file.parent)
+        if meta["cwd"] == cwd and not (run / f"exit.{len(meta['attempts'])}").exists():
+            yield run, meta
 
 
 def _live_run(root: Path, agent: str, cwd: str) -> dict[str, Any] | None:
-    return next((meta for _, meta in _runs_of(root, agent, cwd) if _alive(meta["attempts"][-1])), None)
+    runs = (meta for _, meta in _unended_runs(root, cwd) if meta["agent"] == agent)
+    return next((meta for meta in runs if _alive(meta["attempts"][-1])), None)
 
 
-def _refuse_beside_a_live_worker(root: Path, agent: str, cwd: str) -> None:
-    for run, meta in _runs_of(root, agent, cwd):
-        n = len(meta["attempts"])
-        pid_file = run / f"pid.{n}"
-        pid = pid_file.read_text(encoding="utf-8").strip() if pid_file.is_file() else ""
-        if not pid:
-            continue
-        done = subprocess.run(["ps", "-ww", "-p", pid, "-o", "args="], capture_output=True, text=True, check=False)
-        if meta["attempts"][-1]["session_id"] in done.stdout:
+def _refuse_beside_a_live_worker(root: Path, cwd: str) -> None:
+    for run, meta in _unended_runs(root, cwd):
+        attempt = meta["attempts"][-1]
+        pid = _worker_pid(run, meta) or (attempt["pid"] if _alive(attempt) else None)
+        if pid is not None:
             raise AccountError(
-                f"worker process {pid} of run {meta['run_id']} still runs in {cwd}: launch again once it is gone; "
-                f"wait for that with `{_wait_command(run, n, int(pid))}`"
+                f"worker process {pid} of run {meta['run_id']} ({meta['agent']}) still runs in {cwd}: wait until it is "
+                f"gone with `{_wait_command(run, len(meta['attempts']), pid)}`, then read that run with "
+                "`worker_result` before launching again"
             )
+
+
+def _worker_pid(run: Path, meta: dict[str, Any]) -> int | None:
+    """The pid of the last attempt's own worker process while that lives, whether or not its wrapper does."""
+    pid_file = run / f"pid.{len(meta['attempts'])}"
+    pid = pid_file.read_text(encoding="utf-8").strip() if pid_file.is_file() else ""
+    if not pid:
+        return None
+    done = subprocess.run(["ps", "-ww", "-p", pid, "-o", "args="], capture_output=True, text=True, check=False)
+    return int(pid) if meta["attempts"][-1]["session_id"] in done.stdout else None
 
 
 def _limited_in_chain(run_id: str) -> set[str]:
@@ -533,7 +569,9 @@ def _limited_last(order: list[str], runs: list[dict[str, Any]]) -> list[str]:
 
 
 def _alive(attempt: dict[str, Any]) -> bool:
-    """The attempt's wrapper still runs: its pid exists, is not a zombie, and started when recorded."""
+    """The attempt's wrapper still runs: its pid is recorded, is not a zombie, and started when recorded."""
+    if "pid" not in attempt:
+        return False
     pid = int(attempt["pid"])
     with contextlib.suppress(ChildProcessError):
         os.waitpid(pid, os.WNOHANG)
@@ -553,7 +591,7 @@ def _usage_limited(out: dict[str, Any], transcript: str) -> bool:
     if out.get("api_error_status") != USAGE_LIMIT_STATUS or not transcript:
         return False
     last = None
-    with Path(transcript).open(encoding="utf-8") as lines:
+    with Path(transcript).open(encoding="utf-8", errors="replace") as lines:
         for line in lines:
             with contextlib.suppress(json.JSONDecodeError):
                 record = json.loads(line)
@@ -750,6 +788,10 @@ def _run_dir(run_id: str) -> Path:
 
 def _load_meta(run: Path) -> dict[str, Any]:
     return json.loads((run / "meta.json").read_text(encoding="utf-8"))
+
+
+def _save_meta(run: Path, meta: dict[str, Any]) -> None:
+    atomic_write(run / "meta.json", json.dumps(meta, indent=2) + "\n")
 
 
 def _parse_output(path: Path) -> dict[str, Any]:

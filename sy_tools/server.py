@@ -1917,8 +1917,9 @@ async def accounts_report() -> dict[str, Any]:
     """Report the login state of the primary Claude account and of each `accounts.workers` account.
 
     `ready` lists, in the configured order, the worker accounts a `worker_launch` can use. Each worker that is
-    not ready carries the `action` that fixes it and its `login_command`, run by the user in a terminal. A
-    worker's `mcp_missing` names the MCP servers `worker_setup` would add to it.
+    not ready carries the `action` that fixes it and, unless its config directory is this session's own, a
+    `login_command` that the user runs in a terminal. A worker's `mcp_missing` names the MCP servers `worker_setup`
+    would add to it.
     Reports names, emails, organizations and settings key names, never a credential.
     """
     try:
@@ -1970,8 +1971,8 @@ async def worker_launch(
 
     Returns at once with `{status: running, run_id, account, wait_command, message_address}`. Run `wait_command` in the
     background and call `worker_result` when it exits. A run for the same agent and `cwd` that is still running
-    is returned with `already_running: true`, and a launch beside a worker process that outlived its launcher is
-    refused, naming its pid and the command that waits for it to end. When no account is ready, or each one hit its
+    is returned with `already_running: true`, and a launch beside any other live worker in that `cwd` is refused,
+    naming its pid and the command that waits for it to end. When no account is ready, or each one hit its
     usage limit in the runs this one retries, returns `{status: no_account, reason}` and starts nothing.
     """
     _required(agent=agent, prompt=prompt, cwd=cwd)
@@ -2003,7 +2004,8 @@ async def worker_result(
     `running` carries a fresh `wait_command` and the worker's `message_address` for `SendMessage` ("" until its
     session registers). `done` carries the worker's final `result`, `is_error`, `exit_code`, `session_id`, `account`
     and `transcript`; an exit code of 0 is not a return, so read `result` for one. `limited`: the worker stopped on
-    a confirmed usage limit. `lost`: the process is gone with no exit recorded.
+    a confirmed usage limit. `lost`: the launcher is gone with no exit recorded; `note` names a worker
+    process that outlived it.
     """
     try:
         return await to_thread.run_sync(lambda: accounts.result(run_id.strip(), wait_seconds))

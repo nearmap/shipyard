@@ -3,7 +3,7 @@ the usage roll-up."""
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 import contextlib
 import json
 import os
@@ -109,8 +109,9 @@ def seats(tmp_path, monkeypatch) -> Iterator[tuple[Path, list[accounts.Account]]
     yield tmp_path, configured
     for meta_file in (tmp_path / "workers").glob("*/meta.json"):
         for attempt in json.loads(meta_file.read_text())["attempts"]:
-            with contextlib.suppress(ProcessLookupError):
-                os.killpg(attempt["pid"], signal.SIGKILL)
+            if "pid" in attempt:
+                with contextlib.suppress(ProcessLookupError):
+                    os.killpg(attempt["pid"], signal.SIGKILL)
 
 
 def _wait_exit(root: Path, run_id: str, attempt: int) -> None:
@@ -127,6 +128,34 @@ def _wait_gone(pid: int) -> None:
     ] not in ("Z", ""):
         assert time.monotonic() < deadline, f"killed process {pid} never died"
         time.sleep(0.05)
+
+
+def _worker_pid(root: Path, run_id: str) -> int:
+    """The run's own worker process, once the fake `claude` has started in it."""
+    [account] = [a["account"] for a in _meta(root, run_id)["attempts"]]
+    deadline = time.monotonic() + 10
+    while not (root / account / "pid").exists():
+        assert time.monotonic() < deadline, "the worker never started"
+        time.sleep(0.05)
+    return int((root / "workers" / run_id / "pid.1").read_text())
+
+
+def _kill_the_wrapper_alone(root: Path, run_id: str) -> tuple[int, int]:
+    wrapper, worker = _meta(root, run_id)["attempts"][0]["pid"], _worker_pid(root, run_id)
+    os.kill(wrapper, signal.SIGKILL)
+    _wait_gone(wrapper)
+    return wrapper, worker
+
+
+def _fail_writes(monkeypatch: pytest.MonkeyPatch, fails: Callable[[Path, str], bool]) -> None:
+    real = accounts.atomic_write
+
+    def write(path: Path, text: str) -> None:
+        if fails(path, text):
+            raise OSError("disk full")
+        real(path, text)
+
+    monkeypatch.setattr(accounts, "atomic_write", write)
 
 
 def _lose(root: Path, run_id: str) -> None:
@@ -415,31 +444,90 @@ def test_a_live_run_is_attached_to_after_its_account_stops_being_ready(seats):
     assert (again["run_id"], again["already_running"]) == (first["run_id"], True), again
 
 
-def test_a_failed_state_write_is_repaired_by_the_launch_that_attaches(seats, monkeypatch):
+def test_a_failed_state_write_starts_nothing_and_attaching_repairs_a_lost_entry(seats, monkeypatch):
     root, configured = seats
     configured.append(_sleeping_seat(root, "w"))
     state = _state(root)
-    real = accounts.atomic_write
-    failures = [state]
+    with monkeypatch.context() as broken:
+        _fail_writes(broken, lambda path, _: path == state)
+        with pytest.raises(OSError, match="disk full"):
+            accounts.launch("sy:ship-gate", "brief", str(root), task="TASK-1")
+    [failed] = [json.loads(m.read_text()) for m in (root / "workers").glob("*/meta.json")]
+    assert "pid" not in failed["attempts"][0], failed
+    started = accounts.launch("sy:ship-gate", "brief", str(root), task="TASK-1")
+    assert "already_running" not in started and started["run_id"] != failed["run_id"], started
+    entry = {"phase": "GATE", "run_id": started["run_id"], "account": "w"}
+    assert yaml.safe_load(state.read_text())["worker_runs"] == [entry]
 
-    def write(path: Path, text: str) -> None:
-        if path in failures:
-            failures.remove(path)
-            raise OSError("disk full")
-        real(path, text)
-
-    monkeypatch.setattr(accounts, "atomic_write", write)
-    with pytest.raises(OSError, match="disk full"):
-        accounts.launch("sy:ship-gate", "brief", str(root), task="TASK-1")
+    state.write_text(yaml.safe_dump({"task": "TASK-1"}))
+    with monkeypatch.context() as broken:
+        _fail_writes(broken, lambda path, _: path == state)
+        with pytest.raises(accounts.AccountError, match=rf"{started['run_id']} on w still runs.*disk full"):
+            accounts.launch("sy:ship-gate", "brief", str(root), task="TASK-1")
     attached = accounts.launch("sy:ship-gate", "brief", str(root), task="TASK-1")
-    assert attached["already_running"], attached
-    runs = yaml.safe_load(state.read_text())["worker_runs"]
-    assert runs == [{"phase": "GATE", "run_id": attached["run_id"], "account": "w"}], runs
-    monkeypatch.setattr(accounts, "atomic_write", real)
+    assert (attached["run_id"], attached["already_running"]) == (started["run_id"], True), attached
+    assert yaml.safe_load(state.read_text())["worker_runs"] == [entry]
     state.write_text(yaml.safe_dump({"task": "TASK-1"}))
     _lose(root, attached["run_id"])
-    entry = yaml.safe_load(state.read_text())["worker_runs"][0]
-    assert entry["run_id"] == attached["run_id"] and len(entry["attempts"]) == 1, "the end repairs the entry too"
+    repaired = yaml.safe_load(state.read_text())["worker_runs"][0]
+    assert repaired["run_id"] == attached["run_id"] and len(repaired["attempts"]) == 1, "the end repairs the entry too"
+
+
+def test_a_worker_whose_pid_cannot_be_recorded_is_killed_and_its_run_reads_as_lost(seats, monkeypatch):
+    root, configured = seats
+    configured.append(_sleeping_seat(root, "w"))
+    state = _state(root)
+    with monkeypatch.context() as broken:
+        _fail_writes(broken, lambda path, text: path.name == "meta.json" and '"pid"' in text)
+        with pytest.raises(OSError, match="disk full"):
+            accounts.launch("sy:ship-gate", "brief", str(root), task="TASK-1")
+    [entry] = yaml.safe_load(state.read_text())["worker_runs"]
+    session_id = _meta(root, entry["run_id"])["attempts"][0]["session_id"]
+    deadline = time.monotonic() + 10
+    while session_id in subprocess.run(["ps", "-ww", "-e", "-o", "args="], capture_output=True, text=True).stdout:
+        assert time.monotonic() < deadline, "the worker survived a launch that raised"
+        time.sleep(0.05)
+    assert accounts.result(entry["run_id"])["status"] == "lost"
+
+
+def test_a_worker_whose_pid_was_never_recorded_still_blocks_a_launch(seats):
+    root, configured = seats
+    configured.append(_sleeping_seat(root, "w"))
+    first = accounts.launch("sy:ship-build", "brief", str(root))
+    worker = _worker_pid(root, first["run_id"])
+    meta = _meta(root, first["run_id"])
+    wrapper = meta["attempts"][0].pop("pid")
+    (root / "workers" / first["run_id"] / "meta.json").write_text(json.dumps(meta))
+    try:
+        with pytest.raises(accounts.AccountError, match=rf"worker process {worker} "):
+            accounts.launch("sy:ship-build", "brief", str(root))
+    finally:
+        os.killpg(wrapper, signal.SIGKILL)
+
+
+@pytest.mark.parametrize("launcher_alive", [True, False])
+def test_a_launch_of_another_agent_beside_a_live_worker_is_refused(seats, launcher_alive):
+    root, configured = seats
+    configured += [_sleeping_seat(root, "w"), _seat(root, "second", "c@x")]
+    build = accounts.launch("sy:ship-build", "brief", str(root))
+    worker = _worker_pid(root, build["run_id"])
+    if not launcher_alive:
+        _kill_the_wrapper_alone(root, build["run_id"])
+    with pytest.raises(accounts.AccountError, match=rf"worker process {worker} of run {build['run_id']}"):
+        accounts.launch("sy:ship-gate", "brief", str(root))
+    elsewhere = root / "elsewhere"
+    elsewhere.mkdir()
+    assert accounts.launch("sy:ship-gate", "brief", str(elsewhere))["status"] == "running"
+
+
+def test_a_running_worker_outlives_its_accounts_removal_from_the_configuration(seats):
+    root, configured = seats
+    configured.append(_sleeping_seat(root, "w"))
+    started = accounts.launch("sy:ship-gate", "brief", str(root))
+    configured.clear()
+    assert accounts.result(started["run_id"])["status"] == "running"
+    assert accounts.launch("sy:ship-gate", "brief", str(root))["already_running"]
+    _lose(root, started["run_id"])
 
 
 def test_a_retry_skips_limited_accounts_and_two_losses_stop_the_chain(seats):
@@ -477,21 +565,23 @@ def test_no_launch_starts_beside_a_worker_that_outlived_its_wrapper(seats):
     root, configured = seats
     configured.append(_sleeping_seat(root, "w"))
     first = accounts.launch("sy:ship-build", "brief", str(root))
-    pid_file = root / "workers" / first["run_id"] / "pid.1"
-    deadline = time.monotonic() + 10
-    while not (root / "w" / "pid").exists():
-        assert time.monotonic() < deadline, "the worker never started"
-        time.sleep(0.05)
-    wrapper, worker = _meta(root, first["run_id"])["attempts"][0]["pid"], int(pid_file.read_text())
-    os.kill(wrapper, signal.SIGKILL)
-    _wait_gone(wrapper)
-    assert accounts.result(first["run_id"])["status"] == "lost"
+    wrapper, worker = _kill_the_wrapper_alone(root, first["run_id"])
+    read = accounts.result(first["run_id"])
+    assert read["status"] == "lost" and str(worker) in read["note"], read
+    launched = _meta(root, first["run_id"])["attempts"][0]
+    assert "finished" not in launched, "no end is recorded while the worker still writes"
     for retry_of in ("", first["run_id"]):
         with pytest.raises(accounts.AccountError, match=rf"worker_wait\.sh \S+ 1 {worker} "):
             accounts.launch("sy:ship-build", "brief", str(root), retry_of=retry_of)
     os.kill(worker, 0)
     os.killpg(wrapper, signal.SIGKILL)
     _wait_gone(worker)
+    with pytest.raises(accounts.AccountError, match="worker_result"):
+        accounts.launch("sy:ship-build", "brief", str(root), retry_of=first["run_id"])
+    late = {"type": "assistant", "effort": "high", "message": {"model": "claude-x"}}
+    transcript = _transcript(configured[0], launched["session_id"], late)
+    assert accounts.result(first["run_id"])["status"] == "lost"
+    assert [row["models_served"] for row in dispatch_check.mismatches(transcript)[0]] == [["claude-x"]]
     assert accounts.launch("sy:ship-build", "brief", str(root), retry_of=first["run_id"])["status"] == "running"
 
 
@@ -542,6 +632,40 @@ def test_a_worker_served_on_another_model_is_a_dispatch_mismatch_of_its_own_sess
         assert accounts.result(started["run_id"], wait_seconds=20)["status"] == "done"
     [row], _ = dispatch_check.mismatches(transcript)
     assert (row["agent"], row["model_dispatched"], row["models_served"]) == ("sy:ship-build", "opus", ["claude-x"]), row
+
+
+@pytest.mark.parametrize("out", [{"is_error": False, "result": "x"}, LIMITED_OUT])
+def test_a_transcript_torn_inside_a_character_is_still_read(seats, out):
+    root, configured = seats
+    worker = _seat(root, "w", "b@x", {**out, "session_id": "s1"})
+    configured.append(worker)
+    transcript = _transcript(worker, "s1", {"type": "assistant", "effort": "high", "message": {"model": "claude-x"}})
+    with transcript.open("ab") as fh:
+        fh.write(b'{"type": "user", "message": "\xe2\x82')
+    started = accounts.launch("sy:ship-build", "brief", str(root))
+    assert accounts.result(started["run_id"], wait_seconds=20)["status"] == "done"
+    assert len(dispatch_check.mismatches(transcript)[0]) == 1
+
+
+def test_a_dispatch_check_that_fails_once_runs_again_on_the_next_read(seats, monkeypatch):
+    root, configured = seats
+    worker = _seat(root, "w", "b@x", {"is_error": False, "result": "x", "session_id": "s1"})
+    configured.append(worker)
+    state = _state(root)
+    transcript = _transcript(worker, "s1", {"type": "assistant", "effort": "high", "message": {"model": "claude-x"}})
+    started = accounts.launch("sy:ship-build", "brief", str(root), task="TASK-1")
+    _wait_exit(root, started["run_id"], 1)
+
+    def unreadable(*_: object) -> None:
+        raise OSError("ledger unreadable")
+
+    with monkeypatch.context() as broken:
+        broken.setattr(accounts.dispatch_check, "compare", unreadable)
+        with pytest.raises(OSError, match="ledger unreadable"):
+            accounts.result(started["run_id"])
+    assert accounts.result(started["run_id"])["status"] == "done"
+    assert len(dispatch_check.mismatches(transcript)[0]) == 1
+    assert len(yaml.safe_load(state.read_text())["worker_runs"][0]["attempts"]) == 1
 
 
 def test_a_429_without_a_usage_limit_record_is_an_error_not_a_limit(seats):

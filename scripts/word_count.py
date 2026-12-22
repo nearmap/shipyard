@@ -2,8 +2,8 @@
 
 `python scripts/word_count.py` prints the table; `--root <dir>` counts another checkout. `--write-baseline --base <dir>`
 records the `<dir>` checkout's counts as `--root`'s baseline, with each phase `<dir>` lacks recorded at its current
-count as `new`: use it for a lower count or a new phase. `validate.py --word-table` prints each phase against that
-baseline.
+count as `new`: run it only when nothing is over the baseline, for a lower count or a new phase.
+`validate.py --word-table` prints each phase against that baseline.
 
 A row's `total` counts the entry and the files it cites directly. A phase's loaded words in SY-002's sense are its row
 plus the rows of the agents it dispatches. Every check here only reports (SY-003): `validate.py` prints the findings as
@@ -117,7 +117,10 @@ def budget_errors(root: Path = ROOT) -> list[str]:
     for phase, row in sorted(now["phases"].items()):
         entry = base["phases"].get(phase)
         if entry is None:
-            errors.append(f"{phase} has no entry in {BASELINE}; record it with `--write-baseline`")
+            errors.append(
+                f"{phase} has no entry in {BASELINE}; once nothing is over the baseline, record it with "
+                "`--write-baseline`"
+            )
         elif row["total"] > entry["total"]:
             against = "its new-phase entry" if entry.get("new") else f"base {base['base'][:7]}"
             errors.append(

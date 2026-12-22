@@ -4,7 +4,7 @@ A repository may keep a glossary: one canonical term per concept, with the synon
 
 ## The skill's contract
 
-The skill is the repository's own: Shipyard holds no glossary and copies no glossary text. It takes two modes, through `Skill` with the mode as its arguments:
+Shipyard holds no glossary and copies no glossary text. It takes two modes, through `Skill` with the mode as its arguments:
 
 - `terms <scope>`: the terms for a topic or a set of paths. Each term comes with its meaning, the synonyms not used, the terms it is not to be confused with, and its names in code.
 - `check <text | path>`: each synonym the text uses in place of a term, with its location and the term to use; and each near-confusion, with the term it is confused with. It is read-only.
@@ -13,7 +13,7 @@ When the skill is configured but cannot run (it is not installed, or the source 
 
 ## Text
 
-Applies to durable text a person or an agent reads later: a roadmap, a spec's plan, an issue body, a PR description, a tracker comment. It does not apply to console turns.
+Applies to durable text a person or an agent reads later: a roadmap, a spec's plan, an issue body, a PR description, a tracker comment, a report and its agent view. It does not apply to console turns.
 
 - When you draft, take the vocabulary from `terms <scope>` for the scope the text covers.
 - Before you post, run `check` on the draft. Replace each synonym with its term. Where a near-confusion is real, use the term the glossary gives for that meaning.

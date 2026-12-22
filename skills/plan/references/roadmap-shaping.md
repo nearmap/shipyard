@@ -2,7 +2,7 @@
 
 ## Debate before the ladder
 
-Pressure-test the objective's shape and its load-bearing premise with `sy:debate` before building the ladder — unconditionally, not only when the shape presents as a genuine fork; a shape that looks obvious is the case this catches. See `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/debate.md` for dispatch, and let the user steer the disagreement before it gets baked into the ladder below.
+Pressure-test the objective's shape and its load-bearing premise with `sy:debate` before building the ladder — unconditionally, not only when the shape presents as a genuine fork. See `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/debate.md` for dispatch, and let the user steer the disagreement before it gets baked into the ladder below.
 
 ## Find seams
 
@@ -15,7 +15,7 @@ Hunt hidden serialization: shared schemas/tables/config, generated artifacts, mi
 - Name the capabilities composing the North Star; let conceptual fan-out follow reality.
 - Sequence the critical path and identify the parallel-safe set.
 - Pick the near horizon using critical-path pressure and uncertainty reduction.
-- Existing active work counts against the resolved `plan.max_active_tasks` cap (resolve per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/config-values.md`).
+- Existing active work (settle `status_also` first: `${CLAUDE_PLUGIN_ROOT}/skills/tracker/CONTRACT.md` § Statuses) counts against the resolved `plan.max_active_tasks` cap (resolve per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/config-values.md`).
 
 ## Create only near executable leaves
 

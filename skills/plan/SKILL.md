@@ -21,7 +21,7 @@ $ARGUMENTS
 
 - Work backwards: North Star → capabilities → dependency order → near executable leaves.
 - Premise + prior-work check comes first: before shaping, validate the objective's premise and search for existing, shipped, duplicate, or sibling work (tracker `find-issues` plus a code/PR search); prior delivery or duplication reshapes or ends the roadmap rather than re-planning it.
-- At most the resolved `plan.max_active_tasks` cap of leaves may be active `/sy:spec`-ready/in-spec/in-ship/in-review at once — resolve per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/config-values.md`.
+- At most the resolved `plan.max_active_tasks` cap of leaves may be active `/sy:spec`-ready/in-spec/in-ship/in-review at once — resolve per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/config-values.md`. Settle a leaf's `status_also` first (tracker contract § Statuses).
 - One Task/Bug ≈ one coherent PR. Keep far work conceptual until evidence justifies decomposition.
 - Not every issue surfaced mid-ship earns its own leaf: a small, adjacent, low-risk fix folds into the current PR as a recorded scope extension, and a follow-up must justify itself against that (see `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/scope-discipline.md`).
 - Roadmap, Epic and leaf text uses the repository's glossary terms when `skills.glossary` resolves non-null, per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/glossary.md` § Text.
@@ -50,7 +50,7 @@ SHAPING   evidence gathered             → references/roadmap-shaping.md
 CAPTURE   roadmap decisions settled     → references/checkpoint-handoff.md
 ```
 
-Load only the reference for the current state. Do not preload mutually exclusive procedures.
+Load only the reference for the current state.
 
 ## Recycle
 

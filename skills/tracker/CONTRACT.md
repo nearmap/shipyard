@@ -20,7 +20,7 @@ Every body and comment the toolbox produces is **Markdown**. The adapter renders
 
 ## Statuses (the kanban columns)
 
-Shipyard is opinionated about the **six** lifecycle columns and their workflow mapping — not their names. Core uses only these canonical tokens; each adapter maps a token to the tracker's actual column via a **required per-repo env var**. Matching is case-insensitive.
+Shipyard is opinionated about the **six** lifecycle columns and their workflow mapping — not their names. Core uses only these canonical tokens; each adapter maps a token to the tracker's actual column. Matching is case-insensitive.
 
 | Canonical | Column config key | Set when | Meaning |
 |---|---|---|---|
@@ -31,7 +31,16 @@ Shipyard is opinionated about the **six** lifecycle columns and their workflow m
 | `in-review` | `columns.in_review` | gate on a reviewable PR | reviewable gated PR exists |
 | `done` | `columns.done` | merge | terminal (inspect closure reason — see below) |
 
-The column names are **required** and resolved from the repo's `.shipyard/config.json`, so different repos on one machine can use different board labels while every adapter reads the same keys — the same config drives whichever tracker the repo uses. Only `columns.ready_to_spec` may be unset; that status then uses the `backlog` column.
+Only `columns.ready_to_spec` may be unset; that status then uses the `backlog` column.
+
+**Shared columns.** Several statuses may name one column; `done` always has its own. A read then returns the earliest as `status` and the rest as `status_also`. Settle which among those returned, first match wins:
+
+1. open PR that is not a draft: `in-review`;
+2. draft PR, `<KEY>/` branch, or live recorded session (`ticket_session`): `in-progress`;
+3. plan comment: `ready`;
+4. otherwise `backlog` with an undelivered blocker, else `ready-to-spec`.
+
+When a run may exist that this machine cannot see, report "ready or in progress".
 
 **`blocked` is not a status.** A blocking relationship is expressed with `add-dependency`; the tracker surfaces it natively (Jira link / GitHub blocked indicator).
 
@@ -46,7 +55,7 @@ The complete set of tracker operations. An adapter must implement every verb.
 | `preflight` | Confirm the tracker's credential and account are usable, naming nothing secret. Run once, first. |
 | `create-issue` | Create an issue with `type`, `title`, Markdown `body`. Returns an opaque issue ID. |
 | `create-child` | Create an issue of `type` parented to a given issue. Returns an opaque ID. |
-| `get-issue` | Fetch title, body, canonical status, type, parent, children, labels, dependencies, links, comments. With `latest_comment_heading`, `comments` holds only the newest comment whose body starts with that heading, plus `comments_total` and `comments_matching`. |
+| `get-issue` | Fetch title, body, canonical status (plus `status_also` for a shared column), type, parent, children, labels, dependencies, links, comments. With `latest_comment_heading`, `comments` holds only the newest comment whose body starts with that heading, plus `comments_total` and `comments_matching`. |
 | `update-issue` | Replace an issue's Markdown body. |
 | `find-issues` | Query by status / type / parent / free text within the configured project. |
 | `set-status` | Move an issue to a canonical status. |
@@ -56,7 +65,7 @@ The complete set of tracker operations. An adapter must implement every verb.
 | `add-link` | Record a non-blocking relation: issue X `relates`, `duplicates`, `clones` or `causes` issue Y — see below. |
 | `add-label` | Add a label, preserving existing labels. |
 | `type-convert` | Change an existing issue's canonical type in place. Best-effort; loud failure — see below. |
-| `post-comment` | Post a Markdown comment as two required parts: `human` (the TL;DR and the reasoning, leading) and `agent_detail` (pointers, SHAs, URLs, footers). The tool writes the boundary between them, so a caller never composes one. That boundary is not a flat separator: it wraps `agent_detail` in a captioned section both trackers render collapsed by default, so a human reader meets the leading half first and opens the rest only on demand. |
+| `post-comment` | Post a Markdown comment as two required parts: `human` (the TL;DR and the reasoning, leading) and `agent_detail` (pointers, SHAs, URLs, footers). The tool writes the boundary between them, so a caller never composes one. |
 | `post-log` | Post a **standalone** machine log comment from a `title` and a `payload` object, which the tool serialises and fences itself. It can carry nothing else — see below. |
 | `attach-artifact` | Attach a durable file (an HTML, PDF, image, archive or text artifact) to the issue — see below. |
 | `attachment-download` | Fetch an artifact already attached to an issue to a local path, named by filename or the tracker-native id (the disambiguator when two attachments share a filename). |

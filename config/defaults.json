@@ -91,7 +91,8 @@
       "mvp": { "effort": "high" },
       "spike": { "effort": "high" },
       "explain": { "effort": "high" },
-      "whiteboard": { "effort": "high" }
+      "whiteboard": { "effort": "high" },
+      "report": { "effort": "high" }
     },
     "max_effort": null,
     "tiers": {

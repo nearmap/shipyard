@@ -451,6 +451,18 @@ def test_by_agent_reports_the_efforts_its_requests_ran_at(tmp_path, monkeypatch,
     assert [row["efforts"] for row in result["by_agent"]] == [expected], result["by_agent"]
 
 
+@pytest.mark.parametrize("model", ["opus", "<synthetic>"], ids=["cut off mid-run", "refused at first request"])
+def test_a_cut_off_subagent_is_named_by_its_sidecar(tmp_path, monkeypatch, model):
+    main = _write_session(tmp_path, monkeypatch, [_copy(3, content=[], stop_reason="end_turn")])
+    subdir = tmp_path / "s1" / "subagents"
+    subdir.mkdir(parents=True)
+    message = {"id": "g1", "model": model, "usage": {"input_tokens": 1, "output_tokens": 1}, "stop_reason": "x"}
+    (subdir / "agent-a.jsonl").write_text(json.dumps({"type": "assistant", "message": message}), encoding="utf-8")
+    (subdir / "agent-a.meta.json").write_text(json.dumps({"agentType": "sy:gate"}), encoding="utf-8")
+    result = usage.summarize(main, phase="ship", task=None)
+    assert "gate" in {row["agent_type"] for row in result["by_agent"]}, result["by_agent"]
+
+
 @pytest.mark.parametrize(
     ("runs", "expected"),
     [

@@ -482,6 +482,21 @@ def _normalize_agent_type(agent_type: str | None) -> str | None:
     return agent_type.split(":")[-1]
 
 
+def _sidecar_agent_type(path: Path, warnings: list[str]) -> str | None:
+    """The `agentType` the harness records beside a transcript, which survives a cut-off subagent."""
+    meta = path.with_suffix(".meta.json")
+    if not meta.exists():
+        return None
+    try:
+        record = json.loads(meta.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        record = None
+    if not isinstance(record, dict):
+        warnings.append(f"unreadable_sidecar:{meta.name}")
+        return None
+    return _first_string(record, "agentType")
+
+
 def _refused_handbacks(path: Path, warnings: list[str]) -> tuple[int, str | None, str | None]:
     calls: set[str] = set()
     refused: set[str] = set()
@@ -549,6 +564,7 @@ def summarize(
             agent_of[path] = (
                 by_path.get(path)
                 or (by_id.get(inferred_id) if inferred_id else None)
+                or _normalize_agent_type(_sidecar_agent_type(path, warnings))
                 or _normalize_agent_type(inferred_type)
                 or "unknown_subagent"
             )

@@ -18,7 +18,7 @@ Note the `number` — it is the `<number>` in `tracker_config.project` below.
 
 ## 2. Status field: an option for each lifecycle column
 
-Shipyard drives **five** lifecycle columns — `backlog`, `ready`, `in-progress`, `in-review`, `done` — but you choose the option **names**. A board with fewer options works too: several roles can name one option, except `done`, which needs its own (see [`configuration.md`](configuration.md)). A fresh board defaults to only `Todo/In Progress/Done`; for one option per role, add options until you have five, for example `Backlog, Ready, In progress, In review, Done`. (GitHub's standard board template already uses exactly these.) Editing options is a web-UI action: open the board → click the **Status** column header → **Edit values**.
+Shipyard drives **five** lifecycle columns — `backlog`, `ready`, `in-progress`, `in-review`, `done` — but you choose the option **names**. Several roles can share one option; `done` needs its own. A fresh board defaults to only `Todo/In Progress/Done`; to give each role its own, use for example `Backlog, Ready, In progress, In review, Done`. (GitHub's standard board template already uses exactly these.) Editing options is a web-UI action: open the board → click the **Status** column header → **Edit values**.
 
 You point Shipyard at whatever you named them via env vars in step 5 (matching is case-insensitive), so there is no need to rename an existing board. Docs: [About single-select fields](https://docs.github.com/en/issues/planning-and-tracking-with-projects/understanding-fields/about-single-select-fields).
 

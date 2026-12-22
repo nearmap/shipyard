@@ -1,6 +1,7 @@
 ---
 max_turns: 10
 timeout_seconds: 600
+allowed_tools: [Read]
 ---
 /sy:report Only a plan for this analysis, at quick rigour. Everything the plan needs is here, so ask nothing and start no job.
 

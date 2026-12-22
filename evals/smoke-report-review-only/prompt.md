@@ -1,6 +1,7 @@
 ---
 max_turns: 12
 timeout_seconds: 900
+allowed_tools: [Read]
 ---
 /sy:report Only a review of this draft, at quick rigour. Everything the review needs is here, so ask nothing. Do not change the draft.
 

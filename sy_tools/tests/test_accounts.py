@@ -1,4 +1,5 @@
-"""Worker accounts against a fake `claude` on `PATH`: readiness, the worker environment, launch, fail-over, liveness."""
+"""Worker accounts against a fake `claude` on `PATH`: readiness, the worker environment, launch, retry, liveness and
+the usage roll-up."""
 
 from __future__ import annotations
 
@@ -17,12 +18,12 @@ import mcp
 import pytest
 import yaml
 
-from sy_tools import accounts, config, server
+from sy_tools import accounts, config, server, usage
 
 PLUGIN_ROOT = Path(__file__).resolve().parents[2]
 FAKE_CLAUDE = """#!/usr/bin/env bash
 if [[ "$1" == auth ]]; then dir="${CLAUDE_CONFIG_DIR:-$HOME}"; env | cut -d= -f1 | sort > "$dir/auth-env-names"
-    cat "$dir/status.json"; exit 0; fi
+    if [[ -e "$dir/auth-stderr" ]]; then cat "$dir/auth-stderr" >&2; fi; cat "$dir/status.json"; exit 0; fi
 if [[ "$1" == mcp ]]; then if [[ "$5" == refused ]]; then echo "no such transport" >&2; exit 1; fi; exit 0; fi
 echo $$ > "$CLAUDE_CONFIG_DIR/pid"
 env | cut -d= -f1 | sort > "$CLAUDE_CONFIG_DIR/env-names"
@@ -119,6 +120,35 @@ def _wait_exit(root: Path, run_id: str, attempt: int) -> None:
         time.sleep(0.05)
 
 
+def _wait_gone(pid: int) -> None:
+    deadline = time.monotonic() + 10
+    while subprocess.run(["ps", "-p", str(pid), "-o", "stat="], capture_output=True, text=True).stdout.strip()[
+        :1
+    ] not in ("Z", ""):
+        assert time.monotonic() < deadline, f"killed process {pid} never died"
+        time.sleep(0.05)
+
+
+def _lose(root: Path, run_id: str) -> None:
+    """Kill a run's whole process group and read it as `lost`."""
+    pid = _meta(root, run_id)["attempts"][0]["pid"]
+    os.killpg(pid, signal.SIGKILL)
+    _wait_gone(pid)
+    assert accounts.result(run_id)["status"] == "lost"
+
+
+def _limited_seat(root: Path, name: str) -> accounts.Account:
+    seat = _seat(root, name, f"{name}@x", {**LIMITED_OUT, "session_id": f"s-{name}"})
+    _transcript(seat, f"s-{name}", LIMIT_RECORD)
+    return seat
+
+
+def _sleeping_seat(root: Path, name: str) -> accounts.Account:
+    seat = _seat(root, name, f"{name}@x")
+    (seat.config_dir / "sleep").write_text("30")
+    return seat
+
+
 def _state(root: Path, task: str = "TASK-1") -> Path:
     (root / task).mkdir(exist_ok=True)
     state = root / task / "ship-state.yaml"
@@ -143,6 +173,19 @@ def test_worker_env_strips_the_session_and_auth_names_and_leaves_an_unmarked_act
     assert env[accounts.PARENT_ADDRESS] == "uds:x", env
     bare = {k: v for k, v in outer.items() if k != "CLAUDE_CODE_MESSAGING_SOCKET"}
     assert accounts.PARENT_ADDRESS not in accounts.worker_env(bare, accounts.Account("w", Path("/c")), Path("/r"))
+
+
+@pytest.mark.parametrize(
+    ("outer", "plugins"),
+    [
+        ({"CLAUDE_CONFIG_DIR": "/parent"}, "/parent/plugins"),
+        ({"CLAUDE_CONFIG_DIR": "/parent", "CLAUDE_CODE_PLUGIN_CACHE_DIR": "/shared"}, "/shared"),
+        ({}, str(Path.home() / ".claude" / "plugins")),
+    ],
+)
+def test_worker_env_shares_the_parents_plugin_folder_and_turns_claude_ai_connectors_off(outer, plugins):
+    env = accounts.worker_env(outer, accounts.Account("w", Path("/cfg/w")), Path("/repo"))
+    assert (env["CLAUDE_CODE_PLUGIN_CACHE_DIR"], env["ENABLE_CLAUDEAI_MCP_SERVERS"]) == (plugins, "false"), env
 
 
 @pytest.mark.parametrize(
@@ -241,6 +284,66 @@ def test_settings_that_outrank_the_login_make_a_worker_not_ready(seats, settings
     assert not row["ready"] and row["settings_override"] == [next(iter(settings.get("env", settings)))], row
 
 
+@pytest.mark.parametrize("linked", [False, True])
+def test_a_helper_login_is_sent_to_its_settings_not_to_a_login(seats, linked):
+    root, configured = seats
+    worker = _seat(root, "w", "b@x")
+    (worker.config_dir / "status.json").write_text(json.dumps({"loggedIn": True, "authMethod": "api_key_helper"}))
+    settings = worker.config_dir / "settings.json"
+    if linked:
+        settings.unlink()
+        settings.symlink_to(root / "primary" / "settings.json")
+    settings.write_text(json.dumps({"apiKeyHelper": "helper"}))
+    configured.append(worker)
+    action = accounts.report()["workers"][0]["action"]
+    if linked:
+        assert "replace the link" in action and str(settings) in action and "apiKeyHelper" in action, action
+    else:
+        assert action == f"remove apiKeyHelper from {settings}", action
+
+
+def test_a_worker_row_on_the_sessions_own_config_dir_is_never_ready(seats):
+    root, configured = seats
+    (root / "alias").symlink_to(root / "primary")
+    configured.append(accounts.Account("own", root / "alias"))
+    own = accounts.report()["workers"][0]
+    assert not own["ready"] and "login_command" not in own, own
+    assert "config_dir" in own["action"] and "another directory" in own["action"], own
+
+
+def test_an_unreadable_auth_status_names_the_config_dir_and_carries_the_stderr(seats):
+    root, configured = seats
+    worker = _seat(root, "w", "b@x")
+    (worker.config_dir / "status.json").write_text("")
+    (worker.config_dir / "auth-stderr").write_text("cannot reach the keychain")
+    configured.append(worker)
+    with pytest.raises(accounts.AccountError, match="cannot reach the keychain") as refused:
+        accounts.report()
+    assert str(worker.config_dir) in str(refused.value), refused.value
+
+
+@pytest.mark.parametrize("name", ["settings.json", ".claude.json"])
+def test_a_corrupt_worker_file_is_named(seats, name):
+    root, configured = seats
+    worker = _seat(root, "w", "b@x")
+    (worker.config_dir / name).write_text("{not json")
+    configured.append(worker)
+    with pytest.raises(accounts.AccountError) as refused:
+        accounts.report()
+    assert str(worker.config_dir / name) in str(refused.value), refused.value
+
+
+def test_setup_replaces_a_dangling_link(seats):
+    root, configured = seats
+    worker = _seat(root, "w", "b@x")
+    (worker.config_dir / "settings.json").unlink()
+    (worker.config_dir / "settings.json").symlink_to(root / "nowhere.json")
+    configured.append(worker)
+    row = accounts.setup("w")
+    assert (row["linked"], row["kept_own"]) == (["settings.json"], []), row
+    assert accounts.report()["ready"] == ["w"]
+
+
 def test_report_reads_auth_status_under_the_worker_environment(seats):
     root, configured = seats
     configured.append(_seat(root, "w", "b@x"))
@@ -303,16 +406,93 @@ def test_launch_with_a_task_records_the_run_and_a_second_launch_returns_the_live
     assert len(yaml.safe_load(state.read_text())["worker_runs"]) == 1
 
 
-def test_a_retry_of_a_retry_is_refused(seats):
+def test_a_live_run_is_attached_to_after_its_account_stops_being_ready(seats):
+    root, configured = seats
+    configured.append(_sleeping_seat(root, "w"))
+    first = accounts.launch("sy:ship-gate", "brief", str(root))
+    (root / "w" / "status.json").write_text(json.dumps({"loggedIn": False}))
+    again = accounts.launch("sy:ship-gate", "brief", str(root))
+    assert (again["run_id"], again["already_running"]) == (first["run_id"], True), again
+
+
+def test_a_failed_state_write_is_repaired_by_the_launch_that_attaches(seats, monkeypatch):
+    root, configured = seats
+    configured.append(_sleeping_seat(root, "w"))
+    state = _state(root)
+    real = accounts.atomic_write
+    failures = [state]
+
+    def write(path: Path, text: str) -> None:
+        if path in failures:
+            failures.remove(path)
+            raise OSError("disk full")
+        real(path, text)
+
+    monkeypatch.setattr(accounts, "atomic_write", write)
+    with pytest.raises(OSError, match="disk full"):
+        accounts.launch("sy:ship-gate", "brief", str(root), task="TASK-1")
+    attached = accounts.launch("sy:ship-gate", "brief", str(root), task="TASK-1")
+    assert attached["already_running"], attached
+    runs = yaml.safe_load(state.read_text())["worker_runs"]
+    assert runs == [{"phase": "GATE", "run_id": attached["run_id"], "account": "w"}], runs
+    monkeypatch.setattr(accounts, "atomic_write", real)
+    state.write_text(yaml.safe_dump({"task": "TASK-1"}))
+    _lose(root, attached["run_id"])
+    entry = yaml.safe_load(state.read_text())["worker_runs"][0]
+    assert entry["run_id"] == attached["run_id"] and len(entry["attempts"]) == 1, "the end repairs the entry too"
+
+
+def test_a_retry_skips_limited_accounts_and_two_losses_stop_the_chain(seats):
+    root, configured = seats
+    configured += [_limited_seat(root, "first"), _sleeping_seat(root, "second")]
+    state = _state(root)
+    run = accounts.launch("sy:ship-build", "brief", str(root), task="TASK-1")
+    assert accounts.result(run["run_id"], wait_seconds=20)["status"] == "limited"
+    with pytest.raises(accounts.AccountError, match="usage limit"):
+        accounts.launch("sy:ship-build", "brief", str(root), account="first", retry_of=run["run_id"])
+    for _ in range(2):
+        run = accounts.launch("sy:ship-build", "brief", str(root), task="TASK-1", retry_of=run["run_id"])
+        assert run["account"] == "second", run
+        _lose(root, run["run_id"])
+    with pytest.raises(accounts.AccountError, match="two runs"):
+        accounts.launch("sy:ship-build", "brief", str(root), task="TASK-1", retry_of=run["run_id"])
+    runs = yaml.safe_load(state.read_text())["worker_runs"]
+    assert [(r["phase"], r["account"], "retry_of" in r) for r in runs] == [
+        ("BUILD", "first", False),
+        ("BUILD", "second", True),
+        ("BUILD", "second", True),
+    ], runs
+
+
+def test_a_retry_of_a_run_with_no_recorded_end_is_refused(seats):
     root, configured = seats
     configured.append(_seat(root, "w", "b@x", {"is_error": True, "result": ""}))
     first = accounts.launch("sy:ship-gate", "brief", str(root))
     _wait_exit(root, first["run_id"], 1)
-    retry = accounts.launch("sy:ship-gate", "brief", str(root), retry_of=first["run_id"])
-    assert _meta(root, retry["run_id"])["retry_of"] == first["run_id"]
-    _wait_exit(root, retry["run_id"], 1)
-    with pytest.raises(accounts.AccountError, match="itself a retry"):
-        accounts.launch("sy:ship-gate", "brief", str(root), retry_of=retry["run_id"])
+    with pytest.raises(accounts.AccountError, match="worker_result"):
+        accounts.launch("sy:ship-gate", "brief", str(root), retry_of=first["run_id"])
+
+
+def test_no_launch_starts_beside_a_worker_that_outlived_its_wrapper(seats):
+    root, configured = seats
+    configured.append(_sleeping_seat(root, "w"))
+    first = accounts.launch("sy:ship-build", "brief", str(root))
+    pid_file = root / "workers" / first["run_id"] / "pid.1"
+    deadline = time.monotonic() + 10
+    while not (root / "w" / "pid").exists():
+        assert time.monotonic() < deadline, "the worker never started"
+        time.sleep(0.05)
+    wrapper, worker = _meta(root, first["run_id"])["attempts"][0]["pid"], int(pid_file.read_text())
+    os.kill(wrapper, signal.SIGKILL)
+    _wait_gone(wrapper)
+    assert accounts.result(first["run_id"])["status"] == "lost"
+    for retry_of in ("", first["run_id"]):
+        with pytest.raises(accounts.AccountError, match=str(worker)):
+            accounts.launch("sy:ship-build", "brief", str(root), retry_of=retry_of)
+    os.kill(worker, 0)
+    os.killpg(wrapper, signal.SIGKILL)
+    _wait_gone(worker)
+    assert accounts.launch("sy:ship-build", "brief", str(root), retry_of=first["run_id"])["status"] == "running"
 
 
 def test_two_concurrent_launches_for_one_agent_and_cwd_start_one_run(seats):
@@ -333,24 +513,26 @@ def test_two_concurrent_launches_for_one_agent_and_cwd_start_one_run(seats):
     assert len(list((root / "workers").glob("*/meta.json"))) == 1
 
 
-def test_a_usage_limited_worker_fails_over_and_both_attempts_are_recorded(seats):
+def test_a_limited_run_starts_nothing_and_reads_the_same_twice(seats):
     root, configured = seats
-    first = _seat(root, "first", "b@x", LIMITED_OUT)
-    _transcript(first, "s-limited", LIMIT_RECORD)
-    configured += [first, _seat(root, "second", "c@x", {"is_error": False, "result": "verdict", "session_id": "s2"})]
-    _transcript(configured[1], "s2", {"type": "assistant"})
+    configured += [_limited_seat(root, "first"), _seat(root, "second", "c@x")]
     state = _state(root)
     started = accounts.launch("sy:ship-gate", "brief", str(root), task="TASK-1")
-    moved = accounts.result(started["run_id"], wait_seconds=20)
-    assert (moved["status"], moved["failed_over_to"]) == ("running", "second"), moved
-    assert (moved["account"], moved["attempts"]) == ("second", ["first", "second"]), moved
-    done = accounts.result(started["run_id"], wait_seconds=20)
-    assert (done["status"], done["account"], done["result"]) == ("done", "second", "verdict"), done
+    _wait_exit(root, started["run_id"], 1)
+    reads: list[dict] = []
+    threads = [threading.Thread(target=lambda: reads.append(accounts.result(started["run_id"]))) for _ in range(2)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert reads[0] == reads[1], reads
+    assert (reads[0]["status"], reads[0]["account"], reads[0]["session_id"]) == ("limited", "first", "s-first"), reads
+    assert [a["account"] for a in _meta(root, started["run_id"])["attempts"]] == ["first"]
     attempts = yaml.safe_load(state.read_text())["worker_runs"][0]["attempts"]
-    assert [(a["account"], a["session_id"]) for a in attempts] == [("first", "s-limited"), ("second", "s2")], attempts
+    assert [(a["session_id"], a["limited"]) for a in attempts] == [("s-first", True)], attempts
 
 
-def test_a_429_without_a_usage_limit_record_is_an_error_and_does_not_fail_over(seats):
+def test_a_429_without_a_usage_limit_record_is_an_error_not_a_limit(seats):
     root, configured = seats
     first = _seat(root, "first", "b@x", LIMITED_OUT)
     _transcript(first, "s-limited", {**LIMIT_RECORD, "apiError": "rate_limit"})
@@ -360,35 +542,43 @@ def test_a_429_without_a_usage_limit_record_is_an_error_and_does_not_fail_over(s
     assert (done["status"], done["is_error"], done["attempts"]) == ("done", True, ["first"]), done
 
 
-def test_every_account_limited_is_exhausted(seats):
+def test_every_account_limited_is_no_account(seats):
     root, configured = seats
+    configured += [_limited_seat(root, "first"), _limited_seat(root, "second")]
+    run: dict = {"run_id": ""}
     for name in ("first", "second"):
-        configured.append(_seat(root, name, f"{name}@x", LIMITED_OUT))
-        _transcript(configured[-1], "s-limited", LIMIT_RECORD)
-    started = accounts.launch("sy:ship-gate", "brief", str(root))
-    assert accounts.result(started["run_id"], wait_seconds=20)["status"] == "running"
-    assert accounts.result(started["run_id"], wait_seconds=20)["status"] == "exhausted"
-    assert accounts.result(started["run_id"])["status"] == "exhausted", "a repeated read starts nothing"
-    assert len(_meta(root, started["run_id"])["attempts"]) == 2
+        run = accounts.launch("sy:ship-gate", "brief", str(root), retry_of=run["run_id"])
+        assert run["account"] == name, run
+        assert accounts.result(run["run_id"], wait_seconds=20)["status"] == "limited"
+    outcome = accounts.launch("sy:ship-gate", "brief", str(root), retry_of=run["run_id"])
+    assert outcome["status"] == "no_account" and "usage limit" in outcome["reason"], outcome
 
 
-def test_two_concurrent_reads_of_a_limited_run_start_one_attempt(seats):
+def test_no_ready_account_is_no_account_and_an_unready_named_one_raises(seats):
     root, configured = seats
-    first = _seat(root, "first", "b@x", LIMITED_OUT)
-    _transcript(first, "s-limited", LIMIT_RECORD)
-    second = _seat(root, "second", "c@x")
-    (second.config_dir / "sleep").write_text("30")
-    configured += [first, second]
-    started = accounts.launch("sy:ship-gate", "brief", str(root))
-    _wait_exit(root, started["run_id"], 1)
-    reads: list[dict] = []
-    threads = [threading.Thread(target=lambda: reads.append(accounts.result(started["run_id"]))) for _ in range(2)]
-    for t in threads:
-        t.start()
-    for t in threads:
-        t.join()
-    assert [r["status"] for r in reads] == ["running", "running"], reads
-    assert [a["account"] for a in _meta(root, started["run_id"])["attempts"]] == ["first", "second"]
+    configured.append(_seat(root, "w", "b@x", logged_in=False))
+    outcome = accounts.launch("sy:ship-gate", "brief", str(root))
+    assert outcome["status"] == "no_account" and "ready" in outcome["reason"], outcome
+    with pytest.raises(accounts.AccountError, match="not a ready"):
+        accounts.launch("sy:ship-gate", "brief", str(root), account="w")
+
+
+def test_a_later_launch_of_the_task_tries_the_limited_account_last(seats):
+    root, configured = seats
+    out = {"is_error": False, "result": "ok"}
+    configured += [_limited_seat(root, "first"), _seat(root, "second", "c@x", out)]
+    _state(root)
+    _state(root, "TASK-2")
+    run = accounts.launch("sy:ship-build", "brief", str(root), task="TASK-1")
+    assert accounts.result(run["run_id"], wait_seconds=20)["status"] == "limited"
+    picked = []
+    for task, account in (("TASK-1", ""), ("TASK-2", ""), ("TASK-1", "first")):
+        run = accounts.launch("sy:ship-gate", "brief", str(root), task=task, account=account)
+        picked.append(run["account"])
+        accounts.result(run["run_id"], wait_seconds=20)
+    assert picked == ["second", "first", "first"], picked
+    configured.pop()
+    assert accounts.launch("sy:ship-gate", "brief", str(root), task="TASK-1")["account"] == "first", "limits reset"
 
 
 def test_a_live_pid_with_another_start_time_is_lost(seats):
@@ -425,12 +615,7 @@ def test_a_worker_whose_process_group_is_killed_is_lost_while_its_launcher_still
     launched = _meta(root, started["run_id"])["attempts"][0]
     pid = launched["pid"]
     os.killpg(pid, signal.SIGKILL)
-    deadline = time.monotonic() + 10
-    while subprocess.run(["ps", "-p", str(pid), "-o", "stat="], capture_output=True, text=True).stdout.strip()[
-        :1
-    ] not in ("Z", ""):
-        assert time.monotonic() < deadline, "the killed wrapper never died"
-        time.sleep(0.05)
+    _wait_gone(pid)
     assert accounts.result(started["run_id"])["status"] == "lost"
     recorded = yaml.safe_load(state.read_text())["worker_runs"][0]["attempts"]
     assert [(a["account"], a["session_id"]) for a in recorded] == [("w", launched["session_id"])], recorded
@@ -511,13 +696,14 @@ def test_setup_links_the_primary_into_a_worker_dir_and_keeps_what_the_worker_alr
     (worker.config_dir / "CLAUDE.md").write_text("the worker's own")
     (worker.config_dir / ".claude.json").write_text(json.dumps({"mcpServers": {"held": {"type": "http"}}}))
     configured.append(worker)
-    assert "worker_setup" in accounts.report()["workers"][0]["action"]
+    before = accounts.report()["workers"][0]
+    assert "worker_setup" in before["action"] and before["mcp_missing"] == ["docs", "refused"], before
     row = accounts.setup("w")
     assert row["linked"] == ["settings.json", "skills/reviewer"] and row["kept_own"] == ["CLAUDE.md"], row
     assert (row["mcp_added"], row["mcp_not_copied"]) == (["docs"], ["private", "userinfo", "query"]), row
     assert (row["mcp_kept_own"], row["mcp_failed"]) == (["held"], {"refused": "no such transport\n"}), row
     assert (worker.config_dir / "CLAUDE.md").read_text() == "the worker's own"
-    assert accounts.report()["ready"] == ["w"], "a worker's own file does not block it"
+    assert accounts.report()["ready"] == ["w"], "neither a worker's own file nor a missing server blocks it"
 
 
 @pytest.mark.anyio
@@ -532,6 +718,113 @@ async def test_usage_summarize_finds_a_worker_session_and_names_its_account(seat
         result = await client.call_tool("usage_summarize", {"session_id": "s-worker"})
     assert result.is_error is False, result.content
     assert result.structured_content is not None and result.structured_content["account"] == "w", result.content
+
+
+def _spend(message_id: str, **record: object) -> dict:
+    usage = {"input_tokens": 10, "output_tokens": 5}
+    return {
+        "type": "assistant",
+        "message": {"id": message_id, "model": "opus", "stop_reason": "x", "usage": usage},
+    } | record
+
+
+@pytest.fixture
+def task_usage(seats, monkeypatch) -> tuple[Path, Path]:
+    """A parent session, and a task whose runs left two worker sessions, one of them recorded twice."""
+    root, configured = seats
+    monkeypatch.setattr(server.usage, "LEDGER_ROOT", root / "ledger")
+    worker = _seat(root, "w", "b@x")
+    configured.append(worker)
+    _transcript(accounts.Account("primary", root / "primary"), "s-parent", _spend("p1"))
+    build = _transcript(worker, "s-build", _spend("b1"), _spend("b2", effort="high"))
+    slice_file = build.with_suffix("") / "subagents" / "a.jsonl"
+    slice_file.parent.mkdir(parents=True)
+    slice_file.write_text(json.dumps(_spend("c1", agentType="sy:slice")) + "\n")
+    gate = _transcript(worker, "s-gate", _spend("g1"))
+
+    def ended(session_id: str, transcript: Path) -> dict:
+        return {"account": "w", "session_id": session_id, "transcript": str(transcript)}
+
+    runs = [
+        {"phase": "BUILD", "run_id": "r1", "account": "w", "attempts": [ended("s-build", build)]},
+        {"phase": "BUILD", "run_id": "r2", "account": "w", "attempts": [ended("s-build", build)]},
+        {"phase": "GATE", "run_id": "r3", "account": "w", "attempts": [ended("s-gate", gate)]},
+    ]
+    state = _state(root)
+    state.write_text(yaml.safe_dump({"task": "TASK-1", "worker_runs": runs}))
+    return root, state
+
+
+async def _summarize(**arguments: object) -> tuple[bool, dict, str]:
+    async with mcp.Client(server.mcp) as client:
+        result = await client.call_tool("usage_summarize", {"session_id": "s-parent", **arguments})
+    return result.is_error is True, result.structured_content or {}, str(result.content)
+
+
+@pytest.mark.anyio
+async def test_workers_of_adds_each_recorded_worker_session_once(task_usage):
+    _, alone, _ = await _summarize()
+    assert "sessions" not in alone and all("account" not in row for row in alone["by_agent"]), alone
+    agents = ["ship-build", "sy:ship-gate", "slice"]
+    failed, both, content = await _summarize(workers_of="TASK-1", require_agent=agents)
+    assert not failed, content
+    assert alone["totals"]["input_tokens"] == 10 and both["totals"]["input_tokens"] == 50, both
+    assert both["transcripts"] == {"main": 3, "subagents": 1}, both
+    rows = {(r["agent_type"], r["account"]): (r["input_tokens"], r["invocations"]) for r in both["by_agent"]}
+    assert rows == {
+        ("main", "primary"): (10, 1),
+        ("ship-build", "w"): (20, 1),
+        ("slice", "w"): (10, 1),
+        ("ship-gate", "w"): (10, 1),
+    }, both
+    assert both["sessions"] == [
+        {"phase": "BUILD", "agent": "ship-build", "account": "w", "session_id": "s-build"},
+        {"phase": "GATE", "agent": "ship-gate", "account": "w", "session_id": "s-gate"},
+    ], both
+    assert (both["session_id"], both["account"]) == ("s-parent", "primary"), both
+
+
+@pytest.mark.anyio
+async def test_workers_of_shows_a_missing_transcript_and_refuses_an_unread_run(task_usage):
+    _, state = task_usage
+    saved = yaml.safe_load(state.read_text())
+    saved["worker_runs"][2]["attempts"][0]["transcript"] = ""
+    state.write_text(yaml.safe_dump(saved))
+    _, partial, _ = await _summarize(workers_of="TASK-1")
+    assert "worker_transcript_missing:s-gate" in partial["warnings"], partial
+    assert partial["totals"]["input_tokens"] == 40 and len(partial["sessions"]) == 2, partial
+    saved["worker_runs"].append({"phase": "GATE", "run_id": "r4", "account": "w"})
+    state.write_text(yaml.safe_dump(saved))
+    failed, _, content = await _summarize(workers_of="TASK-1")
+    assert failed and "r4" in content and "worker_result" in content, content
+
+
+@pytest.mark.anyio
+async def test_workers_of_a_task_with_no_worker_runs_gives_the_parents_totals(task_usage):
+    _, state = task_usage
+    state.write_text(yaml.safe_dump({"task": "TASK-1"}))
+    _, alone, _ = await _summarize()
+    _, both, _ = await _summarize(workers_of="TASK-1")
+    assert (both["totals"], both["sessions"]) == (alone["totals"], []), both
+
+
+def test_combine_merges_rows_of_one_agent_model_and_account():
+    def summary(account: str, effort: str) -> dict:
+        tokens = dict.fromkeys(usage.TOKEN_KEYS, 1)
+        row = {"agent_type": "slice", "model": "opus", "invocations": 2, "efforts": [effort], **tokens}
+        transcripts = {"main": 1, "subagents": 2}
+        return {
+            "account": account,
+            "totals": tokens,
+            "transcripts": transcripts,
+            "by_agent": [row],
+            "warnings": [effort],
+        }
+
+    both = usage.combine(summary("w", "high"), [summary("w", "low"), summary("v", "low")])
+    rows = [(r["account"], r["invocations"], r["efforts"], r["output_tokens"]) for r in both["by_agent"]]
+    assert rows == [("v", 2, ["low"], 1), ("w", 4, ["high", "low"], 2)], both
+    assert both["totals"]["output_tokens"] == 3 and both["warnings"] == ["high", "low", "low"], both
 
 
 @pytest.fixture
@@ -605,6 +898,12 @@ def test_the_live_check_reads_the_configured_accounts(seats, config_repo, tmp_pa
     )
     assert done.returncode == 0, done.stderr
     assert "ready: ['one', 'two']" in done.stdout, done.stdout
+    for name in ("one", "two"):
+        (root / name / "status.json").write_text(json.dumps({"loggedIn": False}))
+    refused = subprocess.run(
+        [*done.args, "launch"], cwd=config_repo, env=env, capture_output=True, text=True, timeout=60
+    )
+    assert refused.returncode == 1 and "no worker account is ready" in refused.stdout, refused.stdout + refused.stderr
 
 
 @pytest.fixture

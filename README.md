@@ -45,6 +45,7 @@ Three disciplines shape the workflow: challenge the decision, independently insp
 | a design session with Claude and colleagues on a shared whiteboard, before a problem is a hunch, a roadmap or a task | `/sy:whiteboard …` |
 | a hunch that needs data before it becomes a project | `/sy:spike …` |
 | an idea you want built and demoed fast, outside the merge standards, then harvested into real tasks | `/sy:mvp <task or objective>` |
+| an analysis that ends in a report, a dashboard or a dataset, not a PR | `/sy:report <task or goal>` |
 | a finished ticket's leftover worktrees, branches, and background tasks | `/sy:shutdown [task]` |
 | stepping away for an hour or more, so the session can be cleared and resumed cheaply | `/sy:afk [all]` |
 | learning how you work from your own session history and PR outcomes | `/sy:retro` |
@@ -144,10 +145,10 @@ shipyard/
   .claude-plugin/plugin.json      # name: sy, plus the version `claude plugin update` gates on
   hooks/hooks.json                # review guard, spec-gate round cap, usage accounting, gate-round backstop (gate_stop, SubagentStop), open-dispatch stop guard (stop_guard, SubagentHandback and SubagentStop), eval-event log, context watch; the review guard and context watch also carry the warn-only `advisories` (plugin-level)
   sy_tools/                       # the sy MCP server: the tool surface, config resolution, guards, tracker adapters
-  scripts/                        # what a bash/hook path still needs: validate.py, word_count.py, context_probe.py, ci_poll.sh
+  scripts/                        # what a bash/hook path still needs: validate.py, word_count.py, context_probe.py, ci_poll.sh, stall_watch.sh
   agents/                         # sweep seam trace slice hunt gate gate-triage spec-gate img-inspector explain-author debate debater session-read comment-tag repo-{standards,review} ship-{start,build,gate}
   skills/
-    plan/ spec/ ship/ spike/ mvp/ shutdown/ afk/ retro/ pr/ ci/ standards/ tighten/ explain/ whiteboard/ doit/ help/ config/ init-repo/
+    plan/ spec/ ship/ spike/ mvp/ report/ shutdown/ afk/ retro/ pr/ ci/ standards/ tighten/ explain/ whiteboard/ doit/ help/ config/ init-repo/
     tracker/
       SKILL.md CONTRACT.md        # the seam: selection + canonical vocabulary
       jira/    ADAPTER.md + references/

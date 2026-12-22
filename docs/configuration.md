@@ -229,12 +229,12 @@ There is no escape hatch, including for CI and for scripts run outside a session
 
 ## Worker accounts
 
-`accounts.workers` lets `/sy:ship` run its GATE worker as a separate `claude -p` process signed in to another claude.ai seat. `config_dir` is that account's Claude Code config directory, for example `~/.claude-work`; Claude Code alone reads its login, and Shipyard reads no credential. Four sy MCP tools carry it:
+`accounts.workers` lets `/sy:ship` run its GATE worker as a separate `claude -p` process signed in to another claude.ai seat. `config_dir` is that account's Claude Code config directory, for example `~/.claude-work`; Claude Code alone reads its login. Four sy MCP tools carry it:
 
-- `accounts` reports each account's login and readiness, the accounts that are `ready`, and the `action` that makes the rest ready. An account is ready only when it is signed in to its own claude.ai seat, distinct from yours, `worker_setup` has run for it, and its user `settings.json` carries no `apiKeyHelper` and no auth variable in `env`.
+- `accounts` reports each account's login and readiness, the accounts that are `ready`, and the `action` that makes the rest ready. An account is ready only when it is signed in to its own claude.ai seat, distinct from yours, `worker_setup` has run for it, and its user `settings.json` carries no `apiKeyHelper` and no auth variable in `env`. If your own session signs in with `CLAUDE_CODE_OAUTH_TOKEN`, `accounts` cannot see your seat: check that each worker's `email` is not yours.
 - `worker_setup {name}` links your settings, `CLAUDE.md`, agents, hooks and skills into that account's config directory and adds your credential-free MCP servers with `claude mcp add-json --scope user`. It changes no login.
 - `worker_launch` starts a worker process and, given a Task, records the run in that ship's `worker_runs`. It refuses with a message naming `accounts.workers` when no account is configured.
-- `worker_result` reads the run: `running`, `done`, `lost`, or `exhausted` when every remaining account hit its usage limit; `running` carries the worker's `message_address` for `SendMessage`. It fails over to the next account only on a confirmed usage limit.
+- `worker_result` reads the run: `running`, `done`, `lost`, or `exhausted` when every remaining account hit its usage limit; `running` carries the worker's `message_address` for `SendMessage`. It fails over to the next account only on a confirmed usage limit. A worker whose launcher process is killed by hand reads as `lost` even while the worker itself still runs.
 
 Setup, in order: add `{"name": "<name>", "config_dir": "~/.claude-work"}` to `accounts.workers` in a local layer; call `worker_setup {"name": "<name>"}`; run the `login_command` that `accounts` prints for it in a terminal; call `accounts`, which then lists the account under `ready`. `usage_summarize` then finds a worker session's transcript under that account's config directory and names the `account` in its result.
 

@@ -127,6 +127,7 @@ created, so it touches nothing of the operator's the way a live `scratch_dir`, `
 UNEXERCISED_TOOLS = frozenset({
     "reload_config", "check_env", "get_config", "show_config", "agent_model", "scratch_dir",
     "fingerprint_config", "usage_summarize", "worker_handbacks",
+    "accounts", "worker_launch", "worker_result", "worker_setup",
     "memory_add", "memory_search", "memory_list", "memory_refute",
     "ship_state_update", "ship_gate_round", "ship_phase", "run_state", "ticket_session", "review_bundle", "pr_comment",
     "retro_gather", "retro_facets", "retro_record", "retro_collate", "retro_fold_tags", "retro_analyze",

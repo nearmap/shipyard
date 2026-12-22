@@ -13,7 +13,7 @@ import pytest
 from sy_tools import config, server
 from sy_tools.guards import agent_tool_guard
 from sy_tools.guards.actor import AGENTS_DIR
-from sy_tools.guards.agent_tool_guard import decision, writes
+from sy_tools.guards.agent_tool_guard import PARENT_ADDRESS, decision, writes
 
 SET_STATUS = "mcp__plugin_sy_sy__set-status"
 # Each agent's `disallowedTools` line at the last commit that carried them, `git show 61fd539:agents/<name>.md`.
@@ -41,6 +41,9 @@ WRITES = {
     "memory_refute",
     "attachment-download",
     "usage_summarize",
+    "worker_launch",
+    "worker_result",
+    "worker_setup",
     "retro_analyze",
     "retro_collate",
     "retro_facets",
@@ -168,8 +171,8 @@ async def test_every_registered_tool_is_marked_and_the_guard_reads_the_same_writ
     assert writes() == {n for n, w in server.TOOL_WRITES.items() if w}
 
 
-def test_the_write_set_is_exactly_the_thirty_one_writes() -> None:
-    assert len(WRITES) == 31
+def test_the_write_set_is_exactly_the_thirty_four_writes() -> None:
+    assert len(WRITES) == 34
     assert writes() == WRITES, writes() ^ WRITES
     assert {n for n, w in server.TOOL_WRITES.items() if w} == WRITES
 
@@ -221,6 +224,18 @@ def test_harness_tools_are_denied_to_shipyard_agents_only(tool: str, agent: str)
     assert "parent session owns" in (decision(_event(tool, f"sy:{agent}", "a1")) or "")
     assert decision(_event(tool)) is None
     assert decision(_event(tool, "other:trace", "a1")) is None
+
+
+def test_ship_gate_may_send_a_message_only_to_its_launching_parent(monkeypatch) -> None:
+    parent = "uds:/tmp/cc-socks/1.sock"
+    monkeypatch.setenv(PARENT_ADDRESS, parent)
+    assert decision(_event("SendMessage", "sy:ship-gate", "a1", to=parent)) is None
+    assert decision(_event("SendMessage", "sy:ship-gate", "a1", to="uds:/tmp/cc-socks/2.sock")) is not None
+    assert decision(_event("SendMessage", "sy:ship-gate", "a1")) is not None
+    assert decision(_event("SendMessage", "sy:gate", "a1", to=parent)) is not None, "every other agent stays denied"
+    assert decision(_event("TaskStop", "sy:ship-gate", "a1", to=parent)) is not None
+    monkeypatch.delenv(PARENT_ADDRESS)
+    assert decision(_event("SendMessage", "sy:ship-gate", "a1", to="")) is not None, "no recorded parent, no exception"
 
 
 def test_the_hook_matcher_hits_every_governed_tool_and_no_other() -> None:

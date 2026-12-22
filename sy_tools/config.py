@@ -99,7 +99,7 @@ def plugin_root() -> Path:
 
 
 def repo_root() -> Path:
-    """The consuming repository's root: Claude Code's own pointer when set, else derived from cwd.
+    """The consuming repository's root: `SHIPYARD_CONFIG_ROOT`, else Claude Code's own pointer, else derived from cwd.
 
     Both paths go through the same `git rev-parse`, so a pointer at a subdirectory resolves to the
     checkout root exactly as cwd does. Every failure is a separately named `ConfigError` — a pointer
@@ -116,14 +116,15 @@ def repo_root() -> Path:
     # caller sat through under a wedged git by the number of times that call resolved the root.
     if _REPO_ROOT is None:
         try:
-            # Pointer first: unlike cwd it survives a `pixi run <task>` dispatch, which resets the
-            # launched process's working directory to the manifest's own.
-            project_dir = os.environ.get("CLAUDE_PROJECT_DIR")
-            if project_dir:
+            # Pointers first: unlike cwd they survive a `pixi run <task>` dispatch, which resets the launched
+            # process's working directory to the manifest's own. A worker-account process sets the first.
+            pointer = next((n for n in ("SHIPYARD_CONFIG_ROOT", "CLAUDE_PROJECT_DIR") if os.environ.get(n)), None)
+            if pointer:
+                project_dir = os.environ[pointer]
                 root = _git_toplevel(Path(project_dir))
                 if root is None:
                     raise ConfigError(
-                        f"CLAUDE_PROJECT_DIR is {project_dir!r}, which is not a directory inside a git "
+                        f"{pointer} is {project_dir!r}, which is not a directory inside a git "
                         "checkout, so no repository configuration can be resolved from it. Point it at the "
                         "consuming repository, or unset it to resolve from the working directory."
                     )
@@ -718,6 +719,15 @@ def _logical_repo(start: Path) -> Path:
     return common
 
 
+def worker_config_dir(value: str) -> Path | None:
+    """A worker account's `config_dir` with `~` expanded, or None when that is not an absolute path."""
+    try:
+        path = Path(value).expanduser()
+    except RuntimeError:
+        return None
+    return path if path.is_absolute() else None
+
+
 def fingerprint() -> str:
     """Digest of every resolved value and the build inputs that steer them, for cache invalidation and drift detection.
 
@@ -870,6 +880,31 @@ def _post_resolution_violations(values: dict, provenance: dict[str, str]) -> lis
         errors.append(f"{relative} (from {provenance.get('scratch.dir')})")
     errors.extend(_tracker_violations(flat))
     errors.extend(_validate_models(values, provenance))
+    errors.extend(_worker_account_violations(values, provenance))
+    return errors
+
+
+def _worker_account_violations(values: dict, provenance: dict[str, str]) -> list[str]:
+    """Duplicate worker names, or one named `primary`, make account choice ambiguous."""
+    accounts = values.get("accounts")
+    rows = accounts.get("workers") if isinstance(accounts, dict) else None
+    if not isinstance(rows, list):
+        return []
+    names = [row.get("name") for row in rows if isinstance(row, dict)]
+    source = provenance.get("accounts.workers")
+    errors = [
+        f"accounts.workers names {name!r} more than once (from {source})"
+        for name in sorted({n for n in names if isinstance(n, str) and names.count(n) > 1})
+    ]
+    errors += [
+        f"accounts.workers {row.get('name')!r}: config_dir must be absolute or start with ~ (from {source})"
+        for row in rows
+        if isinstance(row, dict)
+        and isinstance(row.get("config_dir"), str)
+        and worker_config_dir(row["config_dir"]) is None
+    ]
+    if "primary" in names:
+        errors.append(f"accounts.workers may not name 'primary', which names the session's own account (from {source})")
     return errors
 
 
@@ -1125,6 +1160,9 @@ def _schema_violations(node: dict, value: object, path: str) -> list[str]:
     if isinstance(value, dict):
         properties = node.get("properties", {})
         additional = node.get("additionalProperties", True)
+        violations.extend(
+            f"{path!r} is missing required key {key!r}" for key in node.get("required", []) if key not in value
+        )
         for key, sub_value in value.items():
             sub_path = f"{path}.{key}" if path else str(key)
             if key in properties:

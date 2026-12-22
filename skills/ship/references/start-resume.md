@@ -76,6 +76,7 @@ phase_active: null
 gate_rounds_total: 0
 gate_rounds_budget_base: 0
 gate_round_log: []
+worker_runs: []
 standards_reviewed_sha: null
 standards_sources: <the opening list's step 4: the standards resolve's SOURCES>
 bail: null

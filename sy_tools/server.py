@@ -44,7 +44,7 @@ from mcp.server.mcpserver.exceptions import ToolError as MCPToolError
 from pydantic import AliasChoices, BeforeValidator, Field, ValidationError
 import yaml
 
-from . import SERVER_NAME, SERVER_VERSION, config, memory, retro, secrets, ship_events, tracker, usage
+from . import SERVER_NAME, SERVER_VERSION, accounts, config, memory, retro, secrets, ship_events, tracker, usage
 from . import preflight as preflight_cache  # aliased: the `preflight` tool below shadows the module name
 from . import retro_collate as retro_collate_module  # aliased: the `retro_collate` tool below shadows the module name
 from . import review_bundle as review_bundle_module  # aliased: the `review_bundle` tool below shadows the module name
@@ -1734,8 +1734,9 @@ def _transcript_source(session_id: str, transcript: str) -> Path:
     """The main transcript the caller named, refusing both-or-neither before any file is read."""
     _require_one_transcript_source(session_id, transcript)
     try:
-        return usage.resolve_main_transcript(session_id.strip() or None, transcript.strip() or None)
-    except (OSError, ValueError, RuntimeError) as exc:
+        worker_dirs = tuple(a.config_dir for a in accounts.workers())
+        return usage.resolve_main_transcript(session_id.strip() or None, transcript.strip() or None, worker_dirs)
+    except (OSError, ValueError, RuntimeError, config.ConfigError) as exc:
         raise ToolError(str(exc)) from None
 
 
@@ -1771,10 +1772,12 @@ def usage_summarize(
     the caller never saw. Every copy of one API request is aggregated into one count — output is the
     largest copy, and a request no copy finalized also gets an `output_tokens_estimated` share — then
     grouped by agent type and model with the efforts each group ran at, small enough to post as a
-    standalone machine-log comment.
+    standalone machine-log comment. A session id is also found under every `accounts.workers` config
+    directory, and `account` names the account whose directory holds the transcript, or `primary`.
     """
     main = _transcript_source(session_id, transcript)
     result = usage.summarize(main, phase=phase, task=task)
+    result["account"] = accounts.account_of(main)
     present = {row["agent_type"] for row in result["by_agent"]}
     missing = sorted({_bare_agent(a) for a in require_agent} - present)
     if missing:
@@ -1814,6 +1817,100 @@ def worker_handbacks(session_id: SessionId = "", transcript: TranscriptPath = ""
             "warnings": [str(exc)],
         }
     return usage.handbacks(main)
+
+
+ACCOUNT_REFUSALS = (accounts.AccountError, config.ConfigError, subprocess.SubprocessError, OSError, ValueError)
+"""What the worker-account tools surface as a tool result: a caller mistake, a missing login, a failed `claude`."""
+
+
+@tool("accounts", writes=False)
+async def accounts_report() -> dict[str, Any]:
+    """Report the login state of the primary Claude account and of each `accounts.workers` account.
+
+    `ready` lists, in the configured order, the worker accounts a `worker_launch` can use. Each worker that is
+    not ready carries the `action` that fixes it and its `login_command`, run by the user in a terminal.
+    Reports names, emails, organizations and settings key names, never a credential.
+    """
+    try:
+        return await to_thread.run_sync(accounts.report)
+    except ACCOUNT_REFUSALS as exc:
+        raise ToolError(f"accounts refused: {exc}") from None
+
+
+@tool("worker_setup", writes=True)
+async def worker_setup(
+    name: Annotated[str, Field(description="The `accounts.workers` account to set up.")],
+) -> dict[str, Any]:
+    """Link the primary's settings, CLAUDE.md, agents, hooks and skills into one worker account's config directory.
+
+    Also adds the primary's user-scope MCP servers that carry no credential. Changes no login. An entry the
+    worker directory already holds is kept and listed under `kept_own`. Safe to call again.
+    """
+    try:
+        return await to_thread.run_sync(lambda: accounts.setup(name.strip()))
+    except ACCOUNT_REFUSALS as exc:
+        raise ToolError(f"worker_setup refused: {exc}") from None
+
+
+@tool("worker_launch", writes=True)
+async def worker_launch(
+    agent: Annotated[str, Field(description="The agent to run, e.g. `ship-gate` or `sy:ship-gate`.")],
+    prompt: Annotated[str, Field(description="The worker's whole brief. It starts with no other context.")],
+    cwd: Annotated[str, Field(description="Absolute path of the checkout or worktree the worker runs in.")],
+    model: Annotated[str, Field(description="Model override, clamped to the agent's floor; empty: its binding.")] = "",
+    effort: Annotated[
+        str, Field(description="Effort override, clamped to the agent's floor; empty: its binding.")
+    ] = "",
+    permission_mode: Annotated[
+        Literal["acceptEdits", "auto", "bypassPermissions", "manual", "dontAsk", "plan"],
+        Field(description="Permission mode the worker runs in."),
+    ] = "auto",
+    account: Annotated[str, Field(description="Start at this ready worker account instead of the first.")] = "",
+    task: Annotated[str, Field(description="Ship task key whose `worker_runs` records this run.")] = "",
+    retry_of: Annotated[str, Field(description="The `run_id` this run retries; a retry of a retry is refused.")] = "",
+) -> dict[str, Any]:
+    """Start one agent as a separate `claude` process on a worker account, so it spends that account's usage.
+
+    Returns at once with `{status: running, run_id, account, wait_command, message_address}`. Run `wait_command` in the
+    background and call `worker_result` when it exits. A run for the same agent and `cwd` that is still running
+    is returned with `already_running: true`.
+    """
+    _required(agent=agent, prompt=prompt, cwd=cwd)
+    try:
+        return await to_thread.run_sync(
+            lambda: accounts.launch(
+                f"sy:{_bare_agent(agent)}",
+                prompt,
+                cwd,
+                model,
+                effort,
+                permission_mode,
+                account.strip(),
+                task.strip(),
+                retry_of.strip(),
+            )
+        )
+    except ACCOUNT_REFUSALS as exc:
+        raise ToolError(f"worker_launch refused: {exc}") from None
+
+
+@tool("worker_result", writes=True)
+async def worker_result(
+    run_id: Annotated[str, Field(description="The `run_id` that `worker_launch` returned.")],
+    wait_seconds: Annotated[int, Field(description="Wait up to this long for the worker to exit.", ge=0, le=540)] = 0,
+) -> dict[str, Any]:
+    """Read one launched run: `running`, `done`, `lost` or `exhausted`.
+
+    `running` carries a fresh `wait_command` and the worker's `message_address` for `SendMessage` ("" until its
+    session registers); a run that hit a confirmed usage limit has already moved to the next account. `done`
+    carries the worker's final `result`, `is_error`, `exit_code`, `session_id`, `account` and `transcript`; an
+    exit code of 0 is not a return, so read `result` for one. `lost`: the process is gone with no exit recorded.
+    `exhausted`: every remaining account hit its usage limit.
+    """
+    try:
+        return await to_thread.run_sync(lambda: accounts.result(run_id.strip(), wait_seconds))
+    except ACCOUNT_REFUSALS as exc:
+        raise ToolError(f"worker_result refused: {exc}") from None
 
 
 MEMORY_REFUSALS = (ValueError, config.ConfigError)

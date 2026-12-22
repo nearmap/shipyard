@@ -19,6 +19,16 @@ def atomic_write(path: Path, text: str) -> None:
         raise
 
 
+def append_jsonl(path: Path, row: dict[str, Any]) -> None:
+    """Append `row` to the log at `path` as one line, first ending a last line that an earlier write left torn."""
+    with path.open("ab+") as fh:
+        torn = False
+        if fh.tell():
+            fh.seek(-1, os.SEEK_END)
+            torn = fh.read(1) != b"\n"
+        fh.write((("\n" if torn else "") + json.dumps(row) + "\n").encode())
+
+
 def read_jsonl(path: Path) -> tuple[list[dict[str, Any]], int]:
     """The JSON objects in `path`, one a line, and how many lines are not one, such as a write cut short."""
     rows: list[dict[str, Any]] = []

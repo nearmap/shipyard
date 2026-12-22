@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import json
 from pathlib import Path
+import time
 from typing import Any
 
 import pytest
@@ -204,3 +205,28 @@ def test_a_prose_ask_is_raised_once_with_the_next_prompt(tmp_path: Path, recorde
     assert not reminded(SPEC, {**asked, "message": {"content": []}, "entrypoint": "sdk-cli"}), "nobody can answer"
     assert not reminded(_call("Skill", skill="sy:whiteboard")), "a whiteboard round asks in prose by design"
     assert not reminded(SPEC, agent_id="a1")
+
+
+@pytest.mark.parametrize("command", [None, ["sleep 60"], "gh pr create --body-file ~nouser/x"])
+def test_an_odd_payload_never_crashes_the_bash_hook(command: Any, tmp_path: Path, monkeypatch, capsys) -> None:
+    _run(review_guard, {**_event(tmp_path, SPEC), "tool_input": {"command": command}}, monkeypatch, capsys)
+
+
+def test_a_check_that_fails_leaves_its_hook_s_own_output(tmp_path: Path, monkeypatch, capsys) -> None:
+    def broken(*row: Any, once: bool) -> None:
+        raise PermissionError("read-only")
+
+    monkeypatch.setattr("sy_tools.problems.record", broken)
+    monkeypatch.setattr(context_watch, "hook_output", lambda event: {"systemMessage": "its own notice"})
+    stop = _event(tmp_path, SPEC, hook_event_name="Stop", last_assistant_message=ASK)
+    said = _run(context_watch, stop, monkeypatch, capsys)["systemMessage"]
+    assert "its own notice" in said and "read-only" in said, said
+    out = _run(review_guard, _event(tmp_path, SPEC, command="sleep 60"), monkeypatch, capsys)
+    assert advisories.WAITING in out["hookSpecificOutput"]["additionalContext"], "an unlogged warning is still given"
+
+
+def test_long_text_does_not_hold_up_the_hook() -> None:
+    start = time.monotonic()
+    advisories.waits_by_hand("for x in a; do sleep 1\n" * 400)
+    advisories.asks_in_prose("word " * 4000)
+    assert time.monotonic() - start < 2

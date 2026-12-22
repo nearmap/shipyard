@@ -8,6 +8,7 @@ from __future__ import annotations
 import io
 import json
 from pathlib import Path
+import subprocess
 from typing import Any
 
 import pytest
@@ -155,6 +156,15 @@ def test_the_advice_can_be_followed(tmp_path: Path) -> None:
         reason = _handback(tmp_path, _launched(), agent)["hookSpecificOutput"]["permissionDecisionReason"]
         assert "TaskStop" in reason, reason
     assert stop_guard.WAIT_SECONDS < 180, "Claude Code moves a longer foreground command to the background"
+
+
+def test_the_wait_command_ends_for_a_finished_child_whatever_its_path(tmp_path: Path) -> None:
+    folder = tmp_path / "it's a folder"
+    folder.mkdir()
+    (folder / f"agent-{CHILD}.meta.json").write_text('{"finished":true}', encoding="utf-8")
+    reason = stop_guard._reason([stop_guard.Launch(CHILD, "", "")], folder)
+    command = next(line for line in reason.splitlines() if "bash -c" in line).split(": ", 1)[1]
+    assert subprocess.run(["bash", "-c", command], timeout=10).returncode == 0, command
 
 
 def test_every_unchecked_return_is_recorded(tmp_path: Path, reports, monkeypatch: pytest.MonkeyPatch) -> None:

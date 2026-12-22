@@ -164,11 +164,14 @@ def main() -> int:
         return 0  # a broken payload must never interrupt the session
     if not isinstance(event, dict):
         return 0
+    out = hook_output(event) or {}
     if event.get("hook_event_name") == "Stop":
         from .guards import advisories  # startup time: the other event this process serves is every tool call
 
-        advisories.note_stop(event)
-    if out := hook_output(event):
+        _, fault = advisories.safely(advisories.note_stop, event)
+        if fault:
+            out["systemMessage"] = "\n".join(filter(None, [out.get("systemMessage"), fault]))
+    if out:
         print(json.dumps(out))
     return 0
 

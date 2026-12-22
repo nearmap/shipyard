@@ -4,12 +4,11 @@ from __future__ import annotations
 
 from datetime import UTC, date, datetime
 import hashlib
-import json
 from pathlib import Path
 from typing import Any
 
 from . import config
-from .atomic import atomic_write, read_jsonl
+from .atomic import append_jsonl, atomic_write, read_jsonl
 from .secrets import redactable_vars, scrub_text
 from .state_lock import locked
 
@@ -41,8 +40,7 @@ def record(what: str, where: str, run: str, *, once: bool = False) -> dict[str, 
     with locked(path):
         if once and any(r["key"] == key and r["run"] == line["run"] for r in read_jsonl(path)[0]):
             return {"ack": ACK, "key": key}
-        with path.open("a", encoding="utf-8") as fh:
-            fh.write(json.dumps(line) + "\n")
+        append_jsonl(path, line)
         lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
         if len(lines) > MAX_LINES:
             atomic_write(path, "".join(lines[-(MAX_LINES // 2) :]))

@@ -37,9 +37,10 @@ def main() -> int:
         _record_version(str(event.get("session_id") or "")),
         check(str(event.get("prompt") or ""), Path(str(event.get("transcript_path") or ""))),
     ]
-    said = "\n".join(n for n in notices if n)
+    reminder, fault = advisories.safely(advisories.take_reminder, event)
+    said = "\n".join(n for n in (*notices, fault) if n)
     out: dict[str, Any] = {"systemMessage": said} if said else {}
-    if reminder := advisories.take_reminder(event):
+    if reminder:
         out["hookSpecificOutput"] = {"hookEventName": "UserPromptSubmit", "additionalContext": reminder}
     if out:
         print(json.dumps(out))

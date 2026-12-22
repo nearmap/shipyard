@@ -26,7 +26,7 @@ import re
 import subprocess
 
 from . import usage
-from .atomic import read_jsonl
+from .atomic import append_jsonl, read_jsonl
 from .layer_scan import CONFIG_DIRNAME, CONFIG_FILENAME, LOCAL_FILENAME, ROOT_POINTERS
 from .secrets import looks_like_secret_name
 
@@ -387,6 +387,11 @@ def get(path: str, *, default: object = _UNSET, repo: str = "") -> object:
             return default
         near = ", ".join(sorted(k for k in flat if k.startswith(path.split(".")[0]))) or "none"
         raise ConfigError(f"unknown config key {path!r}. Keys under that prefix: {near}")
+    if inside := _credential_keys(flat[path], path):
+        raise ConfigError(
+            f"refusing to read {path!r}: it holds credential-shaped key(s) {', '.join(inside)}, and secrets are "
+            "never read from a config file. Keep them in the environment."
+        )
     return flat[path]
 
 
@@ -401,7 +406,7 @@ def show() -> dict:
     whatever transcript asked for it.
     """
     values, provenance = resolve()
-    credential_keys = sorted(key for key in _flatten(values) if _looks_like_secret(key.replace(".", "_")))
+    credential_keys = _credential_keys(values)
     if credential_keys:
         raise ConfigError(
             "refusing to show any value — the resolved configuration declares credential-shaped "
@@ -535,8 +540,7 @@ def record_dispatch_fill(session_id: str, agent: str, model: str | None, effort:
     The transcript keeps the dispatch as the caller wrote it, so the filled fields are read from this log.
     """
     entry = {"session_id": session_id, "agent": agent, "model": model, "effort": effort, "count": 1}
-    with _fill_ledger().open("a", encoding="utf-8") as ledger:
-        ledger.write(json.dumps(entry) + "\n")
+    append_jsonl(_fill_ledger(), entry)
 
 
 def dispatch_fills() -> tuple[dict[str, list[dict]], int]:
@@ -1077,7 +1081,7 @@ def _validate_models(values: dict, provenance: dict[str, str]) -> list[str]:
         if min_model in MODEL_ORDER and MODEL_ORDER.index(str(alias)) < MODEL_ORDER.index(str(min_model)):
             errors.append(
                 f"models.agents.{name}.model is {alias!r} (from {source}) but {name} has a floor of "
-                f"{min_model!r}. Lower the floor itself with models.agents.{name}.min_model to dispatch below it."
+                f"{min_model!r}. Raise the model, or lower the floor with models.agents.{name}.min_model."
             )
         fallback = _resolve_tier("frontier_fallback", tiers)
         floor_model = fallback if floor["min_model_declared"] == "frontier" else min_model
@@ -1264,6 +1268,20 @@ def _deep_merge(base: dict, over: dict) -> dict:
         else:
             merged[key] = value
     return merged
+
+
+def _credential_keys(value: object, path: str = "") -> list[str]:
+    """The path of every credential-shaped key in `value`, a list's entries included."""
+    if isinstance(value, list):
+        return [key for i, item in enumerate(value) for key in _credential_keys(item, f"{path}[{i}]")]
+    if not isinstance(value, dict):
+        return []
+    found: list[str] = []
+    for key, sub_value in value.items():
+        sub_path = f"{path}.{key}" if path else str(key)
+        nested = _credential_keys(sub_value, sub_path)
+        found += nested or ([sub_path] if _looks_like_secret(sub_path.replace(".", "_")) else [])
+    return sorted(found)
 
 
 def _flatten(values: dict, prefix: str = "") -> dict[str, object]:

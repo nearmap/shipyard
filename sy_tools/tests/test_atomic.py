@@ -7,7 +7,7 @@ from typing import Any
 
 import pytest
 
-from sy_tools.atomic import atomic_write
+from sy_tools.atomic import append_jsonl, atomic_write, read_jsonl
 
 
 def test_atomic_write_replaces_the_destination_with_the_new_text(tmp_path):
@@ -31,3 +31,13 @@ def test_atomic_write_cleans_up_the_temp_file_when_the_replace_fails(tmp_path, m
     assert path.read_text(encoding="utf-8") == "old", "a failed replace must leave the destination untouched"
     tmp = path.with_suffix(path.suffix + ".tmp")
     assert not tmp.exists(), "a failed replace must not leave the temp file behind"
+
+
+def test_a_row_appended_after_a_torn_line_is_still_read(tmp_path):
+    path = tmp_path / "log.jsonl"
+    append_jsonl(path, {"n": 1})
+    with path.open("a", encoding="utf-8") as fh:
+        fh.write('{"n": 2')
+    append_jsonl(path, {"n": 3})
+    append_jsonl(path, {"n": 4})
+    assert read_jsonl(path) == ([{"n": 1}, {"n": 3}, {"n": 4}], 1)

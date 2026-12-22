@@ -42,3 +42,7 @@ def test_a_session_keeps_each_version_it_ran_once_in_order(tmp_path: Path, monke
     assert [session_versions.label(r) for r in rows] == ["1.57.0", "1.58.0", f"1.58.0+{sha}", f"1.58.0+{sha}-dirty"], (
         rows
     )
+
+
+def test_a_copied_transcript_s_name_has_no_recorded_versions() -> None:
+    assert session_versions.recorded("abc.bak") == ([], 0)

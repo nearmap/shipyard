@@ -1,6 +1,6 @@
 {
-  "base": "0d020206b94290d4d9c2642e11850f357c78c298",
-  "core_workflow_names": 101,
+  "base": "92e6abc51a630886481b79ca75a6247ccb72d81e",
+  "core_workflow_names": 103,
   "phases": {
     "agent:comment-tag": {
       "own": 286,
@@ -24,8 +24,8 @@
     },
     "agent:gate": {
       "own": 1636,
-      "refs": 7866,
-      "total": 9502
+      "refs": 7880,
+      "total": 9516
     },
     "agent:gate-triage": {
       "own": 252,
@@ -44,8 +44,8 @@
     },
     "agent:repo-review": {
       "own": 1232,
-      "refs": 8043,
-      "total": 9275
+      "refs": 8057,
+      "total": 9289
     },
     "agent:repo-standards": {
       "own": 569,
@@ -69,8 +69,8 @@
     },
     "agent:ship-gate": {
       "own": 591,
-      "refs": 5126,
-      "total": 5717
+      "refs": 5140,
+      "total": 5731
     },
     "agent:ship-start": {
       "own": 273,
@@ -114,8 +114,8 @@
     },
     "skill:doit": {
       "own": 1121,
-      "refs": 11778,
-      "total": 12899
+      "refs": 11753,
+      "total": 12874
     },
     "skill:explain": {
       "own": 285,
@@ -124,8 +124,8 @@
     },
     "skill:help": {
       "own": 448,
-      "refs": 15239,
-      "total": 15687
+      "refs": 15245,
+      "total": 15693
     },
     "skill:init-repo": {
       "own": 1293,
@@ -139,8 +139,8 @@
     },
     "skill:plan": {
       "own": 733,
-      "refs": 5623,
-      "total": 6356
+      "refs": 5593,
+      "total": 6326
     },
     "skill:pr": {
       "own": 1933,
@@ -154,8 +154,8 @@
     },
     "skill:ship": {
       "own": 2787,
-      "refs": 17830,
-      "total": 20617
+      "refs": 17825,
+      "total": 20612
     },
     "skill:shutdown": {
       "own": 1012,
@@ -163,14 +163,14 @@
       "total": 4993
     },
     "skill:spec": {
-      "own": 3863,
-      "refs": 15408,
-      "total": 19271
+      "own": 3839,
+      "refs": 15407,
+      "total": 19246
     },
     "skill:spike": {
       "own": 812,
-      "refs": 2681,
-      "total": 3493
+      "refs": 2710,
+      "total": 3522
     },
     "skill:standards": {
       "own": 113,
@@ -179,8 +179,8 @@
     },
     "skill:tighten": {
       "own": 4269,
-      "refs": 14379,
-      "total": 18648
+      "refs": 14380,
+      "total": 18649
     },
     "skill:tracker": {
       "own": 1095,
@@ -189,8 +189,8 @@
     },
     "skill:whiteboard": {
       "own": 1344,
-      "refs": 10057,
-      "total": 11401
+      "refs": 10086,
+      "total": 11430
     }
   }
 }

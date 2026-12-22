@@ -21,6 +21,7 @@ from dataclasses import dataclass
 import json
 from pathlib import Path
 import re
+import shlex
 import sys
 from typing import Any
 
@@ -236,11 +237,11 @@ def _reason(pending: list[Launch], transcripts: Path | None) -> str:
     if transcripts is None:
         lines.append("End your turn without handing back: each report arrives as a message and wakes you.")
     else:
-        metas = " ".join(str(transcripts / f"agent-{launch.agent_id}.meta.json") for launch in pending)
+        metas = " ".join(shlex.quote(str(transcripts / f"agent-{launch.agent_id}.meta.json")) for launch in pending)
         wait = f'for m in {metas}; do until grep -q finished.:true "$m"; do sleep 5; done; done'
         lines.append(
             "Do not end your turn yet. Wait with this Bash command in the foreground (not run_in_background), timeout "
-            f"{(WAIT_SECONDS + 20) * 1000}: timeout {WAIT_SECONDS} bash -c '{wait}'\n"
+            f"{(WAIT_SECONDS + 20) * 1000}: timeout {WAIT_SECONDS} bash -c {shlex.quote(wait)}\n"
             "Exit code 124 means one is still running: run the same command again."
         )
     lines.append("Use the reports, then return. If one never comes, return and say which is missing.")

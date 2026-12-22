@@ -17,7 +17,8 @@ and a false one nags, so each pattern prefers to miss.
 from __future__ import annotations
 
 # Loaded by hooks on whatever bare `python` is on `PATH`: stdlib only, heavy imports where they are used.
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
+from functools import partial
 import json
 from pathlib import Path
 import re
@@ -71,6 +72,8 @@ _REMOTE = re.compile(
 _SERVER_UP = re.compile(r"\b(?:ready|listening|serving|running on|started|startup)\b", re.I)
 _STOP_GUARD_WAIT = "finished.:true"
 _BRIEF_SECONDS = 10
+_LONGEST_READ = 2000
+"""The patterns backtrack, so a long script or paragraph would hold up the hook for seconds."""
 
 _AT_COMMAND = r"(?:^|[;&|\n({]|\bdo|\bthen)\s*(?:\w+=\S*\s+)*"
 _COMMENT = re.compile(_AT_COMMAND + r"gh pr comment\b(?![^\n;|]*--help)")
@@ -99,6 +102,17 @@ _OFFER = re.compile(r"\bif you(?:\Wd)? (?:want|like|prefer)\b", re.I)
 _ASKED_ELSEWHERE = re.compile(r"\bI\Wll (?:put|ask|bring)\b|\basked (?:it|them|the|both)\b", re.I)
 
 
+def safely(check: Callable[[dict[str, Any]], str | None], event: dict[str, Any]) -> tuple[str | None, str | None]:
+    """What `check` says about `event`, and a notice for the user when it failed instead.
+
+    The hooks that call these checks have work of their own, which no fault here may stop.
+    """
+    try:
+        return check(event), None
+    except Exception as exc:  # any fault is reported, and none may crash the hook around it
+        return None, f"sy: a check that only warns failed, so it said nothing: {type(exc).__name__}: {exc}"
+
+
 def bash_warning(event: dict[str, Any]) -> str | None:
     """The warnings for one PreToolUse Bash event, each recorded, or None when no rule is broken."""
     command = str((event.get("tool_input") or {}).get("command") or "")
@@ -112,9 +126,8 @@ def bash_warning(event: dict[str, Any]) -> str | None:
     warnings = {what: text for what, text in found.items() if text}
     if not warnings or not _in_workflow(event):
         return None
-    for what in warnings:
-        _record(event, what)
-    return "\n".join(warnings.values())
+    faults = [fault for _, fault in (safely(partial(_record, what), event) for what in warnings) if fault]
+    return "\n".join([*warnings.values(), *faults])
 
 
 def note_stop(event: dict[str, Any]) -> None:
@@ -124,9 +137,9 @@ def note_stop(event: dict[str, Any]) -> None:
     transcript = Path(str(event.get("transcript_path") or ""))
     if workflow(transcript) in (None, PROSE_ROUND) or _asked_or_headless(transcript):
         return
-    _record(event, "asked the user in prose")
     PENDING_ROOT.mkdir(parents=True, exist_ok=True)
     _pending(event).touch()
+    _record("asked the user in prose", event)
 
 
 def take_reminder(event: dict[str, Any]) -> str | None:
@@ -143,6 +156,8 @@ def waits_by_hand(command: str) -> bool:
     if "sleep " not in command or _STOP_GUARD_WAIT in command:
         return False
     shell = _HEREDOC.sub("", command)
+    if len(shell) > _LONGEST_READ:
+        return False
     if _IDLE.fullmatch(shell):
         return "sleep " in shell
     for loop in _LOOP.finditer(shell):
@@ -182,7 +197,7 @@ def merges_unlisted(command: str, transcripts: list[Path]) -> bool:
 
 def asks_in_prose(message: str) -> bool:
     """Whether the last two paragraphs of `message` ask its reader to choose or approve something."""
-    tail = [p for p in _PROSE_QUOTED.sub("X", message).strip().split("\n\n") if p.strip()][-2:]
+    tail = [p[-_LONGEST_READ:] for p in _PROSE_QUOTED.sub("X", message).strip().split("\n\n") if p.strip()][-2:]
     if _ASKED_ELSEWHERE.search("\n".join(tail)):
         return False
     asks = [ask for p in tail for ask in (*_QUESTION.findall(p), *(m.group(0) for m in _SAY_THE_WORD.finditer(p)))]
@@ -273,10 +288,10 @@ def _unquoted(command: str) -> str:
 
 
 def _pending(event: dict[str, Any]) -> Path:
-    return PENDING_ROOT / re.sub(r"[^A-Za-z0-9_-]", "_", str(event.get("session_id") or "unknown"))
+    return PENDING_ROOT / re.sub(r"[^A-Za-z0-9_-]", "_", str(event.get("session_id") or "unknown")[:100])
 
 
-def _record(event: dict[str, Any], what: str) -> None:
+def _record(what: str, event: dict[str, Any]) -> None:
     from .. import problems  # startup time: most calls warn about nothing
 
     problems.record(

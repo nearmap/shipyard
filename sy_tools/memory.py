@@ -18,11 +18,10 @@ skills/shared/references/memory.md.
 from __future__ import annotations
 
 from datetime import date
-import json
 from pathlib import Path
 import re
 
-from .atomic import atomic_write
+from .atomic import append_jsonl, atomic_write
 from .config import get as config_get
 
 INDEX_NAME = "index.md"
@@ -121,8 +120,8 @@ def remove(title: str, reason: str) -> dict[str, str]:
     if len(stored) != 1:
         raise ValueError(f"{len(stored)} lessons are stored under title {title!r}, so nothing was removed")
     path = stored[0]
-    with (directory / REMOVED_LOG_NAME).open("a", encoding="utf-8") as log:
-        log.write(json.dumps({"date": date.today().isoformat(), "title": title, "reason": reason.strip()}) + "\n")
+    entry = {"date": date.today().isoformat(), "title": title, "reason": reason.strip()}
+    append_jsonl(directory / REMOVED_LOG_NAME, entry)
     path.unlink()
     _rebuild_index(directory)
     return {"path": str(path), "title": title, "text": texts[path]}

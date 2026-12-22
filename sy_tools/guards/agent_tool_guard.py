@@ -26,6 +26,7 @@ from functools import cache
 import json
 import os
 from pathlib import Path
+import re
 import sys
 
 from sy_tools import config
@@ -43,13 +44,13 @@ WRITE_GRANTS = {
 DISPATCH_TOOLS = frozenset({"Agent", "Task"})
 DOCS_READERS = frozenset({"debater", "gate", "gate-triage", "hunt", "seam", "slice", "spec-gate", "sweep", "trace"})
 """The specialists that read source and may miss what the repository's docs say about it."""
-DOCS_CALL = "search_docs"
-DOCS_STEP = f"""
+DOCS_NAMED = re.compile(r"\bmcp__\w*search|\bDocs first:")
+DOCS_STEP = """
 
-Docs first: if this repository's CLAUDE.md names a docs MCP server, load its tools now with one `ToolSearch` call \
-(often `mint_session_id`, `{DOCS_CALL}` and `resolve_hit`). Search it for each convention or behaviour your task \
-rests on before you rely on source for it, and judge every hit. With no such server, or when nothing in the task turns \
-on the docs, go on without it."""
+Docs first: if this repository's CLAUDE.md names a docs MCP server, load its tools now with one `ToolSearch` call: \
+those that start a session, search, and judge a hit. Search it for each convention or behaviour your task rests on \
+before you rely on source for it, and judge every hit. With no such server, or when nothing in the task turns on the \
+docs, go on without it."""
 DISPATCHERS = frozenset({"debate", "gate", "ship-build", "ship-gate", "ship-start"})
 # Harness controls every agent was deny-listed before the per-agent `disallowedTools` lines were removed, plus
 # `PowerShell`, a shell the review guard's `Bash` checks never see.
@@ -169,7 +170,7 @@ def _filled_input(event: dict) -> dict | None:
     if str(event.get("tool_name")) not in DISPATCH_TOOLS or target is None:
         return None
     prompt = args.get("prompt")
-    if target in DOCS_READERS and isinstance(prompt, str) and DOCS_CALL not in prompt:
+    if target in DOCS_READERS and isinstance(prompt, str) and not DOCS_NAMED.search(prompt):
         args = {**args, "prompt": prompt + DOCS_STEP}
     if args.get("model") is not None and args.get("effort") is not None:
         return args if args.get("prompt") != prompt else None

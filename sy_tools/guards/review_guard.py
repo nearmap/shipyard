@@ -210,11 +210,16 @@ known gaps: this hook gates every review agent."""
 
 _ADVISED = re.compile(r"\bsleep |\bgh (?:pr|api) ")
 """The commands `advisories.bash_warning` may have something to say about."""
-_STREAM_EDITOR = re.compile(r"""\b(sed(?=\s)|perl(?=\s+-))((?:'[^']*'|"(?:\\.|[^"\\])*"|\\.|[^;&|\n'"\\])*)""", re.S)
-"""A `sed` or `perl` call and its words: a separator inside quotes, as in `'s/(a|b)/c/'`, does not end them."""
+_STREAM_EDITOR = re.compile(
+    r"""\b(?=(sed(?=\s)|perl(?=\s+-))((?:'[^']*'|"(?:\\.|[^"\\])*"|\\.|[<>]&|&>|[^;&|\n'"\\])*))""", re.S
+)
+"""A `sed` or `perl` call and its words: a separator inside quotes, as in `'s/(a|b)/c/'`, does not end them.
+
+A lookahead, so that a call an earlier one's unpaired quote runs into is still read from its own start.
+"""
 _IN_PLACE = {
     "sed": re.compile(r"-[bEnrsuz]*i.*|--in-place(?:=.*)?", re.S),
-    "perl": re.compile(r"-[0-7aFlnpsStTuUwWX]*i.*", re.S),
+    "perl": re.compile(r"-[0-7aCDFglnpsSOEtTuUwWX]*i.*", re.S),
 }
 """The in-place flag, bundled or not, with any backup suffix: `-i`, `-i.bak`, `-ni`, `-Ei`, `-0pi`."""
 
@@ -322,15 +327,18 @@ def main() -> None:
     reason = decision(mode, tool, tool_input, event.get("cwd") or os.getcwd()) if mode in REVIEW_MODES else None
     if reason:
         deny(reason)
-    elif tool == "Bash" and _ADVISED.search(tool_input.get("command", "")):
+    elif tool == "Bash" and isinstance(tool_input, dict) and _ADVISED.search(str(tool_input.get("command"))):
         _advise(event)
 
 
 def _advise(event: dict) -> None:
     from . import advisories  # startup time: this process runs on every Bash call and every edit
 
-    if warning := advisories.bash_warning(event):
+    warning, fault = advisories.safely(advisories.bash_warning, event)
+    if warning:
         print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": warning}}))
+    elif fault:
+        print(json.dumps({"systemMessage": fault}))
 
 
 def _mode_from_event(event: dict) -> str | None:
@@ -801,6 +809,12 @@ def _run_cases(root: Path) -> None:
                 "sed -ni '1,5p' src/a.py",
                 "sed -Ei 's/a/b/' src/a.py",
                 "sed --in-place=.bak 's/a/b/' src/a.py",
+                "bash -c 'sed -n 1p f'; sed -i 's/a/b/' g",
+                "ls | xargs -I{} sh -c 'sed -n 1p {}'; sed -i 's/a/b/' g",
+                "sed -n 1p f # it's here\nsed -i 's/a/b/' g",
+                "sed -e 's/a/b/' 2>&1 -i f",
+                "perl -gpi -e 's/a/b/' f",
+                "perl -CSDpi -e 's/a/b/' f",
                 "sed -E 's/(a|b)/c/' -i src/a.py",
                 "grep -rl a src | xargs sed -i 's/a/b/'",
                 "find src -name '*.py' -exec sed -n -i 1p {} +",

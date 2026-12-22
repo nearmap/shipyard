@@ -1476,6 +1476,15 @@ def test_a_credential_shaped_key_refuses_the_whole_config_read_without_its_value
     assert "hunter2" not in str(refusal.value)
 
 
+@pytest.mark.parametrize("key", [None, "accounts.workers"])
+def test_a_credential_inside_a_list_is_refused_too(fixture_repo, key):
+    layer = {**FIXTURE_LAYER, "accounts": {"workers": [{"name": "a", "config_dir": "/x", "api_token": "hunter2"}]}}
+    (fixture_repo / ".shipyard" / "config.json").write_text(json.dumps(layer), encoding="utf-8")
+    with pytest.raises(server.ToolError, match=r"accounts\.workers\[0\]\.api_token") as refusal:
+        server.get_config(key=key, reload=True)
+    assert "hunter2" not in str(refusal.value)
+
+
 def test_validate_config_still_reports_the_fingerprint_of_an_invalid_config(fixture_repo):
     """GATE compares this digest every round, and an error in the config is not a change to it."""
     layer = {**FIXTURE_LAYER, "columns": {**FIXTURE_COLUMNS, "done": 7}}

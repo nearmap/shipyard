@@ -23,7 +23,7 @@ REVIEW_MODEL_FALLBACK       = the `model_fallback` that same call reports
 REVIEW_DELTA_EFFORT         = the value `get_config {"key": "ship.gate.delta_effort"}` reports
 ```
 
-Pass the model and effort on the `sy:gate` call and record them as `review_model_requested` and `review_effort`. Only `REVIEW_DELTA_EFFORT` (§ Later rounds) goes below the floor.
+When the ship profile states a `GATE` model, pass it as that call's `model`. Pass the model and effort on the `sy:gate` call and record them as `review_model_requested` and `review_effort`. Only `REVIEW_DELTA_EFFORT` (§ Later rounds) goes below the floor.
 
 When the model is unavailable, re-dispatch once at `REVIEW_MODEL_FALLBACK` and note the substitution in the coverage comment. When it is null or cannot run either, return `blocked` with the pinned SHAs: never promote unreviewed or hand the verdict to the parent.
 

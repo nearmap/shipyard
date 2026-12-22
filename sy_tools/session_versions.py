@@ -15,9 +15,10 @@ import subprocess
 from typing import Any
 
 from . import config
-from .atomic import read_jsonl
+from .atomic import append_jsonl, read_jsonl
 
 KEYS = ("version", "sha", "dirty")
+_SESSION_ID = re.compile(r"[\w-]+")
 
 
 def record(session_id: str) -> None:
@@ -28,8 +29,7 @@ def record(session_id: str) -> None:
     if rows and all(rows[-1].get(k) == entry[k] for k in KEYS):
         return
     path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("a", encoding="utf-8") as fh:
-        fh.write(json.dumps({"at": datetime.now(UTC).isoformat(timespec="seconds"), **entry}) + "\n")
+    append_jsonl(path, {"at": datetime.now(UTC).isoformat(timespec="seconds"), **entry})
 
 
 def running(root: Path) -> dict[str, Any]:
@@ -56,6 +56,8 @@ def running(root: Path) -> dict[str, Any]:
 
 def recorded(session_id: str) -> tuple[list[dict[str, Any]], int]:
     """The session's ledger, oldest first, each entry `{at, version, sha, dirty}`, and its unreadable line count."""
+    if not _SESSION_ID.fullmatch(session_id):
+        return [], 0  # a copied transcript's name is not a session that any hook recorded
     return read_jsonl(_ledger(session_id))
 
 
@@ -66,6 +68,6 @@ def label(entry: dict[str, Any]) -> str:
 
 
 def _ledger(session_id: str) -> Path:
-    assert re.fullmatch(r"[\w-]+", session_id), f"{session_id!r} is not a session id"
+    assert _SESSION_ID.fullmatch(session_id), f"{session_id!r} is not a session id"
     # Not `scratch.dir`: a repository may relocate that, and the retro reads sessions across repositories.
     return Path.home() / ".claude" / "shipyard" / "session-versions" / f"{session_id}.jsonl"

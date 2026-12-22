@@ -283,7 +283,7 @@ def test_an_omitted_model_or_effort_is_filled_with_the_binding_and_a_passed_one_
     ("agent", "prompt", "added"),
     [
         ("sy:hunt", "Read the merge code.", True),
-        ("sy:hunt", "Call search_docs for tile masks first.", False),
+        ("sy:hunt", "Call mcp__docs__search for tile masks first.", False),
         ("sy:img-inspector", "Read the figure.", False),
     ],
 )

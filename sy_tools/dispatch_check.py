@@ -24,7 +24,7 @@ import sys
 from typing import Any
 
 from . import config, problems
-from .atomic import read_jsonl
+from .atomic import append_jsonl, read_jsonl
 from .guards.actor import event_agent
 from .state_lock import locked
 
@@ -60,8 +60,7 @@ def check(event: dict[str, Any]) -> dict[str, Any] | None:
     with locked(ledger):
         if any(all(row.get(k) == entry[k] for k in same) for row in read_jsonl(ledger)[0]):
             return None
-        with ledger.open("a", encoding="utf-8") as fh:
-            fh.write(json.dumps(entry) + "\n")
+        append_jsonl(ledger, entry)
     problems.record(_summary(found), f"sy:{agent}", session)
     return entry
 

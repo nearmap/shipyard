@@ -16,10 +16,10 @@ $ARGUMENTS
 
 ## 1. Read what already exists
 
-Read the resolved configuration and the layer each value came from, with the `show_config` tool:
+Read the resolved configuration and the layer each value came from:
 
 ```
-show_config {}
+get_config {}
 ```
 
 Anything already resolved from the `repo-committed` layer is **shared, committed config** — never re-ask for it, never overwrite it without saying so first. This is what makes the common case fast: a teammate joining a repo someone already configured has almost everything already answered, and this run is short.

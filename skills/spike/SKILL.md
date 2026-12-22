@@ -7,7 +7,7 @@ description: >-
   a directional verdict plus a /sy:plan-ready brief when warranted.
 argument-hint: "[problem, success bar, and data anchors]"
 disable-model-invocation: true
-effort: max
+effort: high
 ---
 
 Answer: **is this idea worth a proper project?** Produce a reproducible exploratory artifact and directional verdict, not production code.

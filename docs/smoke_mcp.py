@@ -23,6 +23,7 @@ Commands:
   run          # SMOKE_LIVE=1 required; spawns the server and drives every verb live
   self-test    # offline: parser and scenario tool-name structure, no server, no network
 """
+
 from __future__ import annotations
 
 import argparse
@@ -122,17 +123,44 @@ would corrupt that figure and the self-test that pins it. It is unioned in only 
 looks like after a real tracker's rich-text round trip, which no fixture can stand in for. Its live call
 does write a file — but under the *throwaway issue's* own scratch directory, keyed by an issue this run
 created, so it touches nothing of the operator's the way a live `scratch_dir`, `memory_add` or
-`reload_config` call would."""
+`get_config` `reload` call would."""
 
-UNEXERCISED_TOOLS = frozenset({
-    "reload_config", "check_env", "get_config", "show_config", "agent_model", "scratch_dir",
-    "fingerprint_config", "usage_summarize", "worker_handbacks",
-    "accounts", "worker_launch", "worker_result", "worker_setup",
-    "memory_add", "memory_search", "memory_list", "memory_refute",
-    "ship_state_update", "ship_gate_round", "ship_phase", "run_state", "ticket_session", "review_bundle", "pr_comment",
-    "retro_gather", "retro_facets", "retro_record", "retro_collate", "retro_fold_tags", "retro_analyze",
-    "retro_own_skills", "retro_report", "retro_package",
-})
+UNEXERCISED_TOOLS = frozenset(
+    {
+        "check_env",
+        "get_config",
+        "agent_model",
+        "scratch_dir",
+        "usage_summarize",
+        "worker_handbacks",
+        "accounts",
+        "worker_launch",
+        "worker_result",
+        "worker_setup",
+        "memory_add",
+        "memory_search",
+        "memory_list",
+        "memory_refute",
+        "memory_remove",
+        "report_problem",
+        "ship_state_update",
+        "ship_gate_round",
+        "ship_phase",
+        "run_state",
+        "ticket_session",
+        "review_bundle",
+        "pr_comment",
+        "retro_gather",
+        "retro_facets",
+        "retro_record",
+        "retro_collate",
+        "retro_fold_tags",
+        "retro_analyze",
+        "retro_own_skills",
+        "retro_report",
+        "retro_package",
+    }
+)
 """Tools the server registers that this scenario deliberately does not call.
 
 Named rather than implied so the self-test can compare the two sets exactly: a tool the server gains
@@ -233,11 +261,16 @@ class Smoke:
         # `force`: a cached success from an earlier run proves nothing about this one.
         await self.call("preflight", {"force": True})
 
-        epic = _issue_id(await self.call("create-issue", {
-            "issue_type": "epic",
-            "title": f"[{run_tag}] epic",
-            "body": f"# {run_tag}\n\nSmoke-test roadmap epic. Safe to delete.\n",
-        }))
+        epic = _issue_id(
+            await self.call(
+                "create-issue",
+                {
+                    "issue_type": "epic",
+                    "title": f"[{run_tag}] epic",
+                    "body": f"# {run_tag}\n\nSmoke-test roadmap epic. Safe to delete.\n",
+                },
+            )
+        )
         if not epic:
             self.failures.append("create-issue: no epic to hang the rest of the scenario on")
             return
@@ -255,12 +288,17 @@ class Smoke:
         # issue already has exercises nothing and a tracker may refuse it as a duplicate relation.
         tasks: list[str] = []
         for n in (1, 2, 3):
-            task = _issue_id(await self.call("create-child" if n < 3 else "create-issue", {
-                "issue_type": "task",
-                "title": f"[{run_tag}] task {n}",
-                "body": f"# {run_tag} task {n}\n\nChild task. Safe to delete.\n",
-                **({"parent": epic} if n < 3 else {}),
-            }))
+            task = _issue_id(
+                await self.call(
+                    "create-child" if n < 3 else "create-issue",
+                    {
+                        "issue_type": "task",
+                        "title": f"[{run_tag}] task {n}",
+                        "body": f"# {run_tag} task {n}\n\nChild task. Safe to delete.\n",
+                        **({"parent": epic} if n < 3 else {}),
+                    },
+                )
+            )
             if task:
                 tasks.append(task)
                 self.created.append(task)
@@ -297,23 +335,32 @@ class Smoke:
 
         await self._attachments(run_tag, tmp, first)
 
-        await self.call("post-comment", {
-            "issue": first,
-            "human": f"TL;DR: smoke run {run_tag} drove the verb set.",
-            "agent_detail": f"Run tag {run_tag}; issues {epic}, {first}.",
-        })
+        await self.call(
+            "post-comment",
+            {
+                "issue": first,
+                "human": f"TL;DR: smoke run {run_tag} drove the verb set.",
+                "agent_detail": f"Run tag {run_tag}; issues {epic}, {first}.",
+            },
+        )
         # A real `shipyard.ship_metrics.v1` record, not a stand-in: `post-log` schema-validates any
         # payload claiming that id, so an approximate one exercises the rejection path rather than the verb.
-        await self.call("post-log", {
-            "issue": first,
-            "title": "Claude Code ship metrics",
-            "payload": {"schema": "shipyard.ship_metrics.v1", "task": first, "pr_url": PR_PLACEHOLDER},
-        })
-        await self.call("link-pr", {
-            "issue": epic,
-            "human": f"A delivery PR now exists for {run_tag}.",
-            "agent_detail": PR_PLACEHOLDER,
-        })
+        await self.call(
+            "post-log",
+            {
+                "issue": first,
+                "title": "Claude Code ship metrics",
+                "payload": {"schema": "shipyard.ship_metrics.v1", "task": first, "pr_url": PR_PLACEHOLDER},
+            },
+        )
+        await self.call(
+            "link-pr",
+            {
+                "issue": epic,
+                "human": f"A delivery PR now exists for {run_tag}.",
+                "agent_detail": PR_PLACEHOLDER,
+            },
+        )
 
         await self._plan_file(second)
 
@@ -331,9 +378,14 @@ class Smoke:
         On a *fresh* issue with no other plan on it, so the highest-version selection lands on the comment
         this run just posted rather than on a plan some other run left behind.
         """
-        posted = await self.call("post-comment", {
-            "issue": issue, "human": PLAN_HUMAN, "agent_detail": PLAN_AGENT_HALF,
-        })
+        posted = await self.call(
+            "post-comment",
+            {
+                "issue": issue,
+                "human": PLAN_HUMAN,
+                "agent_detail": PLAN_AGENT_HALF,
+            },
+        )
         if posted is None:
             self.failures.append("plan_file: no plan comment to recover")
             return
@@ -354,8 +406,10 @@ class Smoke:
         landed = Path(str(payload.get("path", "")))
         recovered = landed.read_text(encoding="utf-8") if landed.is_file() else ""
         shape = (
-            "escaped (rich-text tracker)" if recovered.rstrip().endswith(PLAN_AGENT_ESCAPED)
-            else "verbatim (Markdown-passthrough tracker)" if recovered.rstrip().endswith(PLAN_AGENT_HALF.rstrip())
+            "escaped (rich-text tracker)"
+            if recovered.rstrip().endswith(PLAN_AGENT_ESCAPED)
+            else "verbatim (Markdown-passthrough tracker)"
+            if recovered.rstrip().endswith(PLAN_AGENT_HALF.rstrip())
             else "neither"
         )
         print(f"==> plan_file escape shape: {shape}")
@@ -378,18 +432,27 @@ class Smoke:
         """Attach an artifact, then round-trip it through download and update."""
         artifact = tmp / f"{run_tag}-report.txt"
         artifact.write_text(f"shipyard smoke report for {run_tag}\nno secrets here.\n", encoding="utf-8")
-        attached = await self.call("attach-artifact", {
-            "issue": issue, "path": str(artifact),
-        })
+        attached = await self.call(
+            "attach-artifact",
+            {
+                "issue": issue,
+                "path": str(artifact),
+            },
+        )
         if attached is not None:
             self.check("attach-artifact", bool(attached.get("evidence")), f"no upload evidence: {attached}")
 
         # Compared by content: a download that wrote the wrong bytes once passed an existence check.
         sent = artifact.read_text(encoding="utf-8")
         roundtrip = tmp / "roundtrip.txt"
-        await self.call("attachment-download", {
-            "issue": issue, "filename_or_id": artifact.name, "output_path": str(roundtrip),
-        })
+        await self.call(
+            "attachment-download",
+            {
+                "issue": issue,
+                "filename_or_id": artifact.name,
+                "output_path": str(roundtrip),
+            },
+        )
         landed = roundtrip.read_text(encoding="utf-8") if roundtrip.is_file() else ""
         self.check(
             "attachment-download",
@@ -399,9 +462,13 @@ class Smoke:
 
         revised = f"shipyard smoke report for {run_tag}\nrevised, still no secrets.\n"
         artifact.write_text(revised, encoding="utf-8")
-        updated = await self.call("attachment-update", {
-            "issue": issue, "path": str(artifact),
-        })
+        updated = await self.call(
+            "attachment-update",
+            {
+                "issue": issue,
+                "path": str(artifact),
+            },
+        )
         if updated is not None:
             replaced = await self._read_back(issue, artifact.name, tmp / "replaced.txt")
             self.check(
@@ -416,9 +483,14 @@ class Smoke:
         Untallied deliberately: this is `attachment-update`'s own evidence, and routing it through `call`
         would double-count one download as two verbs exercised.
         """
-        result = await self.client.call_tool(VERB_TOOLS["attachment-download"], {
-            "issue": issue, "filename_or_id": filename, "output_path": str(destination),
-        })
+        result = await self.client.call_tool(
+            VERB_TOOLS["attachment-download"],
+            {
+                "issue": issue,
+                "filename_or_id": filename,
+                "output_path": str(destination),
+            },
+        )
         if result.is_error:
             return None
         return destination.read_text(encoding="utf-8") if destination.is_file() else ""
@@ -468,7 +540,8 @@ class Smoke:
         for end, other, direction in ((issue, target, "to"), (target, issue, "from")):
             read = await self.call("get-issue", {"issue": end})
             entries = [
-                e for e in ((read or {}).get("links") or {}).get("relates", [])
+                e
+                for e in ((read or {}).get("links") or {}).get("relates", [])
                 if e.get("issue") == other and e.get("direction") == direction
             ]
             counts[end] = len(entries)

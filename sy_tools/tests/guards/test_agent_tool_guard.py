@@ -39,6 +39,7 @@ WRITES = {
     "run_state",
     "memory_add",
     "memory_refute",
+    "memory_remove",
     "attachment-download",
     "usage_summarize",
     "worker_launch",
@@ -68,7 +69,11 @@ def _event(tool: str, agent_type: str | None = None, agent_id: str | None = None
 @pytest.fixture
 def bindings(monkeypatch) -> None:
     tiers = {"frontier": "fable", "frontier_fallback": "opus", "standard": "opus", "cheap": "sonnet"}
-    monkeypatch.setattr(config, "resolve", lambda: ({"models": {"tiers": tiers}}, {}))
+    agents = {
+        "gate": {"min_model": "frontier", "min_effort": "max"},
+        "trace": {"min_model": "cheap", "min_effort": "medium"},
+    }
+    monkeypatch.setattr(config, "resolve", lambda: ({"models": {"tiers": tiers, "agents": agents}}, {}))
 
 
 @pytest.mark.parametrize(
@@ -85,6 +90,7 @@ def bindings(monkeypatch) -> None:
         _event("Agent", "other:trace", "a1"),
         _event("mcp__plugin_sy_sy__get-issue", "sy:trace", "a1"),
         _event("Bash", "sy:trace", "a1"),
+        _event("TaskStop", "sy:slice", "a1"),
         _event("Agent", subagent_type="sy:gate", model="fable", effort="max"),
         _event("Agent", "sy:ship-gate", "a1", subagent_type="trace", model="fable", effort="max"),
         _event("Agent", subagent_type="sy:gate", model="opus", effort="max"),
@@ -105,6 +111,7 @@ def bindings(monkeypatch) -> None:
         "other plugin dispatch",
         "leaf read",
         "leaf built-in",
+        "stopping its own background loop",
         "dispatch at the binding",
         "dispatch above the binding",
         "frontier dispatch at the fallback",
@@ -171,8 +178,8 @@ async def test_every_registered_tool_is_marked_and_the_guard_reads_the_same_writ
     assert writes() == {n for n, w in server.TOOL_WRITES.items() if w}
 
 
-def test_the_write_set_is_exactly_the_thirty_four_writes() -> None:
-    assert len(WRITES) == 34
+def test_the_write_set_is_exactly_the_thirty_five_writes() -> None:
+    assert len(WRITES) == 35
     assert writes() == WRITES, writes() ^ WRITES
     assert {n for n, w in server.TOOL_WRITES.items() if w} == WRITES
 
@@ -235,7 +242,7 @@ def test_a_launched_worker_may_send_a_message_only_to_its_launching_parent(monke
     assert decision(_event("SendMessage", worker, "a1")) is not None
     for other in ("sy:gate", "sy:slice", "sy:ship-start"):
         assert decision(_event("SendMessage", other, "a1", to=parent)) is not None, "every other agent stays denied"
-    assert decision(_event("TaskStop", worker, "a1", to=parent)) is not None
+    assert decision(_event("Monitor", worker, "a1", to=parent)) is not None
     monkeypatch.delenv(PARENT_ADDRESS)
     assert decision(_event("SendMessage", worker, "a1", to="")) is not None, "no recorded parent, no exception"
 
@@ -247,7 +254,7 @@ def test_the_hook_matcher_hits_every_governed_tool_and_no_other() -> None:
     governed |= {f"{p}get-issue" for p in agent_tool_guard.SY_PREFIXES}
     missed = [t for t in governed if not re.search(matcher, t)]
     assert not missed, f"matcher misses {missed}"
-    hit = [t for t in ("TaskCreate", "TaskUpdate") if re.search(matcher, t)]
+    hit = [t for t in ("TaskCreate", "TaskUpdate", "TaskStop") if re.search(matcher, t)]
     assert not hit, f"matcher hits {hit}"
 
 
@@ -268,9 +275,24 @@ def test_an_omitted_model_or_effort_is_filled_with_the_binding_and_a_passed_one_
     assert out is not None and out["permissionDecision"] == "deny", "the effort given is still held to the floor"
     out = run(_event("Agent", "sy:ship-gate", "a1", subagent_type="sy:gate", prompt="p"))
     assert out is not None and out["permissionDecision"] == "allow", out
-    assert out["updatedInput"] == {"subagent_type": "sy:gate", "prompt": "p", "model": "fable", "effort": "max"}
+    prompt = "p" + agent_tool_guard.DOCS_STEP
+    assert out["updatedInput"] == {"subagent_type": "sy:gate", "prompt": prompt, "model": "fable", "effort": "max"}
     assert run(_event("Agent", subagent_type="sy:gate", model="fable", effort="max")) is None
     assert run(_event("Agent", subagent_type="general-purpose")) is None
+
+
+@pytest.mark.parametrize(
+    ("agent", "prompt", "added"),
+    [
+        ("sy:hunt", "Read the merge code.", True),
+        ("sy:hunt", "Call mcp__docs__search for tile masks first.", False),
+        ("sy:img-inspector", "Read the figure.", False),
+    ],
+)
+def test_a_specialist_brief_that_names_no_docs_search_gets_the_step(agent: str, prompt: str, added: bool) -> None:
+    args = {"subagent_type": agent, "prompt": prompt, "model": "opus", "effort": "high"}
+    want = {**args, "prompt": prompt + agent_tool_guard.DOCS_STEP} if added else None
+    assert agent_tool_guard._filled_input(_event("Agent", **args)) == want
 
 
 def test_a_fill_below_the_shipped_default_is_logged_and_a_passed_field_is_not(monkeypatch, tmp_path) -> None:
@@ -299,3 +321,20 @@ def test_the_configured_delta_effort_lets_a_gate_dispatch_run_below_its_effort_f
     assert decision(_event("Agent", subagent_type="sy:hunt", effort="high")) is not None, "gate only"
     gate["delta_effort"] = None
     assert decision(_event("Agent", subagent_type="sy:gate", effort="high")) is not None, "only when set"
+
+
+def test_a_plan_reviewer_may_be_dispatched_at_any_effort_in_the_configured_range(monkeypatch) -> None:
+    values = {"models": {"tiers": {}}, "spec": {"review_effort": {"min": "medium", "max": "high"}}}
+    monkeypatch.setattr(config, "resolve", lambda: (values, {}))
+    floor = {"min_model": "opus", "min_model_declared": "opus", "min_effort": "xhigh"}
+    monkeypatch.setattr(config, "agent_floor", lambda name, v: floor)
+
+    def allowed(agent: str, caller: str | None = None, **args: str) -> bool:
+        return decision(_event("Agent", caller, caller and "a1", subagent_type=f"sy:{agent}", **args)) is None
+
+    for agent in ("spec-gate", "debate", "debater"):
+        got = {effort: allowed(agent, effort=effort) for effort in config.EFFORT_ORDER}
+        assert got == {"low": False, "medium": True, "high": True, "xhigh": True, "max": True}, (agent, got)
+        assert not allowed(agent, model="sonnet", effort="medium"), "the model floor does not move"
+    assert allowed("debater", caller="sy:debate", effort="medium"), "a nested debater takes the choice too"
+    assert not allowed("gate", effort="medium"), "every other agent keeps its floor"

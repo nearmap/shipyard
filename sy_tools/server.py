@@ -44,7 +44,20 @@ from mcp.server.mcpserver.exceptions import ToolError as MCPToolError
 from pydantic import AliasChoices, BeforeValidator, Field, ValidationError
 import yaml
 
-from . import SERVER_NAME, SERVER_VERSION, accounts, config, memory, retro, secrets, ship_events, tracker, usage
+from . import (
+    SERVER_NAME,
+    SERVER_VERSION,
+    accounts,
+    config,
+    dispatch_check,
+    memory,
+    problems,
+    retro,
+    secrets,
+    ship_events,
+    tracker,
+    usage,
+)
 from . import preflight as preflight_cache  # aliased: the `preflight` tool below shadows the module name
 from . import retro_collate as retro_collate_module  # aliased: the `retro_collate` tool below shadows the module name
 from . import review_bundle as review_bundle_module  # aliased: the `review_bundle` tool below shadows the module name
@@ -136,10 +149,10 @@ def _scrub_texts(*texts: str) -> tuple[list[str], dict[str, Any]]:
 
 def _known_secrets() -> tuple[dict[str, str], list[str], list[str]]:
     """Every credential value this process holds, plus the declared names absent or below the length floor."""
-    known = secrets.discover_secret_vars(extra_words=config.extra_secret_words())
+    known = secrets.redactable_vars(extra_words=config.extra_secret_words())
     absent: list[str] = []
     too_short: list[str] = []
-    # Forced in over auto-discovery: `discover_secret_vars`'s name heuristic can miss the credential
+    # Forced in over auto-discovery: `redactable_vars`'s name heuristic can miss the credential
     # this repo declares, which is the one value that must never reach a tracker body.
     for declared in config.adapter_map().get("secret_env", []):
         name = str(declared)
@@ -411,15 +424,7 @@ async def post_comment(
     """
     _required(issue=issue, human=human, agent_detail=agent_detail)
     (human, agent_detail), scrub = _scrub_texts(human, agent_detail)
-    for field, half in (("human", human), ("agent_detail", agent_detail)):
-        if _AGENT_DETAIL_TAG in half:
-            raise ToolError(
-                f"'{field}' already carries the section opening this tool writes. The tool — not the "
-                "caller — writes the boundary between the two halves, so a half cannot bring its own: "
-                "pass the two parts as content and let the tool compose the boundary. If you are "
-                "quoting an earlier comment, quote the part you mean rather than its whole body."
-            )
-    body = human.strip() + _AGENT_DETAIL_OPEN + agent_detail.strip() + _AGENT_DETAIL_CLOSE
+    body = _two_part("human", human, agent_detail)
     # Kept as a defensive backstop, not as routing: `post-log` assembles and validates its own body, and
     # what this catches here is a claim that is prose-only, malformed, or ambiguous — never a valid log.
     _validate_machine_log(body)
@@ -486,16 +491,26 @@ async def pr_comment(
         int | None,
         Field(description="A review comment id to reply to in its thread; omit for a top-level comment."),
     ] = None,
+    agent_detail: Annotated[
+        str,
+        Field(
+            description="Detail a future agent session needs and a human does not, posted collapsed below `body`; "
+            "empty for none. As public as `body` is."
+        ),
+    ] = "",
 ) -> dict[str, Any]:
     """Post a comment on a pull request, marked as written by an agent in the named session.
 
     The tool appends `<!-- shipyard:agent session=<id> -->` as the body's last line, so every agent comment
     carries the session that wrote it; a body already holding that marker is refused. The body is
-    credential-scrubbed first, and the stored body is read back and must equal the one sent. A correction
+    credential-scrubbed first, `agent_detail` included, and the stored body is read back and must equal the
+    one sent. The tool writes the boundary between the two, as `post-comment` does. A correction
     is a new comment, never an edit of a posted one.
     """
     _required(pr_url=pr_url, body=body, session=session)
-    (body,), scrub = _scrub_texts(body)
+    (body, agent_detail), scrub = _scrub_texts(body, agent_detail)
+    if agent_detail.strip():
+        body = _two_part("body", body, agent_detail)
     try:
         posted = await to_thread.run_sync(pr_comments.post, pr_url, body, session, reply_to)
     except pr_comments.CommentError as exc:
@@ -519,6 +534,20 @@ _AGENT_DETAIL_TAG = _AGENT_DETAIL_OPEN.strip()
 Derived from the constant rather than written out again, so it cannot be the copy that drifts. A body
 carrying it twice is a section nested in a section, and a tracker is free to render that by dropping
 the inner content — silently, and only in durable state — so the second one is refused at the door."""
+
+
+def _two_part(lead_field: str, lead: str, agent_detail: str) -> str:
+    """`lead` with `agent_detail` collapsed below it; a half that brings its own boundary is refused by field name."""
+    for field, half in ((lead_field, lead), ("agent_detail", agent_detail)):
+        if _AGENT_DETAIL_TAG in half:
+            raise ToolError(
+                f"'{field}' already carries the section opening this tool writes. The tool — not the "
+                "caller — writes the boundary between the two halves, so a half cannot bring its own: "
+                "pass the two parts as content and let the tool compose the boundary. If you are "
+                "quoting an earlier comment, quote the part you mean rather than its whole body."
+            )
+    return lead.strip() + _AGENT_DETAIL_OPEN + agent_detail.strip() + _AGENT_DETAIL_CLOSE
+
 
 _LEGACY_AGENT_DETAIL_TAG = "\n\n---\n\n*Below this line: for a future agent session, not for your judgment.*\n\n"
 """The flat separator `post-comment` wrote before the collapsed section replaced it.
@@ -1031,15 +1060,6 @@ async def attachment_update(
     return {"issue": issue, "evidence": evidence}
 
 
-@tool("reload_config", writes=False)
-def reload_config() -> dict[str, Any]:
-    """Re-read the Shipyard configuration layer chain from disk and replace the server's hot copy.
-
-    Reports whether the resolved values changed; never reports a value.
-    """
-    return config.reload()
-
-
 @tool("check_env", writes=False)
 def check_env(
     name: Annotated[
@@ -1064,7 +1084,9 @@ def check_env(
 def validate_config() -> dict[str, Any]:
     """Report every reason the resolved configuration would be rejected.
 
-    Side-effect-free, and never prints a secret value.
+    Side-effect-free, and never prints a secret value. Also reports `fingerprint`, a digest that moves only
+    when a resolved value or a shipped config input does; it is missing only when it cannot be computed,
+    which `errors` then explains.
     """
     errors = config.validate()
     # A config with two statuses under one column name validated clean here and then broke on the first
@@ -1094,13 +1116,13 @@ def validate_config() -> dict[str, Any]:
 @tool("get_config", writes=False)
 def get_config(
     key: Annotated[
-        str,
+        str | None,
         Field(description="One dotted config key to read, e.g. `columns.ready`, `worktree.root`. Give this or `keys`."),
-    ] = "",
+    ] = None,
     keys: Annotated[
-        tuple[str, ...],
+        tuple[str, ...] | None,
         Field(description="Several dotted keys to read in one call, reported under `values`. Give this or `key`."),
-    ] = (),
+    ] = None,
     default: Annotated[
         str,
         Field(
@@ -1116,43 +1138,51 @@ def get_config(
         str,
         Field(
             description="Absolute path of another git checkout to resolve against instead of this session's "
-            "repository. Refused when it names no checkout."
+            "repository. Refused when it names no checkout. Goes with `key` or `keys`."
         ),
     ] = "",
+    reload: Annotated[
+        bool,
+        Field(
+            description="Re-read this session's config layers from disk first, so an edit made since the server "
+            "started is seen by this and every later call. Not with `repo`, which is always read from disk."
+        ),
+    ] = False,
 ) -> dict[str, Any]:
-    """Read resolved configuration values by dotted key.
+    """Read the resolved configuration: one key, several keys, or all of it when neither is given.
 
     Resolution is the merged layer chain, so this is the only correct way to learn a setting: reading a
-    layer file directly misses whatever a higher layer overrode. Exactly one of `key` and `keys` is
-    given. A missing key raises unless `optional` is true or a non-empty `default` is given. A
-    credential-shaped key is refused outright: secrets are never read from a config file, and
-    `check_env` is how to ask about one.
+    layer file directly misses whatever a higher layer overrode. A missing key raises unless `optional` is
+    true or a non-empty `default` is given. With neither `key` nor `keys`, reports every value under `values`
+    with the layer each came from (`provenance`), the digest (`fingerprint`) and the layer files with whether
+    each is present (`layers`). An empty `key` or `keys` is refused, never read as a request for everything.
+
+    With `reload`, a `reload` entry beside the values says whether they changed and gives both digests. The
+    re-read stands even when the call then fails on a key.
+
+    A credential-shaped key is refused outright, and one anywhere in the configuration refuses the whole-config
+    read, naming only the key: `check_env` is how to ask about a secret.
     """
-    if bool(key.strip()) == bool(keys):
-        raise ToolError("give either `key` or `keys`, not both and not neither")
-    names = list(keys) or [key]
-    _required(keys=names)
+    if keys and key and key.strip():
+        raise ToolError("give either `key` or `keys`, not both")
+    names = list(keys) if keys else [key] if key and key.strip() else []
+    if not names and (key is not None or keys is not None):
+        raise ToolError("`key` or `keys` was given but is empty; name a key, or omit both to read the whole config")
+    if not names and (repo or optional or default):
+        raise ToolError("`repo`, `optional` and `default` apply to named keys; give `key` or `keys` with them")
+    if repo and reload:
+        raise ToolError("`reload` re-reads this session's own config; a `repo` read always comes from disk, so drop it")
+    if names:
+        _required(keys=names)
     fallback = {"default": default} if optional or default else {}
     try:
+        reloaded = {"reload": config.reload()} if reload else {}
+        if not names:
+            return {**config.show(), **reloaded}
         values = {k: config.get(k, repo=repo, **fallback) for k in names}
     except config.ConfigError as exc:
         raise ToolError(str(exc)) from None
-    return {"values": values} if keys else {"key": key, "value": values[key]}
-
-
-@tool("show_config", writes=False)
-def show_config() -> dict[str, Any]:
-    """Report every resolved configuration value together with the layer each one came from.
-
-    The whole resolved config at once, where `get_config` answers for one key. Also reports the
-    digest of the resolved values and the layer chain on disk with whether each file is present.
-    Refuses to report anything at all when the resolved configuration carries a credential-shaped
-    key, naming only the key.
-    """
-    try:
-        return config.show()
-    except config.ConfigError as exc:
-        raise ToolError(str(exc)) from None
+    return {**({"values": values} if keys else {"key": key, "value": values[names[0]]}), **reloaded}
 
 
 @tool("agent_model", writes=False)
@@ -1236,12 +1266,19 @@ def review_bundle(
     head_sha: Annotated[str, Field(description="The reviewed head, REVIEWED_SHA.")],
     description: Annotated[str, Field(description="The change's purpose or PR description, for intent.")] = "",
     task: Annotated[str, Field(description="The ship's task key, to add the findings earlier rounds recorded.")] = "",
+    standards_reviewed_sha: Annotated[
+        str, Field(description="STANDARDS_REVIEWED_SHA: the head an earlier full-resolve standards pass cleared.")
+    ] = "",
+    standards_sources: Annotated[
+        list[str] | None, Field(description="STANDARDS_SOURCES: the repo paths of the rules that pass resolved.")
+    ] = None,
 ) -> dict[str, Any]:
     """Build one review scope's bundle once per GATE round, for `sy:gate` and the repository's review skills.
 
     Writes `metadata.json`, `diff.patch`, `files.txt` and, with `task`, `known.json` into a directory under
     the repository's scratch root named for the head, and returns that directory. Lock, generated and binary
-    files are listed but left out of the diff.
+    files are listed but left out of the diff. `standards` is the scope the standards conformance pass reviews:
+    `since` with the `files` to pass it, or `full` with the `reason` it could not narrow.
     """
     root = Path(tree)
     if not root.is_absolute() or not root.is_dir():
@@ -1250,8 +1287,11 @@ def review_bundle(
     if state is not None and not state.is_file():
         raise ToolError(f"no ship state for {task!r} at {state}")
     try:
+        standards = review_bundle_module.standards_scope(
+            root, base_sha, head_sha, standards_reviewed_sha.strip(), standards_sources or []
+        )
         out = review_bundle_module.build(root, base_sha, head_sha, description, state)
-    except (AssertionError, subprocess.CalledProcessError, config.ConfigError) as exc:
+    except (AssertionError, ValueError, subprocess.CalledProcessError, config.ConfigError) as exc:
         raise ToolError(f"review_bundle refused: {exc}") from None
     loaded = json.loads((out / "metadata.json").read_text(encoding="utf-8"))
     return {
@@ -1259,6 +1299,7 @@ def review_bundle(
         "files": sum(not f["skip"] for f in loaded["files"]),
         "skipped": [f["path"] for f in loaded["files"] if f["skip"]],
         "governing": [g["doc"] for g in loaded["governing"]],
+        "standards": standards,
     }
 
 
@@ -1588,7 +1629,10 @@ def ship_gate_round(
     ] = None,
     next_round_causes: Annotated[
         list[str] | None,
-        Field(description="With `human_thread_fix`: why another pass follows; `[]` when the round converged."),
+        Field(
+            description="With `human_thread_fix`: every reason another pass follows, each one of "
+            f"{', '.join(sorted(ship_events.NEXT_ROUND_CAUSES))}; `[]` only when the round converged."
+        ),
     ] = None,
     findings: Annotated[
         list[dict[str, Any]] | None,
@@ -1604,8 +1648,10 @@ def ship_gate_round(
     `ship.escalation.max_gate_rounds` (substantive rounds only), each root cause's count of rounds that
     accepted it, the breaking recurrences in the last round, the `recurrence_deferred` keys (those whose accepting
     findings, in the latest round that accepted them, are all recurrence deferrals: accepted non-breaking, two
-    earlier rounds accepted it, recorded `deferred` with `reason: recurrence`), and whether the next pass is
-    terminal. A transition the contract forbids is logged in `transition_log` and still applied.
+    earlier rounds accepted it, recorded `deferred` with `reason: recurrence`), whether the next pass is
+    terminal, and `elapsed_seconds` since the run's `ship_session_started_at`: pace a wait against a deadline by
+    it. A state file with no such time is refused, and nothing is written. A transition the contract forbids is
+    logged in `transition_log` and still applied.
     """
     if sum(x is not None for x in (entry, findings, human_thread_fix)) > 1:
         raise ToolError(
@@ -1622,6 +1668,10 @@ def ship_gate_round(
     with locked(state):
         loaded = _load_state(state)
         try:
+            elapsed = run_states.elapsed_seconds(loaded.get("ship_session_started_at"))
+        except ValueError as exc:
+            raise ToolError(f"{exc}. Nothing was written.") from None
+        try:
             if entry is not None:
                 fields = ship_events.record_round(loaded, entry, phase_checkpoint, standards_reviewed_sha or None)
             elif findings is not None:
@@ -1636,7 +1686,12 @@ def ship_gate_round(
         if fields:
             atomic_write(state, yaml.safe_dump(after, sort_keys=False))
     cap = int(str(config.get("ship.escalation.max_gate_rounds")))
-    return {"path": str(state), **ship_events.derive(after, cap), "illegal": _new_illegal(loaded, after)}
+    return {
+        "path": str(state),
+        **ship_events.derive(after, cap),
+        "elapsed_seconds": elapsed,
+        "illegal": _new_illegal(loaded, after),
+    }
 
 
 @tool("ship_phase", writes=True)
@@ -1648,19 +1703,27 @@ def ship_phase(
     phase: Annotated[str, Field(description="START, BUILD or GATE.")],
     path: StatePath = "",
     task: StateTask = "",
+    outcome: Annotated[
+        Literal["done", "needs-decision", "needs-trace", "handover", "bail-to-spec", "blocked"] | None,
+        Field(description="With `return`: the value the worker returned. Omit it only when no return was ever seen."),
+    ] = None,
 ) -> dict[str, Any]:
     """Stamp or clear `phase_active` around one ship worker dispatch.
 
     The parent calls `dispatch` immediately before the worker and `return` as the first step of
-    processing what it returned. A dispatch over an unreturned phase, or a return of a phase that is not
+    processing what it returned, with that return's value as `outcome`: it is kept in the state's `worker_returns`,
+    and `/sy:retro` counts it from this result. A dispatch over an unreturned phase, or a return of a phase that is not
     active, is logged in `transition_log` and still applied.
     """
+    if action == "dispatch" and outcome is not None:
+        raise ToolError("'outcome' goes with 'return'; nothing was written")
     state = _state_path("ship_phase", path, task)
     with locked(state):
         loaded = _load_state(state)
-        after = {**loaded, **ship_events.phase(loaded, action, phase.strip().upper())}
+        after = {**loaded, **ship_events.phase(loaded, action, phase.strip().upper(), outcome)}
         atomic_write(state, yaml.safe_dump(after, sort_keys=False))
-    return {"path": str(state), "phase_active": after["phase_active"], "illegal": _new_illegal(loaded, after)}
+    result = {"path": str(state), "phase_active": after["phase_active"], "illegal": _new_illegal(loaded, after)}
+    return result if action == "dispatch" else {**result, "outcome": outcome}
 
 
 def _new_illegal(before: dict[str, Any], after: dict[str, Any]) -> list[str]:
@@ -1693,20 +1756,6 @@ def _load_state(state: Path) -> dict[str, Any]:
     if not isinstance(loaded, dict):
         raise ToolError(f"ship state at {str(state)!r} is not a mapping, so there is nothing to merge into")
     return loaded
-
-
-@tool("fingerprint_config", writes=False)
-def fingerprint_config() -> dict[str, Any]:
-    """A stable digest of every resolved configuration value and the build inputs that steer them, disclosing neither.
-
-    Equal digests mean neither the resolved configuration nor `config/*.json` nor the `model:` and `effort:`
-    frontmatter of `agents/*.md` changed. A plugin commit that touches only skills, docs or scripts leaves
-    it alone.
-    """
-    try:
-        return {"fingerprint": config.fingerprint()}
-    except config.ConfigError as exc:
-        raise ToolError(str(exc)) from None
 
 
 SessionId = Annotated[
@@ -1776,18 +1825,29 @@ def usage_summarize(
     the caller never saw. Every copy of one API request is aggregated into one count — output is the
     largest copy, and a request no copy finalized also gets an `output_tokens_estimated` share — then
     grouped by agent type and model with the efforts each group ran at, small enough to post as a
-    standalone machine-log comment. A session id is also found under every `accounts.workers` config
-    directory, and `account` names the account whose directory holds the transcript, or `primary`.
+    standalone machine-log comment. `dispatch_mismatches` lists each agent under the session the `SubagentStop`
+    hook found served on another model, or below its dispatched effort capped at the runtime's ceiling;
+    `dispatch_mismatches_unreadable_lines` appears when that log has lines nobody can read, any of which may be one.
+    `dispatches` counts the session's subagents, nested ones included; `unusual` is true above
+    `limits.dispatch_warning`, which reports a run to look into and refuses nothing.
+    A session id is also found under every `accounts.workers` config directory, and `account` names the account
+    whose directory holds the transcript, or `primary`.
 
-    With `workers_of`, the totals also cover every worker session in that task's `worker_runs`: each `by_agent`
-    row then carries its `account`, `sessions` lists the worker sessions, and a worker that left no transcript is a
-    `worker_transcript_missing:<session_id>` warning. A run whose end `worker_result` never read is an error.
+    With `workers_of`, the totals, `dispatches` and `dispatch_mismatches` also cover every worker session in that
+    task's `worker_runs`: each `by_agent` row then carries its `account`, `sessions` lists the worker sessions, and a
+    worker that left no transcript is a `worker_transcript_missing:<session_id>` warning. A run whose end
+    `worker_result` never read is an error.
     """
     main = _transcript_source(session_id, transcript)
     result = usage.summarize(main, phase=phase, task=task)
     result["account"] = accounts.account_of(main)
+    result["dispatch_mismatches"], torn = dispatch_check.mismatches(main)
+    if torn:
+        result["dispatch_mismatches_unreadable_lines"] = torn
     if workers_of.strip():
         result = _with_workers(result, workers_of.strip())
+    count, warn_above = result["transcripts"]["subagents"], int(str(config.get("limits.dispatch_warning")))
+    result["dispatches"] = {"count": count, "warn_above": warn_above, "unusual": count > warn_above}
     present = {row["agent_type"] for row in result["by_agent"]}
     missing = sorted({_bare_agent(a) for a in require_agent} - present)
     if missing:
@@ -1805,15 +1865,15 @@ def _with_workers(parent: dict[str, Any], task: str) -> dict[str, Any]:
         sessions = accounts.recorded_sessions(task)
     except ACCOUNT_REFUSALS as exc:
         raise ToolError(f"usage_summarize refused workers_of {task!r}: {exc}") from None
-    summaries = [
-        {
-            **usage.summarize(Path(s["transcript"]), phase=parent["phase"], task=None, main_agent=s["agent"]),
-            "account": s["account"],
-        }
-        for s in sessions
-        if s["transcript"]
-    ]
+    summaries = []
+    mismatches = list(parent["dispatch_mismatches"])
+    for s in (s for s in sessions if s["transcript"]):
+        main = Path(s["transcript"])
+        summary = usage.summarize(main, phase=parent["phase"], task=None, main_agent=s["agent"])
+        summaries.append({**summary, "account": s["account"]})
+        mismatches += dispatch_check.mismatches(main)[0]
     combined = usage.combine(parent, summaries)
+    combined["dispatch_mismatches"] = mismatches
     combined["sessions"] = [{k: v for k, v in s.items() if k != "transcript"} for s in sessions]
     combined["warnings"] += [f"worker_transcript_missing:{s['session_id']}" for s in sessions if not s["transcript"]]
     return combined
@@ -1911,8 +1971,8 @@ async def worker_launch(
     Returns at once with `{status: running, run_id, account, wait_command, message_address}`. Run `wait_command` in the
     background and call `worker_result` when it exits. A run for the same agent and `cwd` that is still running
     is returned with `already_running: true`, and a launch beside a worker process that outlived its launcher is
-    refused, naming its pid. When no account is ready, or each one hit its usage limit in the runs this one
-    retries, returns `{status: no_account, reason}` and starts nothing.
+    refused, naming its pid and the command that waits for it to end. When no account is ready, or each one hit its
+    usage limit in the runs this one retries, returns `{status: no_account, reason}` and starts nothing.
     """
     _required(agent=agent, prompt=prompt, cwd=cwd)
     try:
@@ -1952,7 +2012,7 @@ async def worker_result(
 
 
 MEMORY_REFUSALS = (ValueError, config.ConfigError)
-"""What the memory store raises for the caller's own mistake, described once for all four tools.
+"""What the memory store raises for the caller's own mistake, described once for every memory tool.
 
 A rejected field and a `memory.dir` that will not resolve are both answers the caller has to see as a
 tool result, so they are surfaced as `ToolError`; anything else (an unwritable root, say) is a real
@@ -1997,6 +2057,37 @@ def memory_add(
         raise ToolError(str(exc)) from None
 
 
+@tool("report_problem", writes=False)
+def report_problem(
+    what: Annotated[
+        str,
+        Field(
+            description="What is broken, in one or two sentences: the tool, hook, guard or instruction and how it "
+            "fails. Never paste secrets, credentials or file contents."
+        ),
+    ],
+    where: Annotated[str, Field(description="The skill, agent, tool or file it happened in, if known.")] = "",
+    run: Annotated[
+        str,
+        Field(
+            description='Your Claude Code session id: exactly what `echo "$CLAUDE_CODE_SESSION_ID"` prints in '
+            "your own Bash tool."
+        ),
+    ] = "",
+) -> dict[str, Any]:
+    """Report a Shipyard problem you hit during an unattended run, so the person sees it in `/sy:retro`.
+
+    Use it when something in Shipyard itself is broken or contradicts itself and you worked around it or stopped:
+    a refused tool call the instructions say should work, a guard blocking a step the workflow requires, two
+    instructions that conflict. Nobody answers during the run. Repeats of the same problem group together.
+    Returns `{ack, key}`.
+    """
+    try:
+        return problems.record(what, where, run)
+    except (AssertionError, config.ConfigError) as exc:
+        raise ToolError(f"report_problem refused: {exc}") from None
+
+
 @tool("memory_refute", writes=True)
 def memory_refute(
     title: Annotated[
@@ -2034,6 +2125,29 @@ def memory_refute(
     """
     try:
         return {"path": str(memory.refute(title, evidence, correction))}
+    except MEMORY_REFUSALS as exc:
+        raise ToolError(str(exc)) from None
+
+
+@tool("memory_remove", writes=True)
+def memory_remove(
+    title: Annotated[str, Field(description="The stored lesson's exact title, as `memory_list` shows it.")],
+    reason: Annotated[
+        str,
+        Field(
+            description="One line on why the lesson is no longer needed: the code that now enforces it, or the "
+            "lesson that supersedes or duplicates it."
+        ),
+    ],
+) -> dict[str, Any]:
+    """Delete one stored lesson that is no longer needed, and its index line; returns what was removed.
+
+    For a lesson that code now enforces, that was superseded, or that duplicates another. A lesson that
+    observation contradicted goes to `memory_refute` instead, which keeps the claim as a warning. The title,
+    reason and date stay in `removed.jsonl` in the store.
+    """
+    try:
+        return memory.remove(title, reason)
     except MEMORY_REFUSALS as exc:
         raise ToolError(str(exc)) from None
 

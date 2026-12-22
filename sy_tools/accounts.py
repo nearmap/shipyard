@@ -23,7 +23,7 @@ import uuid
 
 import yaml
 
-from . import config
+from . import config, dispatch_check
 from .atomic import atomic_write
 from .guards.agent_tool_guard import PARENT_ADDRESS
 from .state_lock import locked
@@ -445,6 +445,8 @@ def _finish(run: Path, meta: dict[str, Any], attempt: dict[str, Any], out: dict[
             _record_attempt(meta, finished)
         attempt["finished"] = finished
         atomic_write(run / "meta.json", json.dumps(meta, indent=2) + "\n")
+        if transcript:
+            dispatch_check.compare(meta["agent"].removeprefix("sy:"), meta, Path(transcript), session_id)
     return attempt["finished"]
 
 
@@ -452,15 +454,18 @@ def _running(meta: dict[str, Any]) -> dict[str, Any]:
     attempt = meta["attempts"][-1]
     n = len(meta["attempts"])
     run = _runs_root() / meta["run_id"]
-    script = config.plugin_root() / "scripts" / "worker_wait.sh"
-    wait = [str(script), str(run), str(n), str(attempt["pid"]), str(WAIT_TIMEOUT_SECONDS)]
     return {
         "status": "running",
         "run_id": meta["run_id"],
         "account": attempt["account"],
-        "wait_command": "bash " + shlex.join(wait),
+        "wait_command": _wait_command(run, n, attempt["pid"]),
         "message_address": _message_address(run, n, _account(attempt["account"]).config_dir),
     }
+
+
+def _wait_command(run: Path, n: int, pid: int) -> str:
+    script = config.plugin_root() / "scripts" / "worker_wait.sh"
+    return "bash " + shlex.join([str(script), str(run), str(n), str(pid), str(WAIT_TIMEOUT_SECONDS)])
 
 
 def _message_address(run: Path, n: int, config_dir: Path) -> str:
@@ -490,14 +495,16 @@ def _live_run(root: Path, agent: str, cwd: str) -> dict[str, Any] | None:
 
 def _refuse_beside_a_live_worker(root: Path, agent: str, cwd: str) -> None:
     for run, meta in _runs_of(root, agent, cwd):
-        pid_file = run / f"pid.{len(meta['attempts'])}"
+        n = len(meta["attempts"])
+        pid_file = run / f"pid.{n}"
         pid = pid_file.read_text(encoding="utf-8").strip() if pid_file.is_file() else ""
         if not pid:
             continue
         done = subprocess.run(["ps", "-ww", "-p", pid, "-o", "args="], capture_output=True, text=True, check=False)
         if meta["attempts"][-1]["session_id"] in done.stdout:
             raise AccountError(
-                f"worker process {pid} of run {meta['run_id']} still runs in {cwd}: launch again once it is gone"
+                f"worker process {pid} of run {meta['run_id']} still runs in {cwd}: launch again once it is gone; "
+                f"wait for that with `{_wait_command(run, n, int(pid))}`"
             )
 
 

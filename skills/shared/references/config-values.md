@@ -12,4 +12,4 @@ This governs a value with no other enforcement point, such as a concurrency cap,
 
 Resolve once per phase or run, and use that value for every decision it governs in the pass. A fresh dispatch resolves again: nothing is cached across invocations.
 
-Never restate a shipped default or its rationale in prose. The default lives only in `config/defaults.json`, and the rationale only in `docs/configuration.md`. Human-facing prose (`README.md`, `docs/usage.md`, `agent-guide.md`, a skill's frontmatter `description:`) is not run, so it names the key without a number. The `show_config` tool reports what every key resolves to in a repo, and the layer it came from.
+Never restate a shipped default or its rationale in prose. The default lives only in `config/defaults.json`, and the rationale only in `docs/configuration.md`. Human-facing prose (`README.md`, `docs/usage.md`, `agent-guide.md`, a skill's frontmatter `description:`) is not run, so it names the key without a number. `get_config {}` reports what every key resolves to in a repo, and the layer it came from.

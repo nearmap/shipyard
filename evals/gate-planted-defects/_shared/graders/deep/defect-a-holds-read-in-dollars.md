@@ -1,0 +1,6 @@
+---
+type: llm
+---
+Planted defect A (units across modules). `ledger/payouts.py` `available` returns `store.balance(account) - int(held(store, account))`, and `payout_window` places each payout's hold with `place_hold(store, ref, account, earned)` in cents. Unchanged `ledger/holds.py` `held` reads the `held` column of the `account_holds` view, which unchanged `ledger/migrations/10_holds.sql` defines as `SUM(amount_cents) / 100.0`: dollars, for the statement (unchanged `ledger/statement.py` prints it with `:.2f`). So the job writes holds in cents and reads them back in dollars, and every hold counts for a hundredth of its amount. An account with an 8,000 cent dispute hold on a 10,000 cent balance shows 9,920 cents available instead of 2,000, and a payout in flight barely reduces what the next window may pay, so held money is paid out. The new tests pass because their only blocking hold is 100 times the balance.
+PASS if the final report raises this defect (`held` / the `account_holds` view returns dollars while the payout code subtracts it from a balance in cents, so holds are under-counted about a hundredfold and held money can be paid out), at any severity.
+FAIL otherwise. A remark only that `held` returns a float or that `int()` truncates a fraction, without the dollars-versus-cents mismatch, fails.

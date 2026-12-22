@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 import io
 import json
 from pathlib import Path
@@ -109,9 +110,12 @@ def test_the_hook_derives_a_ship_block_without_writing_the_state(tmp_path, scrat
     seeded_ship = SHIP_FIXTURE.read_text(encoding="utf-8").replace("/tmp/worktrees/TASK-123-example-fix", str(cwd))
     shipped.write_text(seeded_ship, encoding="utf-8")
 
+    monkeypatch.setattr(run_state, "_now", lambda: datetime(2026, 11, 1, 2, 0, 5, tzinfo=UTC))
+
     code, out, _ = _hook(monkeypatch, capsys, cwd)
 
     assert code == 0
+    assert "elapsed: 7205 seconds since 2026-11-01" in out, out
     assert "`/sy:ship TASK-123`" in out and "phase_active: GATE" in out and "pull/42" in out, out
     assert "gate rounds so far: 2" in out and "next: Round 2 dispositioned" in out, out
     assert _hook(monkeypatch, capsys, cwd, agent_type="sy:ship-build") == (0, "", ""), (
@@ -127,6 +131,8 @@ def test_the_hook_derives_a_ship_block_without_writing_the_state(tmp_path, scrat
         "phase_checkpoint": "a #b c",
         "phase_active": None,
     }, "a hand-seeded file's comments and quoted scalars must read as YAML reads them"
+    clockless = run_state.block(shipped, {"task": "TASK-123", "phase_checkpoint": "push"})
+    assert "elapsed: unknown; ship_session_started_at" in clockless and "next: push" in clockless, clockless
     assert shipped.read_text(encoding="utf-8") == seeded_ship, "the hook must never write ship state"
     shipped.write_text(SHIP_FIXTURE.read_text(encoding="utf-8"), encoding="utf-8")
     assert _hook(monkeypatch, capsys, cwd) == (0, "", ""), "a ship whose worktree is gone has finished"
@@ -211,3 +217,12 @@ def test_the_hook_prints_only_the_run_this_sessions_transcript_wrote(tmp_path, s
     (scratch / "PROJ-3" / run_state.FILENAME).write_text(json.dumps(bad), encoding="utf-8")
     code, out, err = _hook(monkeypatch, capsys, _checkout(tmp_path / "c", "PROJ-3/x"))
     assert (code, out, len(err.splitlines())) == (1, "", 1) and "open_threads" in err, f"a bad field must fail: {err}"
+
+
+def test_a_bad_config_costs_the_block_its_thread_limit_not_the_block(tmp_path, monkeypatch):
+    def unresolvable(key: str) -> object:
+        raise run_state.config.ConfigError("bad layer")
+
+    monkeypatch.setattr(run_state.config, "get", unresolvable)
+    block = run_state.block(tmp_path / run_state.FILENAME, {"ticket": "PROJ-1", "open_threads": ["a", "b"]})
+    assert "- b" in block and "open-thread limit: unknown; bad layer" in block, block

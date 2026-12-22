@@ -7,8 +7,9 @@ body. Beside them sits a greppable `index.md`, regenerated on every write and re
 whenever it disagrees with the lessons on disk. Writes are idempotent by title: re-adding or
 refuting a lesson under a title already stored replaces that one file rather than adding a second
 copy of it, except that a re-add over a title already refuted is refused rather than overwriting it. A
-lesson later contradicted is corrected or tombstoned in place, never deleted, so the refuted claim stays
-readable rather than being silently re-derived under the same title.
+lesson later contradicted is corrected or tombstoned in place, not deleted, so the refuted claim stays
+readable rather than being silently re-derived under the same title. A lesson that is no longer needed is
+deleted by `remove`, which leaves its title, reason and date in `removed.jsonl`, a log the index never shows.
 
 The write/read discipline (when a lesson is worth storing, who reads it back) lives in
 skills/shared/references/memory.md.
@@ -20,10 +21,11 @@ from datetime import date
 from pathlib import Path
 import re
 
-from .atomic import atomic_write
+from .atomic import append_jsonl, atomic_write
 from .config import get as config_get
 
 INDEX_NAME = "index.md"
+REMOVED_LOG_NAME = "removed.jsonl"
 REFUTED_HEADING = "## Refuted claim"
 TOMBSTONE_BODY = "Refuted: nothing in this lesson still holds. Do not act on it and do not re-derive it."
 
@@ -100,6 +102,29 @@ def refute(title: str, evidence: str, correction: str = "") -> Path:
     )
     _rebuild_index(directory)
     return path
+
+
+def remove(title: str, reason: str) -> dict[str, str]:
+    """Delete the lesson stored under exactly `title`; returns its `path`, `title` and full `text`.
+
+    The title, reason and date are appended to `removed.jsonl` first. Raises `ValueError` for an empty or
+    multi-line `reason`, and for a title that is not exactly one lesson's: a near match is never removed.
+    """
+    if not reason.strip():
+        raise ValueError("reason must be non-empty")
+    _require_single_line(reason=reason)
+    title = title.strip()
+    directory = root()
+    texts = {path: path.read_text(encoding="utf-8") for path in _lesson_paths(directory)}
+    stored = [path for path, text in texts.items() if _title_of(text, path) == title]
+    if len(stored) != 1:
+        raise ValueError(f"{len(stored)} lessons are stored under title {title!r}, so nothing was removed")
+    path = stored[0]
+    entry = {"date": date.today().isoformat(), "title": title, "reason": reason.strip()}
+    append_jsonl(directory / REMOVED_LOG_NAME, entry)
+    path.unlink()
+    _rebuild_index(directory)
+    return {"path": str(path), "title": title, "text": texts[path]}
 
 
 def search(term: str) -> list[str]:

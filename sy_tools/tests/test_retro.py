@@ -125,7 +125,8 @@ def test_link_needs_repo_and_time_for_branches_and_never_links_a_mention(monkeyp
 
 
 def test_analyze_folds_facets_into_goal_sections(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    (tmp_path / "sessions.jsonl").write_text("".join(json.dumps(_row(s, n)) + "\n" for s, n in (("a", 4), ("b", 2))))
+    rows = [{**_row(s, n), "worker_returns": {"needs_decision": n // 2}} for s, n in (("a", 4), ("b", 2))]
+    (tmp_path / "sessions.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
     meta = {"key": {"version": retro.SESSION_TABLE_VERSION - 1}, "headless_left_out": 0}
     (tmp_path / "sessions.meta.json").write_text(json.dumps(meta))
     pr = {
@@ -181,6 +182,17 @@ def test_analyze_folds_facets_into_goal_sections(tmp_path: Path, monkeypatch: py
     assert goals["P1"]["merged_prs_with_a_plan"] == "1/1", "session a ran sy:spec"
     assert goals["P5"]["median_human_turns_per_pr"] == 6
     assert goals["T1"]["prs_reworked_after_review"] == ["o/r#1"]
+    assert goals["T1"]["by_plan_path"]["paths"] == {
+        "unknown": {
+            "prs": 1,
+            "reworked": 1,
+            "needs_decision": 3,
+            "bail_to_spec": 0,
+            "returns_not_recorded": 0,
+            "evidence": ["o/r#1"],
+            "median_review_rounds": 3,
+        }
+    }, "a PR with no Approach: marker is path unknown; its sessions' worker returns add up"
     assert goals["T3"]["idle_rewrite_usd"]["gt_5m"] == pytest.approx(2 * (0.5 * 4.0 * 1.25 + 0.5 * 4.0 * 2.0))
     assert goals["P1"]["planning_skill_runs"] == {"sy:spec": 3}, "slash and tool runs add up across sessions"
     assert goals["P3"]["approaches"] == {"planned": 2, "exploratory": 1}, goals["P3"]
@@ -729,8 +741,11 @@ def test_a_verdict_no_worker_logged_is_its_own_round_and_work_after_the_last_rou
 
 def test_a_dispatch_below_the_shipped_default_is_counted_with_its_pr_outcome():
     rows = [
-        {"session_id": "a", "dispatch_bindings": [{"agent": "sy:gate", "model": "opus", "effort": "max", "count": 2}]},
-        {"session_id": "b", "dispatch_bindings": [{"agent": "sy:gate", "model": None, "effort": "high", "count": 1}]},
+        {
+            "session_id": "a",
+            "dispatch_bindings": [{"agent": "sy:gate", "model": "sonnet", "effort": "max", "count": 2}],
+        },
+        {"session_id": "b", "dispatch_bindings": [{"agent": "sy:gate", "model": None, "effort": "medium", "count": 1}]},
         {"session_id": "c", "dispatch_bindings": [{"agent": "Explore", "model": "haiku", "effort": "low", "count": 1}]},
     ]
     prs = [{"sessions": ["a"], "outcome": {"state": "MERGED"}}]
@@ -751,6 +766,29 @@ def test_a_binding_the_guard_filled_in_below_the_shipped_default_is_counted():
     assert retro._below_default(rows, [], fills) == {
         "gate": {"dispatches": 1, "fields": ["effort"], "sessions": ["a"], "pr_outcomes": {"no PR": 1}}
     }
+
+
+def test_a_chosen_plan_review_effort_is_reported_by_workflow_and_not_as_below_default():
+    def row(sid: str, skill: str, agent: str, effort: str | None) -> dict:
+        bindings = [{"agent": agent, "model": None, "effort": effort, "count": 1}]
+        return {"session_id": sid, "skills": {"slash": {skill: 1}}, "dispatch_bindings": bindings}
+
+    rows = [
+        row("a", "sy:doit", "sy:spec-gate", "low"),
+        row("b", "sy:doit", "sy:spec-gate", "low"),
+        row("c", "sy:spec", "sy:debater", None),
+        row("d", "sy:ship", "sy:gate", "high"),
+    ]
+    prs = [{"sessions": ["a"], "outcome": {"state": "MERGED"}}]
+    assert retro._below_default(rows, prs) == {}
+    low = {"dispatches": 2, "sessions": ["a", "b"], "pr_outcomes": {"MERGED": 1, "no PR": 1}}
+    unset = {"dispatches": 1, "sessions": ["c"], "pr_outcomes": {"no PR": 1}}
+    assert retro._review_efforts(rows, prs) == {
+        "doit": {"spec-gate": {"low": low}},
+        "spec": {"debater": {"unset": unset}},
+    }
+    filled = {"a": [{"agent": "sy:spec-gate", "model": None, "effort": "low", "count": 1}]}
+    assert "spec-gate" in retro._below_default(rows, prs, filled), "a lowered binding still counts"
 
 
 def test_a_long_context_model_prices_only_from_its_exact_long_row():
@@ -1041,3 +1079,67 @@ def test_signals_read_a_fork_that_continues_a_sy_skill_without_its_copied_histor
     assert feedback is not None
     per = feedback["signals"]["sessions"]
     assert [(s["session"], s["hook_blocks"]) for s in per] == [("parent", 1), ("fork", 0)], per
+
+
+def test_a_session_linked_to_four_prs_gives_each_a_quarter_of_its_worker_returns_and_unknown_rounds_are_left_out():
+    prs = [
+        {"ref": f"o/r#{n}", "sessions": ["a"], "approach_marker": path, "outcome": {"review_rounds": rounds}}
+        for n, path, rounds in ((1, "spec", 4), (2, "spec", None), (3, "doit", None))
+    ]
+    row = {"a": {"worker_returns": {"needs_decision": 2}}}
+    paths = retro._plan_paths(prs, row, set(), Counter({"a": 4}))["paths"]
+    assert {k: (v["needs_decision"], v["median_review_rounds"]) for k, v in paths.items()} == {
+        "spec": (1, 4),
+        "doit": (0.5, None),
+    }, "the fourth PR is not merged and keeps its share"
+
+
+def test_returns_from_before_the_outcome_field_read_as_unknown_never_as_zero():
+    prs = [
+        {"ref": f"o/r#{n}", "sessions": [sid], "approach_marker": path, "outcome": {"state": "MERGED"}}
+        for n, sid, path in ((1, "old", "spec"), (2, "old2", "doit"), (3, "new", "doit"))
+    ]
+    old = {"worker_returns": {"not_recorded": 2}}
+    rows = {"old": old, "old2": old, "new": {"worker_returns": {"done": 2, "bail_to_spec": 1}}}
+    paths = retro._plan_paths(prs, rows, set(), Counter(list(rows)))["paths"]
+    got = {k: (v["needs_decision"], v["bail_to_spec"], v["returns_not_recorded"]) for k, v in paths.items()}
+    assert got == {"spec": (None, None, 2), "doit": (0, 1, 2)}, got
+
+
+def test_merged_prs_split_by_the_version_their_ship_sessions_ran(monkeypatch: pytest.MonkeyPatch):
+    def row(sid: str, skill: str, *versions: str) -> dict:
+        ran = [{"version": v, "sha": None, "dirty": None} for v in versions]
+        agents = {"spawned": {"sy:hunt": 81 if sid == "resumed" else 80}}
+        return {**_row(sid, 2), "skills": {"slash": {skill: 1}, "tool": {}}, "plugin_versions": ran, "agents": agents}
+
+    rows = [
+        row("spec", "sy:spec", "1.56.0"),
+        row("ship", "sy:ship", "1.57.0"),
+        row("resumed", "sy:ship", "1.57.0", "1.58.0"),
+        row("old", "sy:ship"),
+        row("other", "simplify"),
+    ]
+    links = {1: ["spec", "ship"], 2: ["resumed"], 3: ["old"], 4: ["other"], 5: ["ship"], 6: ["gone"]}
+    prs = [
+        {
+            "ref": f"o/r#{n}",
+            "sessions": sids,
+            "size": {},
+            "tokens": {"usd_estimate": 10.0 * n},
+            "outcome": {"state": "MERGED", "review_rounds": n},
+        }
+        for n, sids in links.items()
+    ]
+    disc = {"prs": prs, "sessions": {"shipyard": {"level": "light"}}, "window": {"tz": "UTC"}}
+    monkeypatch.setattr(retro.config, "get", {"limits.dispatch_warning": 80}.get)
+    monkeypatch.setattr(retro.config, "dispatch_fills", lambda: ({}, 0))
+    goals = retro._goal_metrics(rows, {}, disc)["goals"]
+    assert goals["T3"]["unusual_dispatch_counts"]["sessions"] == {"resumed": 81}, "above the warning, never at it"
+    split = goals["T1"]["by_plugin_version"]["versions"]
+    got = {v: (g["evidence"], g["median_review_rounds"], g["median_cost_usd"]) for v, g in split.items()}
+    assert got == {
+        "1.57.0": (["o/r#1", "o/r#5"], 3, 30.0),
+        "1.57.0, 1.58.0": (["o/r#2"], 2, 20.0),
+        "unknown": (["o/r#3", "o/r#6"], 4.5, 45.0),
+        "no shipyard": (["o/r#4"], 4, 40.0),
+    }, got

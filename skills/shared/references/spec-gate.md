@@ -4,6 +4,8 @@ A plan can survive its own author's judgment and still be the wrong shape, more 
 
 It is not a second debate. `sy:debate` has already settled the core decision and the user has already steered it; a spec-gate finding that reduces to "choose the other approach" is out of scope and gets dropped, not triaged. This pass reviews the plan *built on* that decision.
 
+The exclusion covers the user's steer, never the debate's facts: each alternative the debate rejected is a claim to check against the repo, and a rejection whose stated grounds the code or docs contradict is a Correctness finding that names the contradicting anchor. Under `debate: off` the exclusion lifts: a dominated core decision, or an unnamed real alternative, is an Architecture or Simplicity finding.
+
 The checklist below is the single copy. Cite this file from the dispatch prompt and from the agent's own instructions; never restate the axes at the call site, because a restated checklist drifts from this one and the drift is invisible from either end.
 
 ## The seven axes
@@ -31,8 +33,6 @@ A plan carrying `reference` ports a Task from an `/sy:mvp` reference, and the ca
 ## When it runs
 
 Once, after the plan is fully drafted and after the debate pass, before it is presented for sign-off, whether the caller is `/sy:spec` or `/sy:doit`. The plan the reviewer reads is the one about to be signed off, not an outline of it.
-
-Pass `scale: small` in the dispatch input when the caller is `/sy:doit`, and no `scale` line otherwise. It narrows the review, never skips the pass and never lowers the model or effort floor; `sy:spec-gate`'s own instructions say what it changes.
 
 A request-changes round re-dispatches it only on a **material** revision — a changed approach, a changed file set, a changed or dropped obligation, a changed invariant. A wording tweak, a clarified sentence, or a reordering that changes nothing executable does not re-run the pass; a second review of a plan that did not materially move buys nothing and trains the pass to be ignored.
 

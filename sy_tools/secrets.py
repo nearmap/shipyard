@@ -41,7 +41,7 @@ def looks_like_secret_name(name: str, extra: frozenset[str] = frozenset()) -> bo
     return any(word in all_words for word in words if word)
 
 
-def discover_secret_vars(
+def redactable_vars(
     min_length: int = DEFAULT_MIN_LENGTH,
     extra_words: frozenset[str] = frozenset(),
 ) -> dict[str, str]:
@@ -54,11 +54,11 @@ def discover_secret_vars(
     }
 
 
-def scrub_text(text: str, secrets: dict[str, str]) -> tuple[str, dict[str, int]]:
-    """Replace every literal occurrence of each secret value with its redaction marker."""
+def scrub_text(text: str, redactable: dict[str, str]) -> tuple[str, dict[str, int]]:
+    """Replace every literal occurrence of each value in `redactable` with its redaction marker."""
     counts: dict[str, int] = {}
     # Longest value first: a secret that is a substring of another is consumed whole, not fragmented.
-    for name, value in sorted(secrets.items(), key=lambda kv: len(kv[1]), reverse=True):
+    for name, value in sorted(redactable.items(), key=lambda kv: len(kv[1]), reverse=True):
         occurrences = text.count(value)
         if occurrences:
             text = text.replace(value, f"<REDACTED:{name}>")

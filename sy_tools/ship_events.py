@@ -69,6 +69,7 @@ EVENT_OWNED = {
     "gate_rounds_total": "ship_gate_round",
     "phase_active": "ship_phase",
     "transition_log": "ship_gate_round or ship_phase",
+    "worker_returns": "ship_phase",
     "worker_runs": "worker_launch, worker_result or ship_phase",
 }
 """Fields only an event verb writes, and the verb that does; `ship_state_update` refuses a change to one."""
@@ -205,10 +206,11 @@ def add_findings(state: dict[str, Any], findings: list[dict[str, Any]]) -> dict[
     return _with_log(state, {"gate_round_log": log}, "gate_round_findings", illegal)
 
 
-def phase(state: dict[str, Any], action: str, name: str) -> dict[str, Any]:
+def phase(state: dict[str, Any], action: str, name: str, outcome: str | None = None) -> dict[str, Any]:
     """Fields for stamping `phase_active` before a worker dispatch, or clearing it when its return is processed.
 
-    A return also stamps `returned` on the last `worker_runs` entry when it is that phase's unreturned run.
+    A return appends its `outcome` to `worker_returns`, null when nobody knows it, and stamps `returned` on the last
+    `worker_runs` entry when it is that phase's unreturned run.
     """
     current = state.get("phase_active")
     illegal = [] if name in PHASES else [f"SHIP-P01 phase {name!r} outside {PHASES}"]
@@ -218,7 +220,9 @@ def phase(state: dict[str, Any], action: str, name: str) -> dict[str, Any]:
         return _with_log(state, {"phase_active": name}, f"dispatch {name}", illegal)
     if current != name:
         illegal.append(f"SHIP-P03 return {name} while phase_active is {current!r}")
-    return _with_log(state, {"phase_active": None, **_returned_run(state, name)}, f"return {name}", illegal)
+    returned = {"at": datetime.now(UTC).isoformat(timespec="seconds"), "phase": name, "outcome": outcome}
+    fields = {"phase_active": None, "worker_returns": [*(state.get("worker_returns") or []), returned]}
+    return _with_log(state, {**fields, **_returned_run(state, name)}, f"return {name}", illegal)
 
 
 def derive(state: dict[str, Any], cap: int) -> dict[str, Any]:

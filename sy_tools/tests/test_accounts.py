@@ -18,7 +18,7 @@ import mcp
 import pytest
 import yaml
 
-from sy_tools import accounts, config, server, usage
+from sy_tools import accounts, config, dispatch_check, server, usage
 
 PLUGIN_ROOT = Path(__file__).resolve().parents[2]
 FAKE_CLAUDE = """#!/usr/bin/env bash
@@ -487,7 +487,7 @@ def test_no_launch_starts_beside_a_worker_that_outlived_its_wrapper(seats):
     _wait_gone(wrapper)
     assert accounts.result(first["run_id"])["status"] == "lost"
     for retry_of in ("", first["run_id"]):
-        with pytest.raises(accounts.AccountError, match=str(worker)):
+        with pytest.raises(accounts.AccountError, match=rf"worker_wait\.sh \S+ 1 {worker} "):
             accounts.launch("sy:ship-build", "brief", str(root), retry_of=retry_of)
     os.kill(worker, 0)
     os.killpg(wrapper, signal.SIGKILL)
@@ -530,6 +530,18 @@ def test_a_limited_run_starts_nothing_and_reads_the_same_twice(seats):
     assert [a["account"] for a in _meta(root, started["run_id"])["attempts"]] == ["first"]
     attempts = yaml.safe_load(state.read_text())["worker_runs"][0]["attempts"]
     assert [(a["session_id"], a["limited"]) for a in attempts] == [("s-first", True)], attempts
+
+
+def test_a_worker_served_on_another_model_is_a_dispatch_mismatch_of_its_own_session(seats):
+    root, configured = seats
+    worker = _seat(root, "w", "b@x", {"is_error": False, "result": "x", "session_id": "s1"})
+    configured.append(worker)
+    transcript = _transcript(worker, "s1", {"type": "assistant", "effort": "high", "message": {"model": "claude-x"}})
+    started = accounts.launch("sy:ship-build", "brief", str(root))
+    for _ in range(2):
+        assert accounts.result(started["run_id"], wait_seconds=20)["status"] == "done"
+    [row], _ = dispatch_check.mismatches(transcript)
+    assert (row["agent"], row["model_dispatched"], row["models_served"]) == ("sy:ship-build", "opus", ["claude-x"]), row
 
 
 def test_a_429_without_a_usage_limit_record_is_an_error_not_a_limit(seats):
@@ -763,6 +775,12 @@ async def _summarize(**arguments: object) -> tuple[bool, dict, str]:
 
 @pytest.mark.anyio
 async def test_workers_of_adds_each_recorded_worker_session_once(task_usage):
+    root, _ = task_usage
+    served = [str(root / "w" / "projects" / "p" / name) for name in ("s-build/subagents/a.jsonl", "s-gate.jsonl")]
+    (root / "dispatch-checks").mkdir()
+    (root / "dispatch-checks" / "mismatches.jsonl").write_text(
+        "".join(json.dumps({"transcript": path}) + "\n" for path in served)
+    )
     _, alone, _ = await _summarize()
     assert "sessions" not in alone and all("account" not in row for row in alone["by_agent"]), alone
     agents = ["ship-build", "sy:ship-gate", "slice"]
@@ -770,6 +788,9 @@ async def test_workers_of_adds_each_recorded_worker_session_once(task_usage):
     assert not failed, content
     assert alone["totals"]["input_tokens"] == 10 and both["totals"]["input_tokens"] == 50, both
     assert both["transcripts"] == {"main": 3, "subagents": 1}, both
+    assert (alone["dispatches"]["count"], both["dispatches"]["count"]) == (0, 1), both
+    assert alone["dispatch_mismatches"] == [], alone
+    assert [row["transcript"] for row in both["dispatch_mismatches"]] == served, both
     rows = {(r["agent_type"], r["account"]): (r["input_tokens"], r["invocations"]) for r in both["by_agent"]}
     assert rows == {
         ("main", "primary"): (10, 1),

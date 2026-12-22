@@ -14,7 +14,7 @@ Contributions are small, verifiable, and keep the tracker seam clean. This guide
 
 ## Standards
 
-Shipyard's own rules are the parts in `docs/standards/`, one file per rule: how text is written and what it loads (applying `skills/shared/references/context-economy.md`), how skills and agents are written, comments and docstrings, where tests live, and the plugin version bump. Read them before changing any of those. Spec-gate and gate cite them through the repo-local `shipyard-standards` skill that `.shipyard/config.json` names; `/sy:tighten` applies the text rules to one drafted piece. After pulling a change to them, restart the session and run `reload_config`: skills load at session start, and the server caches config.
+Shipyard's own rules are the parts in `docs/standards/`, one file per rule: how text is written and what it loads (applying `skills/shared/references/context-economy.md`), how skills and agents are written, comments and docstrings, where tests live, and the plugin version bump. Read them before changing any of those. Spec-gate and gate cite them through the repo-local `shipyard-standards` skill that `.shipyard/config.json` names; `/sy:tighten` applies the text rules to one drafted piece. After pulling a change to them, restart the session and run `get_config {"reload": true}`: skills load at session start, and the server caches config.
 
 ## Dev builds
 

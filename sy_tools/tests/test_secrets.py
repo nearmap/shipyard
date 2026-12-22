@@ -20,13 +20,13 @@ def test_discovery_needs_both_a_secret_shaped_name_and_a_long_enough_value(monke
     monkeypatch.setenv("SY_TEST_DISCOVER_NOTASECRET", "this-name-is-not-secret-shaped-but-is-long-enough")
     monkeypatch.setenv("SY_TEST_DISCOVER_BEARER", "abcdef0123456789bearervalue")
 
-    found = secrets.discover_secret_vars()
+    found = secrets.redactable_vars()
     assert found["SY_TEST_DISCOVER_TOKEN"] == "abcdef0123456789secretvalue"
     assert "SY_TEST_DISCOVER_SHORT_KEY" not in found, "a value below the min-length floor must be skipped"
     assert "SY_TEST_DISCOVER_NOTASECRET" not in found, "a non-secret-shaped name must be skipped whatever its length"
     assert "SY_TEST_DISCOVER_BEARER" not in found, "a fragment outside the built-in set is not a false positive"
 
-    widened = secrets.discover_secret_vars(extra_words=frozenset({"BEARER"}))
+    widened = secrets.redactable_vars(extra_words=frozenset({"BEARER"}))
     assert "SY_TEST_DISCOVER_BEARER" in widened, "extra_words must widen discovery, not just the name heuristic"
 
 

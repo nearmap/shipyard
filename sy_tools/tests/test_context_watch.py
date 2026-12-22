@@ -4,17 +4,20 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+import subprocess
 
 import pytest
 
-from sy_tools import context_watch
+from sy_tools import config, context_watch
 
 DOC = Path(__file__).resolve().parents[2] / "skills/shared/references/context-recycle.md"
+CONTEXT_SETTING = context_watch.context_setting
 
 
 @pytest.fixture(autouse=True)
 def _markers(tmp_path, monkeypatch):
     monkeypatch.setattr(context_watch, "MARKER_ROOT", tmp_path / "markers")
+    monkeypatch.setattr(context_watch, "context_setting", {"recycle_tokens": 250_000, "band_tokens": 150_000}.get)
 
 
 def _request(i: int, ctx: int, *, sidechain: bool = False, one_hour: bool = False) -> list[str]:
@@ -147,10 +150,10 @@ def test_a_tail_cut_inside_a_multibyte_character_is_skipped_not_raised(tmp_path,
     assert context_watch.hook_output(_post(str(path))), "the cut first line must be skipped, not fatal"
 
 
-def test_the_recycle_doc_states_the_hook_s_thresholds():
+def test_the_recycle_doc_cites_the_threshold_keys():
     text = DOC.read_text(encoding="utf-8")
-    for tokens in (context_watch.RECYCLE_TOKENS, context_watch.BAND_TOKENS):
-        assert f"{tokens // 1000}k" in text, f"context-recycle.md must state {tokens // 1000}k"
+    for key in ("context.recycle_tokens", "context.band_tokens"):
+        assert f"`{key}`" in text, f"context-recycle.md must cite {key} rather than restate its value"
 
 
 def test_short_usage_spellings_count_toward_context(tmp_path):
@@ -188,4 +191,23 @@ def test_an_advisor_call_counts_the_requests_own_context_not_the_sum_of_its_iter
         [json.dumps({"type": "assistant", "requestId": "r1", "message": {"model": "claude-opus-5-5", "usage": usage}})],
     )
     requests, problem = context_watch.recent_requests(Path(path))
-    assert problem is None and [r.context for r in requests] == [101_000], (problem, requests)
+    assert problem is None and requests == [101_000], (problem, requests)
+
+
+def test_a_threshold_resolves_the_config_only_when_a_layer_overrides_it(tmp_path, monkeypatch):
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    monkeypatch.setenv("CLAUDE_PLUGIN_ROOT", str(DOC.parents[3]))
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(tmp_path))
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    shipped = json.loads((DOC.parents[3] / "config/defaults.json").read_text(encoding="utf-8"))["context"]
+    with monkeypatch.context() as patched:
+        patched.setattr(config, "resolve", lambda: pytest.fail("the shipped thresholds need no resolver"))
+        assert CONTEXT_SETTING("recycle_tokens") == shipped["recycle_tokens"]
+    layer = tmp_path / ".shipyard" / "config.json"
+    layer.parent.mkdir()
+    layer.write_text('{"context": {"recycle_tokens": 90000}}', encoding="utf-8")
+    config.reset_cache()
+    try:
+        assert CONTEXT_SETTING("recycle_tokens") == 90_000
+    finally:
+        config.reset_cache()

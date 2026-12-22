@@ -1,4 +1,4 @@
-"""The durable memory store's behaviour, and the four tools that serve it.
+"""The durable memory store's behaviour, and the tools that serve it.
 
 The `store` fixture replaces the resolver call the module makes, so nothing here reads or writes the
 operator's real user-global memory. The lesson text is a placeholder: the store sees only Markdown, so
@@ -7,6 +7,7 @@ a real lesson would just make these tests look content-dependent.
 
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 
@@ -305,6 +306,34 @@ def test_refuting_a_title_that_is_not_stored_is_refused(store):
         memory.refute("No lesson was ever stored here", "Observed directly.")
 
 
+def test_remove_deletes_exactly_one_lesson_and_leaves_a_trace(store):
+    kept, gone = (
+        ("Pin the shell", "bash", "", "Use bash."),
+        ("Quote every path", "bash", "", "A guard checks this now."),
+    )
+    memory.add(*kept)
+    memory.add(*gone)
+
+    for title in ("Quote every", "quote every path", "index"):
+        with pytest.raises(ValueError, match="0 lessons"):
+            memory.remove(title, "Enforced by a guard.")
+    with pytest.raises(ValueError, match="reason"):
+        memory.remove("Quote every path", " ")
+    assert len(_lessons(store)) == 2 and not (store / "removed.jsonl").exists(), "a refusal changes nothing"
+
+    removed = memory.remove("Quote every path", "Enforced by a guard.")
+    assert removed["path"] == str(store / "quote-every-path.md") and "A guard checks this now." in removed["text"]
+    assert _lessons(store) == [store / "pin-the-shell.md"]
+    assert "Quote every path" not in (store / memory.INDEX_NAME).read_text() + "".join(memory.search("quote"))
+
+    memory.remove("Pin the shell", "Duplicate.")
+    trace = [json.loads(line) for line in (store / "removed.jsonl").read_text().splitlines()]
+    assert [(t["title"], t["reason"]) for t in trace] == [
+        ("Quote every path", "Enforced by a guard."),
+        ("Pin the shell", "Duplicate."),
+    ]
+
+
 def test_the_tools_round_trip_one_lesson_through_the_store(store):
     added = server.memory_add("Resume drops the model override", "agent dispatch", "Pass it explicitly.", "resume")
     assert added["path"] == str(store / "resume-drops-the-model-override.md"), added
@@ -330,6 +359,7 @@ def test_the_tools_round_trip_one_lesson_through_the_store(store):
         lambda: server.memory_search("  "),
         lambda: server.memory_refute("No lesson was ever stored here", "Observed directly."),
         lambda: server.memory_refute("Resume drops the model override", "  "),
+        lambda: server.memory_remove("No lesson was ever stored here", "Duplicate."),
     ],
 )
 def test_a_tool_surfaces_bad_input_as_a_tool_error(store, call):

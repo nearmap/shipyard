@@ -1,0 +1,5 @@
+schema_version: "1.1"
+name: bash-ok
+description: preflight for gate-planted-defects - sandboxed Bash runs python and writes its temp dir
+tags: [preflight]
+runs: 1

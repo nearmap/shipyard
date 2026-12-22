@@ -14,7 +14,8 @@ from __future__ import annotations
 import difflib
 import fnmatch
 import json
-from pathlib import Path
+from pathlib import Path, PurePosixPath
+import posixpath
 import subprocess
 from typing import Any
 
@@ -23,6 +24,7 @@ import yaml
 from . import config
 
 GOVERNING = ("CLAUDE.md", "AGENTS.md", "CONTRIBUTING.md", "REVIEW.md")
+STANDARDS_DOCS = (*GOVERNING, "AUTHORING.md")
 SKIP = ("*.lock", "*.lock.json", "pixi.lock", "package-lock.json", "*.min.js", "*.snap", "*.svg", "*.png")
 
 
@@ -70,6 +72,49 @@ def build(tree: Path, base: str, head: str, description: str = "", state: Path |
     return out
 
 
+def standards_scope(tree: Path, base: str, head: str, since: str, sources: list[str]) -> dict[str, Any]:
+    """The scope of `base..head` a standards conformance pass must review, given an earlier pass cleared `since`.
+
+    `since` is the head an earlier full-resolve standards pass covered and `sources` the repo paths of the rules it
+    resolved. The pass narrows to `{"scope": "since", "files": [...]}`, the paths changed in both `since..head` and
+    `base..head`, only when every source exists at `since` and at `head` unchanged, `since` is an ancestor of `head`,
+    and since then no standards doc outside the sources changed and no new file of a source's kind joined its
+    directory. Otherwise it is `{"scope": "full", "reason": ...}`.
+    """
+    if sources and not since:
+        raise ValueError("standards_sources needs the standards_reviewed_sha of the pass that resolved them")
+    if not since:
+        return {"scope": "full", "reason": "no earlier standards pass was named"}
+    if not sources:
+        return {"scope": "full", "reason": "the earlier standards pass named no sources in the repository"}
+    sources = [posixpath.normpath(s) for s in sources]
+    absent = [
+        f"{sha[:12]}:{s}" for sha in (since, head) for s in sources if not _git_ok(tree, "cat-file", "-e", f"{sha}:{s}")
+    ]
+    if absent:
+        return {"scope": "full", "reason": f"sources not in the repository: {', '.join(absent)}"}
+    if not _git_ok(tree, "merge-base", "--is-ancestor", since, head):
+        return {"scope": "full", "reason": f"{since[:12]} is not an ancestor of {head[:12]}"}
+    moved = _changed(tree, since, head)
+    edited = [p for p in moved if any(p == s or p.startswith(f"{s}/") for s in sources)]
+    kinds = {(PurePosixPath(s).parent, PurePosixPath(s).suffix) for s in sources}
+    added = [
+        p
+        for p in moved
+        if p not in edited
+        and (
+            _is_standards_doc(p)
+            or (
+                (PurePosixPath(p).parent, PurePosixPath(p).suffix) in kinds
+                and not _git_ok(tree, "cat-file", "-e", f"{since}:{p}")
+            )
+        )
+    ]
+    if edited or added:
+        return {"scope": "full", "reason": f"standards docs changed since {since[:12]}: {', '.join(edited + added)}"}
+    return {"scope": "since", "files": sorted(set(moved) & set(_changed(tree, base, head)))}
+
+
 def generated_paths(tree: Path, paths: list[str], source: str | None = None) -> set[str]:
     """The `paths` whose `linguist-generated` attribute is set or true, as git resolves it in the checkout `tree`.
 
@@ -86,9 +131,21 @@ def generated_paths(tree: Path, paths: list[str], source: str | None = None) -> 
     return {path for path, value in zip(fields[::3], fields[2::3], strict=True) if value in ("set", "true")}
 
 
+def _changed(tree: Path, base: str, head: str) -> list[str]:
+    return _git(tree, "diff", "-z", "--no-renames", "--name-only", base, head).split("\0")[:-1]
+
+
 def _git(tree: Path, *args: str, strip: bool = True, input: str | None = None) -> str:
     run = subprocess.run(["git", "-C", str(tree), *args], input=input, capture_output=True, text=True, check=True)
     return run.stdout.strip() if strip else run.stdout
+
+
+def _git_ok(tree: Path, *args: str) -> bool:
+    return subprocess.run(["git", "-C", str(tree), *args], capture_output=True).returncode == 0
+
+
+def _is_standards_doc(path: str) -> bool:
+    return Path(path).name in STANDARDS_DOCS or "/.claude/rules/" in f"/{path}"
 
 
 def _notebook_diff(tree: Path, base: str, head: str, path: str) -> str:

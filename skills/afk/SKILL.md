@@ -21,6 +21,8 @@ Name the workflow this session drives and its resume command, from its `## Recyc
 
 Never stop or wait on this session's background agents and shells, and never ask about them: they keep working while the user is away. Name each one. Work still running on return needs no clear.
 
+While the user is away, report a problem in Shipyard itself once with `report_problem`, whose description says what counts, then carry on.
+
 Until the user's next message, before any turn ends or asks for input (`AskUserQuestion`, an approval, an Action needed block), first write the step 4 state, then end with the step 5 line.
 
 ## 3. Start what needs no answer

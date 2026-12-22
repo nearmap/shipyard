@@ -2,6 +2,15 @@
   "hooks": {
     "PreToolUse": [
       {
+        "matcher": "SubagentHandback",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "PYTHONPATH=\"${CLAUDE_PLUGIN_ROOT}\" python -P -m sy_tools.stop_guard hook"
+          }
+        ]
+      },
+      {
         "matcher": "Bash|Write|Edit|MultiEdit|NotebookEdit",
         "hooks": [
           {
@@ -20,7 +29,7 @@
         ]
       },
       {
-        "matcher": "^(Agent|Task|mcp__plugin_sy_sy__.*|mcp__sy__.*|SendMessage|TaskStop|Cron.*|RemoteTrigger|PushNotification|EnterWorktree|ExitWorktree|ListAgents|Monitor|PowerShell)$",
+        "matcher": "^(Agent|Task|mcp__plugin_sy_sy__.*|mcp__sy__.*|SendMessage|Cron.*|RemoteTrigger|PushNotification|EnterWorktree|ExitWorktree|ListAgents|Monitor|PowerShell)$",
         "hooks": [
           {
             "type": "command",
@@ -52,7 +61,15 @@
         "hooks": [
           {
             "type": "command",
+            "command": "PYTHONPATH=\"${CLAUDE_PLUGIN_ROOT}\" python -P -m sy_tools.stop_guard hook"
+          },
+          {
+            "type": "command",
             "command": "PYTHONPATH=\"${CLAUDE_PLUGIN_ROOT}\" python -P -m sy_tools.usage hook"
+          },
+          {
+            "type": "command",
+            "command": "PYTHONPATH=\"${CLAUDE_PLUGIN_ROOT}\" python -P -m sy_tools.dispatch_check hook"
           },
           {
             "type": "command",
@@ -119,6 +136,10 @@
           {
             "type": "command",
             "command": "PYTHONPATH=\"${CLAUDE_PLUGIN_ROOT}\" python -P -m sy_tools.ticket_session hook || exit 1"
+          },
+          {
+            "type": "command",
+            "command": "PYTHONPATH=\"${CLAUDE_PLUGIN_ROOT}\" python -P -m sy_tools.session_check hook"
           }
         ]
       }

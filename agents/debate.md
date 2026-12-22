@@ -16,7 +16,7 @@ Run exactly one exchange. Each dispatch is self-contained and pastes in whatever
 2. `sy:debater`, adversary mode: premise + seed evidence + opening argument → attack.
 3. `sy:debater`, proposer-rebuttal mode: premise + seed evidence + opening argument + attack → rebuttal.
 
-When the caller passes `scale: small`, paste that line into all three dispatches. The task is one small PR the caller already judged low risk, so `CONTESTED` keeps only objections that would change the approach, lose data, or fail in a normal setup, and an empty `CONTESTED` is a normal result. Target ≤250 tokens.
+When the caller states a `debater effort`, pass that value as `effort` on all three dispatches.
 
 Stop there. Do not loop toward consensus or run a second exchange — a debate that keeps going until the two sides agree has quietly resolved the fork itself, which is the caller's or the user's job, not yours.
 
@@ -27,13 +27,15 @@ Hand back exactly once, per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/agen
 No preamble, narration, praise, or pasted rounds — the caller never sees the raw exchange, only this:
 
 ```text
-AGREE: <where opening, attack, and rebuttal actually converge, if anywhere>
+CHANGES: <each concrete change the attack calls for: the change, why, its evidence, and whether the rebuttal `conceded` or `disputed` it; or "none">
 CONTESTED: <what remains genuinely disputed after the rebuttal>
   - resolvable-by-evidence: <what evidence would settle it, if any>
   - values-call: <what is a priority/risk-tolerance call only the user can make>
 READ: <optional — your own one-line lean, explicitly labeled as a lean, not a verdict; omit if you have none>
 DEBATE_FILE: <absolute path>
 ```
+
+Report agreement only as a `conceded` change: a line saying the sides agree on the design reads as clearance, which you never give.
 
 You never decide the fork. The caller surfaces `CONTESTED` to the user via `AskUserQuestion`; your job ends at a sharpened disagreement, not a resolution.
 

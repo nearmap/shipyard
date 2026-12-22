@@ -61,7 +61,7 @@ def fixture_repo(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     config.reload()
     yield tmp_path
-    config.reload()
+    config.reset_cache()
 
 
 def test_repo_root_prefers_claude_project_dir_over_cwd(fixture_repo, tmp_path, monkeypatch):
@@ -736,6 +736,7 @@ def test_agent_binding_reports_the_clamped_dispatch_values_and_where_they_came_f
     assert config.agent_binding("sweep") == {
         "agent": "sweep",
         "model": "opus",
+        "model_fallback": "fable",
         "effort": "high",
         "model_requested": "opus",
         "effort_requested": "high",
@@ -757,11 +758,12 @@ def test_agent_binding_reports_the_clamped_dispatch_values_and_where_they_came_f
         json.dumps({"models": {"agents": {"gate": {"model": "haiku", "effort": "low"}}}}), encoding="utf-8"
     )
     config.reload()
-    floor = json.loads((PLUGIN_ROOT / "config" / "floors.json").read_text(encoding="utf-8"))["gate"]
+    floor = _shipped_agents()["gate"]
     tiers = config.resolve()[0]["models"]["tiers"]
     assert config.agent_binding("gate") == {
         "agent": "gate",
         "model": tiers[floor["min_model"]],
+        "model_fallback": "fable",
         "effort": floor["min_effort"],
         "model_requested": "haiku",
         "effort_requested": "low",
@@ -771,7 +773,7 @@ def test_agent_binding_reports_the_clamped_dispatch_values_and_where_they_came_f
         "effort_ceiling": "max",
         "effort_ceiling_source": "none",
         "source": "repo-local",
-        "below_shipped_default": {},
+        "below_shipped_default": {"effort": floor["effort"]},
     }
 
     (fixture_repo / ".shipyard" / "config.local.json").write_text(
@@ -794,52 +796,29 @@ def test_agent_binding_reports_the_clamped_dispatch_values_and_where_they_came_f
         config.agent_binding("no-such-agent")
 
 
-def test_a_repo_local_layer_cannot_lower_a_floor_the_committed_layer_locks(fixture_repo):
-    committed = {**FIXTURE_LAYER, "models": {"agents": {"sweep": {"model": "opus", "min_model": "opus"}}}}
-    (fixture_repo / ".shipyard" / "config.json").write_text(json.dumps(committed), encoding="utf-8")
-    (fixture_repo / ".shipyard" / "config.local.json").write_text(
-        json.dumps({"models": {"agents": {"sweep": {"model": "haiku", "min_model": "haiku"}}}}), encoding="utf-8"
-    )
-    config.reload()
-    assert config.agent_floor("sweep")["min_model"] == "opus", "the committed lock must hold"
-    assert config.agent_binding("sweep")["model"] == "opus"
-    assert any("min_model is 'haiku' (from repo-local)" in e and "locks it at 'opus'" in e for e in config.validate())
+def _shipped_agents() -> dict:
+    return json.loads((PLUGIN_ROOT / "config" / "defaults.json").read_text(encoding="utf-8"))["models"]["agents"]
 
 
-def _write_layers(repo: Path, committed_models: dict, local_models: dict) -> list[str]:
+def _write_layers(repo: Path, committed_models: dict, local_models: dict) -> None:
     committed = {**FIXTURE_LAYER, "models": committed_models}
     (repo / ".shipyard" / "config.json").write_text(json.dumps(committed), encoding="utf-8")
     (repo / ".shipyard" / "config.local.json").write_text(json.dumps({"models": local_models}), encoding="utf-8")
     config.reload()
-    return [e for e in config.validate() if "the committed floor holds" in e]
 
 
-@pytest.mark.parametrize(
-    "local_sweep",
-    [{}, {"min_model": "sonnet"}],
-    ids=["tier-remap-only", "tier-remap-and-local-floor"],
-)
-def test_a_repo_local_tier_remap_cannot_lower_a_committed_model_floor(fixture_repo, local_sweep):
-    committed = {"agents": {"sweep": {"model": "opus", "min_model": "standard"}}}
-    local = {"tiers": {"standard": "sonnet"}, "agents": {"sweep": local_sweep}}
-    refusals = _write_layers(fixture_repo, committed, local)
-    assert len(refusals) == 1 and "min_model" in refusals[0], refusals
-    assert config.agent_floor("sweep")["min_model"] == "opus", "the shipped standard tier is opus"
-    assert config.dispatch_binding("sweep", model="sonnet")["model"] == "opus"
-    assert not any(w.startswith("sweep ") for w in config.weakened()), config.weakened()
+def test_a_repo_local_layer_lowers_a_shipped_floor_and_it_is_reported(fixture_repo):
+    _write_layers(fixture_repo, {}, {"agents": {"gate": {"min_effort": "low"}}})
+    floor = config.agent_floor("gate")
+    assert (floor["min_effort"], floor["shipped"]["min_effort"]) == ("low", "medium"), floor
+    lowered = config.dispatch_binding("gate", effort="low")
+    assert (lowered["effort"], lowered["effort_clamped"]) == ("low", False), lowered
+    assert lowered["below_shipped_default"] == {"effort": "high"}, lowered
+    assert not any("min_effort" in e for e in config.validate()), config.validate()
 
 
-def test_a_committed_effort_floor_compares_raw_even_when_a_tier_shares_its_name(fixture_repo):
-    committed = {"tiers": {"high": "fable"}, "agents": {"sweep": {"model": "opus", "min_effort": "high"}}}
-    refusals = _write_layers(fixture_repo, committed, {"agents": {"sweep": {"min_effort": "low"}}})
-    assert len(refusals) == 1 and "min_effort" in refusals[0], refusals
-    assert config.agent_floor("sweep")["min_effort"] == "high"
-
-
-def test_a_repo_local_tier_named_after_a_model_cannot_shadow_a_committed_lock(fixture_repo):
-    _write_layers(fixture_repo, {"agents": {"trace": {"min_model": "opus"}}}, {"tiers": {"opus": "haiku"}})
-    assert config.agent_floor("trace")["min_model"] == "opus"
-    assert config.dispatch_binding("trace", model="haiku")["model"] == "opus"
+def test_a_tier_named_after_a_model_is_refused_at_validation(fixture_repo):
+    _write_layers(fixture_repo, {}, {"tiers": {"opus": "haiku"}})
     assert any(e.startswith("models.tiers.opus is named after a model") for e in config.validate()), config.validate()
 
 
@@ -860,15 +839,57 @@ def test_a_frontier_fallback_below_a_non_frontier_floor_is_refused_at_validation
     assert all("floor of" in e and "Raise frontier_fallback" in e for e in errors), errors
 
 
+@pytest.mark.parametrize(
+    ("agent", "failed", "models", "expected"),
+    [
+        ("gate", None, {}, "fable"),
+        ("gate", "fable", {}, "opus"),
+        ("ship-start", None, {}, "opus"),
+        ("gate", None, {"tiers": {"frontier": "opus"}}, None),
+        ("gate", "opus", {"tiers": {"frontier_fallback": "sonnet"}}, "fable"),
+        ("gate", None, {"agents": {"gate": {"model": "frontier", "min_model": "frontier"}}}, "opus"),
+        ("gate", "fable", {"agents": {"gate": {"min_model": "fable"}}}, None),
+    ],
+    ids=[
+        "the shipped gate",
+        "gate raised to frontier",
+        "a cheap agent",
+        "no other model",
+        "fallback below the floor",
+        "a frontier-tier floor admits the fallback",
+        "a floor pinned to the model admits nothing",
+    ],
+)
+def test_the_reported_fallback_is_another_model_at_or_above_the_floor(fixture_repo, agent, failed, models, expected):
+    _write_layers(fixture_repo, {}, models)
+    assert config.agent_binding(agent, model=failed)["model_fallback"] == expected
+
+
+@pytest.mark.parametrize(
+    ("bounds", "expected"),
+    [
+        ({}, None),
+        ({"min": "high"}, None),
+        ({"min": "high", "max": "medium"}, "spec.review_effort.min is 'high', above spec.review_effort.max 'medium'."),
+        ({"max": "huge"}, "must be one of"),
+    ],
+)
+def test_a_review_effort_range_that_is_inverted_or_unknown_is_refused(fixture_repo, bounds, expected):
+    (fixture_repo / ".shipyard" / "config.local.json").write_text(json.dumps({"spec": {"review_effort": bounds}}))
+    config.reload()
+    errors = [e for e in config.validate() if "review_effort" in e]
+    assert [expected in e for e in errors] == ([True] if expected else []), errors
+
+
 @pytest.mark.parametrize("layer", ["repo-committed", "user-global"])
 def test_below_shipped_default_measures_against_the_shipped_tiers(fixture_repo, layer):
-    remap = {"tiers": {"frontier": "sonnet"}}
+    remap = {"tiers": {"standard": "sonnet"}}
     if layer == "user-global":
         (fixture_repo / "home" / ".shipyard").mkdir(parents=True)
         (fixture_repo / "home" / ".shipyard" / "config.json").write_text(json.dumps({"models": remap}), "utf-8")
         remap = {}
     _write_layers(fixture_repo, remap, {})
-    assert config.dispatch_binding("gate")["below_shipped_default"]["model"] == "fable"
+    assert config.dispatch_binding("gate")["below_shipped_default"]["model"] == "opus"
     gate = [w for w in config.weakened() if w.startswith("gate model is 'sonnet'")]
     assert len(gate) == 1 and gate[0].endswith(f"(set in {layer})"), config.weakened()
 
@@ -915,9 +936,32 @@ def test_record_dispatch_fill_appends_one_json_line(fixture_repo):
     ]
 
 
+def test_a_torn_fill_is_counted_beside_the_ones_that_read(fixture_repo):
+    config.record_dispatch_fill("s-1", "sweep", "haiku", None)
+    with (Path(str(config.get("scratch.dir"))) / "dispatch-fills" / "fills.jsonl").open("a") as ledger:
+        ledger.write('{"session_id"')
+    fills, torn = config.dispatch_fills()
+    assert (list(fills), torn) == (["s-1"], 1)
+
+
+@pytest.mark.parametrize(
+    ("binding", "expect"),
+    [
+        ({"spec": {"model": "opus"}}, None),
+        ({"spec": {"model": "opuss"}}, "models.sessions.spec.model is 'opuss', not a known model or tier."),
+        ({"own-skill": {"model": "opus"}}, "models.sessions.own-skill names no effort in any layer."),
+    ],
+    ids=["model-only-override", "mistyped-model", "no-effort-anywhere"],
+)
+def test_a_session_binding_is_checked_after_the_layers_merge(fixture_repo, binding, expect):
+    (fixture_repo / ".shipyard" / "config.json").write_text(json.dumps({"models": {"sessions": binding}}))
+    config.reload()
+    assert [e for e in config.validate() if "sessions" in e] == ([expect] if expect else [])
+
+
 def test_an_agent_binding_override_is_clamped_to_the_floor_and_an_unknown_one_is_refused(fixture_repo):
     """A dispatch-time override is a request like any configured value: it may raise a floor, never lower it."""
-    floor = json.loads((PLUGIN_ROOT / "config" / "floors.json").read_text(encoding="utf-8"))["gate"]
+    floor = _shipped_agents()["gate"]
     tiers = config.resolve()[0]["models"]["tiers"]
     clamped = config.agent_binding("gate", effort="low")
     assert (clamped["effort"], clamped["effort_requested"], clamped["effort_clamped"]) == (
@@ -951,14 +995,16 @@ def test_an_effort_floor_above_the_runtime_ceiling_is_expected_at_the_ceiling(fi
     (subagents / "agent-a.jsonl").write_text(
         json.dumps({"type": "assistant", "perTurnEffort": "xhigh"}) + "\n", encoding="utf-8"
     )
+    local = fixture_repo / ".shipyard" / "config.local.json"
+    gate_at_max = {"gate": {"effort": "max", "min_effort": "max"}}
+    local.write_text(json.dumps({"models": {"agents": gate_at_max}}), encoding="utf-8")
     config.reload()
     gate = config.agent_binding("gate")
     assert (gate["effort"], gate["effort_expected"], gate["effort_ceiling"]) == ("max", "xhigh", "xhigh"), gate
     assert gate["effort_ceiling_source"].startswith("observed:"), gate
     assert config.agent_binding("sweep")["effort_expected"] == "high", "an effort under the ceiling is expected as is"
 
-    local = fixture_repo / ".shipyard" / "config.local.json"
-    local.write_text(json.dumps({"models": {"max_effort": "high"}}), encoding="utf-8")
+    local.write_text(json.dumps({"models": {"agents": gate_at_max, "max_effort": "high"}}), encoding="utf-8")
     config.reload()
     gate = config.agent_binding("gate")
     assert (gate["effort"], gate["effort_expected"], gate["effort_ceiling_source"]) == ("max", "high", "config"), gate
@@ -989,9 +1035,8 @@ def test_validate_reports_an_unknown_effort_floor_instead_of_raising(fixture_rep
 def test_no_agent_resolves_below_its_shipped_floor(fixture_repo):
     """A floor is a quality floor, not a cost dial: resolution may raise one, never lower it."""
     tiers = config.resolve()[0]["models"]["tiers"]
-    floors = json.loads((PLUGIN_ROOT / "config" / "floors.json").read_text(encoding="utf-8"))
     order = config.MODEL_ORDER
-    for agent, floor in floors.items():
+    for agent, floor in ((a, b) for a, b in _shipped_agents().items() if "min_model" in b):
         resolved = config.agent_binding(agent)["model"]
         minimum = tiers.get(floor["min_model"], floor["min_model"])
         assert order.index(resolved) >= order.index(minimum), f"{agent} resolved below its floor"
@@ -1037,8 +1082,8 @@ def test_validate_reports_an_outranking_subagent_model_even_with_nothing_resolva
     """
     monkeypatch.setenv("CLAUDE_CODE_SUBAGENT_MODEL", "sonnet")
     expected = (
-        "CLAUDE_CODE_SUBAGENT_MODEL is set. It outranks the per-invocation model parameter on Claude Code "
-        "before 2.1.251, or when CLAUDE_CODE_SUBAGENT_MODEL_FORCE=1, and would silently reroute every "
+        "CLAUDE_CODE_SUBAGENT_MODEL is set. It outranks the per-invocation model parameter when "
+        "CLAUDE_CODE_SUBAGENT_MODEL_FORCE=1, and would silently reroute every "
         "agent off the model this config resolved. Unset it."
     )
     assert expected in config.validate()
@@ -1146,9 +1191,9 @@ def test_the_config_read_tools_serve_the_resolved_values_and_hold_their_argument
     with pytest.raises(server.ToolError, match="credential-shaped"):
         server.get_config("tracker_config.token")
 
-    shown = server.show_config()
+    shown = server.get_config()
     assert shown["values"] == config.resolve()[0] and shown["provenance"] == config.resolve()[1]
-    assert shown["fingerprint"] == server.fingerprint_config()["fingerprint"] == config.fingerprint()
+    assert shown["fingerprint"] == server.validate_config()["fingerprint"] == config.fingerprint()
     assert {layer["label"] for layer in shown["layers"]} == {"user-global", "repo-committed", "repo-local"}
     assert [layer["present"] for layer in shown["layers"]] == [False, True, False]
 
@@ -1408,6 +1453,48 @@ def test_reload_picks_up_an_edit_and_reports_the_change(fixture_repo):
     assert config.reload()["changed"] is False, "a reload with no edit must report no change"
 
 
+def test_get_config_with_reload_reports_the_change_beside_the_edited_value(fixture_repo):
+    before = config.fingerprint()
+    changed = {**FIXTURE_LAYER, "columns": {**FIXTURE_COLUMNS, "done": "Shipped"}}
+    (fixture_repo / ".shipyard" / "config.json").write_text(json.dumps(changed), encoding="utf-8")
+    assert server.get_config("columns.done") == {"key": "columns.done", "value": FIXTURE_COLUMNS["done"]}
+
+    one = server.get_config("columns.done", reload=True)
+    assert one["value"] == "Shipped"
+    assert one["reload"]["changed"] is True and one["reload"]["previous_fingerprint"] == before
+
+    whole = server.get_config(reload=True)
+    assert whole["values"]["columns"]["done"] == "Shipped"
+    assert whole["reload"]["changed"] is False and whole["reload"]["fingerprint"] == whole["fingerprint"]
+
+
+def test_a_credential_shaped_key_refuses_the_whole_config_read_without_its_value(fixture_repo):
+    layer = {**FIXTURE_LAYER, "tracker_config": {"token": "hunter2"}}
+    (fixture_repo / ".shipyard" / "config.json").write_text(json.dumps(layer), encoding="utf-8")
+    with pytest.raises(server.ToolError, match=r"tracker_config\.token") as refusal:
+        server.get_config(reload=True)
+    assert "hunter2" not in str(refusal.value)
+
+
+@pytest.mark.parametrize("key", [None, "accounts.workers"])
+def test_a_credential_inside_a_list_is_refused_too(fixture_repo, key):
+    layer = {**FIXTURE_LAYER, "accounts": {"workers": [{"name": "a", "config_dir": "/x", "api_token": "hunter2"}]}}
+    (fixture_repo / ".shipyard" / "config.json").write_text(json.dumps(layer), encoding="utf-8")
+    with pytest.raises(server.ToolError, match=r"accounts\.workers\[0\]\.api_token") as refusal:
+        server.get_config(key=key, reload=True)
+    assert "hunter2" not in str(refusal.value)
+
+
+def test_validate_config_still_reports_the_fingerprint_of_an_invalid_config(fixture_repo):
+    """GATE compares this digest every round, and an error in the config is not a change to it."""
+    layer = {**FIXTURE_LAYER, "columns": {**FIXTURE_COLUMNS, "done": 7}}
+    (fixture_repo / ".shipyard" / "config.json").write_text(json.dumps(layer), encoding="utf-8")
+    config.reload()
+    report = server.validate_config()
+    assert report["valid"] is False
+    assert report["fingerprint"] == config.fingerprint()
+
+
 def test_an_unreadable_build_input_is_a_config_error_not_a_raw_exception(fixture_repo, tmp_path, monkeypatch):
     plugin = tmp_path / "plugin"
     (plugin / "config").mkdir(parents=True)
@@ -1439,7 +1526,7 @@ def test_the_fingerprint_moves_with_config_build_inputs_and_not_with_other_plugi
     plugin = tmp_path / "plugin"
     for d in ("config", "agents", "skills"):
         (plugin / d).mkdir(parents=True)
-    (plugin / "config" / "floors.json").write_text('{"gate": "frontier"}', encoding="utf-8")
+    (plugin / "config" / "defaults.json").write_text('{"gate": "frontier"}', encoding="utf-8")
     (plugin / "agents" / "gate.md").write_text("---\nname: gate\neffort: max\n---\nbody\n", encoding="utf-8")
     config.resolve()
     monkeypatch.setenv("CLAUDE_PLUGIN_ROOT", str(plugin))
@@ -1455,7 +1542,7 @@ def test_the_fingerprint_moves_with_config_build_inputs_and_not_with_other_plugi
         (plugin / "agents" / "gate.md").write_text("---\nname: gate\neffort: high\n---\nnew body\n", encoding="utf-8")
         second = config.fingerprint()
         assert second != first, "an agent effort edit must move the digest"
-        (plugin / "config" / "floors.json").write_text('{"gate": "standard"}', encoding="utf-8")
+        (plugin / "config" / "defaults.json").write_text('{"gate": "standard"}', encoding="utf-8")
         assert config.fingerprint() != second, "a floors edit must move the digest"
     finally:
         # The fixture teardown re-resolves before monkeypatch unwinds; a root with no defaults would refuse.
@@ -1566,7 +1653,7 @@ def test_a_git_timeout_is_retried_on_the_next_call_rather_than_refusing_the_sess
 
     A timeout says nothing about the repository — only that git did not answer inside the bound, which a
     momentary index lock or a slow filesystem produces — so memoizing that verdict turns one hiccup into
-    a server that refuses every later tool call for the rest of its uptime. The `reload_config` tool does
+    a server that refuses every later tool call for the rest of its uptime. `get_config`'s `reload` does
     reach `reset_cache()`, but nothing tells a client that a git hiccup is what it is stuck on, where the
     retry needs no client to know anything. A settled refusal stays memoized: this pins the distinction.
     """
@@ -1785,3 +1872,31 @@ def test_an_undeclared_key_beside_the_skills_keys_is_refused(fixture_repo):
     """`additionalProperties: false` is the only thing standing between a typo and a silently unread key."""
     _write_skills_layer(fixture_repo, {"standards": "hunt", "standard": "hunt"})
     assert any("skills.standard" in e and "schema.json" in e for e in config.validate())
+
+
+def test_the_shipped_gate_round_is_triaged(fixture_repo):
+    assert config.get("ship.gate.dispositions") == "triage"
+
+
+@pytest.mark.parametrize("value", ["both", None])
+def test_an_invalid_dispositions_value_is_refused(fixture_repo, value):
+    (fixture_repo / ".shipyard" / "config.json").write_text(json.dumps({"ship": {"gate": {"dispositions": value}}}))
+    config.reload()
+    assert any("ship.gate.dispositions" in e for e in config.validate())
+
+
+EVAL_ARMS = sorted(PLUGIN_ROOT.glob("evals/*/_shared/arms/*.json"))
+assert EVAL_ARMS, "the glob below finds no eval arm, so the arm check would pass by checking nothing"
+
+
+@pytest.mark.parametrize(
+    "arm",
+    EVAL_ARMS,
+    ids=lambda p: f"{p.parts[-4]}/{p.stem}",
+)
+def test_every_eval_arm_config_validates(fixture_repo, arm):
+    """An eval case skips preflight and dispatch clamps silently, so an invalid arm would measure the wrong thing."""
+    (fixture_repo / ".shipyard" / "config.json").write_text(arm.read_text(encoding="utf-8"), encoding="utf-8")
+    config.reload()
+    errors = [e for e in config.validate() if e not in config.tracker_errors()]
+    assert not errors, errors

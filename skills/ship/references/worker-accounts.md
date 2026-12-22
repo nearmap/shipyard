@@ -14,9 +14,9 @@ Load before a BUILD or GATE dispatch when `get_config {"key": "accounts.workers"
 ## Results
 
 - `done` with a `result` that ends in one status block of the phase agent's § Return contract (`${CLAUDE_PLUGIN_ROOT}/agents/ship-build.md` or `${CLAUDE_PLUGIN_ROOT}/agents/ship-gate.md`): process that block as the worker's return.
-- `limited`, `lost`, `done` without that block, or `done` with `is_error`: the worker returned nothing. Run `references/resume-checks.md` § Reconcile against ground truth and § Adopt in-flight work, then call `worker_launch` with `retry_of: <run_id>` and a continuation prompt that carries the adopted work.
+- `limited`, `lost`, `done` without that block, or `done` with `is_error`: the worker returned nothing, so call no `ship_phase` `return`. Run `references/resume-checks.md` § Reconcile against ground truth and § Adopt in-flight work, then call `worker_launch` with `retry_of: <run_id>` and a continuation prompt that carries the adopted work.
 - `no_account` from `worker_launch`: tell the user its `reason` and that the phase runs on this session's account, then send that same prompt through the Agent tool.
-- `worker_launch` refuses, naming a live worker pid: wait in a `run_in_background` Bash call until that process is gone, then reconcile, adopt and launch again. Never use the Agent tool while it lives: two workers would write one worktree.
+- `worker_launch` refuses, naming a live worker pid: run the wait command it names with `run_in_background`, then reconcile, adopt and launch again. Never use the Agent tool while it lives: two workers would write one worktree.
 - `worker_launch` refuses because two runs ended without a return: ask the user with `AskUserQuestion`.
 - `worker_launch` or `usage_summarize` refuses because a run has no recorded end: call `worker_result` for it and act on its status before calling again.
 - Any other ToolError from `accounts`, `worker_launch` or `worker_result`: show the user its message and ask with `AskUserQuestion` whether to dispatch the phase through the Agent tool.
@@ -25,4 +25,4 @@ Load before a BUILD or GATE dispatch when `get_config {"key": "accounts.workers"
 
 ## Accounting
 
-The `usage_summarize` call with `workers_of` (`references/handoff-accounting.md` § 2) covers every worker session, and its `by_agent` rows name their `account`. On a `worker_transcript_missing:<session_id>` warning, say in the retrospective that the totals lack that session.
+`usage_summarize` with `workers_of` (`references/handoff-accounting.md` § 2) covers every worker session. On a `worker_transcript_missing:<session_id>` warning, say in the retrospective that the totals lack that session.

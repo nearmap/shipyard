@@ -20,7 +20,7 @@ Point Shipyard at a task and it produces a PR that is ready to merge: the change
 
 Three disciplines shape the workflow: challenge the decision, independently inspect the plan and result, and keep working context focused.
 
-**Disagreement sharpens the decision.** Before a roadmap, execution plan, spike verdict, or whiteboard decision reaches sign-off, `sy:debate` coordinates three fresh `sy:debater` calls: an opening case, an adversarial challenge, and one rebuttal. It returns the agreement, remaining disagreement, and evidence that could settle it. The parent workflow brings the choice to you through `AskUserQuestion` (the whiteboard asks in prose); the debate never loops until the agents agree or decides the fork for you.
+**Disagreement sharpens the decision.** Before a roadmap, execution plan, spike verdict, or whiteboard decision reaches sign-off, `sy:debate` coordinates three fresh `sy:debater` calls: an opening case, an adversarial challenge, and one rebuttal. It returns the changes the challenge calls for, the remaining disagreement, and the evidence that could settle it. The parent workflow brings the choice to you through `AskUserQuestion` (the whiteboard asks in prose); the debate never loops until the agents agree or decides the fork for you.
 
 ![The debate coordinator runs three fresh debater calls, synthesizes their disagreement, and returns it to the parent workflow for the user to steer](docs/img/bounded-debate.png)
 
@@ -78,7 +78,7 @@ Three disciplines shape the workflow: challenge the decision, independently insp
 
 Arrows show phase order; `/sy:ship` dispatches every worker and owns the optional human checkpoint, handoff, and merge authorization. Within GATE, `sy:ship-gate` coordinates CI, independent `sy:gate` review, and fixes in the build worktree. A new commit requires fresh CI and review coverage. Other decision and escalation paths are omitted.
 
-**The review is adversarial, and it reviews exactly what you'll merge.** A separate `sy:gate` agent — running on a frontier-tier model, in its own read-only checkout pinned to the pushed commits — reviews the plan's obligations and design invariants, not just the diff, and every bug it suspects must survive an attempt to refute it before it is reported. If a fix is pushed, the review scope resets: the PR head, the CI-green commit, and the reviewed commit must be the *same commit* before anything hands off or merges. You are never reviewing one thing and merging another.
+**The review is adversarial, and it reviews exactly what you'll merge.** A separate `sy:gate` agent, in its own read-only checkout pinned to the pushed commits, reviews the plan's obligations and design invariants, not just the diff, and every bug it suspects must survive an attempt to refute it before it is reported. If a fix is pushed, the review scope resets: the PR head, the CI-green commit, and the reviewed commit must be the *same commit* before anything hands off or merges. You are never reviewing one thing and merging another.
 
 ![The GATE controller coordinates CI, independent immutable review, and fixes until the same commit is ready for handoff](docs/img/immutable-gate.png)
 
@@ -142,7 +142,7 @@ claude plugin install sy@shipyard --scope project   # shared with this repo via 
 ```text
 shipyard/
   .claude-plugin/plugin.json      # name: sy, plus the version `claude plugin update` gates on
-  hooks/hooks.json                # review guard, spec-gate round cap, usage accounting, gate-round backstop (gate_stop, SubagentStop), eval-event log, context watch (plugin-level)
+  hooks/hooks.json                # review guard, spec-gate round cap, usage accounting, gate-round backstop (gate_stop, SubagentStop), open-dispatch stop guard (stop_guard, SubagentHandback and SubagentStop), eval-event log, context watch; the review guard and context watch also carry the warn-only `advisories` (plugin-level)
   sy_tools/                       # the sy MCP server: the tool surface, config resolution, guards, tracker adapters
   scripts/                        # what a bash/hook path still needs: validate.py, word_count.py, context_probe.py, ci_poll.sh
   agents/                         # sweep seam trace slice hunt gate gate-triage spec-gate img-inspector explain-author debate debater session-read comment-tag repo-{standards,review} ship-{start,build,gate}

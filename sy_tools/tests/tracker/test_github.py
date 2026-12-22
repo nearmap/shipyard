@@ -136,7 +136,13 @@ def _configure(monkeypatch: pytest.MonkeyPatch, **overrides: object) -> None:
 
     A config path is not a valid keyword name, so callers pass overrides as `**{"tracker_config.repo": ...}`.
     """
-    values: dict[str, object] = {**COLUMNS, "tracker_config.project": PROJECT, "tracker_config.repo": REPO, **overrides}
+    values: dict[str, object] = {
+        **COLUMNS,
+        "columns.ready_to_spec": None,
+        "tracker_config.project": PROJECT,
+        "tracker_config.repo": REPO,
+        **overrides,
+    }
     original = adapter.config.get
 
     def fake_get(path: str, *, default: object = adapter.config._UNSET, repo: str = "") -> object:

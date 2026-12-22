@@ -2,7 +2,7 @@
 
 An in-process subagent always spends its parent's login, so a worker on another account is its own process started
 with that account's `CLAUDE_CONFIG_DIR`. Shipyard names accounts and directories only; Claude Code alone reads the
-credentials inside them, and this module reads `claude auth status` output and settings key names, never a value.
+login inside them.
 """
 
 from __future__ import annotations
@@ -446,7 +446,8 @@ def _alive(attempt: dict[str, Any]) -> bool:
 
 
 def _start_time(pid: int) -> str:
-    done = subprocess.run(["ps", "-p", str(pid), "-o", "lstart="], capture_output=True, text=True, check=False)
+    env = {**os.environ, "TZ": "UTC", "LC_ALL": "C"}
+    done = subprocess.run(["ps", "-p", str(pid), "-o", "lstart="], capture_output=True, text=True, check=False, env=env)
     return " ".join(done.stdout.split())
 
 

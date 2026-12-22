@@ -404,6 +404,17 @@ def test_a_live_pid_with_another_start_time_is_lost(seats):
     assert accounts.result(started["run_id"])["status"] == "lost"
 
 
+def test_a_worker_stays_running_when_the_timezone_changes(seats, monkeypatch):
+    root, configured = seats
+    worker = _seat(root, "w", "b@x")
+    (worker.config_dir / "sleep").write_text("30")
+    configured.append(worker)
+    monkeypatch.setenv("TZ", "UTC0")
+    started = accounts.launch("sy:ship-gate", "brief", str(root))
+    monkeypatch.setenv("TZ", "XYZ-11")
+    assert accounts.result(started["run_id"])["status"] == "running"
+
+
 def test_a_worker_whose_process_group_is_killed_is_lost_while_its_launcher_still_runs(seats):
     root, configured = seats
     worker = _seat(root, "w", "b@x")

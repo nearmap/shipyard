@@ -26,6 +26,7 @@ import re
 import shutil
 import sys
 
+from .guards.actor import event_agent
 from .usage import context_tokens
 
 RECYCLE_TOKENS = 250_000
@@ -43,8 +44,11 @@ class Request:
 
 
 def hook_output(event: dict) -> dict | None:
-    """The hook JSON to print for one hook event, or None when there is nothing to say."""
-    if event.get("agent_id") or not event.get("transcript_path"):
+    """The hook JSON to print for one hook event, or None when there is nothing to say.
+
+    Silent in a launched worker, whose main thread is a Shipyard agent: the line addresses its parent.
+    """
+    if event.get("agent_id") or event_agent(event) or not event.get("transcript_path"):
         return None
     name = event.get("hook_event_name")
     requests, problem = recent_requests(Path(event["transcript_path"]))

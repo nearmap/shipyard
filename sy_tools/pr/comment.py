@@ -132,5 +132,5 @@ def _gh(host: str, endpoint: str, payload: dict[str, str] | None) -> dict[str, A
 
 
 def _scrubbed(text: str) -> str:
-    known = secrets.discover_secret_vars(extra_words=config.extra_secret_words())
+    known = secrets.redactable_vars(extra_words=config.extra_secret_words())
     return secrets.scrub_text(text, known)[0]

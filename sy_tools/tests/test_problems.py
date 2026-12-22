@@ -9,21 +9,21 @@ import pytest
 
 from sy_tools import problems, retro
 
-SECRET = "problems-secret-0123456789"
+CANARY = "problems-secret-0123456789"
 
 
 @pytest.fixture(autouse=True)
 def log_dir(tmp_path, monkeypatch):
     monkeypatch.setattr(problems.config, "scratch_dir", lambda identifier: tmp_path)
-    monkeypatch.setenv("PROBLEMS_TEST_TOKEN", SECRET)
+    monkeypatch.setenv("PROBLEMS_TEST_TOKEN", CANARY)
     return tmp_path
 
 
 def test_a_report_is_scrubbed_and_repeats_group_with_their_runs():
-    first = problems.record(f"the push was refused with {SECRET}", "sy:ship GATE", "run-a")
-    second = problems.record(f"the push was refused with {SECRET}", "sy:ship GATE", "run-b")
+    first = problems.record(f"the push was refused with {CANARY}", "sy:ship GATE", "run-a")
+    second = problems.record(f"the push was refused with {CANARY}", "sy:ship GATE", "run-b")
     text = problems.log_path().read_text(encoding="utf-8")
-    assert SECRET not in text, "the secret value must never reach the log"
+    assert CANARY not in text, "the secret value must never reach the log"
     assert "<REDACTED:PROBLEMS_TEST_TOKEN>" in text
     assert first["key"] == second["key"]
     today = datetime.now(UTC).date()

@@ -10,7 +10,7 @@ from typing import Any
 
 from . import config
 from .atomic import atomic_write, read_jsonl
-from .secrets import discover_secret_vars, scrub_text
+from .secrets import redactable_vars, scrub_text
 from .state_lock import locked
 
 ACK = "Recorded. Nobody reads this during the run: carry on with what you can do, and do not wait for an answer."
@@ -26,16 +26,16 @@ def record(what: str, where: str, run: str, *, once: bool = False) -> dict[str, 
     report this run already made is not appended again, so that a frequent one cannot push others out of the log.
     """
     assert what.strip(), "say what is broken"
-    secrets = discover_secret_vars(extra_words=config.extra_secret_words())
-    what_s = scrub_text(what.strip(), secrets)[0][:MAX_FIELD]
-    where_s = scrub_text(where.strip(), secrets)[0][:MAX_FIELD]
+    redactable = redactable_vars(extra_words=config.extra_secret_words())
+    what_s = scrub_text(what.strip(), redactable)[0][:MAX_FIELD]
+    where_s = scrub_text(where.strip(), redactable)[0][:MAX_FIELD]
     key = hashlib.sha256(f"{what_s.lower()}|{where_s.lower()}".encode()).hexdigest()[:12]
     line = {
         "ts": datetime.now(UTC).isoformat(timespec="seconds"),
         "key": key,
         "what": what_s,
         "where": where_s,
-        "run": scrub_text(run.strip(), secrets)[0][:80],
+        "run": scrub_text(run.strip(), redactable)[0][:80],
     }
     path = log_path()
     with locked(path):

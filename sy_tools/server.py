@@ -149,10 +149,10 @@ def _scrub_texts(*texts: str) -> tuple[list[str], dict[str, Any]]:
 
 def _known_secrets() -> tuple[dict[str, str], list[str], list[str]]:
     """Every credential value this process holds, plus the declared names absent or below the length floor."""
-    known = secrets.discover_secret_vars(extra_words=config.extra_secret_words())
+    known = secrets.redactable_vars(extra_words=config.extra_secret_words())
     absent: list[str] = []
     too_short: list[str] = []
-    # Forced in over auto-discovery: `discover_secret_vars`'s name heuristic can miss the credential
+    # Forced in over auto-discovery: `redactable_vars`'s name heuristic can miss the credential
     # this repo declares, which is the one value that must never reach a tracker body.
     for declared in config.adapter_map().get("secret_env", []):
         name = str(declared)

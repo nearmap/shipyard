@@ -193,12 +193,10 @@ _SCRATCH_HINT = "the `sy` server's `scratch_dir` tool"
 _SCRATCH_REF_SUFFIXES = {".md", ".py", ".sh", ".json", ".yml", ".yaml", ".toml"}
 _SCRATCH_REF_PATTERN = re.compile(r"(?<![\w.-])\.scratch\b")
 
-# Exempt because each owns a name: the resolver the legacy map, the adapters their own, the docs the
-# by-hand move.
+# Exempt because each owns a name: the resolver the legacy map, the adapters their own.
 CONFIG_ENV_ALLOWED = {
     "sy_tools/config.py",
     "scripts/validate.py",
-    "docs/configuration.md",
     "skills/tracker/jira/config-map.json",
     "skills/tracker/github/config-map.json",
 }

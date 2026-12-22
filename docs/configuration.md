@@ -51,7 +51,7 @@ get_config {}
 | `tracker_config.*` | adapter-specific | The selected adapter's own settings. Each adapter declares its required keys in its `config-map.json` and its `ADAPTER.md`. |
 | `worktree.root` | no | Where `/sy:ship` builds worktrees. Unset derives a sibling `<repo>-worktrees/` directory beside the *main checkout*, resolved from the shared git directory so a build worktree cannot nest a second worktrees directory inside the first. Absolute paths only — a literal `~` is not expanded. |
 | `memory.dir` | no | Cross-session memory store. Unset derives a directory under `~/.claude/shipyard/`. |
-| `scratch.dir` | no | Root for per-identifier ephemeral working directories (verbose command output, throwaway artefacts, `/sy:ship` state). Resolve one identifier's with `scratch_dir {"identifier": "<identifier>"}`, or the repository's own with `scratch_dir {"repo": true}`. Unset derives a directory under `~/.claude/shipyard/`. This backs the write sandbox `sy_tools/guards/review_guard.py` gives its `SANDBOX_WRITE_MODES`: a relative value, or one that resolves to any worktree of the repository — main or linked — or an ancestor of one, is refused rather than resolved, and `validate_config` reports a relative value. A value that resolves to a *subdirectory inside* a worktree is not itself refused — keep it outside every worktree it is asked to provide a scratch directory for. |
+| `scratch.dir` | no | Root for per-identifier ephemeral working directories (verbose command output, throwaway artefacts, `/sy:ship` state). Resolve one identifier's with `scratch_dir {"identifier": "<identifier>"}`, or the repository's own with `scratch_dir {"repo": true}`. Unset derives a directory under `~/.claude/shipyard/`. This backs `sy_tools/guards/review_guard.py`'s write sandbox: a relative value, or one that resolves to any worktree of the repository or an ancestor of one, is refused, and `validate_config` reports a relative value. A subdirectory inside a worktree is not refused, but keep it outside every worktree. |
 | `whiteboard.dir` | no | Root of `/sy:whiteboard` board folders, one `<slug>/` per board. Unset means `~/whiteboards`. Absolute paths only, and no path segment starting with `.`: Claude Code refuses to save board listings under `.claude`, `.git` and other dot folders, so the skill stops on such a value. |
 | `debug.evals` | no | Write the trigger/trace event log. |
 | `ci.poll_timeout` | no | Seconds before the CI poller gives up. Raise it for matrices that routinely run longer, so one poll call spans the wait. |
@@ -69,12 +69,12 @@ get_config {}
 | `plan.max_active_tasks` | no | Cap on `/sy:spec`-ready Tasks a roadmap keeps active under one Epic at once. `/sy:plan` and the `/sy:mvp` harvest read it. |
 | `spec.max_spec_gate_rounds` | no | How many times `/sy:spec` or `/sy:doit` may dispatch `sy:spec-gate` for the same session before the guard denies a further dispatch and the session must stop and ask you how to proceed. Per session, not per plan — a session that runs `/sy:spec` or `/sy:doit` on two tickets in a row shares one budget. A dispatch consumes a round even if later aborted. |
 | `spec.debate` | no | The debate pass `/sy:spec` and `/sy:doit` run over a plan's core decision: `full` dispatches `sy:debate` (opening, attack, rebuttal); `adversary` dispatches one `sy:debater` in adversary mode against the drafted approach; `off` runs none, and `sy:spec-gate` then reviews the core decision too. Other workflows always run the full debate. |
-| `spec.review_effort.min`, `spec.review_effort.max` | no | The range `/sy:spec` and `/sy:doit` choose the effort of each `sy:spec-gate`, `sy:debate` and `sy:debater` dispatch from, by what the plan puts at risk; the session says which it chose and why. It may reach below those agents' floors, and `validate_config` refuses a `min` above `max`. Set both to one value to fix the effort. `/sy:retro` reports the efforts chosen per workflow and agent with their PRs' outcomes, and does not count a choice as below the shipped default. Efforts below `high` are unmeasured for these reviews: the `medium` and `low` arms of `plan-review-planted-flaws` exist to compare them. |
+| `spec.review_effort.min`, `spec.review_effort.max` | no | The range `/sy:spec` and `/sy:doit` choose the effort of each `sy:spec-gate`, `sy:debate` and `sy:debater` dispatch from, by what the plan puts at risk; the session says which it chose and why. It may reach below those agents' floors, and `validate_config` refuses a `min` above `max`. Set both to one value to fix the effort. `/sy:retro` reports these choices separately, not as below the shipped default. Efforts below `high` are unmeasured for these reviews. |
 | `ship.request_ci_reviewer` | no | Whether GATE requests an automated code-review bot (e.g. Copilot) on the draft PR at each full-review scope, on top of `sy:gate`'s own independent review. Safe to disable: `sy:gate` remains the non-negotiable floor either way, this is an additive second opinion. |
 | `ship.merge_strategy` | no | `squash`, `merge`, or `rebase`, passed to `gh pr merge`. Only `squash` composes a subject/body from the PR description. A squash keeps the description's `Claude-Code-Session-Id:` trailer only through that composed body or a repository squash default of "Pull request title and description", which is the recommended setting. |
 | `ship.merge_admin` | no | Whether an authorized merge passes `--admin` to `gh pr merge`, for a repo whose ruleset (e.g. a required approval) the author cannot satisfy alone. It bypasses the ruleset, never CI or review freshness, and never authorizes a merge on its own. |
 | `ship.build.decisions` | no | Which build decisions `sy:ship-build` and `sy:slice` return as `needs-decision`: `escalate` returns any decision the plan, standards and code do not ground; `within_invariants` has them decide and record any choice that keeps the plan's design invariants and acceptance criteria, and return only a contract-level fork. The `build-planted-task` eval compares the two. |
-| `ship.build.ownership` | no | How `sy:ship-build` and `sy:slice` treat the code they change: `owner` treats the repository as their own and restructures, consolidates and reuses existing code where that keeps it clean, within the plan's invariants and scope; `minimal` makes the smallest additive change, for shared code the team does not own. `owner` is the default because restructuring to keep the code clean serves long-term repository health better than minimal additive changes; expect longer build output. |
+| `ship.build.ownership` | no | How `sy:ship-build` and `sy:slice` treat the code they change: `owner` treats the repository as their own and restructures, consolidates and reuses existing code where that keeps it clean, within the plan's invariants and scope; `minimal` makes the smallest additive change, for shared code the team does not own. `owner` is the default because it serves long-term repository health; expect longer build output. |
 | `ship.gate.delta_effort` | no | `sy:gate`'s effort on a delta round; null keeps the resolved effort. May sit below the floor; the retro reports it. |
 | `ship.gate.repo_review` | no | `separate` runs `sy:repo-review`; `lenses` has `sy:gate` apply `skills.reviewer`, falling back to `separate` when its SKILL.md lacks `## Checks` or `## Run`. |
 | `ship.gate.dispositions` | no | Who decides which of a GATE round's review findings are fixed and which are rejected: `triage` dispatches `sy:gate-triage` over them, so the finder and the judge stay independent; `gate` has `sy:gate` decide on the findings it reports, `sy:repo-review`'s included, which saves that dispatch. `sy:gate-triage` handles the automated reviewer's threads either way. |
@@ -85,7 +85,7 @@ get_config {}
 | `skills.standards` | no | Names this repository's own engineering-standards skill — a bare name, or the `plugin:skill` form — which `/sy:standards` then treats as its top authority in both modes. Unset means the repository has none and the pass resolves its docs and rules directly. |
 | `skills.reviewer` | no | Names this repository's own code-review skill, which `sy:gate` runs over the same pinned commits as an additive pass. Its findings are candidates for `sy:gate` to judge, never a verdict, and it never fixes or dispositions anything. Unset means no extra review runs. |
 | `skills.glossary` | no | Names this repository's own glossary skill. Specs, roadmaps, PR descriptions and tracker comments use its terms, and `sy:gate` checks the names, docstrings and comments a diff adds as a low-severity advisory, never asking to rename existing code. The skill's contract is `skills/shared/references/glossary.md`. Unset means no glossary pass runs. |
-| `text.reader` | no | Who a durable human-facing artifact is written for — a plan's sign-off half, an issue body, a PR description, the human half of a durable comment. `/sy:tighten` applies it as an authoring instruction: it shapes register and vocabulary, it is never executed as a request, and it can never override that skill's `## Protect` rules or drop a decision the reader has to make. It is **not** a length target and is deliberately not expressed as one — length follows from what the reader needs, not from a cap. An extreme value is intended usage rather than a mistake: the extremity is the mechanism, because a setting that permits paraphrase is what produces paraphrase. |
+| `text.reader` | no | Who a durable human-facing artifact is written for — a plan's sign-off half, an issue body, a PR description, the human half of a durable comment. `/sy:tighten` applies it as an authoring instruction: it shapes register and vocabulary, it is never executed as a request, and it can never override that skill's `## Protect` rules or drop a decision the reader has to make. It is **not** a length target: length follows from what the reader needs. An extreme value is intended, because a setting that permits paraphrase produces paraphrase. |
 | `redaction.extra_words` | no | Org-specific credential-name fragments merged into the built-in secret-word list (`sy_tools/secrets.py`) that the tracker-write scrub and the config credential-key refusal both match against. Each entry must be a single alphanumeric word — the matcher compares whole split words, never substrings, so a multi-word entry like `"ID_RSA"` is refused rather than silently never matching. |
 
 The five column names are matched case-insensitively against the real board, and must be distinct under that same case-insensitive comparison — two statuses sharing one name would leave one of them unreachable through the canonical vocabulary, so `validate_config` names both offending keys instead of letting the first match win. `blocked` is deliberately not a column: blocking is a dependency relationship, not a lifecycle state.
@@ -155,7 +155,7 @@ When the model an agent was dispatched on is unavailable, the dispatch is retrie
 
 `get_config {}` reports each agent's floor. An effort floor sits at least one level below the agent's default (`low` is the lowest), so a dispatch can ask for a cheaper pass without a config change. Why the higher model floors sit where they do:
 
-- `gate`: the independent reviewer is the one thing a plan's cost-scaling never touches, because a weaker reviewer silently weakens every verdict. At this floor Claude Opus 5.6 caught every planted defect in the `gate-planted-defects` eval's hard diff; Claude Opus 5.5 missed one in both of its runs. Where `opus` still means the older model, set `models.agents.gate.model` to `frontier`.
+- `gate`: the independent reviewer is the one thing a plan's cost-scaling never touches, because a weaker reviewer silently weakens every verdict. Claude Opus 5.5 missed a planted defect in the gate eval, so where `opus` still means a model older than Claude Opus 5.6, set `models.agents.gate.model` to `frontier`.
 - `ship-build` and `slice`: they write the diff the reviewer then trusts, and nothing reviews a slice before it reaches the branch.
 - `gate-triage`, `debate`, `debater`, `spec-gate` and `repo-review`: judgment tasks, where a weaker model agrees instead of judging. `sy:gate` still reviews the shipped code.
 
@@ -184,60 +184,21 @@ The `dispatch_check` SubagentStop hook records an agent served on another model,
 
 One related trap the resolver does guard: effort is silently dropped for a model Claude Code does not treat as effort-capable, so an agent pinned to such a model loses its declared effort with no error and inherits the session's. Binding an agent with a declared effort to a non-effort-capable model is refused by name.
 
-### Evidence, and a rejected alternative
-
-Recorded so neither is re-derived. Verified against Claude Code 2.1.303, reading each subagent request's recorded effort:
-
-- `effort` passed on an `Agent` call wins over frontmatter (`low` and `max` on a `high`-frontmatter agent ran at `low` and `max` in a probe before the entitlement cap below applied), alongside a passed `model`.
-- A depth-2 dispatch passing no effort under a `medium` parent ran at its own frontmatter's `high`: nested calls inherit no effort override.
-- The account's model entitlement can cap effort silently: with `maxEffortLevel: xhigh` on the account's `claude-opus-5-5` entitlement, a dispatch passing `max` (or frontmatter `max`) ran at `xhigh`, visible only as `xhigh` in its `efforts`.
-
-Verified against Claude Code 2.1.220:
-
-- An agent declaring `effort: ${user_config.KEY}` is **rejected at plugin load**, with the validator quoting the raw literal (`has invalid effort '${user_config.PROBE_EFFORT}'`). Substitution therefore happens after frontmatter is parsed into the agent registry, so it cannot reach frontmatter at all. The docs only ever promised "skill and agent *content*", and say "frontmatter" explicitly elsewhere when they mean it.
-- Frontmatter `model:` is **not** validated at load, so silence about a bad model there proves nothing either way.
-- Frontmatter `effort:` **does** take effect on an effort-capable model (`effort: low` on a `sonnet` subagent was recorded as `low` while the session ran `xhigh`) and is **absent** on one that is not, which is what the effort-capability check above exists to prevent.
-
-**Rejected: generating `agents/*.md` frontmatter from resolved config at `SessionStart`.** `${CLAUDE_PLUGIN_ROOT}` for a marketplace install is the plugin cache, which the docs describe as ephemeral and explicitly warn against writing state into — it is replaced on every update. The mechanism would work exactly until the next `claude plugin update`, then silently revert.
+Frontmatter cannot carry a config value: Claude Code rejects `effort: ${user_config.KEY}` at plugin load, and agent files generated into the plugin cache are replaced on every update.
 
 ## Secrets
 
 Secrets live in the environment and never in a config file: a config file is greppable and committed-adjacent, and any skill that `cat`s one burns the value into permanent transcript history.
 
-The resolver enforces the boundary three ways: `get_config` refuses to *read* a credential-shaped key, `validate_config` refuses any config layer that *declares* one, and `get_config {}` refuses to report anything at all rather than risk echoing one — a secret returned even once is a permanent part of whatever transcript asked for it.
+The resolver enforces the boundary three ways: `get_config` refuses to *read* a credential-shaped key, `validate_config` refuses any config layer that *declares* one, and `get_config {}` refuses to report anything at all rather than risk echoing one.
 
-`validate_config` doesn't stop at secrets, either: every key in every layer is checked against `config/schema.json`, which declares every legitimate setting — an undeclared key is refused by name whether or not it looks like a secret (a typo like `columns.raedy` is caught the same way `api_token` is), and a declared key with the wrong type, an out-of-enum value, or a value outside its `minimum`/`pattern` is refused too. An undeclared key that *also* looks credential-shaped gets the sharper, specific reason ("keep it in the environment") rather than the generic "not a key config/schema.json declares." Detection of "looks credential-shaped" is two-layered: a word heuristic (`sy_tools/secrets.py`, shared with the tracker-write scrub, so `ACLI_TOKEN` matches and `TOKENIZER_PATH` doesn't) for a secret Shipyard never named, plus an exact match against every tracker adapter's own declared `secret_env` name for the ones it did — the word heuristic alone would miss a declared secret name that happens not to contain a trigger word.
+`validate_config` doesn't stop at secrets, either: every key in every layer is checked against `config/schema.json`, which declares every legitimate setting — an undeclared key is refused by name whether or not it looks like a secret (a typo like `columns.raedy` is caught the same way `api_token` is), and a declared key with the wrong type, an out-of-enum value, or a value outside its `minimum`/`pattern` is refused too. A key looks credential-shaped when it matches the word heuristic in `sy_tools/secrets.py`, shared with the tracker-write scrub (`ACLI_TOKEN` matches, `TOKENIZER_PATH` doesn't), or a `secret_env` name a tracker adapter declares.
 
-Which value is the secret is adapter-specific — each adapter's `config-map.json` names it under `secret_env` (e.g. jira's is `ACLI_TOKEN`; github currently declares none), and its `ADAPTER.md` explains the one-time login it needs beyond that. `validate_config` also checks that every name an adapter lists there is actually *present* in `os.environ` — set, non-empty — reporting it by name if not, the same way it reports a missing required config key. This is presence, not liveness: a token can be set and still be revoked or expired, which only the adapter's own liveness check (below) can tell.
+Which value is the secret is adapter-specific — each adapter's `config-map.json` names it under `secret_env` (e.g. jira's is `ACLI_TOKEN`; github currently declares none), and its `ADAPTER.md` explains the one-time login it needs beyond that. `validate_config` also checks that every name an adapter lists there is actually *present* in `os.environ` — set, non-empty — reporting it by name if not, the same way it reports a missing required config key. This is presence, not liveness.
 
 ## Retiring the `env` block
 
-Shipyard used to be configured through the `env` block of `.claude/settings.json`. There is no converter: the move is by hand, and `validate_config` is the worklist. It reports every retired variable that is still set by name, together with the config key that variable now resolves to, and reports an `SY_*` name that matches no setting at all too (a typo, or something stale). Move each value to the key the table below names — `.shipyard/config.json` for shared values, `.shipyard/config.local.json` for per-person ones — then unset the variable and delete the key from the `env` block: leaving both in place is a deliberate hard failure. The credential is the one row that does not move; it stays in the environment. `/sy:init-repo` walks all of this interactively.
-
-The mapping:
-
-| Retired variable | Config key |
-|---|---|
-| `SY_TRACKER` | `tracker` |
-| `SY_BACKLOG_COLNAME` | `columns.backlog` |
-| `SY_READY_COLNAME` | `columns.ready` |
-| `SY_IN_PROGRESS_COLNAME` | `columns.in_progress` |
-| `SY_IN_REVIEW_COLNAME` | `columns.in_review` |
-| `SY_DONE_COLNAME` | `columns.done` |
-| `SY_WORKTREE_ROOT` | `worktree.root` |
-| `SY_MEMORY_DIR` | `memory.dir` |
-| `SY_DEBUG_EVALS` | `debug.evals` |
-| `SY_CI_POLL_TIMEOUT` | `ci.poll_timeout` |
-| `SY_FRONTIER_MODEL` | `models.tiers.frontier` |
-| `SY_FRONTIER_FALLBACK` | `models.tiers.frontier_fallback` |
-| `SY_IMAGE_MODEL` | `models.agents.img-inspector.model` |
-| `SY_DEBATE_MODEL` | `models.agents.debate.model` |
-| `ACLI_EMAIL` | `tracker_config.email` |
-| `ACLI_SITE` | `tracker_config.site` |
-| `ACLI_PROJECT` | `tracker_config.project` |
-| `SY_GH_PROJECT` | `tracker_config.project` |
-| `SY_GH_REPO` | `tracker_config.repo` |
-| `ACLI_TOKEN` | **stays in the environment** |
+Shipyard used to be configured through the `env` block of `.claude/settings.json`. There is no converter: the move is by hand, and `validate_config` is the worklist. It reports every retired variable that is still set by name, together with the config key that variable now resolves to, and reports an `SY_*` name that matches no setting at all too (a typo, or something stale). Move each value to the key it names — `.shipyard/config.json` for shared values, `.shipyard/config.local.json` for per-person ones — then unset the variable and delete the key from the `env` block: leaving both in place is a deliberate hard failure. `ACLI_TOKEN` does not move: it stays in the environment. `/sy:init-repo` walks all of this interactively.
 
 ### Why a set variable is an error rather than an override
 
@@ -268,7 +229,7 @@ The boundary is **the next dispatch**. Workers already running keep what they we
 
 `/sy:ship` stamps the config fingerprint into its recorded state alongside its pinned base/head SHAs, and a mismatch at a fix round stops the run rather than continuing on quietly changed settings — a reviewer whose model changed between rounds invalidates the comparison the gate exists to make.
 
-The preflight cache invalidates itself: its fingerprint folds in the resolved config, so a changed setting is a cache miss and the next tracker call re-verifies liveness for real.
+A changed setting also invalidates the preflight cache.
 
 ## Preflight: presence isn't liveness
 

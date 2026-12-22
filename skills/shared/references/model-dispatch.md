@@ -12,7 +12,7 @@ Claude Code allows three levels of subagent nesting, and the cap is silent. An a
 
 So an agent may be instructed to dispatch only when every path that reaches it lands at depth 1 or 2. Count the path, not the intent: `/sy:ship` → `sy:ship-gate` (1) → `sy:gate` (2) → `sy:repo-review` (3) puts the reviewer at the cap, which is why it dispatches nothing and `sy:gate` refutes its candidates instead. A `fork` spends a level like any other dispatch, so dispatching `sy:gate` from a forked worker puts gate itself at the cap and costs it every `sy:hunt` it was going to run, with no sign in its verdict that depth was the reason.
 
-An agent that hits this reports it as the structural fact it is, never as a transient. "Nested dispatch is unreliable under load" reads as bad luck and invites a retry that cannot work; a finding whose confidence is lower because nothing could ever check it must say so in those terms, so the caller can check it one level up.
+An agent that hits this reports it as the structural fact it is, never as a transient. A finding whose confidence is lower because nothing could ever check it must say so in those terms, so the caller can check it one level up.
 
 ## Waiting on a dispatch
 
@@ -24,7 +24,7 @@ A dispatched agent or a `run_in_background` command announces its own completion
 
 The `dispatch_check` SubagentStop hook compares each Shipyard agent's dispatched model and effort with what its transcript shows served, and records a mismatch in `dispatch_mismatches` on the `usage_summarize` roll-up and through `report_problem`. An effort served at the runtime's ceiling (`models.max_effort`, `docs/configuration.md` § The effort ceiling) is not a mismatch. Before a report says an agent ran at the requested model, read `dispatch_mismatches`: an entry for that agent means stop and investigate.
 
-The `validate_config` tool fails when `CLAUDE_CODE_SUBAGENT_MODEL` or `CLAUDE_CODE_EFFORT_LEVEL` is set, so the common causes are caught at the front door rather than discovered in accounting.
+`validate_config` fails when `CLAUDE_CODE_SUBAGENT_MODEL` or `CLAUDE_CODE_EFFORT_LEVEL` is set.
 
 ## Unavailability falls back once, and says so
 

@@ -4,7 +4,7 @@ A roadmap, plan, or spike verdict can look settled to the session that wrote it 
 
 ## When to run it
 
-Every `/sy:plan` roadmap, every `/sy:spike` verdict, every `/sy:mvp` harvest decomposition, and every `/sy:whiteboard` leading decision before it converges runs at least one `sy:debate` pass over its core design decision before it reaches sign-off and becomes durable — unconditionally, not gated on whether the decision already presents as a genuine two-sided fork. The author's own judgment that the call is settled is exactly what this catches: under the old conditional bar, the pass ran only when a session already suspected it was wrong, which is when it was least needed. There is no size or reversibility floor below which the pass is skipped. `/sy:spec` and `/sy:doit` take theirs from `spec.debate`, as `/sy:spec` §3 says.
+Every `/sy:plan` roadmap, every `/sy:spike` verdict, every `/sy:mvp` harvest decomposition, and every `/sy:whiteboard` leading decision before it converges runs at least one `sy:debate` pass over its core design decision before it reaches sign-off and becomes durable — unconditionally, not gated on whether the decision already presents as a genuine two-sided fork. The author's own judgment that the call is settled is exactly what this catches. There is no size or reversibility floor below which the pass is skipped. `/sy:spec` and `/sy:doit` take theirs from `spec.debate`.
 
 Run it after the normal research pass (sweep/seam/trace as applicable), so the debate argues over gathered evidence rather than speculation. A fork that surfaced mid-research and was already debated needs no second pass at sign-off — one recorded pass over the core decision is the bar, not one per decision. A call that turns only on something the user can weigh still ends in a `Question` — the pass still runs, and the debate sharpens that question rather than replacing it.
 
@@ -17,7 +17,7 @@ Dispatch `sy:debate` once, foreground, with, in the prompt itself:
 
 Pass `model` (e.g. the frontier tier, as `agent_model {"name": "debate", "model": "frontier"}` reports it) for a fork whose blast radius justifies the extra cost; the floor is `models.agents.debate.min_model` because this is a judgment task, not a lookup.
 
-Under `spec.debate: adversary`, `/sy:spec` and `/sy:doit` dispatch one `sy:debater` instead: adversary mode, foreground, with the plan's approach and why pasted as the opening argument. Read its `ARGUMENT` as `CONTESTED`.
+Where the pass comes from `spec.debate` and it is `adversary`, dispatch one `sy:debater` instead: adversary mode, foreground, with the plan's approach and why pasted as the opening argument. Read its `ARGUMENT` as `CONTESTED`.
 
 ## Hand it back
 

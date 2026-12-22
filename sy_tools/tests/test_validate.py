@@ -1320,11 +1320,28 @@ def test_a_docs_mcp_reference_that_lost_its_fallback_is_refused(tmp_path, monkey
     assert any("fallback" in error for error in errors), f"dropping {dropped!r} must be refused: {errors}"
 
 
-def test_dispatch_declarations_catch_drift_both_ways(monkeypatch):
+def _word_count():
     spec = importlib.util.spec_from_file_location("word_count", REAL_ROOT / "scripts" / "word_count.py")
     assert spec is not None and spec.loader is not None
-    word_count = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(word_count)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_an_over_baseline_phase_is_told_to_cut_not_to_rerecord(tmp_path, monkeypatch):
+    word_count = _word_count()
+    baseline = word_count.take_baseline(REAL_ROOT, REAL_ROOT)
+    baseline["phases"]["skill:ci"]["total"] -= 1
+    path = tmp_path / "word_baseline.json"
+    path.write_text(json.dumps(baseline), encoding="utf-8")
+    monkeypatch.setattr(word_count, "BASELINE", str(path))
+    [error] = [e for e in word_count.budget_errors(REAL_ROOT) if e.startswith("skill:ci loads")]
+    assert "cut words" in error and "owner's approval" in error, error
+    assert "--write-baseline" not in error, error
+
+
+def test_dispatch_declarations_catch_drift_both_ways(monkeypatch):
+    word_count = _word_count()
     phases = word_count.phase_counts(REAL_ROOT)["phases"]
     dropped = next((p for p in word_count.DISPATCHES if p != "skill:doit" and phases.get(p, {}).get("named")), None)
     assert dropped, "no declared phase names an agent, so an undeclared one cannot be exercised"

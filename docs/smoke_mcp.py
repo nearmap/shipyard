@@ -14,7 +14,8 @@ Verbs exercised: preflight, create-issue, create-child, get-issue, update-issue,
   attach-artifact, type-convert, attachment-download, attachment-update.
 
 Also exercised, serving no canonical verb: `plan_file` — posted a two-part plan comment and recovered
-its agent-facing half off the live tracker, which is the only place that round trip is really proven.
+its agent-facing half off the live tracker, which is the only place that round trip is really proven; and
+`report-ledger`, whose second entry must keep what the first one recorded.
 
 Cleanup: created issues are left in place unless SMOKE_CLEANUP=1 moves them to `done`; the canonical
 verb surface has no delete verb, so removal is manual. Nothing this run did not create is touched.
@@ -51,6 +52,24 @@ SMOKE_LABEL = "documentation"
 one would hide a typo in a real caller."""
 REFUSAL_MARKER = "a kind this adapter does not support"
 STATUSES = ("backlog", "ready", "in-progress", "in-review", "done")
+
+LEDGER_FIRST: dict[str, Any] = {
+    "version": 1,
+    "rigour": "quick",
+    "phase": "INTAKE",
+    "sign_off": "none",
+    "comment_mode": "live",
+    "layers": {},
+    "brief": "Smoke-test brief with `code`, some_name and </details>. Safe to delete.",
+    "style_contract": None,
+    "record_extras": [],
+    "decisions": [],
+    "assumptions": [],
+    "artifacts": [],
+    "data": [],
+    "checks": [],
+    "head": None,
+}
 
 PLAN_HUMAN = "# Execution Plan v2\nSupersedes: v1\n\nTL;DR: smoke-test plan comment. Safe to delete."
 """The human half of a plan comment, in the shape `skills/spec/SKILL.md` §7 writes one.
@@ -112,7 +131,7 @@ VERB_TOOLS: dict[str, str] = {
 
 REQUIRED_TOOLS = frozenset(VERB_TOOLS.values())
 
-NON_VERB_SMOKED_TOOLS = frozenset({"plan_file"})
+NON_VERB_SMOKED_TOOLS = frozenset({"plan_file", "report-ledger"})
 """Tools this scenario drives live that serve no canonical verb, so `VERB_TOOLS` cannot name them.
 
 Kept out of `REQUIRED_TOOLS`, whose length is the count of unique verb-serving tools: unioning one in
@@ -123,7 +142,7 @@ would corrupt that figure and the self-test that pins it. It is unioned in only 
 looks like after a real tracker's rich-text round trip, which no fixture can stand in for. Its live call
 does write a file — but under the *throwaway issue's* own scratch directory, keyed by an issue this run
 created, so it touches nothing of the operator's the way a live `scratch_dir`, `memory_add` or
-`get_config` `reload` call would."""
+`get_config` `reload` call would. `report-ledger` is here for the same reason: it reads its own last comment back."""
 
 UNEXERCISED_TOOLS = frozenset(
     {
@@ -363,6 +382,17 @@ class Smoke:
         )
 
         await self._plan_file(second)
+        await self._report_ledger(third)
+
+    async def _report_ledger(self, issue: str) -> None:
+        """Post two ledger entries; the second names one field, so it needs the first one's snapshot read back."""
+        for human, fields in (("Smoke-test brief.", LEDGER_FIRST), ("Smoke-test plan.", {"phase": "PLAN"})):
+            args = {"issue": issue, "human": human, "fields": fields}
+            posted = await self.call_tool("report-ledger", "report-ledger", args)
+            if posted is None:
+                return
+            recorded = (posted.get("version"), posted.get("phase"))
+            self.check("report-ledger", recorded == (1, fields["phase"]), f"recorded {recorded}")
 
     async def _plan_file(self, issue: str) -> None:
         """Post a real two-part plan comment, then prove `plan_file` recovers its agent-facing half.

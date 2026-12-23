@@ -14,6 +14,8 @@ import threading
 
 import pytest
 
+from sy_tools import server
+from sy_tools.tests.test_report_ledger import FIRST
 from sy_tools.tracker import TIMEOUT_SECONDS, TrackerError
 from sy_tools.tracker.github import adapter
 
@@ -898,6 +900,24 @@ async def test_get_issue_with_a_heading_returns_only_the_newest_comment_under_it
 
     assert [c["id"] for c in read["comments"]] == ["IC_2"], read["comments"]
     assert (read["comments_total"], read["comments_matching"]) == (4, 2), read
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("newline", ["\n", "\r\n"], ids=["as posted", "edited in a browser"])
+async def test_a_ledger_snapshot_survives_the_round_trip(monkeypatch, board, newline):
+    monkeypatch.setattr(server.tracker, "adapter", adapter.GithubAdapter)
+    view = {**_issue_view(), "comments": []}
+    fake = _install(monkeypatch, _json(view), _json(_items()), (0, COMMENT_URL, ""))
+    await server.report_ledger("7", "The brief.", FIRST)
+    stored = {"id": "IC_1", "author": {"login": "octocat"}, "createdAt": "", "body": fake.calls[-1][-1]}
+
+    view["comments"] = [{**stored, "body": stored["body"].replace("\n", newline)}]
+    fake = _install(monkeypatch, _json(view), _json(_items()), (0, COMMENT_URL, ""))
+    await server.report_ledger("7", "The plan.", {"phase": "PLAN"})
+
+    posted = server._ledger_snapshot(fake.calls[-1][-1])
+    assert posted is not None, fake.calls[-1]
+    assert posted.model_dump(by_alias=True) == {"schema": "shipyard.report_ledger.v1", **FIRST, "phase": "PLAN"}
 
 
 @pytest.mark.anyio

@@ -28,4 +28,4 @@ The person has not seen a private publish until you tell them it is ready.
 
 ## Comments
 
-Every turn starts by reading every comment and reply on the board. In live mode, answer each one before anything else except starting the first pass; in collect mode, hold them (`review.md` § Comment modes).
+Every turn starts by reading every comment and reply on the board. Once the first pass has started, handle them by `review.md` § Comment modes.

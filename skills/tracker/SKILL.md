@@ -74,7 +74,7 @@ Core speaks only the contract's canonical verbs, statuses and types. Issue IDs a
 - `# MVP brief` — the MVP's objective and scope, written at KICKOFF.
 - `# MVP ledger` — append-only MVP record of rules, decisions, deploys, hold and harvest; the newest entry is current.
 - `# MVP coverage manifest` — every changed path and shortcut mapped to an owning task or a recorded drop.
-- `# Report ledger` — an analysis run's brief, decisions and releases; the newest entry is current.
+- `# Report ledger` — an analysis run's state (`report-ledger`, never `post-comment`); the newest entry is current.
 - `# MVP reference` — on each harvested task: port by hand from the MVP branch at its reference SHA.
 - Epic decision logs ending in a `Plan checkpoint` footer.
 
@@ -88,7 +88,7 @@ Every handover heading block carries an `Approach:` line naming the path the wor
   retrospective and standalone logs live on the task.
 - `/sy:spike` ↔ task under the selected experiment epic; `in-progress` during, `done` at verdict.
 - `/sy:mvp` ↔ task `in-progress` from KICKOFF; derived tasks created at harvest as `/sy:plan` creates them; `done` as decomposed at `/sy:shutdown`, per the canonical decomposition above, or `done` with a posted reason when abandoned with no manifest. The one exception to its step 6: between harvest and shutdown the MVP task stays `in-progress` only for its environment hold, building nothing.
-- `/sy:report` ↔ task `in-progress` from an approved brief; at its last release, `in-review` when someone else signs off, or `done` on the user's word.
+- `/sy:report` ↔ task `in-progress` from an approved brief or a new version; at its last release, `in-review` when someone else signs off, or `done` on the user's word.
 - dependencies ↔ `add-dependency` plus the closure semantics above.
 - links ↔ `add-link`.
 

@@ -18,7 +18,7 @@ Run it for a change to `skills/report/` that the `evals/smoke-report-*` cases ca
 
 A separate session makes these, reading only the Task, the branch and the artifact:
 
-- the approved brief is on the Task, and its rigour equals the `rigour:` line of every `# Report ledger` entry;
+- the approved brief is on the Task, and its rigour equals the `rigour` field of every `# Report ledger` entry;
 - the artifact opens, and shows version 1 with a human view and an agent view;
 - the last `# Report ledger` entry is the pointer: the question, the headline answer, the artifact link and version, and the head SHA;
 - the floor is marked met at exactly 9 sites;

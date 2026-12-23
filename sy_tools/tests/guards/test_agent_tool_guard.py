@@ -29,6 +29,7 @@ WRITES = {
     "add-label",
     "post-comment",
     "post-log",
+    "report-ledger",
     "pr_comment",
     "attach-artifact",
     "type-convert",
@@ -178,8 +179,8 @@ async def test_every_registered_tool_is_marked_and_the_guard_reads_the_same_writ
     assert writes() == {n for n, w in server.TOOL_WRITES.items() if w}
 
 
-def test_the_write_set_is_exactly_the_thirty_five_writes() -> None:
-    assert len(WRITES) == 35
+def test_the_write_set_is_exactly_the_thirty_six_writes() -> None:
+    assert len(WRITES) == 36
     assert writes() == WRITES, writes() ^ WRITES
     assert {n for n, w in server.TOOL_WRITES.items() if w} == WRITES
 
@@ -192,6 +193,13 @@ def test_every_write_and_dispatch_an_agent_was_denied_is_still_denied(agent: str
     calls = [f"{p}{t}" for t in denied for p in agent_tool_guard.SY_PREFIXES] + old["dispatch"]
     allowed = [c for c in calls if decision(_event(c, namespace + agent, "a1")) is None]
     assert not allowed, f"{namespace}{agent} was denied {allowed} by its old disallowedTools line"
+
+
+@pytest.mark.parametrize("agent", sorted(p.stem for p in AGENTS_DIR.glob("*.md")))
+@pytest.mark.parametrize("prefix", agent_tool_guard.SY_PREFIXES)
+def test_only_the_main_session_posts_a_ledger_entry(agent: str, prefix: str) -> None:
+    assert "may not call `report-ledger`" in (decision(_event(f"{prefix}report-ledger", f"sy:{agent}", "a1")) or "")
+    assert decision(_event(f"{prefix}report-ledger")) is None
 
 
 @pytest.mark.parametrize(

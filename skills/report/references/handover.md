@@ -37,13 +37,13 @@ When the person says release, build the page, the agent view and the outputs bun
 - `sy:img-inspector` over every figure and the built page;
 - a redaction grep over the page, the agent view and every file in the bundle, for absolute home paths and for the identifiers that the brief's doc-purpose rule keeps from this reader. Ask the person for that list when the reader is outside the team.
 
-Fix what they find as an ordinary BUILD change, then run the checks once more. List anything still failing in the record's caveats, with its reason.
+Fix what they find as an ordinary BUILD change, then run the checks once more. A remaining redaction hit blocks publishing and attaching. List any other failure in the record's caveats, with its reason.
 
 ## Release
 
 1. Commit the whole analysis folder: every script, the templates, `report.md`, `fill.py`, `render.py` and `run.sh`, and nothing from the scratch `data/` folder. When the host repo wants a PR for the analysis code, open it through `/sy:pr`; otherwise the commit on the task branch is the reference.
 2. Republish the artifact as version <n>. Share or upload it only to a destination the person names.
 3. When the brief's hand-over reader is anyone but the person, attach the outputs bundle to the Task with `attach-artifact`: a zip of `out/`, `figs/`, the scripts, `run.sh`, `report.md`, each rendered page and the agent view. Check first that no script holds an absolute path. When the tracker takes only text attachments, attach the agent view and ask the person where the zip goes.
-4. After the publish, post the pointer as the last `# Report ledger` entry, once its numbers pass the claims reader. `human` is the heading, the question, the headline answer and the artifact link. `agent_detail` is the snapshot with the artifact version, head SHA, dataset paths and hashes, and the agent view's URL.
+4. After the publish, post the pointer as the last `# Report ledger` entry, once its numbers pass the claims reader. `human` is the question, the headline answer and the artifact link. `fields` adds the agent view to `artifacts`, and sets `sign_off` to `awaited` when step 5 sets `in-review`.
 5. When the person names more to come, the Task stays `in-progress`. Otherwise `set-status` it `in-review` when someone else signs off, or `done` on the person's word.
 6. Suggest `/sy:shutdown <task>` only after the person says the scratch data may go: a follow-up often reuses it.

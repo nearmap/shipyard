@@ -125,6 +125,12 @@ MUTATING_GIT = {
     "update-ref",
     "filter-branch",
 }
+GIT_LISTING_WORDS = {"worktree": {"list"}, "stash": {"list", "show"}}
+GIT_LIST_MODE_FLAGS = {"-l", "--list", "--contains", "--no-contains", "--merged", "--no-merged", "--points-at"}
+"""The `git tag` and `git branch` flags that make an operand a pattern or commit to list by, not a ref to create."""
+_GIT_LISTING_FLAG = re.compile(
+    r"-a|--all|-r|--remotes|-vv?|--verbose|--show-current|-n\d*|--(?:sort|format)=.*|--(?:no-)?column", re.S
+)
 MUTATING_GH = {
     "pr": {
         "merge",
@@ -208,6 +214,9 @@ than narrowing it, which is why it is worth fixing here rather than deferring wi
 known gaps: this hook gates every review agent."""
 
 
+_REDIRECT = re.compile(r"(?:^|\s)(?:\d*>>?[&|]?|&>>?)(?:\s*[`)]*[^\s;&|)`]+)?")
+"""A redirect and its target, taken out of a segment before its operands are read."""
+_UNRESOLVED = "the repository scratch root could not be resolved, so no write is allowed; put the output in your report"
 _ADVISED = re.compile(r"\bsleep |\bgh (?:pr|api) ")
 """The commands `advisories.bash_warning` may have something to say about."""
 _STREAM_EDITOR = re.compile(
@@ -287,10 +296,6 @@ def under_scratch(path: str, cwd: str, root: Path | None) -> bool:
         return False
 
 
-def _sandbox(root: Path | None) -> str:
-    return str(root) if root else "the repository scratch directory, which could not be resolved"
-
-
 def decision(mode: str, tool: str, args: dict, cwd: str) -> str | None:
     """Return a deny reason, or None to allow."""
     root = scratch_root()
@@ -298,12 +303,9 @@ def decision(mode: str, tool: str, args: dict, cwd: str) -> str | None:
         path = args.get("file_path") or args.get("path") or args.get("notebook_path") or ""
         if mode in SANDBOX_WRITE_MODES and path and under_scratch(path, cwd, root):
             return None
-        if mode in RETRO_WRITE_MODES:
-            return _retro_write_reason(mode, path, cwd)
-        return (
-            f"{mode} is source-read-only; a sandbox-write mode ({', '.join(sorted(SANDBOX_WRITE_MODES))}) may "
-            f"write only under {_sandbox(root)}"
-        )
+        if mode in RETRO_WRITE_MODES and path and _is_retro_output(mode, path, cwd):
+            return None
+        return f"{mode} review: {_write_reason(mode, path, path, root)}"
     if tool != "Bash":
         return None
     return _classify_bash(str(args.get("command", "")), mode, cwd, root)
@@ -346,22 +348,61 @@ def _mode_from_event(event: dict) -> str | None:
     return name if name in REVIEW_MODES else None
 
 
-def _retro_write_reason(mode: str, path: str, cwd: str) -> str | None:
-    retro = retro_root()
-    shape = RETRO_WRITE_SHAPES[mode]
-    if path and under_scratch(path, cwd, retro) and (Path(cwd) / path).resolve(strict=False).match(shape):
-        return None
-    where = str(retro) if retro else "the retro root, which could not be resolved"
-    return f"{mode} may write only {shape} under {where}"
+def _is_retro_output(mode: str, path: str, cwd: str) -> bool:
+    resolved = (Path(cwd) / path).resolve(strict=False)
+    return under_scratch(path, cwd, retro_root()) and resolved.match(RETRO_WRITE_SHAPES[mode])
+
+
+def _write_reason(mode: str, target: str, spelled: str, root: Path | None) -> str:
+    """Why `mode` may not write `target`, and the form of the same write this guard allows it.
+
+    `spelled` is the write as the call has it: a redirect with its operator, or the path a write tool was given.
+    """
+    if mode in RETRO_WRITE_MODES:
+        retro = retro_root()
+        if retro is None:
+            return "the retro root could not be resolved, so no write is allowed; put the output in your report"
+        return f"write only your one output file, `{RETRO_WRITE_SHAPES[mode]}` under {retro}, with the `Write` tool"
+    if mode not in SANDBOX_WRITE_MODES:
+        return "this agent writes no files; pipe the output to the next command, or put it in your report"
+    if root is None:
+        return _UNRESOLVED
+    if "$" in spelled or "`" in spelled:
+        return f"the guard does not expand `$` or a backtick in a write target; write the path out in full under {root}"
+    if not Path(target).is_absolute():
+        in_code = (
+            "; if that `>` is inside code, put the code in a file with the `Write` tool, then run the file"
+            if ">" in spelled
+            else ""
+        )
+        return f"the write target `{target}` is relative; write the path out in full under {root}{in_code}"
+    return (
+        f"`{target}` is not under {root}; write there, and if your brief named another folder, return the path you used"
+    )
+
+
+def _command_reason(cmd: str, mode: str, root: Path | None) -> str:
+    reason = f"{cmd} mutates files"
+    if mode not in SANDBOX_WRITE_MODES:
+        return reason
+    if root is None:
+        return f"{reason}; {_UNRESOLVED}"
+    if cmd == "rm":
+        return f"{reason}; run plain `rm` with every operand written out in full, inside {root}"
+    return (
+        f"{reason}; create a file with the `Write` tool, or extract a tree with "
+        f"`git archive <sha> | tar -x -C <path>`, either one under {root}"
+    )
 
 
 def _classify_bash(command: str, mode: str, cwd: str, root: Path | None) -> str | None:
     if _edits_in_place(command):
-        return f"{mode} review: in-place edit mutates files"
+        allowed = f"; change a file under {root} with the `Edit` tool" if mode in SANDBOX_WRITE_MODES and root else ""
+        return f"{mode} review: in-place edit mutates files{allowed}"
     for segment in re.split(r"[;&|\n]+", command):
         if mode in SANDBOX_WRITE_MODES and _removes_only_inside(segment, cwd, root):
             continue
-        reason = _segment_reason(segment)
+        reason = _segment_reason(segment, mode, root)
         if reason:
             return f"{mode} review: {reason}"
     # Shell redirection is allowed to /dev/null, and for a sandbox-write mode to the resolved sandbox root.
@@ -369,8 +410,8 @@ def _classify_bash(command: str, mode: str, cwd: str, root: Path | None) -> str 
     # close on one, and a leading `` `mktemp` `` opens on one -- so both ends are consumed outside the
     # captured class rather than trimmed off it after the fact. A trailer *inside* the target survives
     # (`"$(... 2>/dev/null)/suffix"`), so the class still excludes `)`/backtick, not just skips leading ones.
-    for operator, target in re.findall(r"(?:^|\s)(\d*>>?[&|]?|&>>?|\btee\s+(?:-a\s+)?)\s*[`)]*([^\s;&|)`]+)", command):
-        target = target.strip("\"'")
+    for match in re.finditer(r"(?:^|\s)(\d*>>?[&|]?|&>>?|\btee\s+(?:-a\s+)?)\s*[`)]*([^\s;&|)`]+)", command):
+        operator, target = match[1], match[2].strip("\"'")
         # Only `>&`/`2>&` *plus* a bare-digit target is fd duplication; `2>1` writes a file named `1`,
         # and `>& out` writes a file named `out`. The `[&|]` also covers `>|`/`n>|` clobber-override and
         # the `2>&-` fd-close form.
@@ -378,10 +419,7 @@ def _classify_bash(command: str, mode: str, cwd: str, root: Path | None) -> str 
             continue
         if mode in SANDBOX_WRITE_MODES and under_scratch(target, cwd, root):
             continue
-        return (
-            f"{mode} review: shell redirection is allowed only to /dev/null, or for a sandbox-write mode "
-            f"({', '.join(sorted(SANDBOX_WRITE_MODES))}) under {_sandbox(root)}"
-        )
+        return f"{mode} review: {_write_reason(mode, target, match[0], root)}"
     return None
 
 
@@ -392,7 +430,7 @@ def _edits_in_place(command: str) -> bool:
     )
 
 
-def _segment_reason(segment: str) -> str | None:
+def _segment_reason(segment: str, mode: str, root: Path | None) -> str | None:
     tokens = _tokens(segment)
     i = 0
     while i < len(tokens):
@@ -407,11 +445,11 @@ def _segment_reason(segment: str) -> str | None:
     cmd = tokens[i].lstrip("\\").rsplit("/", 1)[-1]
     rest = tokens[i + 1 :]
     if cmd in MUTATING_COMMANDS:
-        return f"{cmd} mutates files"
+        return _command_reason(cmd, mode, root)
     if cmd == "git":
-        sub = _git_subcommand(rest)
-        if sub in MUTATING_GIT:
-            return f"git {sub} mutates the checkout or git state"
+        words = _git_words(rest)
+        if words and words[0] in MUTATING_GIT and not _lists_only(segment, i):
+            return f"git {words[0]} mutates the checkout or git state"
     if cmd in REMOTE_BODY_FLAGS or cmd == "gh":
         return _remote_reason(cmd, rest)
     if cmd == "find":
@@ -466,7 +504,7 @@ def _remote_reason(cmd: str, rest: list[str]) -> str | None:
 
 def _removes_only_inside(segment: str, cwd: str, root: Path | None) -> bool:
     """An `rm` whose every operand is strictly inside the sandbox root: how a sandbox mode clears build outputs."""
-    tokens = _tokens(re.sub(r"(?:^|\s)(?:\d*>>?[&|]?|&>>?)(?:\s*[`)]*[^\s;&|)`]+)?", " ", segment))
+    tokens = _tokens(_REDIRECT.sub(" ", segment))
     operands = [t for t in tokens[1:] if not t.startswith("-")]
     return (
         root is not None
@@ -517,7 +555,36 @@ def _flag_value(rest: list[str], flags: tuple[str, ...]) -> str | None:
     return None
 
 
-def _git_subcommand(rest: list[str]) -> str | None:
+def _lists_only(segment: str, git: int) -> bool:
+    """Whether the `git` call at word `git` of `segment` is a form that only lists worktrees, stashes, tags or branches.
+
+    A `tag` or `branch` operand names a ref to create unless a list-mode flag is present. One may be missing when a
+    separator inside quotes ended the segment early, which leaves its quotes unbalanced: that needs the flag too.
+    """
+    words = _tokens(_REDIRECT.sub(" ", segment))
+    if any(w.endswith("xargs") for w in words[:git]):
+        return False
+    sub, *args = _git_words(words[git + 1 :]) or [""]
+    if sub in GIT_LISTING_WORDS:
+        return bool(args) and args[0] in GIT_LISTING_WORDS[sub]
+    if sub not in {"tag", "branch"}:
+        return False
+    flags = [a for a in args if a.startswith("-")]
+    if not all(f in GIT_LIST_MODE_FLAGS or _GIT_LISTING_FLAG.fullmatch(f) for f in flags):
+        return False
+    return any(f in GIT_LIST_MODE_FLAGS for f in flags) or (flags == args and _balanced(segment))
+
+
+def _balanced(segment: str) -> bool:
+    try:
+        shlex.split(segment)
+    except ValueError:
+        return False
+    return True
+
+
+def _git_words(rest: list[str]) -> list[str]:
+    """The subcommand and what follows it, with git's own global flags stepped over."""
     i = 0
     while i < len(rest):
         tok = rest[i]
@@ -527,8 +594,8 @@ def _git_subcommand(rest: list[str]) -> str | None:
         if tok.startswith("-"):
             i += 1
             continue
-        return tok
-    return None
+        return rest[i:]
+    return []
 
 
 def _self_test() -> None:
@@ -822,6 +889,48 @@ def _run_cases(root: Path) -> None:
                 "perl -pi -e 's/a/b/' src/a.py",
                 "perl -0pi.bak -e 's/a/b/' src/a.py",
                 "perl -i -pe 's/a/b/' src/a.py",
+            )
+        ],
+        *[
+            (mode, "Bash", {"command": shape.format(form)}, False)
+            for mode in sorted(REVIEW_MODES)
+            for shape in ("git {}", "git {} | head -5", "git {} 2>/dev/null", "git -C /repo {}", "git {} 2>&1 | wc -l")
+            for form in (
+                "worktree list --porcelain",
+                "stash list",
+                "stash show -p",
+                "tag",
+                "tag -l 'v1*'",
+                "tag -n3 --sort=-creatordate",
+                "tag --contains HEAD --no-contains v1",
+                "branch -a -vv",
+                "branch --show-current",
+                "branch -r --merged origin/main",
+                "branch --format='%(refname) %(upstream)'",
+            )
+        ],
+        ("gate", "Bash", {"command": "git tag -l --format='a|b'"}, False),
+        *[
+            ("gate", "Bash", {"command": command}, True)
+            for command in (
+                "git tag NAME",
+                "git tag NAME 2>/dev/null",
+                "git tag --sort=refname NAME",
+                "git tag --format=X NAME",
+                "git tag -d NAME",
+                "git branch NAME",
+                "git branch -v NAME",
+                "git branch -vv NAME",
+                "git branch --sort=refname NAME",
+                "git branch -D NAME",
+                "git branch --list -D NAME",
+                "git branch -m OLD NEW",
+                "git stash pop",
+                "git worktree remove /tmp/x",
+                "git tag -l | xargs git tag",
+                # The quoted separator ends the segment before the operand that makes these writes.
+                "git tag --format='a|b' NAME",
+                "git branch --format='a|b' NAME",
             )
         ],
         # A later `i` at a word end is not the in-place flag.

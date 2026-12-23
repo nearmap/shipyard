@@ -143,6 +143,102 @@ def test_a_read_only_review_mode_is_refused_a_write_even_inside_the_sandbox_root
     assert review_guard.decision("sweep", "Bash", {"command": "grep -rn x skills/"}, cwd=cwd) is None
 
 
+@pytest.mark.parametrize(
+    ("mode", "tool", "call", "says", "then"),
+    [
+        ("sweep", "Bash", "echo x > {root}/a.md", ["writes no files", "in your report"], None),
+        ("sweep", "Write", "{root}/a.md", ["writes no files", "in your report"], None),
+        ("session-read", "Bash", "echo x > /tmp/a", ["`*/facets/facets-*.json`", "`Write`"], ("Write", "{retro}")),
+        ("session-read", "Write", "/tmp/a.json", ["`*/facets/facets-*.json`", "`Write`"], ("Write", "{retro}")),
+        ("gate", "Bash", "S={root}; echo x > $S/a", ["does not expand", "in full"], ("Bash", "echo x > {root}/a")),
+        ("gate", "Bash", "echo x > `mktemp`", ["does not expand", "in full"], ("Bash", "echo x > {root}/a")),
+        ("gate", "Bash", "echo x | tee out", ["`out` is relative", "in full"], ("Bash", "echo x | tee {root}/out")),
+        ("gate", "Bash", "python -c 'print(1 > 0)'", ["inside code", "`Write`"], ("Write", "{root}/a.py")),
+        ("gate", "Write", "a.md", ["`a.md` is relative", "in full"], ("Write", "{root}/a.md")),
+        ("gate", "Bash", "echo x > /tmp/a", ["is not under", "return the path"], ("Bash", "echo x > {root}/a")),
+        ("gate", "Edit", "/tmp/a", ["is not under", "return the path"], ("Edit", "{root}/a")),
+        ("gate", "Bash", "cp a b", ["`Write`"], ("Write", "{root}/b")),
+        ("gate", "Bash", "cp -r a b", ["`git archive <sha> |"], ("Bash", "git archive HEAD | tar -x -C {root}/t")),
+        ("gate", "Bash", "S={root}; rm -r $S/t", ["every operand", "in full"], ("Bash", "rm -r {root}/t")),
+        ("gate", "Bash", "sed -i s/a/b/ {root}/a", ["`Edit`"], ("Edit", "{root}/a")),
+    ],
+)
+def test_a_refused_write_names_the_form_its_mode_is_allowed(mode, tool, call, says, then, tmp_path, monkeypatch):
+    root, retro = tmp_path / "scratch" / "repo", tmp_path / "scratch" / "retro"
+    monkeypatch.setattr(review_guard, "scratch_root", lambda: root)
+    monkeypatch.setattr(review_guard, "retro_root", lambda: retro)
+
+    def decide(tool: str, call: str) -> str | None:
+        text = call.format(root=root, retro=retro / "run" / "facets" / "facets-1.json")
+        return review_guard.decision(mode, tool, {"command" if tool == "Bash" else "file_path": text}, cwd="/repo")
+
+    reason = decide(tool, call)
+    assert reason is not None and all(s in reason for s in says), reason
+    if then is None:
+        assert "`Write`" not in reason and str(root) not in reason, f"{mode} may write nothing: {reason}"
+    else:
+        assert decide(*then) is None, f"the advised {then} is itself refused"
+
+
+def test_an_in_place_edit_by_an_agent_that_writes_nothing_is_not_sent_to_edit():
+    reason = review_guard.decision("sweep", "Bash", {"command": "sed -i s/a/b/ a.py"}, cwd="/repo")
+    assert reason is not None and "Edit" not in reason, reason
+
+
+@pytest.mark.parametrize("tool", ["Bash", "Write"])
+def test_an_unresolved_root_is_named_as_the_cause(tool, monkeypatch):
+    monkeypatch.setattr(review_guard, "scratch_root", lambda: None)
+    args = {"command": "echo x > /tmp/a"} if tool == "Bash" else {"file_path": "/tmp/a"}
+    assert "could not be resolved" in (review_guard.decision("gate", tool, args, cwd="/repo") or "")
+
+
+@pytest.mark.parametrize(
+    "listing",
+    [
+        "worktree list",
+        "stash list",
+        "stash show",
+        *(
+            f"tag {f}".strip()
+            for f in ("", "-n", "-n2", "--sort=refname", "--column", "--no-column", "--format=%(refname)")
+        ),
+        *(f"branch {f}".strip() for f in ("", "-a", "--all", "-r", "--remotes", "-v", "-vv", "--verbose")),
+        *(
+            f"branch {f}"
+            for f in ("--show-current", "--sort=refname", "--column", "--no-column", "--format=%(refname)")
+        ),
+        *(f"{sub} {flag} new" for sub in ("tag", "branch") for flag in ("-l", "--list")),
+        *(
+            f"{sub} {flag} HEAD new"
+            for sub in ("tag", "branch")
+            for flag in ("--contains", "--no-contains", "--merged", "--no-merged", "--points-at")
+        ),
+    ],
+)
+def test_each_allowed_git_listing_changes_nothing(listing, tmp_path):
+    """The allowed forms are checked against git itself, so a flag that lets `new` be created cannot be listed."""
+
+    def git(*args: str) -> str:
+        config_args = ("-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false")
+        run = subprocess.run(["git", *config_args, *args], cwd=tmp_path, capture_output=True, text=True, check=True)
+        return run.stdout
+
+    def state() -> tuple[str, ...]:
+        return git("for-each-ref"), git("worktree", "list"), git("status", "--porcelain"), (tmp_path / "f").read_text()
+
+    git("init", "-q")
+    (tmp_path / "f").write_text("1")
+    git("add", "f")
+    git("commit", "-qm", "c")
+    (tmp_path / "f").write_text("2")
+    git("stash")
+    (tmp_path / "f").write_text("3")
+    before = state()
+    git(*listing.split())
+    assert state() == before
+    assert review_guard.decision("gate", "Bash", {"command": f"git {listing}"}, cwd="/repo") is None
+
+
 @pytest.mark.parametrize("mode", sorted(review_guard.SANDBOX_WRITE_MODES))
 @pytest.mark.parametrize(
     "command",

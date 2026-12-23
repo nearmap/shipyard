@@ -287,6 +287,14 @@ def test_a_question_saved_in_the_run_state_comes_back_on_the_resume_command(
     assert "cleared_question" not in server.run_state(key, {"next": "again"})
 
 
+def test_a_question_is_refused_under_a_resume_command_that_would_never_ask_it(scratch, checkout):
+    unmatchable = {"workflow": "doit", "resume_command": "/sy:doit fix the login"}
+    with pytest.raises(server.ToolError, match=r"'/sy:doit fix the login'.*fix-the-login"):
+        _save("fix-the-login", **unmatchable, pending_question=QUESTIONS)
+    assert server.run_state("fix-the-login")["state"] is None, "the refused write saves nothing"
+    _save("fix-the-login", **unmatchable)
+
+
 def test_a_question_saved_in_ship_state_comes_back_until_the_run_moves_on(scratch, checkout, monkeypatch, capsys):
     (scratch / "TASK-123").mkdir()
     shipped = scratch / "TASK-123" / run_state.SHIP_FILENAME

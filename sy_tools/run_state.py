@@ -78,7 +78,8 @@ def write(directory: Path, ticket: str, fields: dict[str, Any]) -> dict[str, Any
 
     `decisions` only appends: an entry already recorded is skipped, and a write never drops one. Every other
     field a write names, a list included, replaces the stored value whole. A write that does not name
-    `pending_question` drops the stored one: the run has moved past it.
+    `pending_question` drops the stored one: the run has moved past it. A question is saved only under a
+    `/sy:<workflow> <ticket>` resume command, the one form that asks it again.
     """
     unknown = sorted(set(fields) - set(CALLER_FIELDS))
     if unknown:
@@ -93,6 +94,14 @@ def write(directory: Path, ticket: str, fields: dict[str, Any]) -> dict[str, Any
     missing = [name for name in REQUIRED if not merged.get(name)]
     if missing:
         raise ValueError(f"a run-state needs {missing} before it can be written")
+    if fields.get("pending_question") is not None:
+        command = str(merged["resume_command"])
+        typed = RUN_COMMAND.match(command)
+        if typed is None or typed.group(2) != ticket:
+            raise ValueError(
+                f"resume_command {command!r} would never ask the saved question again: with a pending_question it "
+                f"must be `/sy:<workflow> {ticket}`, the run-state key"
+            )
     if decisions:
         merged["decisions"] = decisions
     if fields.get("pending_question") is None:
@@ -124,7 +133,8 @@ def check_questions(value: object) -> None:
     """Refuse a `pending_question` that a resume could not ask again.
 
     It is null, or a non-empty list of mappings, each with a non-empty `question` string, a non-empty `options` list
-    and a non-empty `context` string. Any other key is allowed.
+    and a non-empty `context` string. Each option is a non-empty string or a mapping with a non-empty `label`. Any other
+    key is allowed.
     """
     if value is None:
         return
@@ -136,12 +146,16 @@ def check_questions(value: object) -> None:
             and all(isinstance(q.get(name), str) and q[name].strip() for name in ("question", "context"))
             and isinstance(q.get("options"), list)
             and q["options"]
+            and all(
+                isinstance(label, str) and label.strip()
+                for label in (o.get("label") if isinstance(o, dict) else o for o in q["options"])
+            )
             for q in value
         )
     ):
         raise ValueError(
             "pending_question must be null or a non-empty list of {question, options, context}: a non-empty "
-            "'question' string, a non-empty 'options' list and a non-empty 'context' string"
+            "'question' string, a non-empty 'options' list of labels and a non-empty 'context' string"
         )
 
 

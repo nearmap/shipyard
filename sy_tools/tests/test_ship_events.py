@@ -362,6 +362,8 @@ QUESTION = {"question": "Raise the round budget?", "options": ["Raise", "Re-spec
         (QUESTION, False),
         ([], False),
         ([{**QUESTION, "options": []}], False),
+        ([{**QUESTION, "options": ["Raise", None]}], False),
+        ([{**QUESTION, "options": [{"label": " "}]}], False),
         ([QUESTION, {"question": "Raise?", "options": ["Raise"]}], False),
         ([{**QUESTION, "context": " "}], False),
         ([{**QUESTION, "question": ""}], False),

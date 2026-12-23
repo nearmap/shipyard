@@ -66,8 +66,8 @@ TICKET = re.compile(r"[A-Za-z][A-Za-z0-9_]*-\d+")
 RUN_COMMAND = re.compile(r"^\s*/sy:([a-z][a-z-]*)\s+(\S+)")
 ASK_AGAIN = (
     "pending question: after this command's own resume checks and before new work, ask it again through "
-    "AskUserQuestion with the same options, then act on its context. Drop it if those checks show it is out of date. "
-    "Clear it once answered."
+    "AskUserQuestion, its question and options word for word, then act on its context. Drop it if those checks show "
+    "it is out of date. Clear it once answered."
 )
 _SHIP_QUESTION = re.compile(r"^pending_question:\n *- ", re.MULTILINE)
 _TOP_KEY = re.compile(r"([A-Za-z_][\w-]*):(?:\s+(.*))?$")

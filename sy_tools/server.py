@@ -1682,8 +1682,9 @@ def run_state(
             "A first write needs workflow, resume_command and next. "
             "Write each rule or decision the user gives to `decisions` when it is given; it only appends. "
             "Every other named field, a list included, replaces the stored value whole. "
-            "`pending_question` is a question to ask again on resume: `context` is what a resume needs to act on the "
-            "answer (for a worker's return: its `reason`, findings and `PENDING_FIXES` path). A write without "
+            "`pending_question` is asked again on resume: save `question` and `options` exactly as put to the user, or "
+            "as they would be, each option with its label and description. `context` is what a resume needs to act on "
+            "the answer (for a worker's return: its `reason`, findings and `PENDING_FIXES` path). A write without "
             "`pending_question` clears it."
         ),
     ] = None,

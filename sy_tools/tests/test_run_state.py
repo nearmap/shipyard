@@ -236,7 +236,11 @@ def test_a_bad_config_costs_the_block_its_thread_limit_not_the_block(tmp_path, m
 
 QUESTIONS = [
     {"question": "Which scope?", "options": ["Narrow", "Wide, café"], "context": "round 2, findings.md"},
-    {"question": "Which owner?", "options": [{"label": "Us"}, {"label": "Them"}], "context": "after scope"},
+    {
+        "question": "Which owner?",
+        "options": [{"label": "Us", "description": "We run it."}, {"label": "Them", "description": "They run it."}],
+        "context": "after scope",
+    },
 ]
 
 

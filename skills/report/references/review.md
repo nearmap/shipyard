@@ -45,7 +45,7 @@ A comment that asks for new scope becomes a board change (`plan.md` § Changing 
 
 ## One session answers the comments
 
-At the start of each round, read `ticket_session {"ticket": "<task>"}`. When its `session_id` is not `$CLAUDE_CODE_SESSION_ID`, look in `ListAgents` for another session with its `name`: if listed, leave the round to it and tell the person; if not, it has ended, so go on. A GitHub issue has no record: tell the person to run only one session. Just before each reply, read the thread again, and do not reply when it already holds a reply after the person's last comment.
+At the start of each round, read `ticket_session {"ticket": "<task>"}`. When its `session_id` is not `$CLAUDE_CODE_SESSION_ID`, look in `ListAgents` for another session with its `name`: if listed, leave the round to it and tell the person; if not, it has ended, so go on. When the Task has no record, tell the person to run only one session. Just before each reply, read the thread again, and do not reply when it already holds a reply after the person's last comment.
 
 ## Comment modes
 

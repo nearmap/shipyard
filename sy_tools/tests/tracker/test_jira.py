@@ -671,7 +671,7 @@ async def test_a_ledger_snapshot_survives_the_rich_text_round_trip(credentials, 
     monkeypatch.setattr(server.tracker, "adapter", adapter.JiraAdapter)
     empty = {"comments": [], "startAt": 0, "total": 0}
     calls = _transport(monkeypatch, ISSUE, empty, (201, {"id": "1"}))
-    await server.report_ledger("PROJ-7", "The *brief*, in `code`.", FIRST)
+    await server.report_ledger("PROJ-7", "The *brief*, in `code`.\n\n````md\n```bash\nls\n```\n````", FIRST)
     stored = {"id": "1", "author": None, "created": "", "body": _sent(calls[-1])["body"]}
 
     calls = _transport(monkeypatch, ISSUE, {"comments": [stored], "startAt": 0, "total": 1}, (201, {"id": "2"}))

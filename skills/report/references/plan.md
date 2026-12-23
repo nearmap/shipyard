@@ -31,7 +31,7 @@ A full run starts on its own after its pilot (`build.md` § Background jobs), ex
 The cards can change at any point in the run. Record each change as a `report-ledger` decision with its reason, and update the cards:
 
 - **Added**: a new section, question, audience, target or data source amends the brief. Its card is marked `added: <reason>` and starts at the content layer, while the other sections stay at their layers. A new target or floor joins the list HANDOVER checks.
-- **Changed**: a change of goal, method or audience reopens only the cards it touches. Their numbers are computed again; the others keep theirs.
+- **Changed**: a change of goal, method or audience reopens only the cards it touches: set their `layers` to 1 in an entry with `phase` `PLAN`, the only phase that lowers a layer. Their numbers are computed again; the others keep theirs.
 - **Dropped**: the card stays, marked dropped.
 - **Reversed**: a new decision with its reason. The old card or decision stays, marked superseded.
 

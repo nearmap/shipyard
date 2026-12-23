@@ -21,7 +21,7 @@ FIRST: dict[str, Any] = {
     "style_contract": None,
     "record_extras": ["buying advice"],
     "decisions": [{"decision": "drop site 4", "why": "no reference value"}],
-    "assumptions": [{"assumption": "means are per site", "status": "decided by agent"}],
+    "assumptions": [{"assumption": "means are per site", "question": "Q1", "answer": None}],
     "artifacts": [{"name": "draft", "url": "https://example.invalid/a", "version": "v1"}],
     "data": [{"path": "data/readings.csv", "rows": 720, "sha256": "a" * 64}],
     "checks": [],
@@ -150,6 +150,7 @@ async def test_a_move_the_skill_allows_is_posted(thread, stored, fields):
         (HANDOVER, {"phase": "REVIEW"}, "phase: stored 'HANDOVER'"),
         (AWAITED, {"phase": "BUILD", "sign_off": "none"}, "allowed 'PLAN' or 'HANDOVER'"),
         (AWAITED, {"phase": "PLAN", "sign_off": "none"}, "version: stored 1, got 1, allowed 2"),
+        (AWAITED, {"version": "1"}, "version: Input should be a valid integer"),
         (BUILD, {"version": 2}, "version: stored 1, got 2, allowed 1"),
         (HANDOVER, {"phase": "PLAN", "version": 3}, "version: stored 1, got 3, allowed 1 or 2"),
         ({**HANDOVER, "version": 2}, {"phase": "PLAN", "version": 1}, "version: stored 2, got 1, allowed 2 or 3"),
@@ -162,6 +163,7 @@ async def test_a_move_the_skill_allows_is_posted(thread, stored, fields):
         ({"brief": None}, {"phase": "PLAN"}, "brief: null is allowed only in phase INTAKE"),
         (BUILD, {"stage": "BUILD"}, "stage: Extra inputs are not permitted"),
         (BUILD, {"decisions": ["use the median"]}, "decisions.1"),
+        (BUILD, {"assumptions": [{"assumption": "a", "question": "Q1"}]}, "assumptions.0.answer"),
         (BUILD, {"data": [{"path": "d", "rows": 1, "sha256": "abc"}]}, "data.0.sha256"),
     ],
 )
@@ -227,7 +229,18 @@ async def test_a_scrubbed_entry_still_holds_a_snapshot_the_next_call_reads(threa
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("human", ["Ran:\n\n```\nls", "<!-- note", "Shown:\n\n<pre>\nx"])
+@pytest.mark.parametrize(
+    "human",
+    [
+        "Ran:\n\n```\nls",
+        "```\nls\n~~~",
+        "````\nls\n```",
+        "- ```\n  ls",
+        "1. - ~~~\nls",
+        "<!-- note",
+        "Shown:\n\n<pre>\nx",
+    ],
+)
 async def test_a_human_half_that_would_swallow_the_snapshot_is_refused(thread, human):
     with pytest.raises(server.ToolError, match="swallow the snapshot"):
         await server.report_ledger("PROJ-1", human, FIRST)

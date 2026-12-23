@@ -193,9 +193,7 @@ async def create_issue(
     # back out of a tracker's own history.
     (title, body), scrub = _scrub_texts(title, body)
     _validate_machine_log(body)
-    # Order is load-bearing at every writer that runs these two checks: the machine-log check must be
-    # able to refuse before `adapter()` is called at all, and the size limit is only readable off the
-    # adapter — so the lookup sits between them and is never hoisted above the first check.
+    # Load-bearing order: the machine-log check refuses before `adapter()` is called at all.
     adapter = tracker.adapter()
     _validate_body_size(body, adapter.body_limit)
     created = await adapter.create_issue(issue_type=issue_type, title=title, body=body, parent=parent)
@@ -490,7 +488,8 @@ async def report_ledger(
             'awaited|none; comment_mode live|collect; layers {section: 1|2|3|"dropped"}, a section entering at 1 '
             "when its content layer starts; brief, the approved text in full with every later change, never a pointer; "
             "style_contract, its path; record_extras [section]; decisions [{decision, why}]; assumptions "
-            "[{assumption, status}], status being decided by agent, an open question's id, or the answer; artifacts "
+            "[{assumption, question, answer}], the Open question's id and the person's answer, both null when the "
+            "agent decided; artifacts "
             "[{name, url, version}]; data [{path, rows, sha256}]; checks [{check, verdict}]; head, the commit. "
             "`decisions` only appends. Every other field, a list included, replaces the stored value whole."
         ),
@@ -529,10 +528,12 @@ async def report_ledger(
     (human, *_), scrub = _scrub_texts(human, *texts)
     snapshot = json.dumps(entry.model_dump(by_alias=True), indent=2, ensure_ascii=False)
     body = _two_part("human", f"{report_ledgers.HEADING}\n\n{human.strip()}", f"```json\n{snapshot}\n```")
-    if _OPEN_HTML_BLOCK.search(human) or _ledger_snapshot(body) != entry:
+    if _SWALLOWS_BELOW.search(human) or _ledger_snapshot(body) != entry:
         raise ToolError(
-            "'human' has an unclosed code fence or a raw HTML block, which would swallow the snapshot below it. "
-            "Nothing was posted: take it out."
+            "'human' has an unclosed code fence, a code fence on a list line, or a line that starts with `<!`, `<?`, "
+            "`<pre`, `<script`, `<style` or `<textarea`. The last two are refused even when closed, because one left "
+            "open would swallow the snapshot below it. Nothing was posted: close a fence with its own marker, at "
+            "least as long, start it on a line of its own, or take the HTML out."
         )
     _validate_machine_log(body)
     _validate_body_size(body, adapter.body_limit, remedy="Shorten `human`, or any field but `decisions`.")
@@ -541,17 +542,35 @@ async def report_ledger(
     return {**posted, "scrub": scrub, **recorded}
 
 
-_OPEN_HTML_BLOCK = re.compile(r"^[ \t]*<(?:!|\?|pre\b|script\b|style\b|textarea\b)", re.MULTILINE | re.IGNORECASE)
-"""A line that starts one of the Markdown HTML blocks a blank line does not end."""
+_SWALLOWS_BELOW = re.compile(
+    r"^[ \t]*(?:<(?:!|\?|pre\b|script\b|style\b|textarea\b)|(?:(?:[-*+]|\d+[.)])[ \t]+)+(?:`{3}|~{3}))",
+    re.MULTILINE | re.IGNORECASE,
+)
+"""A line that starts a Markdown HTML block no blank line ends, or a code fence behind a list marker."""
+
+_LEDGER_FENCE = re.compile(r" {0,3}(`{3,}(?=[^`]*$)|~{3,})(.*)")
+"""A code fence line as Markdown reads it: its marker, then the rest. `_FENCE_OPENER` is loose on purpose."""
 
 
 def _ledger_snapshot(body: str) -> report_ledgers.ReportLedgerV1 | None:
     """The snapshot in a ledger entry, or None when it holds no valid one."""
-    # A comment edited in a browser comes back with CRLF line ends, which `_fenced_contents` never closes on.
-    body = body.replace("\r\n", "\n")
+    blocks: list[str] = []
+    content: list[str] = []
+    marker = ""
+    # A comment edited in a browser comes back with CRLF line ends.
+    for line in body.replace("\r\n", "\n").split("\n"):
+        fence = _LEDGER_FENCE.fullmatch(line)
+        if not marker:
+            if fence:
+                marker, content = fence[1], []
+        elif fence and fence[1].startswith(marker) and not fence[2].strip():
+            blocks.append("\n".join(content))
+            marker = ""
+        else:
+            content.append(line)
     # Last first: the tool writes its block at the end, and `human` may quote an earlier one.
-    for start, end in reversed(_fenced_contents(body)):
-        parsed = _as_json(body[start:end])
+    for block in reversed(blocks):
+        parsed = _as_json(block)
         if isinstance(parsed, dict) and parsed.get("schema") == report_ledgers.SCHEMA_ID:
             try:
                 return report_ledgers.ReportLedgerV1.model_validate(parsed)

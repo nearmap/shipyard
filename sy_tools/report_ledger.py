@@ -15,6 +15,7 @@ from pydantic import (
     ConfigDict,
     Field,
     NonNegativeInt,
+    StrictInt,
     StringConstraints,
     ValidationError,
     ValidationInfo,
@@ -45,7 +46,8 @@ class Decision(_Strict):
 
 class Assumption(_Strict):
     assumption: Text
-    status: Text
+    question: Text | None
+    answer: Text | None
 
 
 class Artifact(_Strict):
@@ -72,7 +74,7 @@ class ReportLedgerV1(_Strict):
     """One analysis run's whole state. Every field is required, so an entry never drops one silently."""
 
     schema_id: Literal["shipyard.report_ledger.v1"] = Field(alias="schema")
-    version: int
+    version: StrictInt
     rigour: Literal["quick", "production"]
     phase: Phase
     sign_off: Literal["awaited", "none"]

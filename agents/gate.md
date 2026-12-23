@@ -59,7 +59,7 @@ Only when the dispatch carries `DISPOSE_ROUND: <n>`: once the findings are final
 
 ## Return contract — target ≤1,200 tokens
 
-Dispatch every delegate in the foreground (`${CLAUDE_PLUGIN_ROOT}/skills/shared/references/model-dispatch.md` § Waiting on a dispatch). Hand back exactly once, per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/agent-returns.md`: this report is expensive to regenerate, so persist it before returning per that file's § Persisting a report — `kind` `gate-verdict`, `scope` `<REVIEWED_SHA>` — and name its absolute path as `VERDICT_FILE:` in the block below, including on a `SPLIT_REQUIRED` return, so an incomplete pass is recognisably incomplete on disk rather than absent.
+Wait for every delegate's report (`${CLAUDE_PLUGIN_ROOT}/skills/shared/references/model-dispatch.md` § Waiting on a dispatch). Hand back exactly once, per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/agent-returns.md`: this report is expensive to regenerate, so persist it before returning per that file's § Persisting a report — `kind` `gate-verdict`, `scope` `<REVIEWED_SHA>` — and name its absolute path as `VERDICT_FILE:` in the block below, including on a `SPLIT_REQUIRED` return, so an incomplete pass is recognisably incomplete on disk rather than absent.
 
 No preamble, narration, praise, repeated conclusions, pasted bodies, or tool recap. Group by severity (§ Severity). Each finding must include `file:line`, issue, evidence/failure mode, concrete fix, and the `rule:` field when it cites a repository rule (§ Severity).
 

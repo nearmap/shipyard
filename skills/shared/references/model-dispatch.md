@@ -16,7 +16,7 @@ An agent that hits this reports it as the structural fact it is, never as a tran
 
 ## Waiting on a dispatch
 
-A dispatched agent or a `run_in_background` command announces its own completion. Wait for that notification, ending the turn when nothing else is left to do; never `sleep`, `until`-loop, or re-list a directory or `tasks/*.output` to detect that it finished. In a headless session (`claude -p`, an eval), a subagent that ends its turn has returned: dispatch every delegate whose result you need in the foreground, several in one message to run them at once. In an interactive one, end the turn and the report wakes you, and hand back only once every report you need is in. A hand-rolled wait idles on a guessed path until its own timeout. The `stop_guard` hook refuses a hand-back, and a headless stop, while an agent you launched still runs, and says how to wait; its command is the one exception to the rule above.
+A dispatched agent or a `run_in_background` command announces its own completion. Wait for that notification, ending the turn when nothing else is left to do; never `sleep`, `until`-loop, or re-list a directory or `tasks/*.output` to detect that it finished. In a headless session (`claude -p`, an eval), a subagent that ends its turn has returned: dispatch every delegate whose result you need in the foreground, several in one message to run them at once. In an interactive one every dispatch runs in the background: end the turn and the report wakes you. The `stop_guard` hook refuses a hand-back while an agent you launched has not reported, and a turn end that would lose its report, and prints how to wait: follow it, even when told to hand back. Its command is the one exception to the rule above.
 
 ## Requested is not observed
 

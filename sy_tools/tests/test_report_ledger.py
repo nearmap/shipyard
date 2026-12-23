@@ -237,6 +237,8 @@ async def test_a_scrubbed_entry_still_holds_a_snapshot_the_next_call_reads(threa
         "````\nls\n```",
         "- ```\n  ls",
         "1. - ~~~\nls",
+        "- Ran:\n  ```bash\n  ls\n```",
+        "~~~ a`b\nls\n~~~",
         "<!-- note",
         "Shown:\n\n<pre>\nx",
     ],

@@ -530,10 +530,11 @@ async def report_ledger(
     body = _two_part("human", f"{report_ledgers.HEADING}\n\n{human.strip()}", f"```json\n{snapshot}\n```")
     if _SWALLOWS_BELOW.search(human) or _ledger_snapshot(body) != entry:
         raise ToolError(
-            "'human' has an unclosed code fence, a code fence on a list line, or a line that starts with `<!`, `<?`, "
-            "`<pre`, `<script`, `<style` or `<textarea`. The last two are refused even when closed, because one left "
-            "open would swallow the snapshot below it. Nothing was posted: close a fence with its own marker, at "
-            "least as long, start it on a line of its own, or take the HTML out."
+            "'human' has an unclosed code fence, a `~~~` line that holds a backtick, a code fence on a list line, or a "
+            "line that starts with `<!`, `<?`, `<pre`, `<script`, `<style` or `<textarea`. The last three are refused "
+            "even when closed, because one left open would swallow the snapshot below it. Nothing was posted: close a "
+            "fence with its own marker, at least as long and indented at least as far, start it on a line of its own, "
+            "or take the HTML out."
         )
     _validate_machine_log(body)
     _validate_body_size(body, adapter.body_limit, remedy="Shorten `human`, or any field but `decisions`.")
@@ -543,27 +544,27 @@ async def report_ledger(
 
 
 _SWALLOWS_BELOW = re.compile(
-    r"^[ \t]*(?:<(?:!|\?|pre\b|script\b|style\b|textarea\b)|(?:(?:[-*+]|\d+[.)])[ \t]+)+(?:`{3}|~{3}))",
+    r"^[ \t]*(?:<(?:!|\?|pre\b|script\b|style\b|textarea\b)|(?:(?:[-*+]|\d+[.)])[ \t]+)+(?:`{3}|~{3})|~{3}.*`)",
     re.MULTILINE | re.IGNORECASE,
 )
-"""A line that starts a Markdown HTML block no blank line ends, or a code fence behind a list marker."""
+"""A line that opens unending HTML, a fence behind a list marker, or a `~~~` fence holding a backtick."""
 
-_LEDGER_FENCE = re.compile(r" {0,3}(`{3,}(?=[^`]*$)|~{3,})(.*)")
-"""A code fence line as Markdown reads it: its marker, then the rest. `_FENCE_OPENER` is loose on purpose."""
+_LEDGER_FENCE = re.compile(r"( {0,3})(`{3,}(?=[^`]*$)|~{3,})(.*)")
+"""A code fence line as Markdown reads it: its indent, marker, then the rest. `_FENCE_OPENER` is loose on purpose."""
 
 
 def _ledger_snapshot(body: str) -> report_ledgers.ReportLedgerV1 | None:
     """The snapshot in a ledger entry, or None when it holds no valid one."""
     blocks: list[str] = []
     content: list[str] = []
-    marker = ""
+    indent = marker = ""
     # A comment edited in a browser comes back with CRLF line ends.
     for line in body.replace("\r\n", "\n").split("\n"):
         fence = _LEDGER_FENCE.fullmatch(line)
         if not marker:
             if fence:
-                marker, content = fence[1], []
-        elif fence and fence[1].startswith(marker) and not fence[2].strip():
+                indent, marker, content = fence[1], fence[2], []
+        elif fence and fence[1] >= indent and fence[2].startswith(marker) and not fence[3].strip():
             blocks.append("\n".join(content))
             marker = ""
         else:

@@ -241,6 +241,11 @@ def test_harness_tools_are_denied_to_shipyard_agents_only(tool: str, agent: str)
     assert decision(_event(tool, "other:trace", "a1")) is None
 
 
+def test_only_a_refused_monitor_says_how_to_wait() -> None:
+    assert agent_tool_guard.MONITOR_INSTEAD in (decision(_event("Monitor", "sy:hunt", "a1")) or "")
+    assert agent_tool_guard.MONITOR_INSTEAD not in (decision(_event("CronCreate", "sy:hunt", "a1")) or "")
+
+
 @pytest.mark.parametrize("worker", ["sy:ship-build", "sy:ship-gate"])
 def test_a_launched_worker_may_send_a_message_only_to_its_launching_parent(monkeypatch, worker) -> None:
     parent = "uds:/tmp/cc-socks/1.sock"

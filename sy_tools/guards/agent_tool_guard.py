@@ -77,6 +77,10 @@ HARNESS_TOOLS = frozenset(
         "Monitor",
     }
 )
+MONITOR_INSTEAD = (
+    "To wait for your own `run_in_background` command, end your turn without handing back: its notice wakes you. "
+    "In a headless session, run the command in the foreground."
+)
 
 
 def decision(event: dict) -> str | None:
@@ -88,7 +92,8 @@ def decision(event: dict) -> str | None:
         agent = event_agent(event)
         if agent is None or _replies_to_parent(agent, tool, event):
             return None
-        return f"agent_tool_guard: sy:{agent} may not call `{tool}`; the parent session owns it."
+        reason = f"agent_tool_guard: sy:{agent} may not call `{tool}`; the parent session owns it."
+        return f"{reason} {MONITOR_INSTEAD}" if tool == "Monitor" else reason
     write = next((tool[len(p) :] for p in SY_PREFIXES if tool.startswith(p)), None)
     if write is None or write not in writes():
         return None

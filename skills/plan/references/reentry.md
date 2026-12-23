@@ -3,7 +3,7 @@
 Read the delta, not the history:
 
 1. `get-issue` the Epic with `latest_comment_heading: "# Current plan"` and `with_newer: true`: its body holds the goals, the last comment returned is the checkpoint, the whole current plan, and the others came after it. Read nothing older;
-2. list child Tasks/Bugs with `find-issues`, every page. A `done` child missing from the checkpoint's `Done and read` line has finished since: read its retrospective and usage logs, or a report's newest `# Report ledger`. Read a new `# Spike verdict` whatever the spike's status, and plan the next leaves from it. A child the checkpoint never names was added since: read it;
+2. list child Tasks/Bugs with `find-issues`, every page. A `done` child missing from the checkpoint's `Done and read` line has finished since: read its retrospective and usage logs. Read a `done` report's newest `# Report ledger` even when listed: it can release again. Read a new `# Spike verdict` whatever the spike's status, and plan the next leaves from it. A child the checkpoint never names was added since: read it;
 3. inspect non-terminal leaves, statuses, and blockers;
 4. open older PRs/comments only when a decision needs them.
 

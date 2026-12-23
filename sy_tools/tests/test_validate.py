@@ -233,7 +233,12 @@ def test_a_poller_invocation_wrapped_after_the_verb_is_reported_not_silently_mat
 _PINS = validate.HUMAN_TEXT_PINS
 # The pinned sentences are read out of the checker's own constant, never retyped: a second copy here would
 # agree with the first forever and the pin would stop tracking the tree it is meant to police.
-_STEP_ONE = f"{_PINS['signoff_pass']}\nSend that summary as direct text first, in full.\n{_PINS['signoff_option']}\n"
+_SEND = f"Put the summary to the user as {_PINS['question_rule']}.\n"
+_STEP_ONE = f"{_PINS['signoff_pass']}\n{_SEND}{_PINS['signoff_option']}\n"
+_QUESTION_RULE = (
+    f"Ask through the tool; {_PINS['question_short_form']}.\n"
+    f"{_PINS['escape_hatch']} When the person picks it, {_PINS['question_end_turn']}.\n"
+)
 _GROUND_RULES = f"## Ground rules\nPreserve every fact. {_PINS['short_text_floor']}\n"
 _THE_READER = (
     "## The reader\n"
@@ -257,10 +262,14 @@ def _tighten_md(sections: tuple[str, ...] = (_GROUND_RULES, _THE_READER, _PROTEC
     return "".join(sections)
 
 
-def _interaction_md(question_body: str = f"Ask through the tool. {_PINS['escape_hatch']}\n") -> str:
+def _interaction_md(question_body: str = _QUESTION_RULE) -> str:
     return (
         f"## Status\nA statement needing no answer.\n## Question\n{question_body}## Action needed\nSay what you need.\n"
     )
+
+
+def _doit_md(signoff: str = _SEND) -> str:
+    return f"## 4. One sign-off\n{signoff}## 5. Ship\nShip it.\n"
 
 
 def _server_py(
@@ -292,6 +301,7 @@ def _server_py(
 
 _ROUTING_FILES = {
     "spec": ("skills/spec/SKILL.md", _spec_md()),
+    "doit": ("skills/doit/SKILL.md", _doit_md()),
     "tighten": ("skills/tighten/SKILL.md", _tighten_md()),
     "interaction": ("skills/shared/references/user-interaction.md", _interaction_md()),
     "server": ("sy_tools/server.py", _server_py()),
@@ -301,7 +311,7 @@ _ROUTING_FILES = {
 
 
 def _routing_check(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, **overrides: str) -> list[str]:
-    """Build the six-file tree `check_human_text_routing` reads, replacing any of them, and return its errors."""
+    """Build the tree `check_human_text_routing` reads, replacing any of them, and return its errors."""
     unknown = set(overrides) - set(_ROUTING_FILES)
     assert not unknown, f"no such file in the routing tree: {sorted(unknown)}"
     for key, (rel, default) in _ROUTING_FILES.items():
@@ -318,15 +328,14 @@ def test_a_step_one_stating_the_pass_before_the_summary_send_passes(tmp_path, mo
     step_one = (
         f"{_PINS['signoff_pass']}\n"
         "Hold the pre-pass draft for the duration of this step.\n"
-        "Send that summary as direct text first, in full.\n"
-        f"{_PINS['signoff_option']}\n"
+        f"{_SEND}{_PINS['signoff_option']}\n"
     )
     errors = _routing_check(tmp_path, monkeypatch, spec=_spec_md(step_one=step_one))
     assert not errors, f"prose between the pass sentence and the send must not disturb the ordering pin: {errors}"
 
 
 def test_a_step_one_that_never_states_the_pass_over_the_signoff_half_is_refused(tmp_path, monkeypatch):
-    step_one = f"Send that summary as direct text first, in full.\n{_PINS['signoff_option']}\n"
+    step_one = f"{_SEND}{_PINS['signoff_option']}\n"
     errors = _routing_check(tmp_path, monkeypatch, spec=_spec_md(step_one=step_one))
     assert any("tightened before it is shown" in error for error in errors), (
         f"a sign-off half shown untightened is not the text the user approved: {errors}"
@@ -339,16 +348,13 @@ def test_the_pass_sentence_outside_step_one_or_after_the_send_is_refused(tmp_pat
     next step, and the sentence surviving in order-defeating position inside its own step."""
     if placement == "in step two":
         spec = _spec_md(
-            step_one=f"Send that summary as direct text first, in full.\n{_PINS['signoff_option']}\n",
+            step_one=f"{_SEND}{_PINS['signoff_option']}\n",
             step_two=f"### Step 2 - post the plan\n{_PINS['signoff_pass']}\n",
         )
         expected = "tightened before it is shown"
     else:
         spec = _spec_md(
-            step_one=(
-                "Send that summary as direct text first, in full.\n"
-                f"{_PINS['signoff_pass']}\n{_PINS['signoff_option']}\n"
-            ),
+            step_one=f"{_SEND}{_PINS['signoff_pass']}\n{_PINS['signoff_option']}\n",
         )
         expected = "must state the pass before the step that sends"
     errors = _routing_check(tmp_path, monkeypatch, spec=spec)
@@ -365,13 +371,13 @@ def test_a_step_one_with_no_step_two_heading_to_bound_it_is_refused(tmp_path, mo
 
 
 def test_a_step_one_offering_the_pre_pass_half_before_anything_else_passes(tmp_path, monkeypatch):
-    step_one = f"{_PINS['signoff_option']}\n{_PINS['signoff_pass']}\nSend that summary as direct text first, in full.\n"
+    step_one = f"{_PINS['signoff_option']}\n{_PINS['signoff_pass']}\n{_SEND}"
     errors = _routing_check(tmp_path, monkeypatch, spec=_spec_md(step_one=step_one))
     assert not errors, f"the escape-hatch option is pinned by presence in the step, not by position: {errors}"
 
 
 def test_a_step_one_with_no_option_to_see_the_pre_pass_half_is_refused(tmp_path, monkeypatch):
-    step_one = f"{_PINS['signoff_pass']}\nSend that summary as direct text first, in full.\n"
+    step_one = f"{_PINS['signoff_pass']}\n{_SEND}"
     errors = _routing_check(tmp_path, monkeypatch, spec=_spec_md(step_one=step_one))
     assert any("must offer the pre-pass sign-off half" in error for error in errors), (
         f"a compressed half with no way back to the full one is a lossy gate: {errors}"
@@ -382,7 +388,7 @@ def test_the_pre_pass_option_parked_in_step_two_is_refused(tmp_path, monkeypatch
     """The vacuity a whole-file pin passes on: the option surviving as prose in the step after approval,
     where the sign-off call it belongs to can no longer offer it."""
     spec = _spec_md(
-        step_one=f"{_PINS['signoff_pass']}\nSend that summary as direct text first, in full.\n",
+        step_one=f"{_PINS['signoff_pass']}\n{_SEND}",
         step_two=f"### Step 2 - post the plan\n{_PINS['signoff_option']}\n",
     )
     errors = _routing_check(tmp_path, monkeypatch, spec=spec)
@@ -395,7 +401,7 @@ def test_the_pre_pass_option_left_only_past_a_deleted_step_two_heading_is_refuse
     """Without the loud terminator the region would widen past the deleted heading and swallow this copy,
     turning the bounded pin back into the whole-section pin it replaced."""
     spec = _spec_md(
-        step_one=f"{_PINS['signoff_pass']}\nSend that summary as direct text first, in full.\n",
+        step_one=f"{_PINS['signoff_pass']}\n{_SEND}",
         step_two=f"{_PINS['signoff_option']}\n",
     )
     errors = _routing_check(tmp_path, monkeypatch, spec=spec)
@@ -529,9 +535,7 @@ def test_ground_rules_left_last_and_hollow_are_refused(tmp_path, monkeypatch):
 
 
 def test_a_question_section_offering_the_fuller_version_passes(tmp_path, monkeypatch):
-    body = (
-        f"Ask through the tool, one call per turn.\n{_PINS['escape_hatch']}\nIt is a third option, not a second call.\n"
-    )
+    body = f"One call per turn.\n{_QUESTION_RULE}It is a third option, not a second call.\n"
     errors = _routing_check(tmp_path, monkeypatch, interaction=_interaction_md(question_body=body))
     assert not errors, f"extra guidance around the hatch must not disturb the pin: {errors}"
 
@@ -544,13 +548,37 @@ def test_a_question_section_with_no_escape_hatch_is_refused(tmp_path, monkeypatc
     )
 
 
+def test_a_question_rule_that_only_sends_text_first_is_refused(tmp_path, monkeypatch):
+    """The dialog can hide text sent before it, so a rule that stops there leaves the person approving unseen text."""
+    body = f"Send that content as direct text first, in full.\n{_PINS['escape_hatch']}\n"
+    errors = _routing_check(tmp_path, monkeypatch, interaction=_interaction_md(question_body=body))
+    assert any("must put the short form in the question's own text" in error for error in errors), (
+        f"a question that relies on text the dialog can hide must be refused: {errors}"
+    )
+
+
+@pytest.mark.parametrize(
+    ("overrides", "expected"),
+    [
+        (
+            {"interaction": _interaction_md(_QUESTION_RULE.replace(_PINS["question_end_turn"], "send the text"))},
+            "must end the turn after sending the full text",
+        ),
+        ({"doit": _doit_md("Show the summary, then ask.\n")}, "§4 must put its sign-off to the user"),
+    ],
+    ids=["a question rule that never ends the turn", "a doit sign-off that does not cite the rule"],
+)
+def test_a_sign_off_that_can_hide_its_full_text_is_refused(tmp_path, monkeypatch, overrides, expected):
+    errors = _routing_check(tmp_path, monkeypatch, **overrides)
+    assert any(expected in error for error in errors), f"the full text can end up behind the dialog: {errors}"
+
+
 def test_a_question_section_left_unbounded_by_a_deleted_next_heading_is_refused(tmp_path, monkeypatch):
     """`## Action needed` deleted and its body left behind carrying the hatch: unbounded, the question region
     swallows the orphaned prose and the pin reads green on a sentence that section no longer owns."""
     interaction = (
         "## Status\nA statement needing no answer.\n"
-        "## Question\nAsk through the tool, one call per turn.\n"
-        f"Say what you need. {_PINS['escape_hatch']}\n"
+        f"## Question\nAsk through the tool, one call per turn.\nSay what you need. {_QUESTION_RULE}"
     )
     errors = _routing_check(tmp_path, monkeypatch, interaction=interaction)
     assert any("`## Question` has no following `## ` heading" in error for error in errors), (

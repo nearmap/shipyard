@@ -134,6 +134,9 @@ HUMAN_TEXT_PINS = {
     "signoff_pass": "The `/sy:tighten` pass over the sign-off half completes before the summary is presented.",
     "signoff_option": "One option sends the pre-pass sign-off half in full and returns to this step.",
     "escape_hatch": "An option to see the fuller version is offered, and choosing it returns to the same question.",
+    "question_short_form": "the question's own text carries the short form",
+    "question_end_turn": "send the text and end the turn",
+    "question_rule": "`${CLAUDE_PLUGIN_ROOT}/skills/shared/references/user-interaction.md` § Question says",
     "companion_half": "An anchor leaves a human half only when a companion half carries it.",
     "reader_floor": "governs how a decision is *expressed*, never whether it is *present*",
     "short_text_floor": "Do not touch short text, at any destination.",
@@ -979,12 +982,14 @@ def check_human_text_routing(errors: list[str]) -> None:
     """
     spec_rel = "skills/spec/SKILL.md"
     tighten_rel = "skills/tighten/SKILL.md"
+    doit_rel = "skills/doit/SKILL.md"
     interaction_rel = "skills/shared/references/user-interaction.md"
     server_rel = "sy_tools/server.py"
     schema_rel = "config/schema.json"
     defaults_rel = "config/defaults.json"
     spec = (ROOT / spec_rel).read_text(encoding="utf-8")
     tighten = (ROOT / tighten_rel).read_text(encoding="utf-8")
+    doit = (ROOT / doit_rel).read_text(encoding="utf-8")
     interaction = (ROOT / interaction_rel).read_text(encoding="utf-8")
     server = (ROOT / server_rel).read_text(encoding="utf-8")
 
@@ -1006,17 +1011,16 @@ def check_human_text_routing(errors: list[str]) -> None:
     if step_one is not None:
         # Position as well as containment: the sentence sitting after the send is the ordering it states,
         # defeated, with the pin still green.
-        summary_send = "Send that summary as direct text first"
+        question_rule = HUMAN_TEXT_PINS["question_rule"]
         signoff_pass = HUMAN_TEXT_PINS["signoff_pass"]
         if signoff_pass not in step_one:
             fail(f"{spec_rel} §7's Step 1 must state that the sign-off half is tightened before it is shown", errors)
-        elif summary_send not in step_one:
+        elif question_rule not in step_one:
             fail(
-                f"{spec_rel} §7's Step 1 must still name its send step {summary_send!r}; the ordering pin "
-                "anchors on it",
+                f"{spec_rel} §7's Step 1 must send the summary as {question_rule!r}; the ordering pin anchors on it",
                 errors,
             )
-        elif step_one.index(signoff_pass) > step_one.index(summary_send):
+        elif step_one.index(signoff_pass) > step_one.index(question_rule):
             fail(f"{spec_rel} §7's Step 1 must state the pass before the step that sends the summary", errors)
         # In the same region, not merely in the file: the escape hatch belongs to the sign-off question, and
         # a copy anywhere else in §7 leaves that question offering two options.
@@ -1074,8 +1078,28 @@ def check_human_text_routing(errors: list[str]) -> None:
 
     # In § Question, where the option is offered: whole-file containment passes with it parked in § Status.
     question_section = _bounded_section(interaction, "## Question", interaction_rel, errors)
-    if question_section is not None and HUMAN_TEXT_PINS["escape_hatch"] not in question_section:
-        fail(f"{interaction_rel}'s `## Question` must offer the fuller version and return to the same question", errors)
+    if question_section is not None:
+        if HUMAN_TEXT_PINS["escape_hatch"] not in question_section:
+            fail(
+                f"{interaction_rel}'s `## Question` must offer the fuller version and return to the same question",
+                errors,
+            )
+        if HUMAN_TEXT_PINS["question_short_form"] not in question_section:
+            fail(
+                f"{interaction_rel}'s `## Question` must put the short form in the question's own text; the dialog "
+                "can hide the text sent before it",
+                errors,
+            )
+        if HUMAN_TEXT_PINS["question_end_turn"] not in question_section:
+            fail(
+                f"{interaction_rel}'s `## Question` must end the turn after sending the full text; a dialog in the "
+                "same turn can hide it",
+                errors,
+            )
+
+    doit_signoff = _bounded_section(doit, "## 4. One sign-off", doit_rel, errors)
+    if doit_signoff is not None and HUMAN_TEXT_PINS["question_rule"] not in doit_signoff:
+        fail(f"{doit_rel} §4 must put its sign-off to the user as {HUMAN_TEXT_PINS['question_rule']!r}", errors)
 
     # Parsed paths, not containment: a raw-text pin passes on a comment, on a `reader` under some other
     # object, or on a `text` object with no `reader` at all, and pins the closed-object guard not at all.

@@ -581,13 +581,21 @@ def scratch_dir(identifier: str) -> Path:
     The root is resolved, never re-derived, so a relocated `scratch.dir` moves every caller at once,
     and it must be absolute. An identifier that does not stay inside the resolved root is refused.
     """
+    candidate = scratch_path(identifier)
+    if candidate is None:
+        raise ConfigError(
+            f"refusing to create a scratch directory for {identifier!r}: an identifier must be a "
+            "relative name that stays inside the resolved scratch root."
+        )
+    candidate.mkdir(parents=True, exist_ok=True)
+    return candidate
+
+
+def scratch_path(identifier: str) -> Path | None:
+    """Where `scratch_dir` puts `identifier`, creating nothing, or None when it does not stay inside the root."""
     root = Path(str(get("scratch.dir")))
     if relative := _relative_scratch_root(root):
         raise ConfigError(relative)
-    refusal = ConfigError(
-        f"refusing to create a scratch directory for {identifier!r}: an identifier must be a "
-        "relative name that stays inside the resolved scratch root."
-    )
     try:
         relative = Path(identifier)
         candidate = root / relative
@@ -603,11 +611,8 @@ def scratch_dir(identifier: str) -> Path:
             and candidate.resolve().is_relative_to(root.resolve())
         )
     except (ValueError, OSError):
-        raise refusal from None
-    if not contained:
-        raise refusal
-    candidate.mkdir(parents=True, exist_ok=True)
-    return candidate
+        return None
+    return candidate if contained else None
 
 
 def repo_name(start: Path | None = None) -> str:

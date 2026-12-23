@@ -350,17 +350,45 @@ def test_the_tool_owns_the_round_number_and_logs_a_generic_write_to_an_event_fie
     assert "bail" in yaml.safe_load(state.read_text()), "restamping an event field unchanged is accepted"
 
 
-def test_a_pending_question_is_kept_for_a_resume_only_when_it_can_be_re_asked(state):
-    p = str(state)
-    asked = {"question": "Raise the round budget?", "options": ["Raise", "Re-spec"]}
-    server.ship_state_update(p, fields={"pending_question": asked})
-    assert yaml.safe_load(state.read_text())["pending_question"] == asked
+QUESTION = {"question": "Raise the round budget?", "options": ["Raise", "Re-spec"], "context": "findings.md"}
+
+
+@pytest.mark.parametrize(
+    ("value", "accepted"),
+    [
+        ([QUESTION], True),
+        ([QUESTION, {**QUESTION, "options": [{"label": "Stop"}], "header": "Budget", "multiSelect": False}], True),
+        (None, True),
+        (QUESTION, False),
+        ([], False),
+        ([{**QUESTION, "options": []}], False),
+        ([{**QUESTION, "options": ["Raise", None]}], False),
+        ([{**QUESTION, "options": [{"label": " "}]}], False),
+        ([QUESTION, {"question": "Raise?", "options": ["Raise"]}], False),
+        ([{**QUESTION, "context": " "}], False),
+        ([{**QUESTION, "question": ""}], False),
+    ],
+)
+def test_both_state_tools_take_the_same_pending_questions(state, monkeypatch, value, accepted):
+    monkeypatch.setattr(server.config, "scratch_dir", lambda ticket: state.parent)
+    run = {"workflow": "plan", "resume_command": "/sy:plan x", "next": "ask", "pending_question": value}
+    writes = (
+        lambda: server.ship_state_update(str(state), fields={"pending_question": value}),
+        lambda: server.run_state("x", run),
+    )
     before = state.read_text()
-    with pytest.raises(server.ToolError, match="pending_question must be null"):
-        server.ship_state_update(p, fields={"pending_question": {"question": "Raise?", "options": []}})
-    assert state.read_text() == before, "a question a resume cannot re-ask is refused whole"
-    server.ship_state_update(p, fields={"pending_question": None})
-    assert yaml.safe_load(state.read_text())["pending_question"] is None, "an answer clears it"
+    for write in writes:
+        if accepted:
+            write()
+        else:
+            with pytest.raises(server.ToolError, match="pending_question must be null"):
+                write()
+    if accepted:
+        assert yaml.safe_load(state.read_text())["pending_question"] == value
+        assert server.run_state("x")["state"].get("pending_question") == value
+    else:
+        assert state.read_text() == before, "a question a resume cannot re-ask is refused whole"
+        assert server.run_state("x")["state"] is None
 
 
 def test_a_breaking_finding_at_any_grade_keeps_the_next_pass_from_being_terminal():

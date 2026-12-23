@@ -31,11 +31,11 @@ With a ship open, dispatch in the background whatever does not depend on the use
 
 ## 4. Make resume state durable
 
-Write the checkpoint its Recycle section names, only at or past its boundary. Post a tracker record only when a decision changed since the last one. A pending owner decision goes there too, never only in chat.
+Write the checkpoint its Recycle section names, only at or past its boundary; a pending question, saved in it instead of asked, is one. Post a tracker record only when a decision changed since the last one.
 
 ## 5. Close
 
-Ask any pending user decision via `AskUserQuestion` first, after step 4. Then end with exactly one last line, the first that applies: "Not safe to `/clear` until <boundary>: <what would be lost>." when the workflow is short of its Recycle boundary; "Safe to `/clear`. Resume with `<command>`." when it is at or past that boundary (or drives no workflow) and nothing is in flight; or "Still working: <what>. When it stops or needs you, it saves its state and says it is safe to `/clear`." otherwise.
+With no state file to save it in, ask a pending question first. Then end with exactly one last line, the first that applies: "Not safe to `/clear` until <boundary>: <what would be lost>." when the workflow is short of its Recycle boundary; "Safe to `/clear`. Resume with `<command>`." when it is at or past that boundary (or drives no workflow) and nothing is in flight; or "Still working: <what>. When it stops or needs you, it saves its state and says it is safe to `/clear`." otherwise.
 
 ## 6. `all`
 

@@ -31,7 +31,7 @@ FILENAME = "session.json"
 PROMPT = re.compile(r"\s*/sy:([a-z][a-z-]*)\s+([A-Za-z][A-Za-z0-9_]*-\d+)(?:\s|$)")
 OWN_TITLE = re.compile(r"[A-Za-z][A-Za-z0-9_]*-\d+ sy:[a-z][a-z-]*(?: [a-z0-9]+){0,2}")
 SUMMARY_WORDS = 2
-RECORDING = frozenset({"spec", "ship", "doit", "mvp", "plan"})
+RECORDING = frozenset({"spec", "ship", "doit", "mvp", "plan", "report"})
 
 
 def record(event: dict[str, Any]) -> tuple[dict[str, Any], str | None] | None:

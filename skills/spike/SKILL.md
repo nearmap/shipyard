@@ -2,21 +2,19 @@
 name: spike
 description: >-
   Run an exploratory, non-production experiment to decide whether an idea deserves a
-  project. Reproduce current behaviour as a validated baseline, design a falsifiable
-  experiment, measure gain and regression, produce inspectable evidence, and record
-  a directional verdict plus a /sy:plan-ready brief when warranted.
+  project, and record a directional verdict plus a /sy:plan-ready brief when warranted.
 argument-hint: "[problem, success bar, and data anchors]"
 disable-model-invocation: true
 effort: high
 ---
 
-Answer: **is this idea worth a proper project?** Produce a reproducible exploratory artifact and directional verdict, not production code.
+Answer: **is this idea worth a proper project?** Write no production code.
 
 $ARGUMENTS
 
-Before anything else, run the tracker preflight (`${CLAUDE_PLUGIN_ROOT}/skills/shared/references/preflight.md`); a failure stops here with its single `## Action needed` block, before any baseline work starts.
+Before anything else, run the tracker preflight (`${CLAUDE_PLUGIN_ROOT}/skills/shared/references/preflight.md`); a failure stops here with its single `## Action needed` block.
 
-Create/load the spike Task via the `tracker` skill: discover candidate hackday Epics in the configured project (owned by the `tracker` skill), let the user choose the parent via `AskUserQuestion` (`${CLAUDE_PLUGIN_ROOT}/skills/shared/references/user-interaction.md`), create the Task, set it `in-progress`, and self-assign. To resume an existing Task, read its run-state (`run_state {"ticket": "<key>"}`), then `get-issue` with `latest_comment_heading: "# Spike checkpoint"`, in full only when that finds none, and resume from the next step. Keep tracker command mechanics in the `tracker` skill (`/sy:tracker`), not here.
+Create/load the spike Task via the `tracker` skill (`/sy:tracker`): discover candidate hackday Epics in the configured project, let the user choose the parent via `AskUserQuestion` (`${CLAUDE_PLUGIN_ROOT}/skills/shared/references/user-interaction.md`), create the Task, set it `in-progress`, and self-assign. To resume an existing Task, read its run-state (`run_state {"ticket": "<key>"}`), then `get-issue` with `latest_comment_heading: "# Spike checkpoint"`, in full only when that finds none, and resume from the next step.
 
 ## Routing
 
@@ -42,7 +40,7 @@ A failed reproduction is not yet a negative result. First verify:
 - ordering/configuration assumptions;
 - sampling bias.
 
-If the problem still does not reproduce, report that plainly. Do not manufacture a positive result.
+If the problem still does not reproduce, report that plainly.
 
 ## 3. Design the experiment
 
@@ -59,9 +57,9 @@ Surface to the user via `AskUserQuestion` only when a load-bearing choice change
 
 ## 4. Measure gain and regression
 
-Measure both directions: improvement and what gets worse. Use representative shapes and report uncertainty/sampling limits. Prefer direct metrics over proxy storytelling.
+Measure both directions. Use representative shapes and report uncertainty/sampling limits. Prefer direct metrics over proxy storytelling. A long run gets a stall watch (`${CLAUDE_PLUGIN_ROOT}/skills/shared/references/stall-watch.md`).
 
-Every material empirical or spatial claim must be directly inspectable through a figure, table, or compact numeric evidence. Do not force a chart where a table or scalar is clearer.
+Every material empirical or spatial claim must be directly inspectable in a figure, table, or number, whichever is clearest.
 
 ## 5. Stress-test sampling
 
@@ -71,20 +69,19 @@ Probe boundary cases, failure clusters, and slices where the proposed approach s
 
 Create one standalone, reproducible artifact folder with:
 
-- README/run instructions;
+- README with the exact environment and commands to rerun;
 - data anchors or retrieval instructions;
 - baseline reproduction;
 - alternative implementation;
 - metrics in both directions;
 - figures/tables/numeric evidence;
-- limitations and unresolved questions;
-- exact environment/commands needed to rerun.
+- limitations and unresolved questions.
 
-Repository-specific plotting/style defaults belong to repository standards, not this generic skill.
+Plots follow the repository's own standards.
 
 ## 7. Record the verdict
 
-Before posting it, pressure-test the directional conclusion with `sy:debate` — unconditionally, not only when the result looks contested: even a clear-looking gain/regression measurement can hide a confound, a sampling bias, or a stronger alternative explanation that only an adversary surfaces. See `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/debate.md`.
+Before posting it, pressure-test the directional conclusion with `sy:debate` unconditionally, not only when the result looks contested (`${CLAUDE_PLUGIN_ROOT}/skills/shared/references/debate.md`).
 
 Post a tracker verdict comment. Its `human` part is the call being made:
 

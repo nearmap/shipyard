@@ -8,7 +8,7 @@ description: >-
 argument-hint: "[tracker operation or issue key]"
 ---
 
-Own tracker mechanics behind the contract in `${CLAUDE_PLUGIN_ROOT}/skills/tracker/CONTRACT.md`. Workflow skills (`/sy:plan`, `/sy:spec`, `/sy:ship`, `/sy:doit`, `/sy:spike`, `/sy:mvp`, `/sy:shutdown`) decide *what* the lifecycle should do in canonical terms; this skill turns that into concrete calls against the selected tracker.
+Own tracker mechanics behind the contract in `${CLAUDE_PLUGIN_ROOT}/skills/tracker/CONTRACT.md`. Workflow skills (`/sy:plan`, `/sy:spec`, `/sy:ship`, `/sy:doit`, `/sy:spike`, `/sy:mvp`, `/sy:report`, `/sy:shutdown`) decide *what* the lifecycle should do in canonical terms; this skill turns that into concrete calls against the selected tracker.
 
 $ARGUMENTS
 
@@ -46,11 +46,11 @@ A failure at any step — presence or liveness — stops here with the single na
 
 ## What core may ask for
 
-Core speaks only the contract: canonical verbs (`preflight`, `create-issue`, `create-child`, `get-issue`, `update-issue`, `find-issues`, `set-status`, `assign`, `link-parent`, `add-dependency`, `add-link`, `add-label`, `type-convert`, `post-comment`, `post-log`, `attach-artifact`, `attachment-download`, `attachment-update`, `link-pr`), canonical statuses (`backlog`, `ready`, `in-progress`, `in-review`, `done`), and canonical types (`epic`, `task`, `bug`). Issue IDs are opaque; bodies and comments are Markdown. The adapter maps all of it.
+Core speaks only the contract's canonical verbs, statuses and types. Issue IDs are opaque; bodies and comments are Markdown. The adapter maps all of it.
 
 ## Conventions that live here, not in an adapter
 
-- **Standalone machine logs.** `post-log` is its own tool, taking a single-line `title` (`Claude Code usage`, `Claude Code ship metrics`) and the record as a `payload` object it fences itself, so a log posted through it is its own comment by construction — its signature has no field a second block or a detached paragraph could ride in. Choosing that tool over `post-comment` is still yours. Generate usage from the transcript tree with the `usage_summarize` tool.
+- **Standalone machine logs.** `post-log` is its own tool, taking a single-line `title` (`Claude Code usage`, `Claude Code ship metrics`) and the record as a `payload` object it fences itself, so a log posted through it is its own comment by construction. Choosing that tool over `post-comment` is still yours. Generate usage from the transcript tree with the `usage_summarize` tool.
 - **The highest plan version is the plan** per task/bug. A posted comment is never edited, so superseding is additive: post the next version naming the one it replaces, then re-read to confirm it is the highest.
 - **Closure is not delivery.** Merged/delivered closure satisfies a dependency; decomposed or superseded closure does not — follow replacement links until delivered capability is reached.
 - **Canonical decomposition** when replacing one task with smaller ones:
@@ -74,6 +74,7 @@ Core speaks only the contract: canonical verbs (`preflight`, `create-issue`, `cr
 - `# MVP brief` — the MVP's objective and scope, written at KICKOFF.
 - `# MVP ledger` — append-only MVP record of rules, decisions, deploys, hold and harvest; the newest entry is current.
 - `# MVP coverage manifest` — every changed path and shortcut mapped to an owning task or a recorded drop.
+- `# Report ledger` — an analysis run's state (`report-ledger`, never `post-comment`); the newest entry is current.
 - `# MVP reference` — on each harvested task: port by hand from the MVP branch at its reference SHA.
 - Epic decision logs ending in a `Plan checkpoint` footer.
 
@@ -87,6 +88,7 @@ Every handover heading block carries an `Approach:` line naming the path the wor
   retrospective and standalone logs live on the task.
 - `/sy:spike` ↔ task under the selected experiment epic; `in-progress` during, `done` at verdict.
 - `/sy:mvp` ↔ task `in-progress` from KICKOFF; derived tasks created at harvest as `/sy:plan` creates them; `done` as decomposed at `/sy:shutdown`, per the canonical decomposition above, or `done` with a posted reason when abandoned with no manifest. The one exception to its step 6: between harvest and shutdown the MVP task stays `in-progress` only for its environment hold, building nothing.
+- `/sy:report` ↔ task `in-progress` from an approved brief or a new version; at its last release, `in-review` when someone else signs off, or `done` on the user's word.
 - dependencies ↔ `add-dependency` plus the closure semantics above.
 - links ↔ `add-link`.
 

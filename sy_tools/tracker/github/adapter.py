@@ -40,6 +40,7 @@ from .. import (
     latest_comment,
     native_status,
     native_type,
+    status_fields,
 )
 
 STDERR_LIMIT = 500
@@ -981,6 +982,7 @@ def _summary(data: dict[str, Any], item: dict[str, Any]) -> dict[str, Any]:
         "id": url,
         "title": str(data.get("title") or ""),
         "status": item.get("status"),
+        **({"status_also": item["status_also"]} if item.get("status_also") else {}),
         "type": item.get("type"),
         "parent": _ref(data.get("parent")),
         "labels": _labels(data),
@@ -1358,7 +1360,7 @@ def _normalize_item(item: dict[str, Any]) -> dict[str, Any]:
         "url": content.get("url"),
         "kind": content.get("type"),
         "type": canonical_type(item.get("type")),
-        "status": canonical_status(item.get("status")),
+        **status_fields(item.get("status")),
     }
 
 

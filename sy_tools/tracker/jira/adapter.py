@@ -28,11 +28,11 @@ from .. import (
     LINK_KINDS,
     TIMEOUT_SECONDS,
     TrackerError,
-    canonical_status,
     canonical_type,
     latest_comment,
     native_status,
     native_type,
+    status_fields,
 )
 from . import adf
 
@@ -758,7 +758,7 @@ def _summary(base: str, key: str, fields: dict) -> dict:
     return {
         "id": key,
         "title": str(fields.get("summary") or ""),
-        "status": canonical_status(_field(fields.get("status"), "name")),
+        **status_fields(_field(fields.get("status"), "name")),
         "type": canonical_type(_field(fields.get("issuetype"), "name")),
         "parent": _field(fields.get("parent"), "key"),
         "labels": labels or [],

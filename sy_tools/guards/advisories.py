@@ -26,7 +26,21 @@ from typing import Any
 
 PENDING_ROOT = Path.home() / ".claude" / "shipyard" / "advisories"
 WORKFLOWS = frozenset(
-    {"plan", "spec", "ship", "doit", "spike", "mvp", "shutdown", "afk", "retro", "pr", "explain", "whiteboard"}
+    {
+        "plan",
+        "spec",
+        "ship",
+        "doit",
+        "spike",
+        "mvp",
+        "shutdown",
+        "afk",
+        "retro",
+        "report",
+        "pr",
+        "explain",
+        "whiteboard",
+    }
 )
 """The skills that talk to the user (`user-interaction.md`); a helper such as `/sy:ci` starts no workflow."""
 PROSE_ROUND = "whiteboard"

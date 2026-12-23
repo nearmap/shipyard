@@ -9,7 +9,7 @@ fails the build if anything above this module names a tracker.
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Protocol, runtime_checkable
+from typing import Any, Protocol, runtime_checkable
 
 from mcp.server.mcpserver.exceptions import ToolError
 
@@ -211,8 +211,8 @@ def column_names() -> dict[str, str]:
     """This repo's column name for each canonical status, from resolved config. Fails fast.
 
     An unset column is a configuration error, not a default to guess: guessing would move an issue to
-    a column that happens to exist on someone else's board. Two statuses sharing one column name,
-    ignoring case, is refused too.
+    a column that happens to exist on someone else's board. Several statuses may name one column, since a
+    board can have fewer columns than the lifecycle has statuses, but a column shared with `done` is refused.
     """
     resolved, missing = _configured_columns()
     if missing:
@@ -228,14 +228,39 @@ def column_names() -> dict[str, str]:
 
 
 def column_collisions() -> list[str]:
-    """Every column-name collision among the columns that *are* configured, reported not raised.
+    """The refusal for a column `done` shares with another status, reported not raised; empty when it has its own.
 
-    An unset column is not an error here: `config.validate()`'s own REQUIRED_PATHS check already
-    reports it, and calling `column_names()` for this answer named that one fault twice. A `ConfigError`
-    from `config.get` propagates, so a config no tracker verb can use cannot report `valid: true`.
+    An unset column is not an error here: `config.validate()` reports it. A `ConfigError` from `config.get`
+    propagates, so a config no tracker verb can use cannot report `valid: true`.
+    """
+    return _collision_messages(_configured_columns()[0])
+
+
+def shared_columns() -> dict[str, list[str]]:
+    """Each column that serves several canonical statuses, with those statuses in lifecycle order.
+
+    An unset optional status is listed with its stand-in only where that column serves another status too: on
+    its own it is not a shared column. A `ConfigError` from `config.get` propagates, as in `column_collisions`.
     """
     resolved, _ = _configured_columns()
-    return _collision_messages(resolved)
+    shared = [statuses for statuses in _statuses_by_column(resolved).values() if len(statuses) > 1]
+    for status, stand_in in OPTIONAL_STATUSES.items():
+        if status not in resolved:
+            for statuses in shared:
+                if stand_in in statuses:
+                    statuses.append(status)
+    return {resolved[s[0]]: sorted(s, key=list(STATUS_CONFIG_KEYS).index) for s in shared}
+
+
+def status_fields(native: str | None) -> dict[str, Any]:
+    """An issue's `status`, plus `status_also` when its column serves further statuses.
+
+    The board cannot tell those statuses apart, so a caller must not read `status` as the only one.
+    """
+    status = canonical_status(native)
+    target = (native or "").strip().lower()
+    also = [s for name, statuses in shared_columns().items() if name.lower() == target for s in statuses[1:]]
+    return {"status": status, "status_also": also} if also else {"status": status}
 
 
 def _configured_columns() -> tuple[dict[str, str], list[str]]:
@@ -251,22 +276,25 @@ def _configured_columns() -> tuple[dict[str, str], list[str]]:
     return resolved, missing
 
 
-def _collision_messages(resolved: dict[str, str]) -> list[str]:
-    """One message naming every column name more than one canonical status claims, or nothing.
-
-    Case-insensitive, because that is how `canonical_status` compares a column name.
-    """
-    sharing: dict[str, tuple[str, list[str]]] = {}
+def _statuses_by_column(resolved: dict[str, str]) -> dict[str, list[str]]:
+    """The canonical statuses each column serves, keyed by its lowercased name, in lifecycle order."""
+    sharing: dict[str, list[str]] = {}
     for canonical, name in resolved.items():
-        sharing.setdefault(name.lower(), (name, []))[1].append(STATUS_CONFIG_KEYS[canonical])
-    collisions = sorted((name, keys) for name, keys in sharing.values() if len(keys) > 1)
-    if not collisions:
+        sharing.setdefault(name.lower(), []).append(canonical)
+    return sharing
+
+
+def _collision_messages(resolved: dict[str, str]) -> list[str]:
+    """One message naming every config key that shares `done`'s column, or nothing."""
+    if "done" not in resolved:
         return []
+    sharing = _statuses_by_column(resolved)[resolved["done"].lower()]
+    if len(sharing) == 1:
+        return []
+    keys = ", ".join(sorted(STATUS_CONFIG_KEYS[canonical] for canonical in sharing))
     return [
-        "column name(s) shared by more than one canonical status: "
-        + "; ".join(f"{', '.join(sorted(keys))} all name {name!r}" for name, keys in collisions)
-        + ". Each status needs its own column, or an issue in that column reports as only one of "
-        "them and the others become unreachable. Names are compared ignoring case."
+        f"{keys} all name the column {resolved['done']!r}, but `done` needs a column of its own: open work in it "
+        "would read as finished. Names are compared ignoring case."
     ]
 
 
@@ -274,7 +302,8 @@ def canonical_status(native: str | None) -> str | None:
     """The canonical token for a column name, matched case-insensitively.
 
     A column this repo does not map passes through unchanged, so an issue parked in some extra column
-    still reports where it actually is.
+    still reports where it actually is. A column serving several statuses gives the earliest of them;
+    `status_fields` names the rest.
     """
     if not native:
         return native
@@ -344,4 +373,6 @@ __all__ = [
     "column_names",
     "native_status",
     "native_type",
+    "shared_columns",
+    "status_fields",
 ]

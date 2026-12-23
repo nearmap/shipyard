@@ -152,7 +152,7 @@
         "max_depth_agents": {
           "type": "integer",
           "minimum": 1,
-          "description": "Cross-cutting cap on simultaneous depth-investigation subagents (sy:trace/sy:hunt/etc.) in flight per phase — ship, spec, spike, whiteboard, and sy:gate all read this same key."
+          "description": "Cross-cutting cap on simultaneous depth-investigation subagents (sy:trace/sy:hunt/etc.) in flight per phase. Every skill and agent that dispatches them reads this one key."
         },
         "dispatch_warning": {
           "type": "integer",

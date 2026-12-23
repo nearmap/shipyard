@@ -14,6 +14,8 @@ import threading
 
 import pytest
 
+from sy_tools import server
+from sy_tools.tests.test_report_ledger import FIRST
 from sy_tools.tracker import TIMEOUT_SECONDS, TrackerError
 from sy_tools.tracker.github import adapter
 
@@ -901,6 +903,24 @@ async def test_get_issue_with_a_heading_returns_only_the_newest_comment_under_it
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize("newline", ["\n", "\r\n"], ids=["as posted", "edited in a browser"])
+async def test_a_ledger_snapshot_survives_the_round_trip(monkeypatch, board, newline):
+    monkeypatch.setattr(server.tracker, "adapter", adapter.GithubAdapter)
+    view = {**_issue_view(), "comments": []}
+    fake = _install(monkeypatch, _json(view), _json(_items()), (0, COMMENT_URL, ""))
+    await server.report_ledger("7", "The brief.", FIRST)
+    stored = {"id": "IC_1", "author": {"login": "octocat"}, "createdAt": "", "body": fake.calls[-1][-1]}
+
+    view["comments"] = [{**stored, "body": stored["body"].replace("\n", newline)}]
+    fake = _install(monkeypatch, _json(view), _json(_items()), (0, COMMENT_URL, ""))
+    await server.report_ledger("7", "The plan.", {"phase": "PLAN"})
+
+    posted = server._ledger_snapshot(fake.calls[-1][-1])
+    assert posted is not None, fake.calls[-1]
+    assert posted.model_dump(by_alias=True) == {"schema": "shipyard.report_ledger.v1", **FIRST, "phase": "PLAN"}
+
+
+@pytest.mark.anyio
 async def test_an_issue_id_gh_would_read_as_a_flag_is_refused_before_any_call(monkeypatch, board, tmp_path):
     """An id crosses the tool boundary opaque and lands in `gh`'s argv, where a leading dash is a flag.
 
@@ -1151,6 +1171,33 @@ async def test_find_issues_filters_on_board_values_and_reports_is_last_honestly(
     assert unfiltered.calls[0][unfiltered.calls[0].index("--limit") + 1] == "2", (
         "with no board-value filter the list call is the page, so it may still page at `limit`"
     )
+
+
+@pytest.mark.anyio
+async def test_statuses_that_share_a_column_read_filter_and_move_through_it(monkeypatch):
+    _configure(monkeypatch, **{"columns.in_review": "In Progress"})
+    shared = {"status": "in-progress", "status_also": ["in-review"]}
+    in_column = _json(_items(status="In Progress"))
+    _install(monkeypatch, _repo_view(), in_column, *_resolution(), _json(_list_row()))
+    [found] = (await adapter.GithubAdapter().find_issues(status="in-review"))["issues"]
+    assert {k: found[k] for k in shared} == shared, found
+
+    _install(monkeypatch, _json(_issue_view()), in_column)
+    read = await adapter.GithubAdapter().get_issue("7")
+    assert {k: read[k] for k in shared} == shared, read
+
+    fake = _install(
+        monkeypatch,
+        _json({"url": ISSUE_URL}),
+        _json(PROJECT_VIEW),
+        _json(_fields()),
+        _json(_items()),
+        (0, "", ""),
+        in_column,
+    )
+    moved = await adapter.GithubAdapter().set_status("7", "in-review")
+    assert moved == {"id": ISSUE_URL, "status": "in-review", "native": "In Progress"}, moved
+    assert "o_progress" in fake.calls[4], fake.calls
 
 
 @pytest.mark.anyio

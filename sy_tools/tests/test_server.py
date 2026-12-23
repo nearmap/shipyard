@@ -54,6 +54,7 @@ TOOL_NAMES = {
     "post-log",
     "pr_comment",
     "preflight",
+    "report-ledger",
     "retro_analyze",
     "retro_collate",
     "retro_facets",
@@ -663,26 +664,6 @@ def test_validate_config_reports_an_unresolvable_config_rather_than_crashing(mon
     assert report["valid"] is False
     assert report["errors"] == ["repo layer is not valid JSON"]
     assert "tracker" not in report, "an unresolvable config has no resolved values to report"
-
-
-def test_validate_config_reports_two_columns_configured_under_one_name(monkeypatch):
-    """The collision refusal lives in `column_names()`, which nothing asked during validation.
-
-    A config mapping two lifecycle statuses to one column passed `validate_config` clean and then broke
-    on the first `canonical_status`/`native_status` call — the diagnosis tool silently disagreeing with
-    the vocabulary. The tool has to ask.
-    """
-    colliding = {
-        "columns.backlog": "Created",
-        "columns.ready": "In Progress",
-        "columns.in_progress": "in progress",
-        "columns.in_review": "In Review",
-        "columns.done": "Closed",
-    }
-    monkeypatch.setattr(server.tracker.config, "get", lambda key, *, default=None: colliding.get(key, default))
-    report = server.validate_config()
-    assert report["valid"] is False, report
-    assert any("columns.ready" in e and "columns.in_progress" in e for e in report["errors"]), report
 
 
 def test_validate_config_reports_a_column_read_that_refuses_rather_than_answering_valid(monkeypatch):

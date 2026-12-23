@@ -39,13 +39,14 @@ Stop with a status table of the active set: one row per leaf, each stack in chai
 |---|---|---|---|
 | TASK-125 | <one-line outcome> | ready to spec | `/sy:doit TASK-125` |
 
-Status and Next per canonical status:
+Status and Next per canonical status (settle `status_also` first: `${CLAUDE_PLUGIN_ROOT}/skills/tracker/CONTRACT.md` § Statuses):
 
 - `ready-to-spec`: "ready to spec"; the leaf's Epic kickoff line.
 - `ready`: "ready to ship"; `/sy:ship <task>`.
 - `in-progress`: "shipping"; `/sy:ship <task>` only to resume a stopped run.
+- "ready or in progress": `/sy:ship <task>` once no other machine runs it.
 - `in-review`: "in review"; its PR link.
-- `backlog`, by blockers not yet delivered (`${CLAUDE_PLUGIN_ROOT}/skills/tracker/CONTRACT.md` § Statuses, closure semantics):
+- `backlog`, by blockers not yet delivered (same section, closure semantics):
   - only the stack layer directly below: "stacked on <key>" and the Epic kickoff line (`${CLAUDE_PLUGIN_ROOT}/skills/ship/SKILL.md` § Invariants);
   - any other: "blocked on <key>" and no command;
   - none: "ready to spec" and the Epic kickoff line.

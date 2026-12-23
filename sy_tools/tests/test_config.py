@@ -1211,23 +1211,25 @@ def test_the_config_read_tools_serve_the_resolved_values_and_hold_their_argument
         server.scratch_dir(identifier="..")
 
 
-def test_the_validator_reports_two_columns_configured_under_one_name(fixture_repo):
-    """The collision the canonical vocabulary refuses on, which the validator has to name up front.
-
-    The canonical vocabulary matches a column name ignoring case and returns its first hit, so two
-    statuses under one name leave an issue in that column reporting as only one of them for every
-    reader — a config that validates clean and breaks on the first status read.
-    """
-    colliding = {**FIXTURE_LAYER, "columns": {**FIXTURE_COLUMNS, "ready": "fixture in progress"}}
-    (fixture_repo / ".shipyard" / "config.json").write_text(json.dumps(colliding), encoding="utf-8")
+def test_the_validator_accepts_statuses_that_share_a_column_and_names_them(fixture_repo):
+    shared = {**FIXTURE_LAYER, "columns": {**FIXTURE_COLUMNS, "in_review": "fixture in progress"}}
+    (fixture_repo / ".shipyard" / "config.json").write_text(json.dumps(shared), encoding="utf-8")
     config.reload()
 
-    reported = [e for e in server.validate_config()["errors"] if "shared by more than one" in e]
+    report = server.validate_config()
+    assert not any("column" in e for e in report["errors"]), report
+    assert list(report["shared_columns"].values()) == [["in-progress", "in-review"]], report
 
-    assert len(reported) == 1, f"one collision must be one line: {reported}"
-    # Its own sentence, not a copy: two hand-maintained mirrors of one message are what drifts.
-    assert reported == tracker.column_collisions(), "the report must be that function's own sentence"
-    assert "columns.ready" in reported[0] and "columns.in_progress" in reported[0], reported[0]
+
+def test_the_validator_refuses_a_column_shared_with_done_in_the_sessions_own_words(fixture_repo):
+    shared = {**FIXTURE_LAYER, "columns": {**FIXTURE_COLUMNS, "in_review": FIXTURE_COLUMNS["done"].upper()}}
+    (fixture_repo / ".shipyard" / "config.json").write_text(json.dumps(shared), encoding="utf-8")
+    config.reload()
+
+    with pytest.raises(tracker.TrackerError) as failure:
+        tracker.column_names()
+    report = server.validate_config()
+    assert report["valid"] is False and report["errors"].count(str(failure.value)) == 1, report
 
 
 def test_the_validator_reports_a_whitespace_only_column_as_unset(fixture_repo):

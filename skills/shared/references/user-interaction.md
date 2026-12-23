@@ -1,12 +1,12 @@
 # Talking to the user
 
-Every skill that talks to you directly — `/sy:plan`, `/sy:spec`, `/sy:ship`, `/sy:doit`, `/sy:spike`, `/sy:mvp`, `/sy:shutdown`, `/sy:afk`, `/sy:retro`, `/sy:pr`, `/sy:explain`, `/sy:whiteboard` — uses exactly one of three modes per turn and never blends them. A turn past about 1,500 characters goes through `/sy:tighten` before it is sent. `/sy:ci`, `/sy:standards`, and `/sy:help` never talk to you directly and are out of scope here.
+Every skill that talks to you directly uses exactly one of three modes per turn and never blends them. A turn past about 1,500 characters goes through `/sy:tighten` before it is sent. `/sy:ci`, `/sy:standards`, and `/sy:help` never talk to you directly and are out of scope here.
 
 Every request for a user action or decision (approve, merge, deploy, run a command, choose, answer) goes through `AskUserQuestion`; prose may explain it, never carry it. An ask about a bug outside the current scope offers "File a ticket". If the auto-mode classifier denies a step, never retry a variant: for an action, ask once through `AskUserQuestion` naming the exact command; for a research read, say what was denied and use other sources.
 
 ## Hedged views are proposals
 
-In `/sy:mvp`, `/sy:spike`, `/sy:plan`, `/sy:spec`, `/sy:doit` and `/sy:whiteboard`, a hedged view ("I think we...", "maybe we should...", "it feels like...") is a colleague's proposal, not a decision. Weigh it against the evidence: agree in one line with the reason, or, where the evidence points elsewhere or the idea has a cost the user may not have seen, push back with one `AskUserQuestion` naming the conflict. Record it as a ruling (plan, ledger rule, brief) only once the user confirms. A plain instruction ("do X", "always Z") is a decision.
+In `/sy:mvp`, `/sy:spike`, `/sy:plan`, `/sy:spec`, `/sy:doit`, `/sy:report` and `/sy:whiteboard`, a hedged view ("I think we...", "maybe we should...", "it feels like...") is a colleague's proposal, not a decision. Weigh it against the evidence: agree in one line with the reason, or, where the evidence points elsewhere or the idea has a cost the user may not have seen, push back with one `AskUserQuestion` naming the conflict. Record it as a ruling (plan, ledger rule, brief) only once the user confirms. A plain instruction ("do X", "always Z") is a decision.
 
 ## Status
 

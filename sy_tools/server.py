@@ -59,6 +59,7 @@ from . import (
     usage,
 )
 from . import preflight as preflight_cache  # aliased: the `preflight` tool below shadows the module name
+from . import report_ledger as report_ledgers  # aliased: the `report_ledger` tool below shadows the module name
 from . import retro_collate as retro_collate_module  # aliased: the `retro_collate` tool below shadows the module name
 from . import review_bundle as review_bundle_module  # aliased: the `review_bundle` tool below shadows the module name
 from . import run_state as run_states  # aliased: the `run_state` tool below shadows the module name
@@ -192,9 +193,7 @@ async def create_issue(
     # back out of a tracker's own history.
     (title, body), scrub = _scrub_texts(title, body)
     _validate_machine_log(body)
-    # Order is load-bearing at all four writers that run these two checks: the machine-log check must be
-    # able to refuse before `adapter()` is called at all, and the size limit is only readable off the
-    # adapter — so the lookup sits between them and is never hoisted above the first check.
+    # Load-bearing order: the machine-log check refuses before `adapter()` is called at all.
     adapter = tracker.adapter()
     _validate_body_size(body, adapter.body_limit)
     created = await adapter.create_issue(issue_type=issue_type, title=title, body=body, parent=parent)
@@ -213,10 +212,12 @@ async def get_issue(
 
     Canonical verb `get-issue`. Status and type come back as canonical tokens, so a caller can branch on
     them without knowing the board's column names; a column this repo does not map passes through under
-    its own name rather than being dropped. Relations are bounded pages, and comments are too on some
-    trackers, so read `children_truncated`, `dependencies_truncated` and `comments_truncated` where
-    present before treating a result as the whole history: a clipped page reads exactly like a complete
-    short one, and an adapter that omits a flag reads as untruncated.
+    its own name rather than being dropped. `status_also`, when present, lists the
+    further statuses that share the issue's column: `status` is then only the earliest of them. Relations are
+    bounded pages, and comments are too on some trackers, so read `children_truncated`,
+    `dependencies_truncated` and `comments_truncated` where present before treating a result as the whole
+    history: a clipped page reads exactly like a complete short one, and an adapter that omits a flag reads
+    as untruncated.
     """
     _required(issue=issue)
     if latest_comment_heading.strip():
@@ -275,7 +276,8 @@ async def find_issues(
     Canonical verb `find-issues`. Every filter is optional and they combine as AND; with none set this
     lists the project's recent issues. One page only: `is_last` says whether more remain, and
     `next_page_token` is the cursor to ask for them where the tracker supports one — send it back as
-    `page_token`, unread and unmodified, to get the page after it.
+    `page_token`, unread and unmodified, to get the page after it. Where statuses share a column, a `status`
+    filter returns every issue in that column, and each carries the others in `status_also`.
     """
     return await tracker.adapter().find_issues(
         status=status, issue_type=issue_type, parent=parent, text=text, limit=limit, page_token=page_token
@@ -471,6 +473,111 @@ async def post_log(
     _validate_body_size(body, adapter.body_limit)
     posted = await adapter.post_comment(issue, body)
     return {**posted, "scrub": scrub}
+
+
+@tool("report-ledger", writes=True)
+async def report_ledger(
+    issue: IssueId,
+    human: Annotated[str, Field(description="What changed, for the person. The tool writes the heading above it.")],
+    fields: Annotated[
+        dict[str, Any],
+        BeforeValidator(_json_object),
+        Field(
+            description="Only what changed; a run's first entry gives every field, `[]`, `{}` or null where there is "
+            "nothing yet. version; rigour quick|production; phase INTAKE|PLAN|BUILD|REVIEW|HANDOVER; sign_off "
+            'awaited|none; comment_mode live|collect; layers {section: 1|2|3|"dropped"}, a section entering at 1 '
+            "when its content layer starts; brief, the approved text in full with every later change, never a pointer; "
+            "style_contract, its path; record_extras [section]; decisions [{decision, why}]; assumptions "
+            "[{assumption, question, answer}], the Open question's id and the person's answer, both null when the "
+            "agent decided; artifacts "
+            "[{name, url, version}]; data [{path, rows, sha256}]; checks [{check, verdict}]; head, the commit. "
+            "`decisions` only appends. Every other field, a list included, replaces the stored value whole."
+        ),
+    ],
+) -> dict[str, Any]:
+    """Post an analysis run's next `# Report ledger` entry: `human`, then the newest entry's state with `fields` merged.
+
+    When the newest entry holds no snapshot, give every field, copied from that entry.
+    """
+    _required(issue=issue, human=human)
+    adapter = tracker.adapter()
+    read = await adapter.get_issue(issue, latest_comment_heading=report_ledgers.HEADING)
+    newest = next(iter(read.get("comments") or []), None)
+    if newest is None and read.get("comments_truncated"):
+        raise ToolError(
+            f"{issue} has more comments than one read returns and none of those read is a ledger entry, so an earlier "
+            "one may be out of reach. Nothing was posted: run the analysis on a new Task."
+        )
+    stored = _ledger_snapshot(str(newest.get("body") or "")) if newest else None
+    known, _, _ = _known_secrets()
+    texts: list[str] = []
+
+    def clean(text: str) -> str:
+        texts.append(text)
+        return secrets.scrub_text(text, known)[0]
+
+    try:
+        # Scrubbed per value, never as serialised JSON: there a value is escaped, so a credential holding a quote
+        # is missed, and one that equals a phase or a rigour would leave a snapshot no later call can read.
+        entry = report_ledgers.next_entry(stored, fields, clean, unread=newest is not None and stored is None)
+    except ValueError as exc:
+        lead = "Nothing was posted."
+        if newest and stored is None:
+            lead += f" The newest ledger entry (comment {newest.get('id')}) holds no valid snapshot: give every field."
+        raise ToolError(f"{lead} {exc}") from None
+    (human, *_), scrub = _scrub_texts(human, *texts)
+    snapshot = json.dumps(entry.model_dump(by_alias=True), indent=2, ensure_ascii=False)
+    body = _two_part("human", f"{report_ledgers.HEADING}\n\n{human.strip()}", f"```json\n{snapshot}\n```")
+    if _SWALLOWS_BELOW.search(human) or _ledger_snapshot(body) != entry:
+        raise ToolError(
+            "'human' has an unclosed code fence, a `~~~` line that holds a backtick, a code fence on a list line, or a "
+            "line that starts with `<!`, `<?`, `<pre`, `<script`, `<style` or `<textarea`. The last three are refused "
+            "even when closed, because one left open would swallow the snapshot below it. Nothing was posted: close a "
+            "fence with its own marker, at least as long and indented at least as far, start it on a line of its own, "
+            "or take the HTML out."
+        )
+    _validate_machine_log(body)
+    _validate_body_size(body, adapter.body_limit, remedy="Shorten `human`, or any field but `decisions`.")
+    posted = await adapter.post_comment(issue, body)
+    recorded = entry.model_dump(include={"version", "phase", "layers", "sign_off"})
+    return {**posted, "scrub": scrub, **recorded}
+
+
+_SWALLOWS_BELOW = re.compile(
+    r"^[ \t]*(?:<(?:!|\?|pre\b|script\b|style\b|textarea\b)|(?:(?:[-*+]|\d+[.)])[ \t]+)+(?:`{3}|~{3})|~{3}.*`)",
+    re.MULTILINE | re.IGNORECASE,
+)
+"""A line that opens unending HTML, a fence behind a list marker, or a `~~~` fence holding a backtick."""
+
+_LEDGER_FENCE = re.compile(r"( {0,3})(`{3,}(?=[^`]*$)|~{3,})(.*)")
+"""A code fence line as Markdown reads it: its indent, marker, then the rest. `_FENCE_OPENER` is loose on purpose."""
+
+
+def _ledger_snapshot(body: str) -> report_ledgers.ReportLedgerV1 | None:
+    """The snapshot in a ledger entry, or None when it holds no valid one."""
+    blocks: list[str] = []
+    content: list[str] = []
+    indent = marker = ""
+    # A comment edited in a browser comes back with CRLF line ends.
+    for line in body.replace("\r\n", "\n").split("\n"):
+        fence = _LEDGER_FENCE.fullmatch(line)
+        if not marker:
+            if fence:
+                indent, marker, content = fence[1], fence[2], []
+        elif fence and fence[1] >= indent and fence[2].startswith(marker) and not fence[3].strip():
+            blocks.append("\n".join(content))
+            marker = ""
+        else:
+            content.append(line)
+    # Last first: the tool writes its block at the end, and `human` may quote an earlier one.
+    for block in reversed(blocks):
+        parsed = _as_json(block)
+        if isinstance(parsed, dict) and parsed.get("schema") == report_ledgers.SCHEMA_ID:
+            try:
+                return report_ledgers.ReportLedgerV1.model_validate(parsed)
+            except ValidationError:
+                return None
+    return None
 
 
 @tool("pr_comment", writes=True)
@@ -832,7 +939,13 @@ def _claims_within(parsed: object) -> bool:
     return False
 
 
-def _validate_body_size(body: str, limit: int, *, is_plan: bool = False) -> None:
+def _validate_body_size(
+    body: str,
+    limit: int,
+    *,
+    is_plan: bool = False,
+    remedy: str = "Shorten it and send the shorter body, or split the content across writes.",
+) -> None:
     """Refuse an oversized body before the write, telling the caller what to do about it.
 
     `is_plan` withdraws the split option entirely rather than merely discouraging it: `plan_file`
@@ -852,18 +965,18 @@ def _validate_body_size(body: str, limit: int, *, is_plan: bool = False) -> None
             "one comment, so whatever is "
             "parked in a second one is dropped without anyone being told."
         )
-    raise ToolError(measured + "Shorten it and send the shorter body, or split the content across writes.")
+    raise ToolError(measured + remedy)
 
 
 def _validate_machine_log(body: str) -> None:
     """Reject a malformed `shipyard.ship_metrics.v1` block before the body it sits in is written.
 
     Every caller that composes or accepts a body runs this — `post-log` on the body it assembles,
-    `post-comment` on its two joined halves, `create-issue` and `update-issue` on the body given — so an
-    issue body is gated identically to a comment's. A body *claims* this schema when it names the id in
-    any JSON spelling, or carries a fenced block that parses as this schema however that block spelled
-    the id. A body that claims it must carry exactly one fenced JSON object that validates against the
-    schema and nothing else that claims it; a second block, or a bare mention outside every block, is
+    `post-comment` and `report-ledger` on their two joined halves, `create-issue` and `update-issue` on the
+    body given — so an issue body is gated identically to a comment's. A body *claims* this schema when it
+    names the id in any JSON spelling, or carries a fenced block that parses as this schema however that
+    block spelled the id. A body that claims it must carry exactly one fenced JSON object that validates
+    against the schema and nothing else that claims it; a second block, or a bare mention outside every block, is
     refused as ambiguous rather than resolved for the caller. A body that claims nothing passes through
     untouched: prose, a code sample, another schema's id.
     """
@@ -1089,19 +1202,18 @@ def validate_config() -> dict[str, Any]:
     which `errors` then explains.
     """
     errors = config.validate()
-    # A config with two statuses under one column name validated clean here and then broke on the first
-    # `canonical_status` call, which is the one fault this tool exists to name. `column_collisions()`
-    # reports that and only that: `column_names()` answers the same question but adds a "missing required
-    # column name(s)" line for every key `config.validate()` already reported unset, naming one fault
-    # twice on any unconfigured repo. A `ConfigError` from reading those keys is itself a reason no
-    # tracker verb can use this config and `config.validate()` never reaches it, so it is reported here —
-    # but both calls raise the *same* message, so it is appended only when it is not already there.
+    # A refusal to read the column keys stops every tracker verb, and `config.validate()` can miss it. Both
+    # raise the same message, so it is appended only when it is not already there.
+    shared: dict[str, list[str]] = {}
     try:
         errors.extend(tracker.column_collisions())
+        shared = tracker.shared_columns()
     except config.ConfigError as exc:
         if str(exc) not in errors:
             errors.append(str(exc))
     report: dict[str, Any] = {"errors": errors}
+    if shared:
+        report["shared_columns"] = shared
     try:
         report["tracker"] = config.get("tracker")
         report["fingerprint"] = config.fingerprint()
@@ -1580,7 +1692,7 @@ def run_state(
         with locked(path):
             if not fields:
                 return {"path": str(path), "state": run_states.load(path) if path.is_file() else None}
-            return {"path": str(path), "state": run_states.write(directory, ticket, fields)}
+            return {"path": str(path), "updated_at": run_states.write(directory, ticket, fields)["updated_at"]}
     except (ValueError, config.ConfigError) as exc:
         raise ToolError(str(exc)) from None
 
@@ -2004,8 +2116,8 @@ async def worker_result(
     `running` carries a fresh `wait_command` and the worker's `message_address` for `SendMessage` ("" until its
     session registers). `done` carries the worker's final `result`, `is_error`, `exit_code`, `session_id`, `account`
     and `transcript`; an exit code of 0 is not a return, so read `result` for one. `limited`: the worker stopped on
-    a confirmed usage limit. `lost`: the launcher is gone with no exit recorded; `note` names a worker
-    process that outlived it.
+    a confirmed usage limit. `lost`: the launcher is gone and the worker left no complete result; `note` names a
+    worker process that still runs, so read again once it is gone.
     """
     try:
         return await to_thread.run_sync(lambda: accounts.result(run_id.strip(), wait_seconds))

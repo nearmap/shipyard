@@ -585,6 +585,38 @@ def test_no_launch_starts_beside_a_worker_that_outlived_its_wrapper(seats):
     assert accounts.launch("sy:ship-build", "brief", str(root), retry_of=first["run_id"])["status"] == "running"
 
 
+@pytest.mark.parametrize("limited", [False, True])
+def test_a_worker_that_finishes_after_its_launcher_died_keeps_its_result(seats, limited):
+    root, configured = seats
+    done = {"is_error": False, "result": "x", "session_id": "s-w"}
+    seat = _limited_seat(root, "w") if limited else _seat(root, "w", "b@x", done)
+    (seat.config_dir / "sleep").write_text("2")
+    configured.append(seat)
+    started = accounts.launch("sy:ship-gate", "brief", str(root))
+    _, worker = _kill_the_wrapper_alone(root, started["run_id"])
+    assert accounts.result(started["run_id"])["status"] == "lost", "the worker has not finished yet"
+    _wait_gone(worker)
+    read = accounts.result(started["run_id"])
+    assert read["status"] == ("limited" if limited else "done"), read
+    if not limited:
+        assert (read["result"], read["exit_code"], read["is_error"]) == ("x", -1, False), read
+    assert accounts.result(started["run_id"]) == read
+
+
+def test_a_worker_cut_off_in_its_output_after_its_launcher_died_is_lost(seats):
+    root, configured = seats
+    configured.append(_sleeping_seat(root, "w"))
+    started = accounts.launch("sy:ship-gate", "brief", str(root))
+    wrapper, worker = _kill_the_wrapper_alone(root, started["run_id"])
+    os.killpg(wrapper, signal.SIGKILL)
+    _wait_gone(worker)
+    whole = json.dumps({"is_error": False, "session_id": "s-w", "result": "a long report"})
+    (root / "workers" / started["run_id"] / "stdout.1.json").write_text(whole[:-5])
+    read = accounts.result(started["run_id"])
+    assert read["status"] == "lost" and "complete output" in read["note"], read
+    assert accounts.result(started["run_id"])["status"] == "lost"
+
+
 def test_two_concurrent_launches_for_one_agent_and_cwd_start_one_run(seats):
     root, configured = seats
     worker = _seat(root, "w", "b@x")

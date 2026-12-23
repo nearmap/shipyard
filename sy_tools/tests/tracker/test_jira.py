@@ -18,7 +18,9 @@ from typing import Any
 import httpx2
 import pytest
 
+from sy_tools import server
 from sy_tools.server import _AGENT_DETAIL_CLOSE, _AGENT_DETAIL_OPEN, ToolError, _agent_half, _validate_body_size
+from sy_tools.tests.test_report_ledger import FIRST
 from sy_tools.tests.test_server import (
     PLAN_AGENT,
     PLAN_AGENT_READ_BACK,
@@ -665,6 +667,22 @@ async def test_get_issue_with_a_heading_returns_only_the_newest_comment_under_it
 
 
 @pytest.mark.anyio
+async def test_a_ledger_snapshot_survives_the_rich_text_round_trip(credentials, monkeypatch):
+    monkeypatch.setattr(server.tracker, "adapter", adapter.JiraAdapter)
+    empty = {"comments": [], "startAt": 0, "total": 0}
+    calls = _transport(monkeypatch, ISSUE, empty, (201, {"id": "1"}))
+    await server.report_ledger("PROJ-7", "The *brief*, in `code`.\n\n````md\n```bash\nls\n```\n````", FIRST)
+    stored = {"id": "1", "author": None, "created": "", "body": _sent(calls[-1])["body"]}
+
+    calls = _transport(monkeypatch, ISSUE, {"comments": [stored], "startAt": 0, "total": 1}, (201, {"id": "2"}))
+    result = await server.report_ledger("PROJ-7", "The plan.", {"phase": "PLAN"})
+
+    posted = server._ledger_snapshot(adf.adf_to_markdown(_sent(calls[-1])["body"]))
+    assert result["comment_id"] == "2" and posted is not None, result
+    assert posted.model_dump(by_alias=True) == {"schema": "shipyard.report_ledger.v1", **FIRST, "phase": "PLAN"}
+
+
+@pytest.mark.anyio
 async def test_get_issue_survives_an_issue_with_no_body_no_children_and_no_comments(credentials, monkeypatch):
     """Jira returns `description: null` for an empty body; that is an empty string, not a failure."""
     bare = {
@@ -1292,6 +1310,29 @@ async def test_a_search_item_agrees_with_the_full_read_of_the_same_issue(credent
     assert set(item) == {"id", "title", "status", "type", "parent", "labels", "url"}, sorted(item)
     differing = {k: (item[k], full[k]) for k in item if item[k] != full[k]}
     assert not differing, f"the two verbs disagree about the same issue: {differing}"
+
+
+@pytest.mark.anyio
+async def test_statuses_that_share_a_column_read_filter_and_move_through_it(credentials, monkeypatch):
+    resolved = adapter.config.get
+    monkeypatch.setattr(
+        adapter.config,
+        "get",
+        lambda path, *, default=None: "In Review" if path == "columns.in_progress" else resolved(path, default=default),
+    )
+    shared = {"status": "in-progress", "status_also": ["in-review"]}
+    calls = _transport(monkeypatch, SEARCH_PAGE)
+    [found] = (await adapter.JiraAdapter().find_issues(status="in-review"))["issues"]
+    assert 'status = "In Review"' in _sent(calls[0])["jql"], calls
+    assert {k: found[k] for k in shared} == shared, found
+
+    _transport(monkeypatch, ISSUE, THREAD)
+    read = await adapter.JiraAdapter().get_issue("PROJ-7")
+    assert {k: read[k] for k in shared} == shared, read
+
+    _transport(monkeypatch, TRANSITIONS, (204, None), {"fields": {"status": {"name": "In Review"}}})
+    moved = await adapter.JiraAdapter().set_status("PROJ-7", "in-progress")
+    assert moved == {"id": "PROJ-7", "status": "in-progress", "native": "In Review"}, moved
 
 
 @pytest.mark.anyio

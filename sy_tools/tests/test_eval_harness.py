@@ -3,12 +3,16 @@
 import importlib.util
 import json
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
 from types import ModuleType
 
 import pytest
+import yaml
+
+from sy_tools.guards import agent_tool_guard
 
 ROOT = Path(__file__).resolve().parents[2]
 VERDICT = "## HIGH\nNone.\n\nTL;DR: safe to ship"
@@ -228,3 +232,22 @@ def test_every_arm_names_the_ceiling_so_a_capped_run_cannot_set_it():
     assert arms
     unset = [p for p in arms if json.loads(p.read_text(encoding="utf-8"))["models"].get("max_effort") != "max"]
     assert not unset, unset
+
+
+@pytest.mark.parametrize("case", ["smoke-report-plan-only", "smoke-report-review-only"])
+def test_a_one_part_report_grader_fails_on_every_tracker_write_and_only_on_a_call(tmp_path, case):
+    grader = (ROOT / "evals" / case / "graders/no-tracker-write.md").read_text(encoding="utf-8").split("---\n")[1]
+    pattern = yaml.safe_load(grader)["pattern"]
+    contract = (ROOT / "skills/tracker/CONTRACT.md").read_text(encoding="utf-8")
+    verbs = agent_tool_guard.writes() & set(re.findall(r"^\| `([a-z-]+)` \|", contract, re.M))
+    assert {"create-issue", "post-comment", "set-status"} <= verbs, verbs
+
+    def trace(block: dict) -> str:
+        row = {"type": "assistant", "message": {"content": [block]}}
+        return _write(tmp_path / "trace.jsonl", [row]).read_text(encoding="utf-8")
+
+    for verb in (verbs - {"attachment-download"}) | {"run_state", "preflight"}:
+        tool = f"mcp__plugin_sy_sy__{verb}"
+        assert re.search(pattern, trace({"type": "tool_use", "id": "t", "name": tool, "input": {}})), verb
+        mention = json.dumps({"name": tool})
+        assert not re.search(pattern, trace({"type": "text", "text": mention})), f"a mention of {verb} is no call"

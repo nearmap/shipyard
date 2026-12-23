@@ -10,7 +10,7 @@ disable-model-invocation: true
 effort: high
 ---
 
-Build the thing, show it working, then turn what it taught into real work. The MVP branch is a reference, never a delivery: production code reaches `main` only through the Tasks the harvest derives.
+The MVP branch is a reference, never a delivery: production code reaches `main` only through the Tasks the harvest derives.
 
 Before anything else, run the tracker preflight (`${CLAUDE_PLUGIN_ROOT}/skills/shared/references/preflight.md`); a failure stops here with its single `## Action needed` block.
 
@@ -25,7 +25,7 @@ On every invocation, and after any compaction or resume, before other work:
 3. When the ledger records a harvest SHA, `get-issue` with `latest_comment_heading: "# MVP coverage manifest"`; with none found and `comments_truncated` set, stop loudly.
 4. With no run-state, rebuild it from the ledger (its `bugs`), the brief's scope, the shortcuts and the branch, and write it.
 
-Read the shortcuts taken so far in the MVP worktree. This reads `Shortcut:` lines anywhere in a commit message, not only in its final trailer block:
+Read the shortcuts taken so far in the MVP worktree:
 
 ```
 for c in $(git log --reverse --grep='^Shortcut:' --format=%h origin/main..HEAD); do git log -1 --format=%B "$c" | sed -n "s/^Shortcut: */$c /p"; done
@@ -37,7 +37,7 @@ A reference read earlier in this session is only a summary after compaction; re-
 
 ## The run-state
 
-At the end of every loop step, write `run_state {"ticket": "<ticket>", "fields": {...}}`: `workflow: mvp`, `resume_command: /sy:mvp <ticket>`, `goal`, `decisions` (each user rule or decision, with its reason), `done` (each scope item built and shown working, with its evidence: SHA, smoke result), `open_threads` (each open scope item, each bug with its ticket), `next`, `dont_reread` (what is already digested), and `tracker_record` (the newest ledger comment's id). A list field is replaced whole, so write `done` and `open_threads` in full every time. It is local resume plumbing; the ledger keeps every decision.
+At the end of every loop step, write `run_state {"ticket": "<ticket>", "fields": {...}}`: `workflow: mvp`, `resume_command: /sy:mvp <ticket>`, `goal`, `decisions` (each user rule or decision, with its reason), `done` (each scope item built and shown working, with its evidence: SHA, smoke result), `open_threads` (each open scope item, each bug with its ticket), `next`, `dont_reread` (what is already digested), and `tracker_record` (the newest ledger comment's id). A list field is replaced whole, so write `done` and `open_threads` in full every time.
 
 ## Invariants
 
@@ -74,10 +74,10 @@ HARVEST   the user says the MVP is done    → references/harvest.md
 RELEASE   harvest done, hold released      → suggest /sy:shutdown <ticket>
 ```
 
-Load only the reference for the current state. Do not preload mutually exclusive procedures.
+Load only the reference for the current state.
 
 ## Recycle
 
 - Boundary: between loop steps, before a Question.
-- Checkpoint: the run-state (§ The run-state: `workflow: mvp`, the Resume line as `resume_command`, and `next` on every write), plus a ledger entry for any decision not yet posted.
+- Checkpoint: the run-state (§ The run-state), plus a ledger entry for any decision not yet posted.
 - Resume: `/sy:mvp <ticket>`.

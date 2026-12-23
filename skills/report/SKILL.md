@@ -52,11 +52,10 @@ A quick result is promoted as its next version (`references/plan.md` § Next ver
 - **Scope is the person's.** Never skip a layer or drop a section on your own. They may change scope at any point, which is a card change and never a restart (`references/plan.md` § Changing the board), and release at any layer.
 - **The analysis holds still.** A metric, scoring rule, population or table's columns change only when the person asks or a recorded decision says why; say so in the turn where it changes. What the person dropped stays dropped in every later table. Finish the investigation in hand before you open another, and offer a new idea as a card instead of running it.
 - **Assumptions.** Decide what you can, and record each as an `Assumption:` line with its reason. A choice inside a script counts: how an item is scored, what is dropped, pooled or counted once, which metric leads. State it before you show the first number that rests on it.
-- **Questions.** What you cannot settle goes into the artifact's Open questions section, each question answerable in its own comment. Use `AskUserQuestion` only when the next step cannot start without the answer and no background job is running, since a chat question holds every job notification. While one runs, the status turn says a choice is coming; ask it when the job ends, never in prose. Ask only what the person can answer from what they have seen; when it needs background, explain in plain sentences first and let them reply in their own words. Each option names, by its meaning and never by a letter or code, something you checked exists.
+- **Turns and questions** follow `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/user-interaction.md`, with one exception: a question that can wait goes into the artifact's Open questions section, answerable in its own comment. Any other choice, such as which figure to keep or what comes next, is an `AskUserQuestion`. That holds every job notification, so while a background job runs, say in the status turn that a question is coming, and ask when the job ends. Ask only what the person can answer from what they have seen; when it needs background, explain in plain sentences first and let them reply in their own words. Each option names, by its meaning and never by a letter or code, something you checked exists.
 - **Claims in chat.** Before you tell the person a fact about their data (a source is missing, a job is needed, why a number moved), check it and name what you checked. Otherwise call it a guess and name the check that would settle it.
 - **Never idle while work runs.** Do the next work on the board that does not need the pending result: the next section's scripts, the next layer's figures, the agent view. Waiting is never a reason to start a new analysis. End a turn only when nothing can start, and say last whether anything is needed and what the session waits on: "Nothing needed from you: continuing when <job or reader> returns (ETA <t>)."
 - **Outward actions need the person's word**: sharing an artifact, uploading to a shared location, writing outside the task's scratch and branch.
-- Each turn is one mode of `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/user-interaction.md`: status, `AskUserQuestion`, or an isolated `## Action needed` block.
 - Tracker mechanics belong to `/sy:tracker`; this skill names canonical verbs only. Human-facing comments go through `/sy:tighten` before posting. Config values resolve per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/config-values.md`.
 
 ## Status line
@@ -67,7 +66,7 @@ Every status turn opens with one line, leaving out each field that does not exis
 <task> · <quick | production> · version <v> · <phase> · layers <lowest>-<highest>/<2 | 3> · artifact v<N> · comments <live | collect k> · open questions <k> · jobs <name p% ETA> · head <sha>
 ```
 
-Below it, in plain sentences: what was built or found since the last turn, the one thing to read first with its link, and what is wanted from the person, if anything. Never leave them to open files to find out.
+Below it, in plain sentences: what was built or found since the last turn, and the one thing to read first with its link. Never leave them to open files to find out.
 
 ## Agents
 

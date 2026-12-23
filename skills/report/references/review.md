@@ -26,11 +26,11 @@ Before the person sees the layer, fix each finding or leave out the content it c
 
 ## Image review page
 
-When the result rests on judging a sample of images, such as photos or model outputs, `sy:img-inspector` is the wrong check: it reads layout and labels, not the domain. Offer the person a review page as the default. It shows the sample with a filter for each stratum the analysis compares, such as site or arm, and one way to label each item.
+When the result rests on judging a sample of images, which `sy:img-inspector` cannot do, offer the person a review page as the default. It shows the sample with a filter for each stratum the analysis compares, and one way to label each item.
 
-The labels must get back to this session: save them where it can read them (page storage the artifact server offers), else a download or copy button gives them as JSON. Test filter, label and export in a browser before you tell the person to label. Their labels go into `out/` as data, cited like any other source.
+The labels must get back to this session: save them where it can read them (page storage the artifact server offers), else a download or copy button gives them as JSON. Test filter, label and export in a browser, then ask for the labels in an `## Action needed` turn. Their labels go into `out/` as given, cited like any other source. Never question single labels: a second look covers every item or a random sample, with no hint of the answer.
 
-Offer a model judge on images only next to the review page, never in its place. Run it first on items the person has labelled, and use it only when it agrees with their labels better than chance; otherwise drop it and say why.
+Offer a model judge on images only next to the review page. Run it first on items the person has labelled, and use it only when it agrees with their labels better than chance; otherwise drop it and say why.
 
 ## Comment rounds
 
@@ -38,7 +38,7 @@ Publish the layer privately and tell the person it is ready for comments, in the
 
 1. Read every comment and reply on the artifact and on a published board, Open questions answers included.
 2. List each comment as a delta: the comment, the change it asks for, done or not done. A relabel is not a removal or a rewrite. Check each done item against the republished artifact itself.
-3. Make the changes, republish, and reply to every thread with what changed. Check any number in a reply as the claims reader would. Resolve a thread only when its delta is done and it has your reply. When the thread already holds your earlier reply, the reply tool needs that reply's id as `continues_reply_id`: send a refused reply again with it, never drop it.
+3. Make the changes, republish, and reply to every thread with what changed. Check any number in a reply as the claims reader would. Resolve each thread once its delta is done and it has your reply, unless the reply asks something. When the thread already holds your earlier reply, the reply tool needs that reply's id as `continues_reply_id`: send a refused reply again with it, never drop it.
 4. Answer an Open question in the artifact, not in chat. When the person answers one, move it to Decisions and record it in the ledger.
 
 A comment that asks for new scope becomes a board change (`plan.md` § Changing the board), and the round does not wait for it. When every thread is done and replied to and no Open question is unanswered, ask with `AskUserQuestion`: go on, release, or keep commenting. On go on, the round closes and BUILD starts those sections' next layer.
@@ -58,7 +58,7 @@ When the first layer is published, say once that a full pass is cheaper in colle
 
 ## Ledger
 
-Each `# Report ledger` entry is a `post-comment` whose `human` half opens `# Report ledger` and says what changed. Its `agent_detail` is a full snapshot in one fenced block:
+Each `# Report ledger` entry is a `post-comment` whose `human` half opens `# Report ledger` and says what changed. Its `agent_detail` is a full snapshot in one fenced block, never a pointer to an earlier entry:
 
 ```text
 version: <n>

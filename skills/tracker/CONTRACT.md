@@ -35,7 +35,7 @@ Only `columns.ready_to_spec` may be unset; that status then uses the `backlog` c
 
 **Shared columns.** Several statuses may name one column; `done` always has its own. A read then returns the earliest as `status` and the rest as `status_also`. Settle which among those returned, first match wins:
 
-1. open PR that is not a draft, or newest `# Report ledger` entry in HANDOVER: `in-review`;
+1. open PR that is not a draft, or newest `# Report ledger` entry with `sign_off: awaited`: `in-review`;
 2. draft PR, `<KEY>/` branch, or live recorded session (`ticket_session`): `in-progress`;
 3. plan comment: `ready`;
 4. otherwise `backlog` with an undelivered blocker, else `ready-to-spec`.

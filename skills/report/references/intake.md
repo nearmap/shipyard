@@ -27,12 +27,12 @@ Draft every answer from the Task, its links and the prior work first. Three fiel
 - **hand-over reader**: who uses the result next;
 - **full runs**: whether they start on their own after their pilot (the default) or wait for the person's go on the method.
 
-Test each definition and target for a second reading (a count or a mean, per item or overall, which population), and ask the person to pick when one exists. Ask for missing items in batched `AskUserQuestion` calls of up to four, definitions first: that answer most often resets a plan later.
+Test each definition and target for a second reading (a count or a mean, per item or overall, which population), and ask the person to pick when one exists. Ask for missing items in batched `AskUserQuestion` calls, definitions first: that answer most often resets a plan later.
 
 ## 3. Post the brief
 
 **Task given.** Show the drafted brief, then one `AskUserQuestion` to approve it. On approval, `post-comment` it as the first `# Report ledger` entry (`review.md` § Ledger), with the brief below its heading. Never rewrite a body the user wrote: the brief completes it.
 
-**Free-text goal.** Choose the parent Epic with `find-issues` and `AskUserQuestion`, show the drafted brief, and only on explicit approval `create-issue` with `parent` and the brief as its body. Then post the first `# Report ledger` entry, which points at that body.
+**Free-text goal.** Choose the parent Epic with `find-issues` and `AskUserQuestion`, show the drafted brief, and only on explicit approval `create-issue` with `parent` and the brief as its body. Then post the first `# Report ledger` entry.
 
 The approval question names each mutation it covers: the brief comment or the new Task, `set-status` the Task `in-progress`, `assign` it to yourself, the branch `<task>/<slug>` and its worktree under the resolved `worktree.root`, and the first run-state write. When the analysis code belongs in another repository than the session's, make the branch and worktree there. Then route to PLAN.

@@ -37,7 +37,7 @@ The cards can change at any point in the run. Record each change as a `# Report 
 
 ## Next version
 
-A new ask on a Task with a released version starts version N+1. Read the released record and its ledger entry first. Draft the ask as card changes (§ Changing the board), and show the person the cards it adds, changes and drops. A section the ask does not touch keeps its numbers, unless its data or method changed. Republish the artifact in place: the released version stays reachable by the artifact version id in the ledger.
+A new ask on a Task with a released version starts version N+1. `set-status` the Task `in-progress`, and read the released record and its ledger entry first. Draft the ask as card changes (§ Changing the board), and show the person the cards it adds, changes and drops. A section the ask does not touch keeps its numbers, unless its data or method changed. Republish the artifact in place: the released version stays reachable by the artifact version id in the ledger.
 
 To promote a quick result, release it, then start the next version at `rigour: production`: reopen every card, run the readers that were skipped, and add the style layer.
 

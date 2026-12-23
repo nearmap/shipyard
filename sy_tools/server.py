@@ -1089,8 +1089,7 @@ def validate_config() -> dict[str, Any]:
 
     Side-effect-free, and never prints a secret value. Also reports `fingerprint`, a digest that moves only
     when a resolved value or a shipped config input does; it is missing only when it cannot be computed,
-    which `errors` then explains. `shared_columns`, when present, maps each column that serves several statuses to
-    those statuses.
+    which `errors` then explains.
     """
     errors = config.validate()
     # A refusal to read the column keys stops every tracker verb, and `config.validate()` can miss it. Both

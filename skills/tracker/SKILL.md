@@ -88,7 +88,7 @@ Every handover heading block carries an `Approach:` line naming the path the wor
   retrospective and standalone logs live on the task.
 - `/sy:spike` ↔ task under the selected experiment epic; `in-progress` during, `done` at verdict.
 - `/sy:mvp` ↔ task `in-progress` from KICKOFF; derived tasks created at harvest as `/sy:plan` creates them; `done` as decomposed at `/sy:shutdown`, per the canonical decomposition above, or `done` with a posted reason when abandoned with no manifest. The one exception to its step 6: between harvest and shutdown the MVP task stays `in-progress` only for its environment hold, building nothing.
-- `/sy:report` ↔ task `in-progress` from an approved brief; at its last release, `in-review` when someone else signs off, or `done` on the user's word.
+- `/sy:report` ↔ task `in-progress` from an approved brief or a new version; at its last release, `in-review` when someone else signs off, or `done` on the user's word.
 - dependencies ↔ `add-dependency` plus the closure semantics above.
 - links ↔ `add-link`.
 

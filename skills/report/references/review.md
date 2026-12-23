@@ -45,13 +45,13 @@ A comment that asks for new scope becomes a board change (`plan.md` § Changing 
 
 ## One session answers the comments
 
-At the start of each round, read `ticket_session {"ticket": "<task>"}`. When its `session_id` is not `$CLAUDE_CODE_SESSION_ID`, look in `ListAgents` for another session with its `name`: if listed, leave the round to that session and tell the person so; if not, it has ended, so go on. Just before each reply, read the thread again, and do not reply when it already holds a reply after the person's last comment.
+At the start of each round, read `ticket_session {"ticket": "<task>"}`. When its `session_id` is not `$CLAUDE_CODE_SESSION_ID`, look in `ListAgents` for another session with its `name`: if listed, leave the round to it and tell the person; if not, it has ended, so go on. A GitHub issue has no record: tell the person to run only one session. Just before each reply, read the thread again, and do not reply when it already holds a reply after the person's last comment.
 
 ## Comment modes
 
 The person switches mode with a word in chat or in a comment.
 
-- **Live** (the default): each comment is a round of its own, acted on when it arrives. An answer to one of several Open questions is not: hold it and later comments as in collect until all are answered or the person says go, and name those left in the status turn.
+- **Live** (the default): each comment is a round of its own, acted on when it arrives. Answers to several Open questions are one round: hold only those, without a reply, until all are answered or the person says go. The status turn names the questions left and says that go releases the held answers.
 - **Collect**: the person comments across the whole document first; a request to wait means this mode. Act on nothing and post no placeholder reply, which would make the tool refuse the real one: the status line counts the comments. When they say go, that one go covers every comment so far. Group them by section, merge the ones that ask for the same change, and pair the ones that conflict or answer each other. Put a conflict the person must settle into Open questions, and work the rest as one round. Then return to live mode, unless the person said to stay in collect.
 
 When the first layer is published, say once that a full pass is cheaper in collect mode.
@@ -64,9 +64,10 @@ Each `# Report ledger` entry is a `post-comment` whose `human` half opens `# Rep
 version: <n>
 rigour: <quick | production>
 phase: <INTAKE | PLAN | BUILD | REVIEW | HANDOVER>
+sign_off: <awaited | none>
 comment_mode: <live | collect>
 layers: <section>: <1 | 2 | 3 | dropped>, one per section
-brief: <comment id | none yet>
+brief: <the approved brief in full, with every later change | none yet>
 style_contract: <path in board/ | none yet>
 record_extras: <the sections this output type adds>
 decisions:

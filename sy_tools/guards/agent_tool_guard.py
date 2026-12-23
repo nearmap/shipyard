@@ -79,7 +79,7 @@ HARNESS_TOOLS = frozenset(
 )
 MONITOR_INSTEAD = (
     "To wait for your own `run_in_background` command, end your turn without handing back: its notice wakes you. "
-    "In a headless session, run the command in the foreground."
+    "A subagent in a headless session runs it in the foreground instead: ending its turn there returns."
 )
 
 

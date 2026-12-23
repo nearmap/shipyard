@@ -11,6 +11,7 @@ from pathlib import Path
 import re
 import subprocess
 from typing import Any
+from unittest.mock import Mock
 
 import pytest
 
@@ -136,7 +137,30 @@ def test_a_returned_child_counts_until_its_report_arrives(tmp_path: Path) -> Non
     assert _stop(tmp_path, _launched(), "cli") is None, "the report is on its way and wakes the worker"
 
 
-@pytest.mark.parametrize(("entrypoint", "limit"), [("sdk-cli", "up to 24 times"), ("cli", "timeout 3600")])
+def test_the_wait_command_stops_at_24_waits_after_each_launch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def waited(rows: list[dict[str, Any]]) -> int | None:
+        """The exit code of `wait`, or None when it would keep waiting."""
+        transcript = _transcript(tmp_path, "a1", rows, "sdk-cli")
+        monkeypatch.setattr(stop_guard.sys, "argv", ["stop_guard", "wait", str(transcript)])
+        try:
+            return stop_guard.main()
+        except TimeoutError:
+            return None
+
+    monkeypatch.setattr(stop_guard.time, "sleep", Mock(side_effect=TimeoutError))
+    command = _wait_command(_stop(tmp_path, _launched())["reason"])
+    wait = [_use("w1", "Bash", {"command": command}), _result("w1", "Exit code 124", "Error: Exit code 124", True)]
+    assert waited([*_launched(), *wait * 23]) is None
+    spent = [*_launched(), *wait * 24]
+    assert waited(spent) == 3
+    assert waited([*spent, *_task_stop(CHILD)]) == 0, "nothing is left to wait for"
+    assert waited([*spent, *_launched("a2")]) is None, "a new launch starts the count again"
+
+
+@pytest.mark.parametrize(
+    ("entrypoint", "limit"),
+    [("sdk-cli", "Exit code 3 means the limit is reached: "), ("cli", "If it exits with code 124 or 3, ")],
+)
 def test_a_child_that_never_reports_has_a_way_out(tmp_path: Path, entrypoint: str, limit: str) -> None:
     _child(tmp_path, _command())
     reason = _stop(tmp_path, _launched(), entrypoint)["reason"]
@@ -189,6 +213,8 @@ def test_an_agent_that_ended_or_whose_wait_is_moot_does_not_block(tmp_path: Path
 
 def test_a_child_that_only_ended_a_turn_to_wait_is_still_running(tmp_path: Path) -> None:
     assert _handback(tmp_path, [*_launched(), _woken(_interim())]), "the child has not reported"
+    expiry = _interim().replace("waiting", "<event>[Monitor expired after 5m]</event>")
+    assert _handback(tmp_path, [*_launched(), _woken(expiry)]), "an expiry the child quotes does not end it"
     both = _woken(f"{_interim()}\n{_notice(CHILD)}")
     assert _handback(tmp_path, [*_launched(), both]) is None, "a later notice in the same row is its end"
     quoting = _notice(CHILD).replace("</task-notification>", f"<result>{NOTE}</result>\n</task-notification>")

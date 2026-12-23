@@ -5,8 +5,8 @@ Commands:
       On PreToolUse for `SubagentHandback`, deny the hand-back; on SubagentStop, print a `{"decision": "block"}` JSON.
       Either names each agent that has not reported and says how to wait. Print nothing when the event may go through.
   PYTHONPATH="${CLAUDE_PLUGIN_ROOT}" python -P -m sy_tools.stop_guard wait TRANSCRIPT
-      Exit 0 once every agent launched in TRANSCRIPT has returned; exit 1 when TRANSCRIPT cannot be read. The caller
-      sets the time limit.
+      Exit 0 once every agent launched in TRANSCRIPT has returned; exit 1 when TRANSCRIPT cannot be read; exit 3 at
+      once when one has not and `MAX_WAITS` waits have run since the latest launch. The caller sets the time limit.
 
 An agent that returns before one it launched has returned without that agent's report, which later lands in whichever
 session is left, often the main one. In a headless session (`claude -p`, an eval) ending the turn is the return, so a
@@ -23,6 +23,7 @@ times on a hand-back. Every refusal, and every return let through unchecked or p
 from __future__ import annotations
 
 # Runs as a hook on whatever bare `python` is on `PATH`: stdlib plus `sy_tools.problems` and what it imports.
+from collections.abc import Callable
 from dataclasses import dataclass
 import json
 from pathlib import Path
@@ -41,6 +42,7 @@ MAX_DENIALS = 2
 # Claude Code moves a subagent's foreground command to the background at 180 seconds.
 WAIT_SECONDS = 150
 MAX_WAITS = 24
+WAIT_COMMAND = "sy_tools.stop_guard wait"
 BACKGROUND_WAIT_SECONDS = 3600
 AGENT_TOOLS = ("Agent", "Task")
 HANDBACK = "SubagentHandback"
@@ -69,9 +71,13 @@ class Launch:
 
 
 def main() -> int:
-    """Run `hook`, which exits 0 whether or not it blocks, or `wait`; exit 1 on a usage error."""
+    """Run `hook`, which exits 0 whether or not it blocks, or `wait`, which exits 0 or 3; exit 1 on a usage error."""
     if len(sys.argv) == 3 and sys.argv[1] == "wait":
-        while unreported(Path(sys.argv[2])):
+        transcript = Path(sys.argv[2])
+        if unreported(transcript) and waits(_rows(transcript)) >= MAX_WAITS:
+            print(f"{MARKER} the limit of {MAX_WAITS} waits is reached and an agent has not reported")
+            return 3
+        while unreported(transcript):
             time.sleep(1)
         return 0
     if sys.argv[1:] != ["hook"]:
@@ -156,15 +162,20 @@ def running_agents(rows: list[dict[str, Any]]) -> list[Launch]:
 
 def denials(rows: list[dict[str, Any]]) -> int:
     """How many hand-backs this hook has denied the agent since its latest launch; each is an error `tool_result`."""
-    uses: dict[str, dict[str, Any]] = {}
-    count = 0
-    for row in rows:
-        for use, result in _results(row, uses):
-            if _launched_id(use, _structured(row, result), result):
-                count = 0
-            elif use.get("name") == HANDBACK and result.get("is_error") is True:
-                count += MARKER in _text(result.get("content"))
-    return count
+    return _count_since_launch(
+        rows,
+        lambda use, result: (
+            use.get("name") == HANDBACK and result.get("is_error") is True and MARKER in _text(result.get("content"))
+        ),
+    )
+
+
+def waits(rows: list[dict[str, Any]]) -> int:
+    """How many `wait` commands the agent has run since its latest launch."""
+    return _count_since_launch(
+        rows,
+        lambda use, _: use.get("name") == "Bash" and WAIT_COMMAND in str((use.get("input") or {}).get("command")),
+    )
 
 
 def stop_blocks(rows: list[dict[str, Any]]) -> int:
@@ -177,6 +188,19 @@ def stop_blocks(rows: list[dict[str, Any]]) -> int:
             count = 0
         elif row.get("type") == "user" and isinstance(text, str) and text.startswith(STOP_FEEDBACK):
             count += MARKER in text
+    return count
+
+
+def _count_since_launch(rows: list[dict[str, Any]], counts: Callable[[dict[str, Any], dict[str, Any]], bool]) -> int:
+    """How many tool calls since the latest launch satisfy `counts`, given the `tool_use` and its `tool_result`."""
+    uses: dict[str, dict[str, Any]] = {}
+    count = 0
+    for row in rows:
+        for use, result in _results(row, uses):
+            if _launched_id(use, _structured(row, result), result):
+                count = 0
+            else:
+                count += counts(use, result)
     return count
 
 
@@ -283,7 +307,7 @@ def _ended_by(row: dict[str, Any]) -> list[str]:
 def _is_end(notice: str) -> bool:
     """Whether a task notice ends its task; the text after `<result>` or `<event>` is the task's own."""
     head = re.split(r"<(?:result|event)>", notice, maxsplit=1)[0]
-    return ("<status>" in head and INTERIM not in head) or EXPIRED in notice
+    return ("<status>" in head and INTERIM not in head) or notice[len(head) :].startswith(EXPIRED)
 
 
 def _headless(rows: list[dict[str, Any]]) -> bool:
@@ -332,21 +356,22 @@ def _reason(pending: list[Launch], how_to_wait: str) -> str:
 def _how_to_wait(transcript: Path, headless: bool, paused: bool) -> str:
     """The one instruction for this case; `paused` when no child runs and no command of the agent's own is open."""
     root = shlex.quote(str(Path(__file__).resolve().parent.parent))
-    wait = f"python -P -m sy_tools.stop_guard wait {shlex.quote(str(transcript))}"
+    wait = f"python -P -m {WAIT_COMMAND} {shlex.quote(str(transcript))}"
     missing = "stop each agent that has not reported with TaskStop, then return and say its report is missing."
     if headless:
         return (
             "Do not end your turn yet. Wait with this Bash command in the foreground (not run_in_background), timeout "
             f"{(WAIT_SECONDS + 20) * 1000}: PYTHONPATH={root} timeout {WAIT_SECONDS} {wait}\n"
-            f"Exit code 124 means one has not reported: run the same command again, up to {MAX_WAITS} times. "
-            f"After that, {missing}"
+            "Exit code 124 means one has not reported: run the same command again. "
+            f"Exit code 3 means the limit is reached: {missing}"
         )
     if paused:
         return (
             "Start this Bash command with run_in_background, then end your turn without handing back: "
             f"PYTHONPATH={root} timeout {BACKGROUND_WAIT_SECONDS} {wait}\n"
             "This replaces any demand to hand back now. Each report arrives as a message and wakes you. "
-            f"Stop the command with TaskStop if it still runs when you return. If it exits with code 124, {missing}"
+            "Stop the command with TaskStop if it still runs when you return. "
+            f"If it exits with code 124 or 3, {missing}"
         )
     return "End your turn without handing back: each report arrives as a message and wakes you."
 

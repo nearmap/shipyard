@@ -1,54 +1,50 @@
 # Capture, checkpoint, handoff
 
-## Epic body = current map
+## Epic body = goals
 
-Re-render:
+The body holds the North Star, constraints, what is out of scope, a link to the repository's roadmap doc when it has one, and the line "The current plan is the newest `# Current plan` comment." Edit it only when one of those changes, or to drop an old map or pointer after the checkpoint that carries the plan is posted and read back. Either edit is a full rewrite the user approves first.
 
-- North Star;
-- conceptual horizon ladder, deepened where evidence warrants;
-- completed branches marked done;
-- current active set (≤ the resolved `plan.max_active_tasks` cap, per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/config-values.md`) with Task keys and kickoff lines: `/sy:doit <task>` when `${CLAUDE_PLUGIN_ROOT}/skills/doit/SKILL.md` § 2 would not route the leaf to `/sy:spec`, else `/sy:spec <task>`, and `/sy:spec` when unsure;
-- queued/future work marked not yet decomposed;
-- critical path, blockers, each stack as an ordered chain (`TASK-1 → TASK-2 → TASK-3`), and parallel-safe set.
+## Checkpoint = the whole current plan
 
-## Decision log = adaptation delta
+Each planning run that changes the plan posts one comment. Re-entry reads nothing older than the newest, so carry forward everything still true, never point at an earlier one, and shorten it rather than split it when it is over the size limit. `human` opens with `# Current plan (checkpoint <n>, <date>)`, then holds, in short plain lines, after a `/sy:tighten` pass:
 
-For each planning run that changes the tracker, append one clear human-facing comment. Keep it short and plain: one short sentence or single-line dot point per item below, no nested outline and no restated roadmap — a reader should take in the whole delta at a glance. That bar is `${CLAUDE_PLUGIN_ROOT}/skills/tighten/SKILL.md`'s durable-comment human half; run the pass over these bullets rather than judging brevity by eye. These bullets are the comment's `human` part; the footer below is its `agent_detail`, which is what re-entry reads back.
+- what changed and why: what shipped, and what retrospectives, usage and verdicts taught you;
+- the active set, in order (≤ the resolved `plan.max_active_tasks` cap, per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/config-values.md`): key, outcome, kickoff line;
+- the queue, in order: what each item waits for, a held item's trigger, and which are not yet decomposed;
+- for each spike, the question it answers and the queued work that waits for it, which stays conceptual until the verdict;
+- critical path, blockers, each stack as an ordered chain (`TASK-1 → TASK-2 → TASK-3`), and parallel-safe set;
+- each phase of the conceptual ladder with its state.
 
-- what changed and why;
-- what shipped since prior checkpoint;
-- what retrospectives and usage evidence taught you;
-- Tasks created, decomposed, blocked, or superseded;
-- how the remaining path changed.
+A leaf's kickoff line is the command `${CLAUDE_PLUGIN_ROOT}/skills/doit/SKILL.md` § 2 routes it to, `/sy:doit <task>` when no route there holds, and `/sy:spec <task>` when unsure. A step only a person can do gets no command: name who does it.
 
-End with, as `agent_detail`:
+`agent_detail` holds the decisions still in force with their reasons, conceptual parent branches, and:
 
 ```text
 Plan checkpoint: <n>
-Processed retros: TASK-123, TASK-124
+Done and read: <every done child so far>
 Current active leaves: TASK-125, TASK-126
 ```
 
-When a checkpoint changes a phase status, a decision or a planned path and the repository keeps a roadmap doc, add that doc's update to the first active leaf's scope, so it lands with that Task's PR.
+When a checkpoint changes a phase status, a decision or a planned path and the repository keeps a roadmap doc, add that doc's update to the first active or queued leaf that ends in a PR.
 
 ## Handoff
 
-Stop with a status table of the active set: one row per leaf, each stack in chain order, each leaf's status and blockers read from its own `get-issue` at handoff.
+Stop with a status table of the active set: one row per leaf, each stack in chain order, each leaf's status and blockers read from its own `get-issue`.
 
 | Ticket | What it is | Status | Next |
 |---|---|---|---|
 | TASK-125 | <one-line outcome> | ready to spec | `/sy:doit TASK-125` |
 
-Status and Next per canonical status (settle `status_also` first: `${CLAUDE_PLUGIN_ROOT}/skills/tracker/CONTRACT.md` § Statuses):
+A held leaf is "held on <trigger>", with no command. Any other, per canonical status (settle `status_also` first: `${CLAUDE_PLUGIN_ROOT}/skills/tracker/CONTRACT.md` § Statuses):
 
-- `ready-to-spec`: "ready to spec"; the leaf's Epic kickoff line.
+- `ready-to-spec`: "ready to spec"; the leaf's kickoff line.
 - `ready`: "ready to ship"; `/sy:ship <task>`.
-- `in-progress`: "shipping"; `/sy:ship <task>` only to resume a stopped run.
-- "ready or in progress": `/sy:ship <task>` once no other machine runs it.
-- `in-review`: "in review"; its PR link.
+- `in-progress`: "shipping"; `/sy:ship <task>` only to resume a stopped run. A spike or report is "running", and its kickoff line resumes it.
+- "ready or in progress": `/sy:ship <task>`, or a spike's or report's kickoff line, once no other machine runs it.
+- `in-review`: "in review"; its PR or report link.
 - `backlog`, by blockers not yet delivered (same section, closure semantics):
-  - only the stack layer directly below: "stacked on <key>" and the Epic kickoff line (`${CLAUDE_PLUGIN_ROOT}/skills/ship/SKILL.md` § Invariants);
+  - only the stack layer directly below: "stacked on <key>" and the kickoff line (`${CLAUDE_PLUGIN_ROOT}/skills/ship/SKILL.md` § Invariants);
   - any other: "blocked on <key>" and no command;
-  - none: "ready to spec" and the Epic kickoff line.
+  - none: "ready to spec" and the kickoff line.
 
-Under the table, one line each for stacks, blockers and the parallel-safe set, then the Epic key/link and re-entry `/sy:plan <epic>` after meaningful shipping evidence.
+Under the table, one line each for stacks, blockers and the parallel-safe set, then the Epic key/link and re-entry `/sy:plan <epic>`.

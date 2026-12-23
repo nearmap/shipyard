@@ -2,19 +2,19 @@
 name: spike
 description: >-
   Run an exploratory, non-production experiment to decide whether an idea deserves a
-  project, and record a directional verdict plus a /sy:plan-ready brief when warranted.
-argument-hint: "[problem, success bar, and data anchors]"
+  project, or to answer a question a roadmap waits on, and record a directional verdict.
+argument-hint: "[<task>, or problem, success bar, and data anchors]"
 disable-model-invocation: true
 effort: high
 ---
 
-Answer: **is this idea worth a proper project?** Write no production code.
+Answer: **is this idea worth a proper project?** For a planned Task (its Epic has a `# Current plan` comment or a `Plan checkpoint` footer), answer its Epic's question instead. Write no production code.
 
 $ARGUMENTS
 
 Before anything else, run the tracker preflight (`${CLAUDE_PLUGIN_ROOT}/skills/shared/references/preflight.md`); a failure stops here with its single `## Action needed` block.
 
-Create/load the spike Task via the `tracker` skill (`/sy:tracker`): discover candidate hackday Epics in the configured project, let the user choose the parent via `AskUserQuestion` (`${CLAUDE_PLUGIN_ROOT}/skills/shared/references/user-interaction.md`), create the Task, set it `in-progress`, and self-assign. To resume an existing Task, read its run-state (`run_state {"ticket": "<key>"}`), then `get-issue` with `latest_comment_heading: "# Spike checkpoint"`, in full only when that finds none, and resume from the next step.
+Create/load the spike Task via the `tracker` skill (`/sy:tracker`): an existing Task keeps its Epic; for a new one, discover candidate hackday Epics, let the user choose the parent via `AskUserQuestion` (`${CLAUDE_PLUGIN_ROOT}/skills/shared/references/user-interaction.md`), and create it. Set it `in-progress`, and self-assign. To resume an existing Task, read its run-state (`run_state {"ticket": "<key>"}`), then `get-issue` with `latest_comment_heading: "# Spike checkpoint"`, in full only when that finds none, and resume from the next step.
 
 ## Routing
 
@@ -22,7 +22,7 @@ Create/load the spike Task via the `tracker` skill (`/sy:tracker`): discover can
 - broad archaeology ⇒ `sy:sweep`;
 - one load-bearing production/data path ⇒ `sy:trace`, at most the resolved `limits.max_depth_agents` cap in flight — resolve per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/config-values.md`.
 
-Returned briefs are leads. Verify decisive spans and own the experimental conclusions. Seed every agent prompt with known anchors — paths, symbols, data locations — and name ground already covered.
+Returned briefs are leads; verify decisive spans. Seed every agent prompt with known anchors and ground already covered.
 
 ## 1. Establish the baseline
 
@@ -40,7 +40,7 @@ A failed reproduction is not yet a negative result. First verify:
 - ordering/configuration assumptions;
 - sampling bias.
 
-If the problem still does not reproduce, report that plainly.
+If it still does not reproduce, say so.
 
 ## 3. Design the experiment
 
@@ -53,17 +53,17 @@ Define:
 - representative and adversarial slices;
 - controls for leakage/confounding where relevant.
 
-Surface to the user via `AskUserQuestion` only when a load-bearing choice changes the experiment or verdict interpretation.
+Use `AskUserQuestion` only when a choice changes the experiment or verdict.
 
 ## 4. Measure gain and regression
 
-Measure both directions. Use representative shapes and report uncertainty/sampling limits. Prefer direct metrics over proxy storytelling. A long run gets a stall watch (`${CLAUDE_PLUGIN_ROOT}/skills/shared/references/stall-watch.md`).
+Measure both directions. Report uncertainty and sampling limits. Prefer direct metrics to proxies. A long run gets a stall watch (`${CLAUDE_PLUGIN_ROOT}/skills/shared/references/stall-watch.md`).
 
-Every material empirical or spatial claim must be directly inspectable in a figure, table, or number, whichever is clearest.
+Every material claim must be inspectable in a figure, table, or number.
 
 ## 5. Stress-test sampling
 
-Probe boundary cases, failure clusters, and slices where the proposed approach should plausibly lose. Look specifically for evidence against the preferred hypothesis.
+Probe boundary cases, failure clusters, and slices where the proposed approach should plausibly lose. Look for evidence against the preferred hypothesis.
 
 ## 6. Produce the artifact
 
@@ -74,20 +74,18 @@ Create one standalone, reproducible artifact folder with:
 - baseline reproduction;
 - alternative implementation;
 - metrics in both directions;
-- figures/tables/numeric evidence;
+- figures/tables/numeric evidence, plots to the repository's standards;
 - limitations and unresolved questions.
-
-Plots follow the repository's own standards.
 
 ## 7. Record the verdict
 
-Before posting it, pressure-test the directional conclusion with `sy:debate` unconditionally, not only when the result looks contested (`${CLAUDE_PLUGIN_ROOT}/skills/shared/references/debate.md`).
+Before posting it, pressure-test the conclusion with `sy:debate` unconditionally (`${CLAUDE_PLUGIN_ROOT}/skills/shared/references/debate.md`).
 
-Post a tracker verdict comment. Its `human` part is the call being made:
+Post a comment that opens `# Spike verdict`. Its `human` part is the call being made:
 
 - TL;DR verdict;
 - strongest failure cases;
-- recommendation: stop, iterate another spike, or start `/sy:plan`.
+- recommendation: stop, iterate another spike, or start `/sy:plan`; for a planned Task, what its Epic plans next.
 
 Its `agent_detail` part is what a later session reruns or cites from:
 
@@ -95,9 +93,9 @@ Its `agent_detail` part is what a later session reruns or cites from:
 - baseline-fidelity confidence;
 - artifact path/link.
 
-If the idea clears the bar, write a `/sy:plan` brief that states the opportunity, evidence, success bar, constraints, failure modes, and the next unanswered project-level questions. Link it from the verdict.
+If a new idea clears the bar, write a `/sy:plan` brief that states the opportunity, evidence, success bar, constraints, failure modes, and the next unanswered project-level questions. Link it from the verdict.
 
-Once the verdict is durable, ask the person in one batched `AskUserQuestion` call whether to close the spike Task, and whether the decision is replace-now or adopt-later; a spike they want to iterate stays open. Record their answer on the verdict, and set the Task's status to `done` via the `tracker` skill only when they chose to close it. End with the Task key/link, artifact path, verdict, and `/sy:plan <brief>` kickoff when applicable.
+Once the verdict is durable, ask the person in one `AskUserQuestion` whether to close the spike Task, and whether the decision is replace-now or adopt-later; one they want to iterate stays open. Record their answer on the verdict, and set the Task `done` only if they close it. End with the Task key/link, artifact path, verdict, and `/sy:plan <brief>` if written, or `/sy:plan <epic>` for a planned Task.
 
 ## Recycle
 

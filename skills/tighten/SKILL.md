@@ -19,7 +19,7 @@ Ask, or resolve from what you were handed. Several patterns below are destinatio
 - **A plan's sign-off half** → `## Human-facing text` § Everywhere + § A plan sign-off half.
 - **An issue body, or a PR description** → `## Human-facing text` § Everywhere + § An issue body, or a PR description.
 - **A plan's `/sy:ship` half** → `## Agent-facing text` § A plan's machine half.
-- **A durable comment's human half** — a retrospective, a seams report, a decision log, a decomposition note, a spike verdict → `## Human-facing text` § Everywhere + § An issue body, or a PR description.
+- **A durable comment's human half** — a retrospective, a seams report, a plan checkpoint, a decomposition note, a spike verdict → `## Human-facing text` § Everywhere + § An issue body, or a PR description.
 - **A dispatch brief for another agent, or one of this plugin's own files** (a skill, a reference, an agent brief, an MCP tool docstring or `Field(description=...)`) → `## Agent-facing text` § A procedure or a brief.
 
 ## Ground rules

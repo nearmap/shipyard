@@ -34,7 +34,10 @@ LEADING_SHA = re.compile(r"^([0-9a-f]{7,40})(?:\s|$)", re.M)
 WRAPPER = re.compile(r"<(local-command-[\w-]+|command-[\w-]+|system-reminder|task-notification)>.*?</\1>", re.S)
 INTERRUPT = "[Request interrupted by user"
 USER_DENIAL = "The user doesn't want to"
+HOOK_BLOCK = "PreToolUse"
+"""In the error text of every call a hook refused."""
 AGENT_TOOLS = {"Agent", "Task"}
+AGENT_CALL_COUNTS = ("calls", "errors", "hook_blocked")
 RETURNING_WORKERS = {"sy:ship-build": "BUILD", "sy:ship-gate": "GATE"}
 """The ship workers whose every return goes through `ship_phase`, and their phase; a fresh START's never does."""
 NOT_RECORDED = "not_recorded"
@@ -110,6 +113,8 @@ def session_row(main: Path, registry: Registry | None = None) -> dict[str, Any]:
     `plugin_versions` lists each Shipyard version the session ran, in order, as `{at, version, sha, dirty, derived}`:
     `derived` ones were read off the installed plugin's path in the transcript, for the time before the session's
     first `session_versions` record. An empty list means unknown.
+    `tool_calls` counts results by tool name, and `agent_calls` by the agent type that made the call as
+    `{calls, errors, hook_blocked}`: `main` for the main transcript, `unknown` for a subagent with no recorded type.
     """
     scan = _Scan(registry=registry or Registry(), owner=str(main.resolve()))
     scan.read(main, is_main=True)
@@ -170,6 +175,8 @@ def session_row(main: Path, registry: Registry | None = None) -> dict[str, Any]:
             "ask_answers": scan.ask_answers,
             "permission_denials": scan.denials,
         },
+        "tool_calls": dict(scan.tool_calls),
+        "agent_calls": {a: {k: c[k] for k in AGENT_CALL_COUNTS} for a, c in sorted(scan.agent_calls.items())},
         "tool_errors": dict(scan.tool_errors),
         "tool_error_classes": dict(scan.error_classes),
         "by_skill": {k: dict(v) for k, v in scan.by_skill.items()},
@@ -240,6 +247,8 @@ class _Scan:
     main_requests: dict[str, _MainRequest] = field(default_factory=dict)
     first_prompt: str | None = None
     dispatched: Counter[str] = field(default_factory=Counter)
+    tool_calls: Counter[str] = field(default_factory=Counter)
+    agent_calls: dict[str, Counter[str]] = field(default_factory=dict)
     tool_errors: Counter[str] = field(default_factory=Counter)
     user_turns: int = 0
     interrupts: int = 0
@@ -261,11 +270,13 @@ class _Scan:
     derived_versions: list[dict[str, Any]] = field(default_factory=list)
     started: dict[str, str] = field(default_factory=dict)
     _path: str = ""
+    _agent: str = "main"
 
     def read(self, path: Path, *, is_main: bool) -> None:
         # A tool result pairs with a tool use in its own transcript, so this id -> (tool, input) map is per read.
         tool_uses: _ToolUses = {}
         self._path = str(path.resolve())
+        self._agent = "main" if is_main else _agent_type(path)
         for record in self._records(path):
             if uuid := record.get("uuid"):
                 if (owner := self.registry.records.get(uuid)) is not None:
@@ -407,7 +418,12 @@ class _Scan:
         text = _result_text(block.get("content"))
         urls = set(PR_URL.findall(text))
         self.pr_mentioned.update(urls)
+        self.tool_calls[name] += 1
+        by_agent = self.agent_calls.setdefault(self._agent, Counter())
+        by_agent["calls"] += 1
         if block.get("is_error"):
+            by_agent["errors"] += 1
+            by_agent["hook_blocked"] += HOOK_BLOCK in text
             self.tool_errors[name] += 1
             self.error_classes[_error_class(text)] += 1
             issued_under = self.tool_skill.get(block["tool_use_id"], self.skill)
@@ -715,6 +731,12 @@ class _MainRequest:
 
 def _int(value: Any) -> int:
     return value if isinstance(value, int) and value > 0 else 0
+
+
+def _agent_type(transcript: Path) -> str:
+    meta = transcript.with_suffix(".meta.json")
+    recorded = json.loads(meta.read_text(encoding="utf-8")) if meta.is_file() else {}
+    return str(recorded.get("agentType") or "unknown")
 
 
 def _error_class(text: str) -> str:

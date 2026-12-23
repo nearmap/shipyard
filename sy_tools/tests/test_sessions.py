@@ -242,6 +242,8 @@ def test_replayed_transcript_records_count_once(tmp_path):
     row = sessions.session_row(main)
     assert row["agents"]["dispatched"] == {"sy:hunt": 1}
     assert row["tool_errors"] == {"Agent": 1}
+    assert row["tool_calls"] == {"Agent": 1, "AskUserQuestion": 1}
+    assert row["agent_calls"] == {"main": {"calls": 2, "errors": 1, "hook_blocked": 0}}
     assert row["interventions"] == {
         "user_turns": 1,
         "interrupts": 0,
@@ -250,6 +252,33 @@ def test_replayed_transcript_records_count_once(tmp_path):
         "permission_denials": 0,
     }
     assert row["by_skill"] == {"none": {"user_turns": 1, "asks": 1, "tool_errors": 1}}
+
+
+def test_calls_are_counted_by_agent_type_and_copied_history_is_left_out(tmp_path):
+    def call(uid: str, day: int, name: str, error: str | None = None) -> list[dict]:
+        use = _usage(f"m-{uid}", 1, {"type": "tool_use", "id": uid, "name": name, "input": {}})
+        block = {"type": "tool_result", "tool_use_id": uid, "content": error or "ok", "is_error": error is not None}
+        result = {"type": "user", "message": {"content": [block]}}
+        at = f"2026-03-0{day}T10:00:00Z"
+        return [{**r, "uuid": f"{uid}-{i}", "timestamp": at} for i, r in enumerate((use, result))]
+
+    history = [*call("p1", 1, "Bash"), *call("p2", 1, "Bash", "Exit code 1")]
+    _jsonl(tmp_path / "-w" / "parent.jsonl", *history)
+    _jsonl(tmp_path / "-w" / "fork.jsonl", *history, *call("f1", 2, "Read"))
+    sub = tmp_path / "-w" / "fork" / "subagents"
+    _jsonl(sub / "agent-g.jsonl", *call("g1", 2, "Bash", "PreToolUse:Bash hook error: no"), *call("g2", 2, "Bash"))
+    (sub / "agent-g.meta.json").write_text(json.dumps({"agentType": "sy:gate", "spawnDepth": 1}))
+    _jsonl(sub / "agent-n.jsonl", *call("n1", 2, "Read"))
+
+    rows = {r["session_id"]: r for r in sessions.collect([tmp_path])}
+
+    assert rows["parent"]["agent_calls"] == {"main": {"calls": 2, "errors": 1, "hook_blocked": 0}}
+    assert rows["fork"]["tool_calls"] == {"Read": 2, "Bash": 2}, "the parent's two calls are copied history"
+    assert rows["fork"]["agent_calls"] == {
+        "main": {"calls": 1, "errors": 0, "hook_blocked": 0},
+        "sy:gate": {"calls": 2, "errors": 1, "hook_blocked": 1},
+        "unknown": {"calls": 1, "errors": 0, "hook_blocked": 0},
+    }
 
 
 def test_an_advisor_call_counts_the_requests_own_context_not_the_sum_of_its_iterations(tmp_path):

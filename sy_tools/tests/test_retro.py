@@ -924,7 +924,12 @@ def test_draft_discovery_v3_names_how_each_pr_was_planned_and_sizes_it_without_g
     retro.subprocess.run([*git, *ident, "commit", "-qm", "base"], check=True)
     retro._remote_slug.cache_clear()
     measured = {"agents": {"spawned": {}}, "tool_errors": {}, "warnings": 0, "usage": {"warnings": []}}
-    planner = {**_row("a", 1), **measured, "cwd": str(clone / "src"), "forked_from": None}
+    called = {
+        "tool_calls": {"Bash": 40, "mcp__sy__get-issue": 8, "mcp__plugin_sy_sy__scratch_dir": 2},
+        "tool_errors": {"Bash": 1, "mcp__sy__get-issue": 1},
+        "agent_calls": {"main": {"calls": 50, "errors": 2, "hook_blocked": 1}},
+    }
+    planner = {**_row("a", 1), **measured, **called, "cwd": str(clone / "src"), "forked_from": None}
     fork = {**_row("f", 1), **measured, "skills": {"slash": {}, "tool": {}}, "cwd": None, "forked_from": "a"}
     prs = [
         _pr_row(1, issue_keys=["ABC-1"], doc_links=[], approach_marker=None),
@@ -941,9 +946,16 @@ def test_draft_discovery_v3_names_how_each_pr_was_planned_and_sizes_it_without_g
     assert [p["planned_by"] for p in disc["prs"]] == [["ticket", "skill"], ["doc", "marker"], ["skill"]], (
         "#3 links only fork f, whose parent a ran the planning skill"
     )
+    assert disc["sessions"]["tool_error_rates"] == {
+        "sy": {"calls": 10, "errors": 1, "per_1000": 100.0},
+        "other": {"calls": 40, "errors": 1, "per_1000": 25.0},
+    }, disc["sessions"]
+    assert disc["sessions"]["agent_calls"] == called["agent_calls"], "a row from before the count adds none"
     size = disc["prs"][0]["size"]
     assert (size["code_lines"], size["generated_files"], size["generated_rule"]) == (12, 2, "attributes"), size
-    names_only = retro.draft_discovery([fork], prs[:1], {}, ["acme/widgets"], *window)["prs"][0]["size"]
+    uncalled = retro.draft_discovery([fork], prs[:1], {}, ["acme/widgets"], *window)
+    assert uncalled["sessions"]["tool_error_rates"]["sy"]["per_1000"] is None, "no calls is no rate, not zero"
+    names_only = uncalled["prs"][0]["size"]
     assert (names_only["code_lines"], names_only["generated_rule"]) == (62, "names"), "no clone: SKIP globs only"
     (tmp_path / "run").mkdir()
     (tmp_path / "run" / "discovery.json").write_text(json.dumps(disc))
@@ -1056,7 +1068,7 @@ def test_signals_read_a_fork_that_continues_a_sy_skill_without_its_copied_histor
         }
 
     ship = [{"type": "tool_use", "id": "s", "name": "Skill", "input": {"skill": "sy:ship"}}]
-    blocked = [{"type": "tool_result", "tool_use_id": "b", "content": f"{retro.HOOK_BLOCK} no", "is_error": True}]
+    blocked = [{"type": "tool_result", "tool_use_id": "b", "content": f"{sessions.HOOK_BLOCK} no", "is_error": True}]
     history = [
         rec("p1", "assistant", "1T10:00:00", ship),
         rec("p2", "assistant", "1T10:00:01", [{"type": "tool_use", "id": "b", "name": "Bash", "input": {}}]),

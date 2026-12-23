@@ -113,6 +113,66 @@
             "type": "integer"
           }
         },
+        "tool_calls": {
+          "description": "Tool calls that returned a result, by tool name, subagents included. Headless sessions, such as ship workers on another account, are left out.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer"
+          }
+        },
+        "agent_calls": {
+          "description": "The same calls by the agent type that made them, `main` for the main session; `hook_blocked` is the errors a hook refused. Headless sessions, such as ship workers on another account, are left out.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "required": [
+              "calls",
+              "errors",
+              "hook_blocked"
+            ],
+            "properties": {
+              "calls": {
+                "type": "integer"
+              },
+              "errors": {
+                "type": "integer"
+              },
+              "hook_blocked": {
+                "type": "integer"
+              }
+            }
+          }
+        },
+        "tool_error_rates": {
+          "description": "Tool errors per 1000 calls, null with no calls: `sy` is Shipyard's own MCP tools, `other` the rest. Headless sessions, such as ship workers on another account, are left out.",
+          "type": "object",
+          "required": [
+            "sy",
+            "other"
+          ],
+          "additionalProperties": {
+            "type": "object",
+            "required": [
+              "calls",
+              "errors",
+              "per_1000"
+            ],
+            "properties": {
+              "calls": {
+                "type": "integer"
+              },
+              "errors": {
+                "type": "integer"
+              },
+              "per_1000": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              }
+            }
+          }
+        },
         "shipyard": {
           "type": "object",
           "required": [

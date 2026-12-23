@@ -27,6 +27,7 @@ import jsonschema
 
 from . import config, problems, review_bundle, session_versions, sessions
 from .atomic import atomic_write
+from .guards.agent_tool_guard import SY_PREFIXES
 from .pr import outcomes as pr_outcomes
 from .request_tokens import context_tokens
 from .usage import claude_config_dir
@@ -67,7 +68,6 @@ FEEDBACK_CLASSES = (
     "rework",
     "other",
 )
-HOOK_BLOCK = "PreToolUse"
 CLASSIFIER_DENIAL = "auto mode classifier"
 VALIDATION_ERROR = ("InputValidationError", "validation error")
 ASYNC_LAUNCH = "Async agent launched"
@@ -79,7 +79,7 @@ _COMMAND_NAME = re.compile(r"<command-name>/?([^<]*)</command-name>")
 BUILTIN_AGENTS = {"general-purpose", "Explore", "Plan", "statusline-setup", "claude-code-guide", "claude", "fork"}
 OWN_SKILLS = 8
 OWN_SKILL_SOURCES = "own-skills-sources.json"
-SESSION_TABLE_VERSION = 12
+SESSION_TABLE_VERSION = 13
 OLD_GIT = "git is older than 2.40, so code_lines skips only generated file names, not linguist-generated attributes"
 HEADLESS = frozenset({"sdk-cli", "sdk-ts", "sdk-py"})
 REUSED_COMMENTS = "reused-comments.json"
@@ -850,12 +850,18 @@ def draft_discovery(
     linked doc (`doc`), an approach marker (`marker`), a session in a linked session's chat that ran a planning
     skill (`skill`); a fork's chat is its `forked_from` parent's.
     """
-    totals: dict[str, Counter] = {k: Counter() for k in ("skills", "agents", "interventions", "tool_errors")}
+    totals: dict[str, Counter] = {
+        k: Counter() for k in ("skills", "agents", "interventions", "tool_errors", "tool_calls")
+    }
+    agent_calls: dict[str, Counter] = {}
     for r in rows:
         totals["skills"].update(_skill_names(r))
         totals["agents"].update(r["agents"].get("spawned") or {})
         totals["interventions"].update(r.get("interventions") or {})
         totals["tool_errors"].update(r.get("tool_errors") or {})
+        totals["tool_calls"].update(r.get("tool_calls") or {})
+        for agent, counts in (r.get("agent_calls") or {}).items():
+            agent_calls.setdefault(agent, Counter()).update(counts)
     linked = {sid for by_sid in links.values() for sid in by_sid}
     sy_sessions = sum(1 for r in rows if _ran_shipyard(r))
     prices = _prices()
@@ -910,6 +916,8 @@ def draft_discovery(
             "warned_sessions": _warned(rows),
             "prs_truncated": sum(1 for p in prs if p["truncated"]),
             **{k: dict(v.most_common()) for k, v in totals.items()},
+            "agent_calls": {a: dict(c) for a, c in sorted(agent_calls.items(), key=lambda x: -x[1]["calls"])},
+            "tool_error_rates": _tool_error_rates(totals["tool_calls"], totals["tool_errors"]),
             "skills_nested": dict(sum((Counter(r["skills"].get("tool_nested") or {}) for r in rows), Counter())),
             "tool_error_classes": dict(
                 sum((Counter(r.get("tool_error_classes") or {}) for r in rows), Counter()).most_common()
@@ -1003,6 +1011,15 @@ def shipyard_signals(out: Path) -> dict[str, Any] | None:
     }
     disc_path.write_text(json.dumps(disc, indent=1) + "\n", encoding="utf-8")
     return disc["shipyard_feedback"]
+
+
+def _tool_error_rates(calls: Counter[str], errors: Counter[str]) -> dict[str, dict[str, float | None]]:
+    """Errors per 1000 calls, Shipyard's own tools apart from every other."""
+    rates: dict[str, dict[str, float | None]] = {}
+    for group, own in (("sy", True), ("other", False)):
+        made, failed = (sum(n for t, n in c.items() if t.startswith(SY_PREFIXES) == own) for c in (calls, errors))
+        rates[group] = {"calls": made, "errors": failed, "per_1000": round(1000 * failed / made, 1) if made else None}
+    return rates
 
 
 def _chats(rows: list[dict[str, Any]]) -> int:
@@ -1632,7 +1649,7 @@ def _shipyard_scan(path: Path, sid: str, skip_uuids: frozenset[str] = frozenset(
                 (
                     k
                     for k, needles in (
-                        ("hook_blocks", (HOOK_BLOCK,)),
+                        ("hook_blocks", (sessions.HOOK_BLOCK,)),
                         ("classifier_denials", (CLASSIFIER_DENIAL,)),
                         ("validation_errors", VALIDATION_ERROR),
                     )

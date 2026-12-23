@@ -20,7 +20,7 @@ $ARGUMENTS
 On every invocation, and after any compaction or resume, before other work:
 
 1. `run_state {"ticket": "<task>"}` (fields: § Recycle).
-2. `get-issue` with `latest_comment_heading: "# Report ledger"`: the newest entry's `agent_detail` is a full snapshot of the rigour, comment mode, brief, style contract, extra record sections and every decision.
+2. `get-issue` with `latest_comment_heading: "# Report ledger"`: the newest entry holds a full snapshot of the run: the rigour, phase, brief and every decision.
 3. Re-read the current phase's reference: after a compaction, an earlier read is only a summary.
 
 ## State router
@@ -56,7 +56,7 @@ A quick result is promoted as its next version (`references/plan.md` § Next ver
 - **Claims in chat.** Before you tell the person a fact about their data (a source is missing, a job is needed, why a number moved), check it and name what you checked. Otherwise call it a guess and name the check that would settle it.
 - **Never idle while work runs.** Do the next work on the board that does not need the pending result: the next section's scripts, the next layer's figures, the agent view. Waiting is never a reason to start a new analysis. End a turn only when nothing can start, and say last whether anything is needed and what the session waits on: "Nothing needed from you: continuing when <job or reader> returns (ETA <t>)."
 - **Outward actions need the person's word**: sharing an artifact, uploading to a shared location, writing outside the task's scratch and branch.
-- Tracker mechanics belong to `/sy:tracker`; this skill names canonical verbs only. Human-facing comments go through `/sy:tighten` before posting. Config values resolve per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/config-values.md`.
+- Tracker mechanics belong to `/sy:tracker`; this skill names canonical verbs and `report-ledger` only. Human-facing comments go through `/sy:tighten` before posting. Config values resolve per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/config-values.md`.
 
 ## Status line
 
@@ -79,5 +79,5 @@ Below it, in plain sentences: what was built or found since the last turn, and t
 ## Recycle
 
 - Boundary: at each phase change, and between REVIEW rounds.
-- Checkpoint: the run-state (`workflow: report`, the Resume line as `resume_command`; `next`, on every write: the phase, then the next step; `open_threads`: open questions and running jobs; `done`: each layer published, with its artifact URL and version and the head SHA), plus a `# Report ledger` entry for any decision not yet posted.
+- Checkpoint: the run-state (`workflow: report`, the Resume line as `resume_command`; `next`, on every write: the phase, then the next step; `open_threads`: open questions and running jobs; `done`: each layer published, with its artifact URL and version and the head SHA), plus a `report-ledger` entry for any decision not yet posted.
 - Resume: `/sy:report <task>`.

@@ -18,7 +18,9 @@ from typing import Any
 import httpx2
 import pytest
 
+from sy_tools import server
 from sy_tools.server import _AGENT_DETAIL_CLOSE, _AGENT_DETAIL_OPEN, ToolError, _agent_half, _validate_body_size
+from sy_tools.tests.test_report_ledger import FIRST
 from sy_tools.tests.test_server import (
     PLAN_AGENT,
     PLAN_AGENT_READ_BACK,
@@ -662,6 +664,22 @@ async def test_get_issue_with_a_heading_returns_only_the_newest_comment_under_it
 
     assert [c["id"] for c in read["comments"]] == ["0"], read["comments"]
     assert (read["comments_total"], read["comments_matching"]) == (3, 2), read
+
+
+@pytest.mark.anyio
+async def test_a_ledger_snapshot_survives_the_rich_text_round_trip(credentials, monkeypatch):
+    monkeypatch.setattr(server.tracker, "adapter", adapter.JiraAdapter)
+    empty = {"comments": [], "startAt": 0, "total": 0}
+    calls = _transport(monkeypatch, ISSUE, empty, (201, {"id": "1"}))
+    await server.report_ledger("PROJ-7", "The *brief*, in `code`.", FIRST)
+    stored = {"id": "1", "author": None, "created": "", "body": _sent(calls[-1])["body"]}
+
+    calls = _transport(monkeypatch, ISSUE, {"comments": [stored], "startAt": 0, "total": 1}, (201, {"id": "2"}))
+    result = await server.report_ledger("PROJ-7", "The plan.", {"phase": "PLAN"})
+
+    posted = server._ledger_snapshot(adf.adf_to_markdown(_sent(calls[-1])["body"]))
+    assert result["comment_id"] == "2" and posted is not None, result
+    assert posted.model_dump(by_alias=True) == {"schema": "shipyard.report_ledger.v1", **FIRST, "phase": "PLAN"}
 
 
 @pytest.mark.anyio

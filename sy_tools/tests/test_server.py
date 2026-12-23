@@ -54,6 +54,7 @@ TOOL_NAMES = {
     "post-log",
     "pr_comment",
     "preflight",
+    "report-ledger",
     "retro_analyze",
     "retro_collate",
     "retro_facets",

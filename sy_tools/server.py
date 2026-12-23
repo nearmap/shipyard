@@ -59,6 +59,7 @@ from . import (
     usage,
 )
 from . import preflight as preflight_cache  # aliased: the `preflight` tool below shadows the module name
+from . import report_ledger as report_ledgers  # aliased: the `report_ledger` tool below shadows the module name
 from . import retro_collate as retro_collate_module  # aliased: the `retro_collate` tool below shadows the module name
 from . import review_bundle as review_bundle_module  # aliased: the `review_bundle` tool below shadows the module name
 from . import run_state as run_states  # aliased: the `run_state` tool below shadows the module name
@@ -192,7 +193,7 @@ async def create_issue(
     # back out of a tracker's own history.
     (title, body), scrub = _scrub_texts(title, body)
     _validate_machine_log(body)
-    # Order is load-bearing at all four writers that run these two checks: the machine-log check must be
+    # Order is load-bearing at every writer that runs these two checks: the machine-log check must be
     # able to refuse before `adapter()` is called at all, and the size limit is only readable off the
     # adapter — so the lookup sits between them and is never hoisted above the first check.
     adapter = tracker.adapter()
@@ -474,6 +475,89 @@ async def post_log(
     _validate_body_size(body, adapter.body_limit)
     posted = await adapter.post_comment(issue, body)
     return {**posted, "scrub": scrub}
+
+
+@tool("report-ledger", writes=True)
+async def report_ledger(
+    issue: IssueId,
+    human: Annotated[str, Field(description="What changed, for the person. The tool writes the heading above it.")],
+    fields: Annotated[
+        dict[str, Any],
+        BeforeValidator(_json_object),
+        Field(
+            description="Only what changed; a run's first entry gives every field, `[]`, `{}` or null where there is "
+            "nothing yet. version; rigour quick|production; phase INTAKE|PLAN|BUILD|REVIEW|HANDOVER; sign_off "
+            'awaited|none; comment_mode live|collect; layers {section: 1|2|3|"dropped"}, a section entering at 1 '
+            "when its content layer starts; brief, the approved text in full with every later change, never a pointer; "
+            "style_contract, its path; record_extras [section]; decisions [{decision, why}]; assumptions "
+            "[{assumption, status}], status being decided by agent, an open question's id, or the answer; artifacts "
+            "[{name, url, version}]; data [{path, rows, sha256}]; checks [{check, verdict}]; head, the commit. "
+            "`decisions` only appends. Every other field, a list included, replaces the stored value whole."
+        ),
+    ],
+) -> dict[str, Any]:
+    """Post an analysis run's next `# Report ledger` entry: `human`, then the newest entry's state with `fields` merged.
+
+    When the newest entry holds no snapshot, give every field, copied from that entry.
+    """
+    _required(issue=issue, human=human)
+    adapter = tracker.adapter()
+    read = await adapter.get_issue(issue, latest_comment_heading=report_ledgers.HEADING)
+    newest = next(iter(read.get("comments") or []), None)
+    if newest is None and read.get("comments_truncated"):
+        raise ToolError(
+            f"{issue} has more comments than one read returns and none of those read is a ledger entry, so an earlier "
+            "one may be out of reach. Nothing was posted: run the analysis on a new Task."
+        )
+    stored = _ledger_snapshot(str(newest.get("body") or "")) if newest else None
+    known, _, _ = _known_secrets()
+    texts: list[str] = []
+
+    def clean(text: str) -> str:
+        texts.append(text)
+        return secrets.scrub_text(text, known)[0]
+
+    try:
+        # Scrubbed per value, never as serialised JSON: there a value is escaped, so a credential holding a quote
+        # is missed, and one that equals a phase or a rigour would leave a snapshot no later call can read.
+        entry = report_ledgers.next_entry(stored, fields, clean, unread=newest is not None and stored is None)
+    except ValueError as exc:
+        lead = "Nothing was posted."
+        if newest and stored is None:
+            lead += f" The newest ledger entry (comment {newest.get('id')}) holds no valid snapshot: give every field."
+        raise ToolError(f"{lead} {exc}") from None
+    (human, *_), scrub = _scrub_texts(human, *texts)
+    snapshot = json.dumps(entry.model_dump(by_alias=True), indent=2, ensure_ascii=False)
+    body = _two_part("human", f"{report_ledgers.HEADING}\n\n{human.strip()}", f"```json\n{snapshot}\n```")
+    if _OPEN_HTML_BLOCK.search(human) or _ledger_snapshot(body) != entry:
+        raise ToolError(
+            "'human' has an unclosed code fence or a raw HTML block, which would swallow the snapshot below it. "
+            "Nothing was posted: take it out."
+        )
+    _validate_machine_log(body)
+    _validate_body_size(body, adapter.body_limit, remedy="Shorten `human`, or any field but `decisions`.")
+    posted = await adapter.post_comment(issue, body)
+    recorded = entry.model_dump(include={"version", "phase", "layers", "sign_off"})
+    return {**posted, "scrub": scrub, **recorded}
+
+
+_OPEN_HTML_BLOCK = re.compile(r"^[ \t]*<(?:!|\?|pre\b|script\b|style\b|textarea\b)", re.MULTILINE | re.IGNORECASE)
+"""A line that starts one of the Markdown HTML blocks a blank line does not end."""
+
+
+def _ledger_snapshot(body: str) -> report_ledgers.ReportLedgerV1 | None:
+    """The snapshot in a ledger entry, or None when it holds no valid one."""
+    # A comment edited in a browser comes back with CRLF line ends, which `_fenced_contents` never closes on.
+    body = body.replace("\r\n", "\n")
+    # Last first: the tool writes its block at the end, and `human` may quote an earlier one.
+    for start, end in reversed(_fenced_contents(body)):
+        parsed = _as_json(body[start:end])
+        if isinstance(parsed, dict) and parsed.get("schema") == report_ledgers.SCHEMA_ID:
+            try:
+                return report_ledgers.ReportLedgerV1.model_validate(parsed)
+            except ValidationError:
+                return None
+    return None
 
 
 @tool("pr_comment", writes=True)
@@ -835,7 +919,13 @@ def _claims_within(parsed: object) -> bool:
     return False
 
 
-def _validate_body_size(body: str, limit: int, *, is_plan: bool = False) -> None:
+def _validate_body_size(
+    body: str,
+    limit: int,
+    *,
+    is_plan: bool = False,
+    remedy: str = "Shorten it and send the shorter body, or split the content across writes.",
+) -> None:
     """Refuse an oversized body before the write, telling the caller what to do about it.
 
     `is_plan` withdraws the split option entirely rather than merely discouraging it: `plan_file`
@@ -855,18 +945,18 @@ def _validate_body_size(body: str, limit: int, *, is_plan: bool = False) -> None
             "one comment, so whatever is "
             "parked in a second one is dropped without anyone being told."
         )
-    raise ToolError(measured + "Shorten it and send the shorter body, or split the content across writes.")
+    raise ToolError(measured + remedy)
 
 
 def _validate_machine_log(body: str) -> None:
     """Reject a malformed `shipyard.ship_metrics.v1` block before the body it sits in is written.
 
     Every caller that composes or accepts a body runs this — `post-log` on the body it assembles,
-    `post-comment` on its two joined halves, `create-issue` and `update-issue` on the body given — so an
-    issue body is gated identically to a comment's. A body *claims* this schema when it names the id in
-    any JSON spelling, or carries a fenced block that parses as this schema however that block spelled
-    the id. A body that claims it must carry exactly one fenced JSON object that validates against the
-    schema and nothing else that claims it; a second block, or a bare mention outside every block, is
+    `post-comment` and `report-ledger` on their two joined halves, `create-issue` and `update-issue` on the
+    body given — so an issue body is gated identically to a comment's. A body *claims* this schema when it
+    names the id in any JSON spelling, or carries a fenced block that parses as this schema however that
+    block spelled the id. A body that claims it must carry exactly one fenced JSON object that validates
+    against the schema and nothing else that claims it; a second block, or a bare mention outside every block, is
     refused as ambiguous rather than resolved for the caller. A body that claims nothing passes through
     untouched: prose, a code sample, another schema's id.
     """

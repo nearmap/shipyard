@@ -58,29 +58,4 @@ When the first layer is published, say once that a full pass is cheaper in colle
 
 ## Ledger
 
-Each `# Report ledger` entry is a `post-comment` whose `human` half opens `# Report ledger` and says what changed. Its `agent_detail` is a full snapshot in one fenced block, never a pointer to an earlier entry:
-
-```text
-version: <n>
-rigour: <quick | production>
-phase: <INTAKE | PLAN | BUILD | REVIEW | HANDOVER>
-sign_off: <awaited | none>
-comment_mode: <live | collect>
-layers: <section>: <1 | 2 | 3 | dropped>, one per section
-brief: <the approved brief in full, with every later change | none yet>
-style_contract: <path in board/ | none yet>
-record_extras: <the sections this output type adds>
-decisions:
-- <decision>: <reason>
-assumptions:
-- <assumption>: <decided by agent | open question id | answered: ...>
-artifacts:
-- <name>: <url>; version <v>
-data:
-- <path>; rows <n>; sha256 <h>
-checks:
-- <reader, pilot, assert or figure check>: <last verdict or measure>
-head: <sha>
-```
-
-Post an entry at a phase change, a board change, a decision, a comment-mode change, a dataset landing, an artifact's first publish, or the final checks passing. Never edit a posted entry: a correction is the next one.
+Post every `# Report ledger` entry with `report-ledger`, never `post-comment`. Post one at a phase change, a board change, a decision, a comment-mode change, a dataset landing, an artifact's first publish, or the final checks passing. Never edit a posted entry: a correction is the next one.

@@ -31,8 +31,8 @@ Test each definition and target for a second reading (a count or a mean, per ite
 
 ## 3. Post the brief
 
-**Task given.** Show the drafted brief, then one `AskUserQuestion` to approve it. On approval, `post-comment` it as the first `# Report ledger` entry (`review.md` § Ledger), with the brief below its heading. Never rewrite a body the user wrote: the brief completes it.
+**Task given.** Show the drafted brief, then one `AskUserQuestion` to approve it. On approval, post it as the first `# Report ledger` entry (`review.md` § Ledger), with the brief as `human` too. Never rewrite a body the user wrote: the brief completes it.
 
-**Free-text goal.** Choose the parent Epic with `find-issues` and `AskUserQuestion`, show the drafted brief, and only on explicit approval `create-issue` with `parent` and the brief as its body. Then post the first `# Report ledger` entry.
+**Free-text goal.** Choose the parent Epic with `find-issues` and `AskUserQuestion`, show the drafted brief, and only on explicit approval `create-issue` with `parent` and the brief as its body. Then post the first `# Report ledger` entry the same way.
 
 The approval question names each mutation it covers: the brief comment or the new Task, `set-status` the Task `in-progress`, `assign` it to yourself, the branch `<task>/<slug>` and its worktree under the resolved `worktree.root`, and the first run-state write. When the analysis code belongs in another repository than the session's, make the branch and worktree there. Then route to PLAN.

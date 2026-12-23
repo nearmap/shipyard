@@ -241,6 +241,11 @@ def test_harness_tools_are_denied_to_shipyard_agents_only(tool: str, agent: str)
     assert decision(_event(tool, "other:trace", "a1")) is None
 
 
+def test_only_a_refused_monitor_says_how_to_wait() -> None:
+    assert agent_tool_guard.MONITOR_INSTEAD in (decision(_event("Monitor", "sy:hunt", "a1")) or "")
+    assert agent_tool_guard.MONITOR_INSTEAD not in (decision(_event("CronCreate", "sy:hunt", "a1")) or "")
+
+
 @pytest.mark.parametrize("worker", ["sy:ship-build", "sy:ship-gate"])
 def test_a_launched_worker_may_send_a_message_only_to_its_launching_parent(monkeypatch, worker) -> None:
     parent = "uds:/tmp/cc-socks/1.sock"
@@ -283,24 +288,38 @@ def test_an_omitted_model_or_effort_is_filled_with_the_binding_and_a_passed_one_
     assert out is not None and out["permissionDecision"] == "deny", "the effort given is still held to the floor"
     out = run(_event("Agent", "sy:ship-gate", "a1", subagent_type="sy:gate", prompt="p"))
     assert out is not None and out["permissionDecision"] == "allow", out
-    prompt = "p" + agent_tool_guard.DOCS_STEP
+    prompt = "p" + agent_tool_guard.DOCS_STEP + agent_tool_guard.WRITE_STEP
     assert out["updatedInput"] == {"subagent_type": "sy:gate", "prompt": prompt, "model": "fable", "effort": "max"}
     assert run(_event("Agent", subagent_type="sy:gate", model="fable", effort="max")) is None
     assert run(_event("Agent", subagent_type="general-purpose")) is None
 
 
+DOCS, WRITE = agent_tool_guard.DOCS_STEP, agent_tool_guard.WRITE_STEP
+
+
 @pytest.mark.parametrize(
     ("agent", "prompt", "added"),
     [
-        ("sy:hunt", "Read the merge code.", True),
-        ("sy:hunt", "Call mcp__docs__search for tile masks first.", False),
-        ("sy:img-inspector", "Read the figure.", False),
+        ("sy:hunt", "Read the merge code.", DOCS + WRITE),
+        ("sy:hunt", "Call mcp__docs__search for tile masks first.", WRITE),
+        ("sy:hunt", f"Read the merge code.{DOCS}{WRITE}", ""),
+        ("sy:gate", f"Review it.{WRITE}", DOCS),
+        ("repo-standards", "resolve", WRITE),
+        ("sy:trace", "Trace it.", DOCS),
+        ("sy:img-inspector", "Read the figure.", ""),
+        ("general-purpose", "Read it.", ""),
     ],
 )
-def test_a_specialist_brief_that_names_no_docs_search_gets_the_step(agent: str, prompt: str, added: bool) -> None:
+def test_a_brief_gets_each_step_its_agent_needs_once(agent: str, prompt: str, added: str) -> None:
     args = {"subagent_type": agent, "prompt": prompt, "model": "opus", "effort": "high"}
-    want = {**args, "prompt": prompt + agent_tool_guard.DOCS_STEP} if added else None
+    want = {**args, "prompt": prompt + added} if added else None
     assert agent_tool_guard._filled_input(_event("Agent", **args)) == want
+
+
+def test_a_dispatch_without_a_text_prompt_is_not_denied_by_the_steps() -> None:
+    args = {"subagent_type": "sy:gate", "model": "fable", "effort": "max"}
+    for event in ({"tool_name": "Agent", "tool_input": a} for a in (args, {**args, "prompt": None})):
+        assert agent_tool_guard._filled_input(event) is None
 
 
 def test_a_fill_below_the_shipped_default_is_logged_and_a_passed_field_is_not(monkeypatch, tmp_path) -> None:

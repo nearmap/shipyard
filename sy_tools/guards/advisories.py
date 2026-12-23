@@ -49,8 +49,9 @@ ASK_TOOL = "AskUserQuestion"
 
 WAITING = (
     "sy: this command waits by hand for your own background work. A dispatched agent or a `run_in_background` command "
-    "announces its own completion: do other work or end the turn, and the notice wakes you. In a headless session, run "
-    "it in the foreground. Start a job with `run_in_background`, not `&` or `nohup`, so that it is announced."
+    "announces its own completion: do other work or end the turn, and the notice wakes you. A subagent in a headless "
+    "session runs it in the foreground instead: ending its turn there returns. Start a job with `run_in_background`, "
+    "not `&` or `nohup`, so that it is announced."
 )
 COMMENTING = (
     "sy: post PR comments and thread replies through the `pr_comment` tool, not `gh`: it marks the comment with this "

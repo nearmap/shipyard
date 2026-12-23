@@ -99,7 +99,7 @@ Each addition to Shipyard's own agent-facing prose justifies itself: the reviewe
 
 One dispatch is exactly one round: one pass over the current head, in this order, because a resume reads what each step wrote:
 
-1. **Open** with a `ship_gate_round` call that only reads: `budget`, `prior_accepts`, `recurrence_deferred`, `next_pass_terminal`, `terminal_may_fix`.
+1. **Open** with `ship_gate_round {"task": "$TASK_KEY"}`, which only reads: `budget`, `prior_accepts`, `recurrence_deferred`, `next_pass_terminal`, `terminal_may_fix`.
 2. Pin the scope, request the automated reviewer when due (§ Review threads), and get the verdict and dispositions.
 3. **Record** with `entry` (§ Round record).
 4. Apply the accepted fixes, push, and re-establish the scope.

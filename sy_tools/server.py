@@ -1331,7 +1331,7 @@ def agent_model(
     was clamped and, under `below_shipped_default`, what sits below the shipped default.
     """
     if bool(name.strip()) == bool(names):
-        raise ToolError("give either `name` or `names`, not both and not neither")
+        raise ToolError('give either `name` or `names`, not both and not neither: `{"name": "<agent>"}`')
     if names and (model or effort):
         raise ToolError("a model or effort override applies to one agent: pass `name`, not `names`")
     _required(names=list(names) or [name])
@@ -1363,7 +1363,10 @@ def scratch_dir(
     lands in the consuming checkout. Takes either one identifier or `repo`, not both and not neither.
     """
     if bool(identifier.strip()) == repo:
-        raise ToolError("'scratch_dir' takes either one identifier or repo, not both and not neither")
+        raise ToolError(
+            "'scratch_dir' takes either one identifier or repo, not both and not neither: "
+            '`{"identifier": "<ticket key>"}` or `{"repo": true}`'
+        )
     try:
         directory = config.repo_scratch_dir() if repo else config.scratch_dir(identifier)
     except config.ConfigError as exc:
@@ -1846,7 +1849,10 @@ def _new_illegal(before: dict[str, Any], after: dict[str, Any]) -> list[str]:
 def _state_path(tool: str, path: str, task: str) -> Path:
     """The existing state file named by `path` or `task`; never creates one."""
     if bool(path.strip()) == bool(task.strip()):
-        raise ToolError(f"{tool!r} takes the state file by 'path' or by 'task', not both and not neither")
+        raise ToolError(
+            f"{tool!r} takes the state file by 'path' or by 'task', not both and not neither: "
+            '`{"task": "<ticket key>"}` or `{"path": "<absolute path>"}`'
+        )
     state = Path(path) if path.strip() else config.scratch_dir(task) / "ship-state.yaml"
     if not state.is_absolute():
         raise ToolError(f"{str(state)!r} is not absolute; a relative path resolves against an unpredictable cwd")

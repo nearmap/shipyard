@@ -649,21 +649,23 @@ async def test_get_issue_reads_canonical_fields_markdown_and_only_the_blockers(c
 @pytest.mark.anyio
 async def test_get_issue_with_a_heading_returns_only_the_newest_comment_under_it(credentials, monkeypatch):
     """Jira returns the thread newest first, so the first match is the newest one."""
-    bodies = ["# MVP ledger\n\nnew", "a note", "# MVP ledger\n\nold"]
+    bodies = ["a newer note", "# MVP ledger\n\nnew", "a note", "# MVP ledger\n\nold"]
     thread = {
         "comments": [
             {"id": str(i), "author": {"displayName": "Bot"}, "created": "", "body": adf.markdown_to_adf(b)}
             for i, b in enumerate(bodies)
         ],
         "startAt": 0,
-        "total": 3,
+        "total": 4,
     }
-    _transport(monkeypatch, ISSUE, thread)
+    _transport(monkeypatch, ISSUE, thread, ISSUE, thread)
 
     read = await adapter.JiraAdapter().get_issue("PROJ-7", latest_comment_heading="# MVP ledger")
+    newer = await adapter.JiraAdapter().get_issue("PROJ-7", latest_comment_heading="# MVP ledger", with_newer=True)
 
-    assert [c["id"] for c in read["comments"]] == ["0"], read["comments"]
-    assert (read["comments_total"], read["comments_matching"]) == (3, 2), read
+    assert [c["id"] for c in read["comments"]] == ["1"], read["comments"]
+    assert (read["comments_total"], read["comments_matching"]) == (4, 2), read
+    assert [c["id"] for c in newer["comments"]] == ["0", "1"], "newest first, ending at the match"
 
 
 @pytest.mark.anyio

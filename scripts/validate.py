@@ -1663,8 +1663,10 @@ def check_invariants(errors: list[str]) -> None:
             fail(f"{name} skill must route user decisions through AskUserQuestion per user-interaction.md", errors)
 
     # The route to /sy:spec keeps doit small, and shipping through the ship skill keeps one plan shape.
-    if "## 2. Route bigger work to /sy:spec" not in doit or "skills/ship/SKILL.md" not in doit:
-        fail("doit must route bigger work to /sy:spec and ship through the ship skill unchanged", errors)
+    if "## 2. Route work that is not one small PR" not in doit or "skills/ship/SKILL.md" not in doit:
+        fail(
+            "doit must route work that is not one small PR elsewhere and ship through the ship skill unchanged", errors
+        )
     if "`Approach: doit`" not in doit:
         fail("doit must mark its plan heading with `Approach: doit` so retro can report it by approach", errors)
     if "preflight.md" not in doit:

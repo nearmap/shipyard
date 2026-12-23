@@ -1653,8 +1653,8 @@ def ship_state_update(
     stay comment-free. A path with no file at it is an error and never a new file: the ship START phase seeds
     the state, and creating one at a mistyped path strands the run's real state where nothing will read it.
     A write that changes a field an event verb owns is refused, naming the verb to call instead, and
-    nothing is written. `pending_question`, the owner question a resume re-asks, is null or
-    `{question, options}`; any other shape is refused.
+    nothing is written. `pending_question` has the shape `run_state` gives it, and any other is refused. A
+    `ship_phase` dispatch clears it, and so does a write of a non-null `bail` that does not name it.
     """
     if not fields:
         raise ToolError("'fields' is required and must name at least one field to write")
@@ -1662,11 +1662,11 @@ def ship_state_update(
     with locked(state):
         loaded = _load_state(state)
         try:
-            after = {**loaded, **ship_events.generic_write(loaded, fields)}
+            written = ship_events.generic_write(loaded, fields)
         except (ship_events.EventOwnedWrite, ship_events.MalformedField) as exc:
             raise ToolError(str(exc)) from None
-        atomic_write(state, yaml.safe_dump(after, sort_keys=False))
-    return {"path": str(state), "fields": list(fields)}
+        atomic_write(state, yaml.safe_dump({**loaded, **written}, sort_keys=False))
+    return {"path": str(state), "fields": list(written)}
 
 
 @tool("run_state", writes=True)
@@ -1677,25 +1677,33 @@ def run_state(
         BeforeValidator(_json_object),
         Field(
             description="Fields to merge: workflow, resume_command, goal, done [{item, evidence}], "
-            "decisions [{decision, why}], open_threads, next, dont_reread, tracker_record. Omit to read. "
+            "decisions [{decision, why}], open_threads, next, dont_reread, tracker_record, "
+            "pending_question [{question, options, context}]. Omit to read. "
             "A first write needs workflow, resume_command and next. "
             "Write each rule or decision the user gives to `decisions` when it is given; it only appends. "
-            "Every other named field, a list included, replaces the stored value whole."
+            "Every other named field, a list included, replaces the stored value whole. "
+            "`pending_question` is a question to ask again on resume: `context` is what a resume needs to act on the "
+            "answer (for a worker's return: its `reason`, findings and `PENDING_FIXES` path). A write without "
+            "`pending_question` clears it."
         ),
     ] = None,
 ) -> dict[str, Any]:
     """Read, or merge fields into, a workflow run's `run-state.json` resume file in its scratch directory.
 
-    Not for `/sy:ship`, whose run-state is `ship-state.yaml`.
+    Not for `/sy:ship`, whose run-state is `ship-state.yaml`. A write that does not name `pending_question` returns
+    the one it dropped as `cleared_question`: save it again if nobody has answered it.
     """
     _required(ticket=ticket)
     try:
         directory = config.scratch_dir(ticket)
         path = directory / run_states.FILENAME
         with locked(path):
+            before = run_states.load(path) if path.is_file() else None
             if not fields:
-                return {"path": str(path), "state": run_states.load(path) if path.is_file() else None}
-            return {"path": str(path), "updated_at": run_states.write(directory, ticket, fields)["updated_at"]}
+                return {"path": str(path), "state": before}
+            ack = {"path": str(path), "updated_at": run_states.write(directory, ticket, fields)["updated_at"]}
+            dropped = (before or {}).get("pending_question") if "pending_question" not in fields else None
+            return {**ack, "cleared_question": dropped} if dropped else ack
     except (ValueError, config.ConfigError) as exc:
         raise ToolError(str(exc)) from None
 

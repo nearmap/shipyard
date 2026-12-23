@@ -87,7 +87,7 @@ Do not preload mutually exclusive procedures; a worker loads only its own.
 
 ## Recycle
 
-- Boundary: an existing wait: the pre-gate checkpoint, merge authorization, a `blocked` return, the `max_gate_rounds` question, or run end. Never at another `needs-decision` question (its options live only in the worker's return), never mid-handover.
+- Boundary: an existing wait: the pre-gate checkpoint, merge authorization, a `blocked` return, a question saved in `pending_question`, or run end. Never mid-handover.
 - Checkpoint: run-state `ship-state.yaml`, current.
 - Resume: `/sy:ship <task>`.
 

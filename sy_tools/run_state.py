@@ -7,6 +7,7 @@ Commands:
   PYTHONPATH="${CLAUDE_PLUGIN_ROOT}" python -P -m sy_tools.run_state hook
       SessionStart: print the resume block of the run this session's transcript last wrote, else of the run this
       branch's ticket drives, or nothing when there is none.
+      UserPromptSubmit: on a run's own resume command, give the model that block when the run has a saved question.
 """
 
 from __future__ import annotations
@@ -29,7 +30,7 @@ FILENAME = "run-state.json"
 SHIP_FILENAME = "ship-state.yaml"
 TEXT_FIELDS = ("workflow", "resume_command", "goal", "next", "tracker_record")
 LIST_FIELDS = ("open_threads", "dont_reread")
-CALLER_FIELDS = (*TEXT_FIELDS, *LIST_FIELDS, "done", "decisions")
+CALLER_FIELDS = (*TEXT_FIELDS, *LIST_FIELDS, "done", "decisions", "pending_question")
 REQUIRED = ("workflow", "resume_command", "next")
 ORDER = (
     "workflow",
@@ -42,6 +43,7 @@ ORDER = (
     "done",
     "open_threads",
     "next",
+    "pending_question",
     "dont_reread",
     "tracker_record",
 )
@@ -61,6 +63,13 @@ SHIP_KEYS = (
     "ship_session_started_at",
 )
 TICKET = re.compile(r"[A-Za-z][A-Za-z0-9_]*-\d+")
+RUN_COMMAND = re.compile(r"^\s*/sy:([a-z][a-z-]*)\s+(\S+)")
+ASK_AGAIN = (
+    "pending question: after this command's own resume checks and before new work, ask it again through "
+    "AskUserQuestion with the same options, then act on its context. Drop it if those checks show it is out of date. "
+    "Clear it once answered."
+)
+_SHIP_QUESTION = re.compile(r"^pending_question:\n *- ", re.MULTILINE)
 _TOP_KEY = re.compile(r"([A-Za-z_][\w-]*):(?:\s+(.*))?$")
 
 
@@ -68,7 +77,8 @@ def write(directory: Path, ticket: str, fields: dict[str, Any]) -> dict[str, Any
     """Merge `fields` into the run-state in `directory`, creating it, and return the whole state written.
 
     `decisions` only appends: an entry already recorded is skipped, and a write never drops one. Every other
-    field a write names, a list included, replaces the stored value whole.
+    field a write names, a list included, replaces the stored value whole. A write that does not name
+    `pending_question` drops the stored one: the run has moved past it.
     """
     unknown = sorted(set(fields) - set(CALLER_FIELDS))
     if unknown:
@@ -85,6 +95,8 @@ def write(directory: Path, ticket: str, fields: dict[str, Any]) -> dict[str, Any
         raise ValueError(f"a run-state needs {missing} before it can be written")
     if decisions:
         merged["decisions"] = decisions
+    if fields.get("pending_question") is None:
+        merged.pop("pending_question", None)
     state = {key: merged[key] for key in ORDER if key in merged}
     atomic_write(path, json.dumps(state, indent=2, ensure_ascii=False) + "\n")
     return state
@@ -106,6 +118,31 @@ def load(path: Path) -> dict[str, Any]:
     except ValueError as exc:
         raise ValueError(f"{path}: {exc}") from None
     return loaded
+
+
+def check_questions(value: object) -> None:
+    """Refuse a `pending_question` that a resume could not ask again.
+
+    It is null, or a non-empty list of mappings, each with a non-empty `question` string, a non-empty `options` list
+    and a non-empty `context` string. Any other key is allowed.
+    """
+    if value is None:
+        return
+    if (
+        not isinstance(value, list)
+        or not value
+        or not all(
+            isinstance(q, dict)
+            and all(isinstance(q.get(name), str) and q[name].strip() for name in ("question", "context"))
+            and isinstance(q.get("options"), list)
+            and q["options"]
+            for q in value
+        )
+    ):
+        raise ValueError(
+            "pending_question must be null or a non-empty list of {question, options, context}: a non-empty "
+            "'question' string, a non-empty 'options' list and a non-empty 'context' string"
+        )
 
 
 def ship_scalars(text: str, path: Path) -> dict[str, Any]:
@@ -151,6 +188,25 @@ def active(cwd: Path) -> tuple[Path, dict[str, Any]] | None:
     for path in sorted(owned, key=lambda p: p.stat().st_mtime, reverse=True):
         state = load(path)
         if _repo_of(path, state) == repo:
+            return path, state
+    return None
+
+
+def resumed(prompt: str, cwd: Path) -> tuple[Path, dict[str, Any]] | None:
+    """The state file with a saved question whose own resume command `prompt` is, else none; creates nothing."""
+    typed = RUN_COMMAND.match(prompt)
+    directory = config.scratch_path(typed.group(2)) if typed else None
+    if typed is None or directory is None:
+        return None
+    for path in (directory / FILENAME, directory / SHIP_FILENAME):
+        if not path.is_file():
+            continue
+        state = load(path)
+        command = f"/sy:ship {typed.group(2)}" if path.name == SHIP_FILENAME else state.get("resume_command")
+        own = RUN_COMMAND.match(str(command))
+        if own is None or own.groups() != typed.groups() or not _question_lines(path, state):
+            continue
+        if _repo_of(path, state) == config.repo_name(cwd):
             return path, state
     return None
 
@@ -219,6 +275,7 @@ def block(path: Path, state: dict[str, Any]) -> str:
         ]
         if state.get("bail"):
             lines.append(f"bail: {state['bail']}")
+        lines += _question_lines(path, state)
         return "\n".join(lines)
     threads = [str(t) for t in state.get("open_threads") or []]
     shown, limit_unknown = _max_threads(len(threads))
@@ -226,6 +283,7 @@ def block(path: Path, state: dict[str, Any]) -> str:
         f"sy: active run {state.get('workflow')} {state.get('ticket')}; resume with `{state.get('resume_command')}`. "
         f"Run-state: {path}, updated {state.get('updated_at')}.",
         f"next: {state.get('next')}",
+        *_question_lines(path, state),
         *(
             [f"decisions: {len(state['decisions'])} in the run-state; read them before acting"]
             if state.get("decisions")
@@ -243,6 +301,9 @@ def block(path: Path, state: dict[str, Any]) -> str:
 def main() -> int:
     """Run the `hook` command: silent with no active run, the block on stdout with one, loud on a broken file.
 
+    On UserPromptSubmit the block goes out as `additionalContext`, and only for a prompt that resumes a run with a
+    saved question.
+
     Silent in a launched worker, whose main thread is a Shipyard agent: the block addresses its parent.
     """
     if sys.argv[1:] != ["hook"]:
@@ -252,16 +313,23 @@ def main() -> int:
     if event_agent(event):
         return 0
     cwd = Path(event.get("cwd") or os.getcwd())
+    prompted = event.get("hook_event_name") == "UserPromptSubmit"
     transcript = event.get("transcript_path")
-    own = session_run(Path(transcript)) if transcript else None
+    own = session_run(Path(transcript)) if transcript and not prompted else None
     try:
-        found = active(cwd) if own is None else _own_run(own)
+        if prompted:
+            found = resumed(str(event.get("prompt") or ""), cwd)
+        else:
+            found = active(cwd) if own is None else _own_run(own)
+        text = block(*found) if found else ""
     except (ValueError, OSError, config.ConfigError) as exc:
-        # SessionStart never blocks on a non-zero exit; stderr reaches the user, who can fix the file.
+        # Exit 1 blocks neither a session start nor a prompt; stderr reaches the user, who can fix the file.
         print(f"sy run_state: cannot read the active run's state: {exc}", file=sys.stderr)
         return 1
-    if found:
-        print(block(*found))
+    if text and prompted:
+        text = json.dumps({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": text}})
+    if text:
+        print(text)
     return 0
 
 
@@ -278,6 +346,18 @@ def _max_threads(every: int) -> tuple[int, list[str]]:
     if not isinstance(shown, int):
         return every, [f"open-thread limit: unknown; run_state.max_threads is {shown!r}, not an integer"]
     return shown, []
+
+
+def _question_lines(path: Path, state: dict[str, Any]) -> list[str]:
+    """The instruction to ask a saved question again and where its list is, or nothing when none is saved."""
+    if path.name == SHIP_FILENAME:
+        # `ship_scalars` drops nested values, so the file's text says whether a list is there.
+        if not _SHIP_QUESTION.search(path.read_text(encoding="utf-8")):
+            return []
+        return [ASK_AGAIN, f"It is the `pending_question` list in {path}."]
+    if not state.get("pending_question"):
+        return []
+    return [ASK_AGAIN, json.dumps(state["pending_question"], ensure_ascii=False)]
 
 
 def _elapsed_line(started_at: object) -> str:
@@ -307,6 +387,7 @@ def _check(fields: dict[str, Any]) -> None:
         for d in decisions
     ):
         raise ValueError("run-state field 'decisions' must be a list of {decision, why} strings")
+    check_questions(fields.get("pending_question"))
 
 
 def _scalar(raw: str) -> Any:

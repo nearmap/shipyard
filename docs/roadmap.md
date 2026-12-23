@@ -83,9 +83,11 @@ These are the paths Shipyard is building toward. Work that fits one of them is n
 
 ## Phases
 
-`/sy:plan` details each phase when it starts. Phase 0 goes first. Phases 1 and 2 run in parallel after it. Phase 3 needs at least three approved discovery files. Phase 5's advisory checks may start after Phase 0. Phase 6a comes before Phase 4. Phases 5 to 8 follow Phase 3 in order, beside Phase 4. Phase 9 needs the Phase 6 formats and the context pack piloted in Phase 8.
+`/sy:plan` details each phase when it starts. Phase 0 goes first. Phases 1 and 2 run in parallel after it. Phase 3 needs at least three approved discovery files. Phases 4 to 8 do not wait for Phase 3; its team review can change them later. Phase 6a comes before Phase 4. Phases 5 to 8 run in order, beside Phase 4. Phase 9 needs the Phase 6 formats and the context pack piloted in Phase 8.
 
 ### Phase 0: Fix the basics
+
+Status: shipped, and passed on the error rate of Shipyard's own tools, which fell. Still open: errors from other tools rose, and the seam count and some word budgets are above their first baseline, although total words fell.
 
 - Goal: remove the blockers that slow every later phase, and start the data later phases need. Serves P2, P6, T3.
 - Fix the most frequent tool-boundary failures: accept prefixed and bare agent names, one type per tool argument, parent folders for downloads. Delete the prose that worked around them.
@@ -96,6 +98,8 @@ These are the paths Shipyard is building toward. Work that fits one of them is n
 - Done when: tool errors per 1,000 calls go down, seam count and budgets do not rise, agent comments are marked, and the fixed test has a baseline. A phase with no baseline entry fails the check.
 
 ### Phase 1: Make Shipyard leaner
+
+Status: mostly shipped. Refusing illegal transitions and moving run state to an event log wait for observer data.
 
 - Goal: make the most frequent failures impossible, and delete the prose that describes them. Serves P4, P5, T3.
 - Rank failure classes from session history.
@@ -110,6 +114,8 @@ These are the paths Shipyard is building toward. Work that fits one of them is n
 
 ### Phase 2: Learn how each of us works
 
+Status: done.
+
 - Goal: get evidence of how each person works, linked to PR outcomes, so the standard outputs come from the team. Serves P2, T2.
 - `/sy:retro` discovery mode runs on each person's machine. Code builds the session table, links sessions to PRs, and pulls PR outcomes from git and GitHub. A cheap model classifies every session from its digest.
 - An interview after the analysis fills a fixed schema. Unknown fields stay unknown. Nothing leaves the machine before the person approves it.
@@ -122,7 +128,7 @@ These are the paths Shipyard is building toward. Work that fits one of them is n
 
 Status: `/sy:retro collate` pools every window per person in code, with forked chats deduped, outcomes and a team estimate per measure, signature head counts, drift and leak reports; grouping approaches and agreeing the practice list are planned.
 
-- Goal: pool the discovery files into one view of how the team works, and decide with the team what Phases 5 to 8 build. Serves P2, P3, T2.
+- Goal: pool the discovery files into one view of how the team works, and confirm or change with the team what Phases 5 to 8 build. Serves P2, P3, T2.
 - `/sy:retro` team mode pools in code, groups approaches, names the outputs each approach produces, ranks pain points by how many people they affect, and agrees a short practice list backed by outcome data.
 - Done when: the team has named its approaches and practice list, and each item of Phases 5 to 8 is confirmed, changed or dropped here. "Insufficient evidence to compare" is a valid result for an approach; the team can still agree handover requirements without claiming one approach performs better.
 
@@ -138,7 +144,7 @@ Status: planned.
 
 ### Phase 5: Same outputs, any path
 
-Status: planned. The intent record, the escalation protocol and `/sy:pr review` may start after Phase 0 as advisory checks.
+Status: planned. The intent record, the escalation protocol and `/sy:pr review` start as advisory checks.
 
 - Goal: every spec meets the repo's standards, and every PR and escalation arrives in the same shape, whatever path produced it. Serves P3, P6, T1.
 - `/sy:standards review` checks any spec against the spec contract. `/sy:pr review` runs the gate and the repo reviewer on any PR from a clean context, and posts one advisory comment.

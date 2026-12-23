@@ -40,7 +40,7 @@
     "max_threads": 6
   },
   "plan": {
-    "max_active_tasks": 4
+    "max_active_tasks": 5
   },
   "spec": {
     "max_spec_gate_rounds": 5,

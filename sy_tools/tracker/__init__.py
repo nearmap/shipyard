@@ -51,10 +51,14 @@ adapter transport passes this to its own timeout and turns the expiry into a `Tr
 """
 
 
-def latest_comment(newest_first: list[dict], heading: str) -> dict:
-    """The comment keys of a `get-issue` read narrowed to the newest comment whose body starts with `heading`."""
-    matching = [c for c in newest_first if c["body"].lstrip().startswith(heading)]
-    return {"comments": matching[:1], "comments_total": len(newest_first), "comments_matching": len(matching)}
+def latest_comment(newest_first: list[dict], heading: str, with_newer: bool = False) -> dict:
+    """The comment keys of a `get-issue` read narrowed to the newest comment whose body starts with `heading`.
+
+    `with_newer` also keeps every comment posted after it, newest first, so the match comes last.
+    """
+    matching = [i for i, c in enumerate(newest_first) if c["body"].lstrip().startswith(heading)]
+    kept = newest_first[0 if with_newer else matching[0] : matching[0] + 1] if matching else []
+    return {"comments": kept, "comments_total": len(newest_first), "comments_matching": len(matching)}
 
 
 class TrackerError(ToolError):
@@ -89,11 +93,11 @@ class TrackerAdapter(Protocol):
         """Create an issue of canonical `issue_type` with `title` and Markdown `body`, under `parent` if given."""
         ...
 
-    async def get_issue(self, issue: str, latest_comment_heading: str | None = None) -> dict:
+    async def get_issue(self, issue: str, latest_comment_heading: str | None = None, with_newer: bool = False) -> dict:
         """Read one issue: title, Markdown body, canonical status and type, relations, labels, comments.
 
         With `latest_comment_heading`, `comments` holds only the newest comment whose body starts with it,
-        plus the counts `latest_comment` adds.
+        and with `with_newer` those posted after it, plus the counts `latest_comment` adds.
         """
         ...
 

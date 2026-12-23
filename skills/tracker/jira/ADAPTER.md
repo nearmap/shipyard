@@ -24,7 +24,7 @@ A missing or invalid `ACLI_TOKEN`, `tracker_config.email`, `tracker_config.site`
 | `task` | Task |
 | `bug` | Bug |
 
-Execution is flat: one tracking Epic, every executable Task/Bug directly beneath it; conceptual hierarchy lives in the Epic body/comments.
+Execution is flat: one tracking Epic, every executable Task/Bug directly beneath it; conceptual hierarchy lives in the Epic's newest `# Current plan` comment.
 
 ## Status mapping
 

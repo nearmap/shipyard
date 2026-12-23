@@ -894,12 +894,17 @@ async def test_get_issue_with_a_heading_returns_only_the_newest_comment_under_it
         {"id": f"IC_{i}", "author": {"login": "octocat"}, "createdAt": "", "body": body}
         for i, body in enumerate(["# MVP ledger\n\nold", "a note", "# MVP ledger\n\nnew", "# Other"])
     ]
-    _install(monkeypatch, _json(view), _json(_items(status="In review", issue_type="Epic")))
+    replies = _json(view), _json(_items(status="In review", issue_type="Epic"))
+    _install(monkeypatch, *replies, *replies, *replies)
 
     read = await adapter.GithubAdapter().get_issue("7", latest_comment_heading="# MVP ledger")
+    newer = await adapter.GithubAdapter().get_issue("7", latest_comment_heading="# MVP ledger", with_newer=True)
+    unmatched = await adapter.GithubAdapter().get_issue("7", latest_comment_heading="# Absent", with_newer=True)
 
     assert [c["id"] for c in read["comments"]] == ["IC_2"], read["comments"]
     assert (read["comments_total"], read["comments_matching"]) == (4, 2), read
+    assert [c["id"] for c in newer["comments"]] == ["IC_3", "IC_2"], "newest first, ending at the match"
+    assert (unmatched["comments"], unmatched["comments_total"]) == ([], 4), "no match returns no comment"
 
 
 @pytest.mark.anyio

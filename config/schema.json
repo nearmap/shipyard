@@ -195,7 +195,7 @@
         "max_active_tasks": {
           "type": "integer",
           "minimum": 1,
-          "description": "Cap on /sy:spec-ready Tasks a roadmap keeps active under one Epic at once."
+          "description": "Cap on Tasks a roadmap keeps active under one Epic at once."
         }
       }
     },

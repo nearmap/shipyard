@@ -22,6 +22,7 @@ When `$ARGUMENTS` names an existing Task and the directory `scratch_dir {"identi
 ## Scope before routing
 
 - small cohesive module/doc/diff ⇒ read directly;
+- no PR at the end ⇒ stop with the command `/sy:doit` § 2 gives;
 - large repetitive surface ⇒ `sy:sweep` breadth brief;
 - one load-bearing end-to-end behaviour ⇒ `sy:trace`, one path per agent, at most the resolved `limits.max_depth_agents` cap in flight — resolve per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/config-values.md`.
 

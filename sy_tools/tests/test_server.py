@@ -96,7 +96,14 @@ WIRING = [
         {"issue": "PROJ-2", "latest_comment_heading": " # MVP ledger\n"},
         "get_issue",
         ("PROJ-2",),
-        {"latest_comment_heading": "# MVP ledger"},
+        {"latest_comment_heading": "# MVP ledger", "with_newer": False},
+    ),
+    (
+        "get-issue",
+        {"issue": "PROJ-2", "latest_comment_heading": "# Current plan", "with_newer": True},
+        "get_issue",
+        ("PROJ-2",),
+        {"latest_comment_heading": "# Current plan", "with_newer": True},
     ),
     ("get-issue", {"issue": "PROJ-2", "latest_comment_heading": "  "}, "get_issue", ("PROJ-2",), {}),
     ("update-issue", {"issue": "PROJ-3", "body": "replacement"}, "update_issue", ("PROJ-3", "replacement"), {}),
@@ -554,6 +561,17 @@ def test_the_size_refusal_names_shortening_before_splitting():
         server._validate_body_size("x" * (STUB_BODY_LIMIT + 1), STUB_BODY_LIMIT)
     message = str(refusal.value)
     assert message.index("horten") < message.index("plit"), f"splitting is offered before shortening: {message}"
+
+
+@pytest.mark.anyio
+async def test_get_issue_refuses_with_newer_without_a_heading(monkeypatch):
+    recorder = _Recorder()
+    monkeypatch.setattr(server.tracker, "adapter", lambda: recorder)
+    async with mcp.Client(server.mcp) as client:
+        result = await client.call_tool("get-issue", {"issue": "PROJ-2", "with_newer": True})
+    assert result.is_error is True, result.content
+    assert "latest_comment_heading" in _text(result), _text(result)
+    assert not recorder.calls, f"the refused read reached the adapter: {recorder.calls}"
 
 
 @pytest.mark.anyio

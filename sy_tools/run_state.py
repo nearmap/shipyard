@@ -69,7 +69,7 @@ ASK_AGAIN = (
     "AskUserQuestion, its question and options word for word, then act on its context. Drop it if those checks show "
     "it is out of date. Clear it once answered."
 )
-_SHIP_QUESTION = re.compile(r"^pending_question:\n *- ", re.MULTILINE)
+_SHIP_QUESTION = re.compile(r"^pending_question:\n(?:- | +\S)", re.MULTILINE)
 _TOP_KEY = re.compile(r"([A-Za-z_][\w-]*):(?:\s+(.*))?$")
 
 
@@ -363,12 +363,12 @@ def _max_threads(every: int) -> tuple[int, list[str]]:
 
 
 def _question_lines(path: Path, state: dict[str, Any]) -> list[str]:
-    """The instruction to ask a saved question again and where its list is, or nothing when none is saved."""
+    """The instruction to ask a saved question again and where it is, or nothing when none is saved."""
     if path.name == SHIP_FILENAME:
-        # `ship_scalars` drops nested values, so the file's text says whether a list is there.
+        # `ship_scalars` drops nested values, so the file's text says whether a question is there.
         if not _SHIP_QUESTION.search(path.read_text(encoding="utf-8")):
             return []
-        return [ASK_AGAIN, f"It is the `pending_question` list in {path}."]
+        return [ASK_AGAIN, f"It is `pending_question` in {path}."]
     if not state.get("pending_question"):
         return []
     return [ASK_AGAIN, json.dumps(state["pending_question"], ensure_ascii=False)]

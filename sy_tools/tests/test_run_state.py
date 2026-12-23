@@ -312,11 +312,26 @@ def test_a_question_saved_in_ship_state_comes_back_until_the_run_moves_on(scratc
         server.ship_state_update(task="TASK-123", fields={"pending_question": QUESTIONS})
         code, out, err = _ask(monkeypatch, capsys, checkout, prompt)
         assert (code, err) == (0, ""), err
-        assert run_state.ASK_AGAIN in out and f"`pending_question` list in {shipped}" in out, out
+        assert run_state.ASK_AGAIN in out and f"`pending_question` in {shipped}" in out, out
         assert yaml.safe_load(shipped.read_text(encoding="utf-8"))["pending_question"] == QUESTIONS
         assert _ask(monkeypatch, capsys, checkout, "/sy:spec TASK-123") == (0, "", ""), "another workflow is silent"
         move()
         assert _ask(monkeypatch, capsys, checkout, prompt) == (0, "", ""), "an answered question is not asked again"
+
+
+def test_a_single_question_saved_by_an_older_release_still_comes_back(scratch, checkout, monkeypatch, capsys):
+    (scratch / "TASK-123").mkdir()
+    shipped = scratch / "TASK-123" / run_state.SHIP_FILENAME
+    seeded = SHIP_FIXTURE.read_text(encoding="utf-8").replace("/tmp/worktrees/TASK-123-example-fix", str(checkout))
+    older = {**yaml.safe_load(seeded), "pending_question": {"question": "Merge it?", "options": ["Merge", "Hold"]}}
+    shipped.write_text(yaml.safe_dump(older, sort_keys=False), encoding="utf-8")
+
+    code, out, err = _ask(monkeypatch, capsys, checkout, "/sy:ship TASK-123")
+
+    assert (code, err) == (0, ""), err
+    assert run_state.ASK_AGAIN in out and f"`pending_question` in {shipped}" in out, out
+    server.ship_phase("dispatch", "GATE", task="TASK-123")
+    assert _ask(monkeypatch, capsys, checkout, "/sy:ship TASK-123") == (0, "", ""), "a dispatch clears it too"
 
 
 def test_the_prompt_hook_neither_blocks_a_prompt_nor_writes_state(tmp_path, scratch, checkout, monkeypatch, capsys):

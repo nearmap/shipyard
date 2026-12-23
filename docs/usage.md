@@ -91,4 +91,4 @@ Every shipped task leaves a paper trail on its ticket, each record its own comme
 
 ## Cross-session memory
 
-Shipyard keeps a small, user-global store of durable lessons ([the README](../README.md#under-the-hood) says what goes in). `/sy:plan` and `/sy:spec` read it during early research, `/sy:ship` at start, `/sy:mvp` at kickoff and `/sy:report` at intake; new lessons get written, at most a few per run, during ship's retrospective. It lives at `memory.dir` (default `~/.claude/shipyard/memory`, see [`configuration.md`](configuration.md)).
+Shipyard keeps a small, user-global store of durable lessons ([the README](../README.md#under-the-hood) says what goes in). `/sy:plan`, `/sy:spec` and `/sy:doit` read it during early research, `/sy:ship` at start, `/sy:mvp` at kickoff and `/sy:report` at intake; new lessons get written, at most a few per run, during ship's retrospective. It lives at `memory.dir` (default `~/.claude/shipyard/memory`, see [`configuration.md`](configuration.md)).

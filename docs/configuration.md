@@ -61,7 +61,7 @@ get_config {}
 | `models.agents.<name>.model` | no | Which tier or model an agent runs at. **Live at dispatch.** |
 | `models.agents.<name>.effort` | no | Effort an agent is dispatched at, clamped to its floor — see [Effort](#effort-is-set-per-dispatch). |
 | `models.max_effort` | no | The highest effort this runtime grants a subagent; observed efforts are checked against floors capped at it. Null reads it from transcripts — see [The effort ceiling](#the-effort-ceiling). |
-| `limits.max_depth_agents` | no | Cross-cutting cap on simultaneous depth-investigation subagents (`sy:trace`/`sy:hunt`/etc.) in flight per phase — `/sy:ship`, `/sy:spec`, `/sy:spike`, `/sy:mvp`, `/sy:report`, `/sy:whiteboard`, and `sy:gate` all read this one key. |
+| `limits.max_depth_agents` | no | Cross-cutting cap on simultaneous depth-investigation subagents (`sy:trace`/`sy:hunt`/etc.) in flight per phase. Every skill and agent that dispatches them reads this one key. |
 | `limits.dispatch_warning` | no | Subagents one session may dispatch, nested ones included, before `usage_summarize` (`dispatches.unusual`) and `/sy:retro` report the count as unusual. It only reports: no dispatch is refused. |
 | `context.recycle_tokens` | no | Main-thread context tokens at which the `context_watch` hook first points the model at `skills/shared/references/context-recycle.md`. |
 | `context.band_tokens` | no | Each further step above `context.recycle_tokens` at which it does so again. |

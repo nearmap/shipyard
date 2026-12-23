@@ -1574,7 +1574,6 @@ def run_state(
 ) -> dict[str, Any]:
     """Read, or merge fields into, a workflow run's `run-state.json` resume file in its scratch directory.
 
-    A read returns the whole state; a write returns only its path and `updated_at`.
     Not for `/sy:ship`, whose run-state is `ship-state.yaml`.
     """
     _required(ticket=ticket)

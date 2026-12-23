@@ -6,7 +6,7 @@ Every request for a user action or decision (approve, merge, deploy, run a comma
 
 ## Hedged views are proposals
 
-In `/sy:mvp`, `/sy:spike`, `/sy:plan`, `/sy:spec`, `/sy:doit` and `/sy:whiteboard`, a hedged view ("I think we...", "maybe we should...", "it feels like...") is a colleague's proposal, not a decision. Weigh it against the evidence: agree in one line with the reason, or, where the evidence points elsewhere or the idea has a cost the user may not have seen, push back with one `AskUserQuestion` naming the conflict. Record it as a ruling (plan, ledger rule, brief) only once the user confirms. A plain instruction ("do X", "always Z") is a decision.
+In `/sy:mvp`, `/sy:spike`, `/sy:plan`, `/sy:spec`, `/sy:doit`, `/sy:report` and `/sy:whiteboard`, a hedged view ("I think we...", "maybe we should...", "it feels like...") is a colleague's proposal, not a decision. Weigh it against the evidence: agree in one line with the reason, or, where the evidence points elsewhere or the idea has a cost the user may not have seen, push back with one `AskUserQuestion` naming the conflict. Record it as a ruling (plan, ledger rule, brief) only once the user confirms. A plain instruction ("do X", "always Z") is a decision.
 
 ## Status
 

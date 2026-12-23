@@ -2,7 +2,7 @@
 
 ## Readers
 
-At quick rigour only the claims reader runs. Dispatch each reader as a fresh `general-purpose` agent with no `model` or `effort`, so it runs on this session's, in parallel, or one message each when a parallel dispatch is refused. Give it:
+Dispatch each reader as a fresh `general-purpose` agent with no `model` or `effort`, so it runs on this session's, in parallel, or one message each when a parallel dispatch is refused. Give it:
 
 - the paths of what it reads (`cards.md` at PLAN; `report.md`, `report.filled.md`, `out/*.json` and the scripts at a layer), the brief, the style contract, and the ledger's decisions and answered questions, so it does not re-open what is settled. Name any of these that do not exist;
 - each figure's source and its `sy:img-inspector` verdict, since a reader cannot see pixels;
@@ -45,11 +45,11 @@ A comment that asks for new scope becomes a board change (`plan.md` § Changing 
 
 ## One session answers the comments
 
-A second session on the same task, such as a resumed or forked copy, would post duplicate replies. At the start of each round, read `ticket_session {"ticket": "<task>"}`. When it names another session, look for that name in `ListAgents`: if listed, answer no comments and tell the person which session owns them; if not, that session has ended, so go on. Just before each reply, read the thread again, and do not reply when it already holds a reply after the person's last comment.
+A second session on the same task, such as a resumed or forked copy, would post duplicate replies. At the start of each round, read `ticket_session {"ticket": "<task>"}`. When its `session_id` is not `$CLAUDE_CODE_SESSION_ID`, look in `ListAgents` for another session with its `name`: if listed, leave the round to that session and tell the person so; if not, it has ended, so go on. Just before each reply, read the thread again, and do not reply when it already holds a reply after the person's last comment.
 
 ## Comment modes
 
-The person switches mode with a word in chat or in a comment. Record it in the run-state.
+The person switches mode with a word in chat or in a comment.
 
 - **Live** (the default): each comment is a round of its own, acted on when it arrives.
 - **Collect**: the person comments across the whole document first; a request to wait means this mode. Act on nothing and post no placeholder reply, which would make the tool refuse the real one: the status line counts the comments. When they say go, that one go covers every comment so far. Group them by section, merge the ones that ask for the same change, and pair the ones that conflict or answer each other. Put a conflict the person must settle into Open questions, and work the rest as one round. Then return to live mode, unless the person said to stay in collect.
@@ -58,12 +58,13 @@ When the first layer is published, say once that a full pass is cheaper in colle
 
 ## Ledger
 
-Each `# Report ledger` entry is a `post-comment` whose `human` half says what changed. Its `agent_detail` is a full snapshot in one fenced block:
+Each `# Report ledger` entry is a `post-comment` whose `human` half opens `# Report ledger` and says what changed. Its `agent_detail` is a full snapshot in one fenced block:
 
 ```text
 version: <n>
 rigour: <quick | production>
 phase: <INTAKE | PLAN | BUILD | REVIEW | HANDOVER>
+comment_mode: <live | collect>
 layers: <section>: <1 | 2 | 3 | dropped>, one per section
 brief: <comment id | none yet>
 style_contract: <path in board/ | none yet>

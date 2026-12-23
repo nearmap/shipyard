@@ -10,7 +10,7 @@ argument-hint: "[optional tracker override]"
 disable-model-invocation: true
 ---
 
-Turn an unconfigured or partially-configured repo into one where `/sy:plan`, `/sy:spec`, `/sy:ship`, and `/sy:spike` all pass preflight (`${CLAUDE_PLUGIN_ROOT}/skills/shared/references/preflight.md`) on the first real try. Never writes code; never touches the tracker's actual issues.
+Turn an unconfigured or partially-configured repo into one where every tracker workflow passes preflight (`${CLAUDE_PLUGIN_ROOT}/skills/shared/references/preflight.md`) on the first real try. Never writes code; never touches the tracker's actual issues.
 
 $ARGUMENTS
 

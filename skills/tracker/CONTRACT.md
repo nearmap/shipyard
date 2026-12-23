@@ -27,15 +27,15 @@ Shipyard is opinionated about the **six** lifecycle columns and their workflow m
 | `backlog` | `columns.backlog` | `/sy:plan` or a harvest creates a blocked item | queued, not yet specced |
 | `ready-to-spec` | `columns.ready_to_spec` (optional) | `/sy:plan` or a harvest creates an unblocked item; `/sy:spec` or `/sy:doit` starts one | next up, or in spec |
 | `ready` | `columns.ready` | `/sy:spec` plan approved | specced, ready to build |
-| `in-progress` | `columns.in_progress` | `/sy:ship` builds | active build |
-| `in-review` | `columns.in_review` | gate on a reviewable PR | reviewable gated PR exists |
+| `in-progress` | `columns.in_progress` | a build or analysis starts | active work |
+| `in-review` | `columns.in_review` | gate on a reviewable PR, or a report released for sign-off | awaiting review |
 | `done` | `columns.done` | merge | terminal (inspect closure reason — see below) |
 
 Only `columns.ready_to_spec` may be unset; that status then uses the `backlog` column.
 
 **Shared columns.** Several statuses may name one column; `done` always has its own. A read then returns the earliest as `status` and the rest as `status_also`. Settle which among those returned, first match wins:
 
-1. open PR that is not a draft: `in-review`;
+1. open PR that is not a draft, or newest `# Report ledger` entry in HANDOVER: `in-review`;
 2. draft PR, `<KEY>/` branch, or live recorded session (`ticket_session`): `in-progress`;
 3. plan comment: `ready`;
 4. otherwise `backlog` with an undelivered blocker, else `ready-to-spec`.
@@ -91,9 +91,7 @@ content: `create-child` is `create-issue` with `parent` set, and `link-pr`'s dur
 `post-comment` whose `human` notes that a PR now exists for this work and whose `agent_detail` is the
 PR URL. Today no call site makes that write standalone — the content rides in the ship retrospective's
 own `agent_detail` — but the shape is defined for a caller that does. That keeps one write path per
-effect. `post-log` was a third until it was pulled out: a machine log has no human-judgment half to
-pair with, so it has nothing to put in `post-comment`'s leading part, and giving it its own signature
-makes the standalone rule structural instead of something a caller has to remember.
+effect.
 
 If the server itself is unavailable, there is no maintained fallback recipe to copy — deliberately.
 `preflight` is what tells you that up front rather than mid-workflow.

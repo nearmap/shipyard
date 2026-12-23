@@ -1,7 +1,7 @@
 ---
 name: trace
 description: >-
-  Depth trace of one load-bearing behaviour or data path for /sy:spec, /sy:spike, or a /sy:ship parent, read-only apart from its report file.
+  Depth trace of one load-bearing behaviour or data path, read-only apart from its report file.
   Follow it end to end, expose breaking cases, and return decisive evidence pointers.
 model: opus
 ---

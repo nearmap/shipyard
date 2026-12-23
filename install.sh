@@ -57,7 +57,7 @@ set -e
 case "$status" in
   0) ;;
   2) TRACKER_READY=0
-     echo "NOTE: the tracker is not configured (above). /sy:retro and /sy:help work now; configure the tracker before /sy:plan, /sy:spec, /sy:ship or /sy:doit (docs/installation.md)." >&2 ;;
+     echo "NOTE: the tracker is not configured (above). /sy:retro and /sy:help work now; configure the tracker before any workflow that reads or writes it (docs/installation.md)." >&2 ;;
   *) echo "ERROR: Shipyard configuration is invalid; fix the errors above before loading the plugin." >&2; exit 1 ;;
 esac
 TRACKER="$(_resolver 'import sys; from sy_tools.config import get; print(get(sys.argv[1]))' tracker)"

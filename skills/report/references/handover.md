@@ -42,8 +42,8 @@ Fix what they find as an ordinary BUILD change, then run the checks once more. L
 ## Release
 
 1. Commit the whole analysis folder: every script, the templates, `report.md`, `fill.py`, `render.py` and `run.sh`, and nothing from the scratch `data/` folder. When the host repo wants a PR for the analysis code, open it through `/sy:pr`; otherwise the commit on the task branch is the reference.
-2. Republish the artifact as version <n>. Sharing it, or any upload to a shared location, needs the person's word and a destination they name.
+2. Republish the artifact as version <n>. Share or upload it only to a destination the person names.
 3. When the brief's hand-over reader is anyone but the person, attach the outputs bundle to the Task with `attach-artifact`: a zip of `out/`, `figs/`, the scripts, `run.sh`, `report.md`, each rendered page and the agent view. Check first that no script holds an absolute path. When the tracker takes only text attachments, attach the agent view and ask the person where the zip goes.
-4. After the publish, post the pointer as the last `# Report ledger` entry, once its numbers pass the claims reader. `human` is the question, the headline answer and the artifact link. `agent_detail` is the snapshot with the artifact version, head SHA, dataset paths and hashes, and the agent view's URL.
+4. After the publish, post the pointer as the last `# Report ledger` entry, once its numbers pass the claims reader. `human` is the heading, the question, the headline answer and the artifact link. `agent_detail` is the snapshot with the artifact version, head SHA, dataset paths and hashes, and the agent view's URL.
 5. When the person names more to come, the Task stays `in-progress`. Otherwise `set-status` it `in-review` when someone else signs off, or `done` on the person's word.
 6. Suggest `/sy:shutdown <task>` only after the person says the scratch data may go: a follow-up often reuses it.

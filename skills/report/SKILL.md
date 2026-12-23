@@ -11,7 +11,7 @@ effort: high
 
 Run one analysis whose output is a document, not a merge. What costs most is a wrong question, a guessed definition, a thin first draft or a number nobody can trace, so spend the effort before the build and put each layer in front of an adversarial reader before the person sees it.
 
-A request for only a plan or only a review goes straight to § One part only. For any other, first run the tracker preflight (`${CLAUDE_PLUGIN_ROOT}/skills/shared/references/preflight.md`); a failure stops here with its single `## Action needed` block.
+For a request for only a plan or only a review, follow `references/one-part.md` alone. For any other, first run the tracker preflight (`${CLAUDE_PLUGIN_ROOT}/skills/shared/references/preflight.md`); a failure stops here with its single `## Action needed` block.
 
 $ARGUMENTS
 
@@ -19,8 +19,8 @@ $ARGUMENTS
 
 On every invocation, and after any compaction or resume, before other work:
 
-1. `run_state {"ticket": "<task>"}`: the phase, open questions, artifact URLs and versions, head SHA and next step.
-2. `get-issue` with `latest_comment_heading: "# Report ledger"`: the newest entry's `agent_detail` is a full snapshot of the rigour, the brief, the style contract, the record's extra sections and every decision.
+1. `run_state {"ticket": "<task>"}` (fields: § Recycle).
+2. `get-issue` with `latest_comment_heading: "# Report ledger"`: the newest entry's `agent_detail` is a full snapshot of the rigour, comment mode, brief, style contract, extra record sections and every decision.
 3. Re-read the current phase's reference: after a compaction, an earlier read is only a summary.
 
 ## State router
@@ -33,7 +33,7 @@ PLAN      brief approved, no board or card list yet                → reference
 BUILD     board published (at quick rigour: card list written)     → references/build.md
 REVIEW    a layer drafted, its review not closed                   → references/review.md
 HANDOVER  the person says release                                  → references/handover.md
-NEXT      a version released, and a new ask on the Task            → references/plan.md § Next version
+NEXT      a version released, and a new ask no version has started → references/plan.md § Next version
 ```
 
 Load only the current phase's reference. BUILD and REVIEW alternate once per layer; sections can be at different layers, so route on the section this turn works on. A change of goal or audience goes back to PLAN for the sections it touches, never to INTAKE. A released version with no new ask is finished: report it and stop.
@@ -59,15 +59,6 @@ A quick result is promoted as its next version (`references/plan.md` § Next ver
 - Each turn is one mode of `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/user-interaction.md`: status, `AskUserQuestion`, or an isolated `## Action needed` block.
 - Tracker mechanics belong to `/sy:tracker`; this skill names canonical verbs only. Human-facing comments go through `/sy:tighten` before posting. Config values resolve per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/config-values.md`.
 
-## One part only
-
-For only a plan, or only a review of a draft the person already has, run that part alone, at quick rigour unless they ask for more. It needs no Task: skip the preflight, § Rebuild first, the router, intake, the branch, the run-state and the ledger. Write nothing to the tracker, and publish nothing unless they ask.
-
-- **Only a plan** (`references/plan.md` § The cards) needs the question and the data sources. Write the card list, show it, and stop. Start no job.
-- **Only a review** (`references/review.md` § Readers) needs the draft, its question and reader, and the scripts and outputs behind its numbers; name the checks that could not run without one of these. Return the findings in chat and stop. Change the draft only when they ask.
-
-Ask only for a missing item from that list. At the end, offer the full run once.
-
 ## Status line
 
 Every status turn opens with one line, leaving out each field that does not exist yet:
@@ -89,5 +80,5 @@ Below it, in plain sentences: what was built or found since the last turn, the o
 ## Recycle
 
 - Boundary: at each phase change, and between REVIEW rounds.
-- Checkpoint: the run-state (`workflow: report`, the Resume line as `resume_command`, the phase, open questions, comment mode, artifact URLs and versions, running jobs, and `next` on every write), plus a `# Report ledger` entry for any decision not yet posted.
+- Checkpoint: the run-state (`workflow: report`, the Resume line as `resume_command`; `next`, on every write: the phase, then the next step; `open_threads`: open questions and running jobs; `done`: each layer published, with its artifact URL and version and the head SHA), plus a `# Report ledger` entry for any decision not yet posted.
 - Resume: `/sy:report <task>`.

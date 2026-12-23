@@ -1435,6 +1435,7 @@ def check_invariants(errors: list[str]) -> None:
             "skills/report/references/build.md",
             "skills/report/references/review.md",
             "skills/report/references/handover.md",
+            "skills/report/references/one-part.md",
         )
     )
     shutdown = read("skills/shutdown/SKILL.md")

@@ -16,7 +16,7 @@ Shipyard is a Claude Code plugin that runs a `plan → spec → ship` delivery l
 - **MVP**: `/sy:mvp` builds a working MVP fast on a branch that never merges, skipping spec, gate, and merge standards and recording every shortcut. At harvest its head commit is pinned and decomposed into PR-sized tasks that go through the normal spec → ship loop.
 - **Report**: `/sy:report` runs an analysis that ends in a report, a dashboard or a dataset: a brief the user approves, cards, then layers, each checked by adversarial readers before the user comments.
 - **Merge**: never automatic. The user's explicit word is required every time.
-- **Cross-session memory**: a small, user-global store (the `sy` server's memory tools, rooted at `memory.dir`) of durable lessons — a CLI flag with inverted semantics, a silent model fallback — that outlive any one ticket or repo. `/sy:plan` and `/sy:spec` read it early; `/sy:ship` writes to it at the retrospective. A lesson later contradicted by direct observation is corrected or retired through the same tools (`memory_refute`), never hand-edited.
+- **Cross-session memory**: a small, user-global store (the `sy` server's memory tools, rooted at `memory.dir`) of durable lessons — a CLI flag with inverted semantics, a silent model fallback — that outlive any one ticket or repo. The planning, build and report workflows read it early; `/sy:ship` writes to it at the retrospective. A lesson later contradicted by direct observation is corrected or retired through the same tools (`memory_refute`), never hand-edited.
 
 ## Installing
 

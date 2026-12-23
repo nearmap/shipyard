@@ -21,7 +21,7 @@ Extracted data lives outside every worktree, under `scratch_dir {"identifier": "
 Every extraction, compute run, model batch and render follows these steps. A job expected to take under a minute runs in the foreground after its pilot; a longer one in the background.
 
 1. **Pilot** it on a slice with at least one item of every kind of input the full run will meet: each data type, source, class or format. Read back the row counts, the asserts and the wall time. An assert that needs full coverage, such as a floor or a count per item, is checked on the full run.
-2. **Measure.** Record the full run's expected time and spend, from the pilot, in the run-state.
+2. **Measure.** Record the full run's expected time and spend, from the pilot, in its `open_threads` entry.
 3. **Start** the full job with a progress file and a stall watch (`${CLAUDE_PLUGIN_ROOT}/skills/shared/references/stall-watch.md`). Never poll it in context.
 4. **Report** its progress and ETA in every status turn.
 5. **Stop on failure** and report its first error line. Never retry silently.
@@ -31,7 +31,7 @@ A model-judge job also passes the claims reader's leak audit before its pilot (`
 ## Layers
 
 1. **Content.** `report.md` with every section on the board, its numbers filled, and its examples chosen by query over their metadata, each stating the point it proves. Publish it as a plain document artifact, so the person can comment on it.
-2. **Complexity.** Figures, tables, variants and the depth each audience needs. Where a claim rests on one cut, add the variants a reader would ask for (the paired quantity, the other denominator, a threshold sweep, the unfiltered population). Render each figure in two or three forms on its first pass, such as another chart type, a log or linear scale, or a split by group, stacked at full width, so the person picks by comment; drop the forms not picked when the section's round closes. Render figures in parallel. Every figure goes through `sy:img-inspector`.
+2. **Complexity.** Figures, tables, variants and the depth each audience needs. Where a claim rests on one cut, add the variants a reader would ask for (the paired quantity, the other denominator, a threshold sweep, the unfiltered population). Render each figure in two or three forms on its first pass, such as another chart type, a log or linear scale, or a split by group, stacked at full width, so the person picks by comment; drop the forms not picked when the section's round closes. Render figures in parallel.
 3. **Visual style**, at production rigour or when the person asks. The designed artifact, from the same `report.md` and `out/*.json`: a headline per section, details that open on demand, and the agent view (`handover.md` § Two views). Load the artifact design guidance before you write the page (the `artifact-design` skill when it is installed, else the artifact server's `design` topic). Keep the earlier layers' page type, so it stays edited in place.
 
 One artifact carries the whole output: each layer republishes it in place, after its readers have run, and ends in REVIEW. A section moves to its next layer when its review round has closed, or when the person says go on while comments are open, which then carry into the next round. The visual-style layer covers the whole page, so it starts when every section of the version is past the content layer, or when the person asks for it.
@@ -44,6 +44,6 @@ Fixed in the plan's format card and applied to every layer:
 
 - **Audience and depth** from the brief, per section.
 - **Words.** Use the glossary terms and their spelling, and the field's standard terms over coined ones. Write short, active sentences with one idea each. Define every abbreviation on first use.
-- **Numbers.** Each headline number carries a one-line method: what was counted, the population, the denominator and the unit. A claim that reads as strong points at its evidence.
+- **Numbers.** State the population behind each number. Each headline number also carries a one-line method: what was counted, the denominator and the unit. A claim that reads as strong points at its evidence.
 - **Baseline.** Give the result against ground truth first, then the comparison between methods.
 - **Doc purpose.** Keep out what the format card excludes. When a reviewer asks for content that belongs to another document, name that document.

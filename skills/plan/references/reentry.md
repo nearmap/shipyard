@@ -7,7 +7,7 @@ Read the delta, not the history:
 3. inspect non-terminal leaves, statuses, and blockers;
 4. open older PRs/comments only when a decision needs them.
 
-None returned: with `comments_truncated` set, stop and ask where the plan is. Otherwise the plan is in the old form: read the body, the newest comment with a `Plan checkpoint` footer, any earlier one it points to, and every comment after it. Start `Done and read` with every `done` child except those that checkpoint shows as open or unread.
+None returned: with `comments_truncated` set, stop and ask where the plan is. Otherwise the plan is in the old form: read the body, the newest comment with a `Plan checkpoint` footer, any earlier one it points to, and every comment after it. Start `Done and read` with the `done` children the old plan shows as done, not unread.
 
 ## Reconcile leaves
 

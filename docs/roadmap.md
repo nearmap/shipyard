@@ -146,12 +146,12 @@ Status: planned.
 
 ### Phase 5: Same outputs, any path
 
-Status: planned. The intent record, the escalation protocol and `/sy:pr review` start as advisory checks.
+Status: started. `/sy:report` has shipped. The rest is planned: the intent record, the escalation protocol and `/sy:pr review` start as advisory checks.
 
 - Goal: every spec meets the repo's standards, and every PR and escalation arrives in the same shape, whatever path produced it. Serves P3, P6, T1.
 - `/sy:standards review` checks any spec against the spec contract. `/sy:pr review` runs the gate and the repo reviewer on any PR from a clean context, and posts one advisory comment.
 - Write the spec contract, the intent record, one collaboration rule on size and risk, the escalation protocol and a standard PR shape. On a PR that arrived with no Shipyard spec, the gate runs with no upstream obligations supplied and says so. An obligation that exists but lacks proof is always reported. Shipyard runs keep the full floor.
-- `/sy:report` ends in an analysis record, for work that ends in neither a spec nor a PR. Pilot runs, checked targets and adversarial readers stand in for the gate. Delivered.
+- `/sy:report` ends in an analysis record, for work that ends in neither a spec nor a PR. Pilot runs, checked targets and adversarial readers stand in for the gate.
 - Repo control: a spec-contract overlay adds sections; `skills.pr` or a template sets the PR shape.
 - Done when: both checks run advisory for a month, with noise rate and cost per PR reported.
 

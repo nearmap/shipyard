@@ -22,7 +22,6 @@ A leaf's kickoff line is the command `${CLAUDE_PLUGIN_ROOT}/skills/doit/SKILL.md
 ```text
 Plan checkpoint: <n>
 Done and read: <every done child so far>
-Current active leaves: TASK-125, TASK-126
 ```
 
 When a checkpoint changes a phase status, a decision or a planned path and the repository keeps a roadmap doc, add that doc's update to the first active or queued leaf that ends in a PR.

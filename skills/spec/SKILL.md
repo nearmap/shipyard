@@ -189,6 +189,6 @@ The bar: a fresh session reading the Task and its highest plan version can imple
 
 ## Recycle
 
-- Boundary: §7 Step 1's sign-off question, the only point where the debate and spec-gate passes have both run.
+- Boundary: §7 Step 1's sign-off question, once debate and spec-gate have both run, or a pending question.
 - Checkpoint: the run-state (`run_state`: `workflow: spec`, the Resume line as `resume_command`, and `next` on every write), and `plan-draft.md` beside it: both halves of the drafted plan, the pre-pass sign-off half, and the dispositioned findings. Once it exists, rewrite both at every return to Step 1.
 - Resume: `/sy:spec <key>`; once the plan is posted, `/sy:ship <key>`.

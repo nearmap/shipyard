@@ -232,3 +232,122 @@ def test_a_bad_config_costs_the_block_its_thread_limit_not_the_block(tmp_path, m
     monkeypatch.setattr(run_state.config, "get", unresolvable)
     block = run_state.block(tmp_path / run_state.FILENAME, {"ticket": "PROJ-1", "open_threads": ["a", "b"]})
     assert "- b" in block and "open-thread limit: unknown; bad layer" in block, block
+
+
+QUESTIONS = [
+    {"question": "Which scope?", "options": ["Narrow", "Wide, café"], "context": "round 2, findings.md"},
+    {
+        "question": "Which owner?",
+        "options": [{"label": "Us", "description": "We run it."}, {"label": "Them", "description": "They run it."}],
+        "context": "after scope",
+    },
+]
+
+
+def _ask(monkeypatch, capsys, cwd: Path, prompt: str) -> tuple[int, str, str]:
+    """The hook's result for a typed prompt in a session with no history, its `additionalContext` unwrapped."""
+    fresh = cwd / "fresh.jsonl"
+    code, out, err = _hook(monkeypatch, capsys, cwd, fresh, hook_event_name="UserPromptSubmit", prompt=prompt)
+    if not out:
+        return code, out, err
+    said = json.loads(out)["hookSpecificOutput"]
+    assert said["hookEventName"] == "UserPromptSubmit", said
+    return code, said["additionalContext"], err
+
+
+def _save(key: str, workflow: str = "plan", **fields) -> dict:
+    base = {"workflow": workflow, "resume_command": f"/sy:{workflow} {key}", "next": "ask the scope question"}
+    return server.run_state(key, {**base, **fields})
+
+
+@pytest.fixture
+def checkout(tmp_path, scratch, monkeypatch) -> Path:
+    repo = _checkout(tmp_path, "main")
+    monkeypatch.setattr(config, "repo_root", lambda: repo)
+    return repo
+
+
+@pytest.mark.parametrize("key", ["cheap-waits", "#123"])
+def test_a_question_saved_in_the_run_state_comes_back_on_the_resume_command(
+    scratch, checkout, monkeypatch, capsys, key
+):
+    _save(key, pending_question=QUESTIONS)
+
+    code, out, err = _ask(monkeypatch, capsys, checkout, f"/sy:plan {key}")
+
+    assert (code, err) == (0, ""), err
+    assert run_state.ASK_AGAIN in out and "next: ask the scope question" in out, out
+    assert json.dumps(QUESTIONS, ensure_ascii=False) in out.splitlines(), f"the whole list goes on one line: {out}"
+    for prompt in (f"/sy:spec {key}", f"/sy:plan {key}-2", f"resume {key}", "/sy:plan"):
+        assert _ask(monkeypatch, capsys, checkout, prompt) == (0, "", ""), f"{prompt!r} is not this run's resume"
+
+    dropped = server.run_state(key, {"next": "capture"})
+    assert dropped["cleared_question"] == QUESTIONS, "a write that forgets the question must hand it back"
+    assert _ask(monkeypatch, capsys, checkout, f"/sy:plan {key}") == (0, "", ""), "a cleared question is not asked"
+    assert "cleared_question" not in server.run_state(key, {"next": "again"})
+
+
+def test_a_question_is_refused_under_a_resume_command_that_would_never_ask_it(scratch, checkout):
+    unmatchable = {"workflow": "doit", "resume_command": "/sy:doit fix the login"}
+    with pytest.raises(server.ToolError, match=r"'/sy:doit fix the login'.*fix-the-login"):
+        _save("fix-the-login", **unmatchable, pending_question=QUESTIONS)
+    assert server.run_state("fix-the-login")["state"] is None, "the refused write saves nothing"
+    _save("fix-the-login", **unmatchable)
+
+
+def test_a_question_saved_in_ship_state_comes_back_until_the_run_moves_on(scratch, checkout, monkeypatch, capsys):
+    (scratch / "TASK-123").mkdir()
+    shipped = scratch / "TASK-123" / run_state.SHIP_FILENAME
+    seeded = SHIP_FIXTURE.read_text(encoding="utf-8").replace("/tmp/worktrees/TASK-123-example-fix", str(checkout))
+    shipped.write_text(seeded, encoding="utf-8")
+    prompt = "/sy:ship TASK-123"
+    assert _ask(monkeypatch, capsys, checkout, prompt) == (0, "", ""), "a run with no question adds nothing"
+
+    moves_on = (
+        lambda: server.ship_phase("dispatch", "GATE", task="TASK-123"),
+        lambda: server.ship_state_update(task="TASK-123", fields={"bail": {"kind": "plan"}}),
+        lambda: server.ship_state_update(task="TASK-123", fields={"pending_question": None}),
+    )
+    for move in moves_on:
+        server.ship_state_update(task="TASK-123", fields={"pending_question": QUESTIONS})
+        code, out, err = _ask(monkeypatch, capsys, checkout, prompt)
+        assert (code, err) == (0, ""), err
+        assert run_state.ASK_AGAIN in out and f"`pending_question` in {shipped}" in out, out
+        assert yaml.safe_load(shipped.read_text(encoding="utf-8"))["pending_question"] == QUESTIONS
+        assert _ask(monkeypatch, capsys, checkout, "/sy:spec TASK-123") == (0, "", ""), "another workflow is silent"
+        move()
+        assert _ask(monkeypatch, capsys, checkout, prompt) == (0, "", ""), "an answered question is not asked again"
+
+
+def test_a_single_question_saved_by_an_older_release_still_comes_back(scratch, checkout, monkeypatch, capsys):
+    (scratch / "TASK-123").mkdir()
+    shipped = scratch / "TASK-123" / run_state.SHIP_FILENAME
+    seeded = SHIP_FIXTURE.read_text(encoding="utf-8").replace("/tmp/worktrees/TASK-123-example-fix", str(checkout))
+    older = {**yaml.safe_load(seeded), "pending_question": {"question": "Merge it?", "options": ["Merge", "Hold"]}}
+    shipped.write_text(yaml.safe_dump(older, sort_keys=False), encoding="utf-8")
+
+    code, out, err = _ask(monkeypatch, capsys, checkout, "/sy:ship TASK-123")
+
+    assert (code, err) == (0, ""), err
+    assert run_state.ASK_AGAIN in out and f"`pending_question` in {shipped}" in out, out
+    server.ship_phase("dispatch", "GATE", task="TASK-123")
+    assert _ask(monkeypatch, capsys, checkout, "/sy:ship TASK-123") == (0, "", ""), "a dispatch clears it too"
+
+
+def test_the_prompt_hook_neither_blocks_a_prompt_nor_writes_state(tmp_path, scratch, checkout, monkeypatch, capsys):
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / run_state.FILENAME).write_text("[]\n", encoding="utf-8")
+    for prompt in ("/sy:plan absent", "/sy:plan ../outside", f"/sy:plan {outside}", "/sy:plan ."):
+        assert _ask(monkeypatch, capsys, checkout, prompt) == (0, "", ""), f"{prompt!r} must be silent"
+    assert list(scratch.iterdir()) == [], "the hook must create no directory"
+
+    _save("other-repo-run", pending_question=QUESTIONS)
+    elsewhere = _checkout(tmp_path / "elsewhere", "main").rename(tmp_path / "elsewhere" / "second")
+    assert _ask(monkeypatch, capsys, elsewhere, "/sy:plan other-repo-run") == (0, "", ""), "another repo's run"
+
+    saved = scratch / "other-repo-run" / run_state.FILENAME
+    saved.write_text("{", encoding="utf-8")
+    code, out, err = _ask(monkeypatch, capsys, checkout, "/sy:plan other-repo-run")
+    assert (code, out) == (1, "") and "not parseable JSON" in err, f"broken state is loud and never exits 2: {err}"
+    assert saved.read_text(encoding="utf-8") == "{"

@@ -12,6 +12,8 @@ from collections import Counter
 from datetime import UTC, datetime
 from typing import Any
 
+from . import run_state
+
 PHASES = ("START", "BUILD", "GATE")
 ACCEPTS = frozenset({"accepted", "deferred"})
 RECURRENCE = "recurrence"
@@ -165,7 +167,8 @@ def generic_write(state: dict[str, Any], fields: dict[str, Any]) -> dict[str, An
     """`fields` as `ship_state_update` writes them; a change to an event-owned field raises `EventOwnedWrite`.
 
     A write that leaves such a field as it is, such as a retry or a seed restamp, is accepted. A
-    `pending_question` that is neither null nor a question with options raises `MalformedField`.
+    `pending_question` that `run_state.check_questions` refuses raises `MalformedField`. A write of a non-null
+    `bail` that does not name `pending_question` clears a saved one.
     """
     changed = [f for f in fields if f in EVENT_OWNED and state.get(f) != fields[f]]
     if changed:
@@ -173,19 +176,12 @@ def generic_write(state: dict[str, Any], fields: dict[str, Any]) -> dict[str, An
             "; ".join(f"SHIP-S09 {f} is written only by {EVENT_OWNED[f]}, not ship_state_update" for f in changed)
             + ". Nothing was written."
         )
-    question = fields.get("pending_question")
-    if question is not None and not (
-        isinstance(question, dict)
-        and isinstance(question.get("question"), str)
-        and question["question"].strip()
-        and isinstance(question.get("options"), list)
-        and question["options"]
-    ):
-        raise MalformedField(
-            "pending_question must be null or a mapping with a non-empty 'question' string and a non-empty "
-            "'options' list, so a resume can re-ask it. Nothing was written."
-        )
-    return dict(fields)
+    try:
+        run_state.check_questions(fields.get("pending_question"))
+    except ValueError as exc:
+        raise MalformedField(f"{exc}. Nothing was written.") from None
+    cleared = _cleared_question(state) if fields.get("bail") is not None else {}
+    return {**cleared, **fields}
 
 
 def add_findings(state: dict[str, Any], findings: list[dict[str, Any]]) -> dict[str, Any]:
@@ -209,15 +205,15 @@ def add_findings(state: dict[str, Any], findings: list[dict[str, Any]]) -> dict[
 def phase(state: dict[str, Any], action: str, name: str, outcome: str | None = None) -> dict[str, Any]:
     """Fields for stamping `phase_active` before a worker dispatch, or clearing it when its return is processed.
 
-    A return appends its `outcome` to `worker_returns`, null when nobody knows it, and stamps `returned` on the last
-    `worker_runs` entry when it is that phase's unreturned run.
+    A dispatch clears a saved `pending_question`. A return appends its `outcome` to `worker_returns`, null when
+    nobody knows it, and stamps `returned` on the last `worker_runs` entry when it is that phase's unreturned run.
     """
     current = state.get("phase_active")
     illegal = [] if name in PHASES else [f"SHIP-P01 phase {name!r} outside {PHASES}"]
     if action == "dispatch":
         if current is not None:
             illegal.append(f"SHIP-P02 dispatch {name} while {current} was never returned")
-        return _with_log(state, {"phase_active": name}, f"dispatch {name}", illegal)
+        return _with_log(state, {"phase_active": name, **_cleared_question(state)}, f"dispatch {name}", illegal)
     if current != name:
         illegal.append(f"SHIP-P03 return {name} while phase_active is {current!r}")
     returned = {"at": datetime.now(UTC).isoformat(timespec="seconds"), "phase": name, "outcome": outcome}
@@ -258,6 +254,10 @@ def derive(state: dict[str, Any], cap: int) -> dict[str, Any]:
         "next_pass_terminal": _all_low(last) and not (last.get("terminal_pass") and prev.get("terminal_pass")),
         "terminal_may_fix": not last.get("terminal_pass"),
     }
+
+
+def _cleared_question(state: dict[str, Any]) -> dict[str, Any]:
+    return {"pending_question": None} if state.get("pending_question") is not None else {}
 
 
 def _returned_run(state: dict[str, Any], name: str) -> dict[str, Any]:

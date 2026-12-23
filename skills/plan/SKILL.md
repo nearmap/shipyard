@@ -57,6 +57,6 @@ Load only the current state's reference.
 
 ## Completion bar
 
-A planning run that changes the plan ends with one full checkpoint posted, and the Epic body untouched unless the goals changed or it still held an old map. The next checkpoint corrects an overruled one, per the retroactive-honesty invariant in `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/write-integrity.md`.
+A planning run that changes the plan ends with one full checkpoint posted. The next checkpoint corrects an overruled one, per the retroactive-honesty invariant in `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/write-integrity.md`.
 
 When every horizon is delivered and every child is `done` for delivered reasons, set the Epic `done`.

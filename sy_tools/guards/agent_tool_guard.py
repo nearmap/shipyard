@@ -51,6 +51,12 @@ Docs first: if this repository's CLAUDE.md names a docs MCP server, load its too
 those that start a session, search, and judge a hit. Search it for each convention or behaviour your task rests on \
 before you rely on source for it, and judge every hit. With no such server, or when nothing in the task turns on the \
 docs, go on without it."""
+WRITE_STEP_AGENTS = frozenset({"gate", "hunt", "repo-standards"})
+"""The agents that write scratch files from Bash, where the review guard refuses a target it cannot resolve."""
+WRITE_STEP = """
+
+Files: in Bash, write your scratch path out in full, since the guard refuses a target given through a shell variable \
+or relative to a `cd`. Put code that contains `>` in a file with the `Write` tool, then run that file."""
 DISPATCHERS = frozenset({"debate", "gate", "ship-build", "ship-gate", "ship-start"})
 LAUNCHED = frozenset({"ship-build", "ship-gate"})
 """The agents `/sy:ship` starts as a worker process, which may answer the session that launched them."""
@@ -162,7 +168,7 @@ def _filled_input(event: dict) -> dict | None:
     """A Shipyard agent dispatch's input with an omitted `model` or `effort` set to its binding, or None.
 
     A brief to one of `DOCS_READERS` that does not name the docs search gets `DOCS_STEP` appended: a brief that names
-    the calls is what makes a specialist search.
+    the calls is what makes a specialist search. A brief to one of `WRITE_STEP_AGENTS` gets `WRITE_STEP` once.
 
     The binding is what `agent_model` reports, so a dispatcher passes either only to raise it. A filled field
     below the shipped default is recorded in the fill ledger, since the transcript keeps the dispatch as written.
@@ -174,6 +180,8 @@ def _filled_input(event: dict) -> dict | None:
     prompt = args.get("prompt")
     if target in DOCS_READERS and isinstance(prompt, str) and not DOCS_NAMED.search(prompt):
         args = {**args, "prompt": prompt + DOCS_STEP}
+    if target in WRITE_STEP_AGENTS and isinstance(prompt, str) and WRITE_STEP.strip() not in prompt:
+        args = {**args, "prompt": args["prompt"] + WRITE_STEP}
     if args.get("model") is not None and args.get("effort") is not None:
         return args if args.get("prompt") != prompt else None
     binding = config.dispatch_binding(target)

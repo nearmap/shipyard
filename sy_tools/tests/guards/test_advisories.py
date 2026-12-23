@@ -81,11 +81,11 @@ def test_other_sleeps_are_left_alone(command: str) -> None:
     assert not advisories.waits_by_hand(command)
 
 
-def test_the_wait_that_stop_guard_prints_is_allowed(tmp_path: Path) -> None:
-    pending = [stop_guard.Launch("a1", "sy:trace", "x")]
-    wait = next(line for line in stop_guard._reason(pending, tmp_path).splitlines() if "sleep" in line)
+@pytest.mark.parametrize("headless", [True, False])
+def test_the_wait_that_stop_guard_prints_is_allowed(tmp_path: Path, headless: bool) -> None:
+    text = stop_guard._how_to_wait(tmp_path / "agent-a1.jsonl", headless=headless, paused=True)
+    wait = next(line for line in text.splitlines() if "stop_guard wait" in line).split(": ", 1)[1]
     assert not advisories.waits_by_hand(wait), wait
-    assert advisories.waits_by_hand(wait.replace("finished", "other")), "only its own marker exempts it"
 
 
 @pytest.mark.parametrize(

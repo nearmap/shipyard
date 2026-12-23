@@ -85,7 +85,6 @@ _REMOTE = re.compile(
     r"\b(?:gh|curl|wget|kubectl|helm|aws|gcloud|docker|podman|ssh|tmux|psql|redis-cli|git (?:ls-remote|fetch))\b|https?://"
 )
 _SERVER_UP = re.compile(r"\b(?:ready|listening|serving|running on|started|startup)\b", re.I)
-_STOP_GUARD_WAIT = "finished.:true"
 _BRIEF_SECONDS = 10
 _LONGEST_READ = 2000
 """The patterns backtrack, so a long script or paragraph would hold up the hook for seconds."""
@@ -168,7 +167,7 @@ def take_reminder(event: dict[str, Any]) -> str | None:
 
 def waits_by_hand(command: str) -> bool:
     """Whether `command` idles, or polls a local file or process, until something finishes."""
-    if "sleep " not in command or _STOP_GUARD_WAIT in command:
+    if "sleep " not in command:
         return False
     shell = _HEREDOC.sub("", command)
     if len(shell) > _LONGEST_READ:

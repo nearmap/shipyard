@@ -207,6 +207,12 @@ async def get_issue(
         str,
         Field(description="Return only the newest comment whose body starts with this heading, with counts."),
     ] = "",
+    with_newer: Annotated[
+        bool,
+        Field(
+            description="With `latest_comment_heading`, also return every comment posted after that one, newest first."
+        ),
+    ] = False,
 ) -> dict[str, Any]:
     """Read one issue: body, status, type, relations, labels, and its comments.
 
@@ -220,8 +226,11 @@ async def get_issue(
     as untruncated.
     """
     _required(issue=issue)
-    if latest_comment_heading.strip():
-        return await tracker.adapter().get_issue(issue, latest_comment_heading=latest_comment_heading.strip())
+    heading = latest_comment_heading.strip()
+    if with_newer and not heading:
+        raise ToolError("'with_newer' needs 'latest_comment_heading'")
+    if heading:
+        return await tracker.adapter().get_issue(issue, latest_comment_heading=heading, with_newer=with_newer)
     return await tracker.adapter().get_issue(issue)
 
 

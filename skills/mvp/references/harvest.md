@@ -34,7 +34,7 @@ Run `sy:debate` over the decomposition unconditionally (`${CLAUDE_PLUGIN_ROOT}/s
 
 ## 6. Approval
 
-One `AskUserQuestion` naming every mutation: create N Tasks under the epic, each in `ready-to-spec`, or `backlog` while an open blocker holds it; `add-dependency` each blocker; post one `# MVP reference` comment per derived Task; post a `harvest` ledger entry carrying the reference SHA and `# MVP coverage manifest` on the MVP ticket; when the parent epic carries a `/sy:plan` roadmap, post one decision-log delta on it.
+One `AskUserQuestion` naming every mutation: create N Tasks under the epic, each in `ready-to-spec`, or `backlog` while an open blocker holds it; `add-dependency` each blocker; post one `# MVP reference` comment per derived Task; post a `harvest` ledger entry carrying the reference SHA and `# MVP coverage manifest` on the MVP ticket; when the parent epic carries a `/sy:plan` roadmap, post one comment on it.
 
 ## 7. Write and verify by read-back
 
@@ -47,7 +47,7 @@ Post the `# MVP coverage manifest` on the MVP ticket, its `agent_detail` carryin
 
 ## 8. Epic
 
-When the parent epic carries a `/sy:plan` roadmap (a decision-log comment), post one decision-log delta without a `Plan checkpoint` footer, so earlier retros stay in `/sy:plan` re-entry's window, per `${CLAUDE_PLUGIN_ROOT}/skills/plan/references/checkpoint-handoff.md`: the new leaves, with the MVP ticket as their conceptual parent branch. Leave the epic body for `/sy:plan <epic>` to re-render.
+When the parent epic has a `# Current plan` comment, or a `Plan checkpoint` footer from before that heading, post one short comment on it: the new leaves, with the MVP ticket as their conceptual parent branch. Never give it the `# Current plan` heading, which only `/sy:plan` writes: the next `/sy:plan <epic>` reads back to that heading, so it reads this comment too. Leave the epic body alone.
 
 When the harvest changes a phase status, a decision or a planned path and the repository keeps a roadmap doc, add that doc's update to the first new Task's scope: the MVP branch never merges, so it lands with that Task's PR.
 

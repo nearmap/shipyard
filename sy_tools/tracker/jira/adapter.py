@@ -161,7 +161,7 @@ class JiraAdapter:
             raise TrackerError(f"create in {project} returned no issue key; treat the issue as not created")
         return {"id": key, "url": _browse(base, key), "type": issue_type, "title": title, "parent": parent}
 
-    async def get_issue(self, issue: str, latest_comment_heading: str | None = None) -> dict:
+    async def get_issue(self, issue: str, latest_comment_heading: str | None = None, with_newer: bool = False) -> dict:
         """Read one issue and its comments, with rich text as Markdown and statuses canonicalised.
 
         Three calls at most: the field read scoped to `ISSUE_FIELDS`, a bounded newest-first comment
@@ -185,7 +185,7 @@ class JiraAdapter:
             "links": _links(fields.get("issuelinks"), "issuelinks"),
             "comments": comments,
             "comments_truncated": truncated,
-            **(latest_comment(comments, latest_comment_heading) if latest_comment_heading else {}),
+            **(latest_comment(comments, latest_comment_heading, with_newer) if latest_comment_heading else {}),
         }
 
     async def update_issue(self, issue: str, body: str) -> dict:

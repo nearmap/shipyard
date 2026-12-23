@@ -14,8 +14,8 @@ Every body and comment the toolbox produces is **Markdown**. The adapter renders
 
 | Canonical | Meaning |
 |---|---|
-| `epic` | The living roadmap container. One per objective. |
-| `task` | One executable unit ≈ one coherent PR. Direct child of an epic. |
+| `epic` | The goals, and the living roadmap in its newest `# Current plan` comment. One per objective. |
+| `task` | One executable unit ≈ one coherent PR, spike or report. Direct child of an epic. |
 | `bug` | Same lifecycle as `task`; a defect fix rather than new work. |
 
 ## Statuses (the kanban columns)
@@ -55,7 +55,7 @@ The complete set of tracker operations. An adapter must implement every verb.
 | `preflight` | Confirm the tracker's credential and account are usable, naming nothing secret. Run once, first. |
 | `create-issue` | Create an issue with `type`, `title`, Markdown `body`. Returns an opaque issue ID. |
 | `create-child` | Create an issue of `type` parented to a given issue. Returns an opaque ID. |
-| `get-issue` | Fetch title, body, canonical status (plus `status_also` for a shared column), type, parent, children, labels, dependencies, links, comments. With `latest_comment_heading`, `comments` holds only the newest comment whose body starts with that heading, plus `comments_total` and `comments_matching`. |
+| `get-issue` | Fetch title, body, canonical status (plus `status_also` for a shared column), type, parent, children, labels, dependencies, links, comments. With `latest_comment_heading`, `comments` holds only the newest comment whose body starts with that heading, plus `comments_total` and `comments_matching`; `with_newer` adds later ones. |
 | `update-issue` | Replace an issue's Markdown body. |
 | `find-issues` | Query by status / type / parent / free text within the configured project. |
 | `set-status` | Move an issue to a canonical status. |

@@ -13,7 +13,7 @@ This skill inherits caller model/effort. Assess scope before reading: a handful 
 
 ## 1. Detect state
 
-Never operate on `main`. Confirm branch and PR state.
+Never operate on `main` or `default_branch`. Confirm branch and PR state.
 
 - **No PR** ⇒ create with `gh pr create --base <branch>`, the base the caller names, else the repo default; never infer a base from a branch name. Push first if needed.
 - **Draft exists** ⇒ promote/refresh when caller requests readiness.

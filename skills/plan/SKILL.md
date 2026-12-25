@@ -11,7 +11,7 @@ effort: high
 
 Build or revise one **living Epic roadmap**. The Epic body holds the goals, and its newest `# Current plan` comment the whole current plan; executable Tasks/Bugs remain direct children. End at the roadmap and the active set's status table. Never implement or spec leaves.
 
-Plan against fresh `origin/main` unless the user names another base. Work code read-only. Tracker writes use the `tracker` skill (`/sy:tracker`).
+Plan against fresh `origin/<default_branch>` (`get_config {"key": "default_branch"}`) unless the user names another base. Work code read-only. Tracker writes use the `tracker` skill (`/sy:tracker`).
 
 Before anything else, run the tracker preflight (`${CLAUDE_PLUGIN_ROOT}/skills/shared/references/preflight.md`). A failure stops here with its single `## Action needed` block.
 

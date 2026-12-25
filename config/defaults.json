@@ -1,5 +1,6 @@
 {
   "tracker": "jira",
+  "default_branch": "main",
   "worktree": {
     "root": null
   },

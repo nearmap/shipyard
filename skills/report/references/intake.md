@@ -4,7 +4,7 @@
 
 With a `# Report ledger` present, skip this section.
 
-Before the first question, check that the analysis is still needed. On fresh `origin/main` of the host repo, search for work that already answers it: `find-issues` over the summary and labels, the newest `# Report ledger` on sibling Tasks, the host repo's docs, and earlier artifacts the Task links. When it is answered, stop with a status naming the evidence, then one `AskUserQuestion`: close the Task with the evidence, continue anyway, or change the goal. Write nothing to the tracker before the answer.
+Before the first question, check that the analysis is still needed. On fresh `origin/<default_branch>` (`get_config {"key": "default_branch"}`) of the host repo, search for work that already answers it: `find-issues` over the summary and labels, the newest `# Report ledger` on sibling Tasks, the host repo's docs, and earlier artifacts the Task links. When it is answered, stop with a status naming the evidence, then one `AskUserQuestion`: close the Task with the evidence, continue anyway, or change the goal. Write nothing to the tracker before the answer.
 
 Look too for an earlier analysis's outputs, code and caches. Reuse numbers that cover part of the question when their inputs' hashes match; otherwise compute again and compare. Before you score the same items again, read how the earlier work scored them, and record any difference as an `Assumption:` line. Say that data must be fetched or computed only after looking there.
 

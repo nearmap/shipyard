@@ -21,7 +21,7 @@ This skill inherits caller model/effort. Raw logs never enter the calling contex
 
 Use `sy:sweep` for large failing logs; it returns failing jobs/tests, a few decisive root-cause lines, and implicated code pointers. If the failure surface is tiny, read the small error region directly. Never page full logs.
 
-Before calling something pre-existing, verify the corresponding latest main job when relevant. Distinguish branch bug, inherited main breakage, flake, resource limit, dependency drift, and infra/auth/network failure.
+Before calling something pre-existing, verify the corresponding latest base-branch job when relevant. Distinguish branch bug, inherited base breakage, flake, resource limit, dependency drift, and infra/auth/network failure.
 
 ## Report or fix
 

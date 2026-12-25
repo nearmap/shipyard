@@ -89,7 +89,7 @@ Ask the tracker and its identifiers up front (see step 2 below) — they're thin
 Once the plugin is loaded, a question about Shipyard itself — not the recipes below, but anything else, like "what setting controls the gate model" — is `/sy:help <question>`, not a guess from memory: it reads `docs/configuration.md`, this guide, and the relevant skill/agent files, and cites its source.
 
 - Any command stops immediately with a named `## Action needed` block, before doing any real work: that's the tracker preflight — config is missing or present-but-dead (revoked token, login never done, wrong project key). The message names the exact gap; the fix is usually re-running `/sy:init-repo`, or (for a teammate joining an already-configured repo) just exporting their own personal credential in the environment.
-- `/sy:ship` refuses to build: the plan's base commit has drifted from `origin/main` — re-run `/sy:spec` to refresh it.
+- `/sy:ship` refuses to build: the plan's base commit has drifted from `default_branch` — re-run `/sy:spec` to refresh it.
 - The reviewer seems to be running the wrong model: check `CLAUDE_CODE_SUBAGENT_MODEL` isn't set — it outranks the per-invocation model parameter when `CLAUDE_CODE_SUBAGENT_MODEL_FORCE=1`, and silently reroutes every agent off whatever the resolver decided. `validate_config` and `./install.sh` both fail on it. Otherwise call `agent_model {"name": "gate"}`, which reports the resolved model, what config asked for, and whether a floor clamped it.
 - A tracker verb is missing or behaves oddly: it belongs in `skills/tracker/<name>/ADAPTER.md` — never in a core skill or agent.
 - The GitHub tracker preflight fails on a missing `gh`: hard error for `"tracker": "github"` (soft warning for `jira`).

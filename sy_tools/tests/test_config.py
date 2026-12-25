@@ -881,6 +881,22 @@ def test_a_review_effort_range_that_is_inverted_or_unknown_is_refused(fixture_re
     assert [expected in e for e in errors] == ([True] if expected else []), errors
 
 
+def test_the_default_branch_is_main_until_a_layer_names_another(fixture_repo):
+    assert config.get("default_branch") == "main"
+    (fixture_repo / ".shipyard" / "config.local.json").write_text(json.dumps({"default_branch": "release/next"}))
+    config.reload()
+    assert config.get("default_branch") == "release/next"
+    assert not [e for e in config.validate() if "default_branch" in e]
+
+
+@pytest.mark.parametrize("branch", ["", "-D", "dev; rm x", "$(id)", None])
+def test_a_default_branch_unsafe_in_a_shell_command_is_refused(fixture_repo, branch):
+    """The skills place the value in shell command lines."""
+    (fixture_repo / ".shipyard" / "config.local.json").write_text(json.dumps({"default_branch": branch}))
+    config.reload()
+    assert [e for e in config.validate() if "default_branch" in e]
+
+
 @pytest.mark.parametrize("layer", ["repo-committed", "user-global"])
 def test_below_shipped_default_measures_against_the_shipped_tiers(fixture_repo, layer):
     remap = {"tiers": {"standard": "sonnet"}}

@@ -12,6 +12,11 @@
       "description": "Which tracker adapter to use. Must name a directory under skills/tracker/.",
       "minLength": 1
     },
+    "default_branch": {
+      "type": "string",
+      "description": "Branch the workflows plan against, branch from and target with PRs, named without its remote.",
+      "pattern": "^[A-Za-z0-9_][A-Za-z0-9._/-]*$"
+    },
     "worktree": {
       "type": "object",
       "additionalProperties": false,

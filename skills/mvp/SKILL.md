@@ -10,7 +10,7 @@ disable-model-invocation: true
 effort: high
 ---
 
-The MVP branch is a reference, never a delivery: production code reaches `main` only through the Tasks the harvest derives.
+The MVP branch is a reference, never a delivery: production code reaches the default branch (`get_config {"key": "default_branch"}`) only through the Tasks the harvest derives.
 
 Before anything else, run the tracker preflight (`${CLAUDE_PLUGIN_ROOT}/skills/shared/references/preflight.md`); a failure stops here with its single `## Action needed` block.
 
@@ -28,7 +28,7 @@ On every invocation, and after any compaction or resume, before other work:
 Read the shortcuts taken so far in the MVP worktree:
 
 ```
-for c in $(git log --reverse --grep='^Shortcut:' --format=%h origin/main..HEAD); do git log -1 --format=%B "$c" | sed -n "s/^Shortcut: */$c /p"; done
+for c in $(git log --reverse --grep='^Shortcut:' --format=%h origin/<default_branch>..HEAD); do git log -1 --format=%B "$c" | sed -n "s/^Shortcut: */$c /p"; done
 ```
 
 A line restating an earlier commit's shortcut, often reworded, is the same shortcut: list it once with both commits.
@@ -42,7 +42,7 @@ At the end of every loop step, write `run_state {"ticket": "<ticket>", "fields":
 ## Invariants
 
 - No `/sy:spec`, no GATE, no merge standards on the MVP branch.
-- The branch never merges into `main`. It may merge `main` in; it is never rebased or force-pushed.
+- The branch never merges into `<default_branch>`. It may merge `<default_branch>` in; it is never rebased or force-pushed.
 - Localhost first. Deploy only on the user's word.
 - A deploy is verified by the brief's version check reporting the pushed SHA, never by readiness alone.
 - The run-state is written at every loop step. A ledger entry is posted only on a deploy, a new user rule, a hold change, a bug created or a decision (`references/loop.md`).

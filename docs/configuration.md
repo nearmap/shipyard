@@ -23,7 +23,7 @@ Deep-merged, lowest precedence first. A later layer overrides a single key witho
 | repo-committed | `<repo>/.shipyard/config.json` | **yes** | shared by everyone who clones the repo |
 | repo-local | `<repo>/.shipyard/config.local.json` | no (gitignore it) | per-person or per-machine values |
 
-Put a value in the layer matching what it *is*. The tracker, the board, and the five column names are the same for every collaborator, so they belong in the committed layer. An account email or an absolute worktree path differs per person, so it belongs in the local layer — committing one breaks preflight for every teammate whose home directory or account differs.
+The tracker, board and column names are the same for every collaborator, so they belong in the committed layer. An account email or absolute worktree path differs per person, so it belongs in the local layer: committing one breaks preflight for everyone else.
 
 Start a new file with `"$schema": "https://raw.githubusercontent.com/nearmap/shipyard/main/config/schema.json"` so your editor validates it as you type.
 
@@ -42,6 +42,7 @@ get_config {}
 | Key | Required | What it does |
 |---|---|---|
 | `tracker` | yes | Which adapter under `skills/tracker/` to use. |
+| `default_branch` | no | Branch, named without its remote, that work is planned against, branches from and targets with PRs. |
 | `columns.backlog` | **yes** | Board column name for the `backlog` status. |
 | `columns.ready_to_spec` | no | Column for `ready-to-spec`; unset uses `backlog`'s. |
 | `columns.ready` | **yes** | Board column name for `ready`. |

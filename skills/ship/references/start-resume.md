@@ -34,7 +34,7 @@ If START cannot run at the requested model, re-dispatch once at `START_MODEL_FAL
 
 1. fetch origin;
 2. run the sibling/stacked-PR scan: list open PRs, local and remote branches, and existing worktrees that touch the same surface. Overlap with an open sibling or stacked PR is resolved before branching — coordinate with it, stack on it explicitly, or stop — and the scan result is recorded in state so later phases inherit it;
-3. check plan-base freshness: diff the plan's `PLAN_BASE_SHA` against the fresh target/integration branch (`origin/main` where that is the target). Unrelated drift → continue. Drift touching plan anchors/dependencies → inspect those changes before building. Material contract or architecture drift → stop and return to `/sy:spec`;
+3. check plan-base freshness: diff the plan's `PLAN_BASE_SHA` against the fresh target/integration branch (`origin/<default_branch>`, `get_config {"key": "default_branch"}`). Unrelated drift → continue. Drift touching plan anchors/dependencies → inspect those changes before building. Material contract or architecture drift → stop and return to `/sy:spec`;
 4. read the severity overlay from the target branch only, after step 1's fetch, and never from the build worktree, a review worktree or the main checkout, so a PR's own overlay edits apply only once it merges. When `git ls-tree --full-tree origin/<target> -- .shipyard/severity-overlay.yaml` exits 0 and lists nothing, stamp `severity_overlay_path: null`, which is not an error. Otherwise write `git show origin/<target>:.shipyard/severity-overlay.yaml` to `severity-overlay.yaml` in the task's resolved scratch directory, run `pixi run --manifest-path ${CLAUDE_PLUGIN_ROOT}/pyproject.toml overlay check <that copy>` (`${CLAUDE_PLUGIN_ROOT}/docs/severity-overlay.md` § What START checks), and stamp the copy's absolute path as `severity_overlay_path`. A non-zero exit returns `blocked`, naming `origin/<target>:.shipyard/severity-overlay.yaml` and the rule lines the check printed;
 5. branch from the fresh target/integration branch;
 6. create the dedicated build worktree under the resolved worktree root (`get_config {"key": "worktree.root"}`; defaults to the sibling directory beside the repo, never inside it) and record its absolute path;
@@ -48,7 +48,7 @@ plan_base_sha: <from the highest plan version>
 plan_path: <absolute path the parent's `plan_file` call reported>
 plan_comment_id: <the comment id that call reported>
 plan_version: <the version that call reported>
-ship_base_sha: <fresh origin/main>
+ship_base_sha: <fresh origin/<default_branch>>
 config_fingerprint: <the `fingerprint` that `validate_config {}` reports>
 pr: null
 head_sha: null
@@ -107,6 +107,6 @@ Return `done` with the state brief.
 
 ## Stacked run
 
-When the dispatch prompt names a stack (`{pr, branch, head_sha}`, `${CLAUDE_PLUGIN_ROOT}/skills/ship/SKILL.md` § State router), § Fresh run changes in four steps only: step 2's scan records the blocker PR as the stack, not as overlap to resolve; step 3 still diffs `PLAN_BASE_SHA` against `origin/main`; step 5 branches from the blocker's `head_sha`, not from fresh `origin/main`; step 6 then creates a local tracking branch for the blocker's `branch` and runs `gh stack init --base <target> <blocker branch> <branch>` in the build worktree. Step 7 stamps `stacked_on_pr`.
+When the dispatch prompt names a stack (`{pr, branch, head_sha}`, `${CLAUDE_PLUGIN_ROOT}/skills/ship/SKILL.md` § State router), § Fresh run changes in four steps only: step 2's scan records the blocker PR as the stack, not as overlap to resolve; step 3 still diffs `PLAN_BASE_SHA` against `origin/<default_branch>`; step 5 branches from the blocker's `head_sha`, not from fresh `origin/<default_branch>`; step 6 then creates a local tracking branch for the blocker's `branch` and runs `gh stack init --base <target> <blocker branch> <branch>` in the build worktree. Step 7 stamps `stacked_on_pr`.
 
 Return `done` with the state brief.

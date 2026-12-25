@@ -18,7 +18,7 @@ $ARGUMENTS
 
 ## 1. Scope it
 
-Plan against fresh `origin/main`. Do `/sy:spec` §1's premise and prior-work check, and stop on its terms when the premise fails (`${CLAUDE_PLUGIN_ROOT}/skills/spec/SKILL.md`). Read an existing Task's body and comments directly; set it `ready-to-spec` and `assign` it to yourself. Confirm the scope and ask every question as `/sy:spec` § Scope before routing and §1 do. Read the surface directly: doit dispatches no `sy:sweep` and no `sy:trace`. Read durable memory early (`memory_list`, per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/memory.md`), and refute a lesson this research contradicts with `memory_refute`. Resolve standards in the `repo-standards` delegate, as `/sy:spec` §3's first bullet does.
+Plan against fresh `origin/<default_branch>` (`get_config {"key": "default_branch"}`). Do `/sy:spec` §1's premise and prior-work check, and stop on its terms when the premise fails (`${CLAUDE_PLUGIN_ROOT}/skills/spec/SKILL.md`). Read an existing Task's body and comments directly; set it `ready-to-spec` and `assign` it to yourself. Confirm the scope and ask every question as `/sy:spec` § Scope before routing and §1 do. Read the surface directly: doit dispatches no `sy:sweep` or `sy:trace`. Read durable memory early (`memory_list`, per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/memory.md`), and refute a lesson this research contradicts with `memory_refute`. Resolve standards in the `repo-standards` delegate, as `/sy:spec` §3's first bullet does.
 
 ## 2. Route work that is not one small PR
 

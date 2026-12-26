@@ -131,8 +131,8 @@ class TrackerAdapter(Protocol):
     async def assign(self, issue: str, assignee: str = "@me", unless_taken: bool = False) -> dict:
         """Assign `issue` and report the resolved account. `@me` is the caller need both adapters serve.
 
-        With `unless_taken`, an issue somebody else owns and this account does not is left alone: the result is
-        `{"id", "taken_by"}`, naming its owners.
+        With `unless_taken`, an issue anybody else owns, even beside this account, is left alone: the result is
+        `{"id", "taken_by"}`, naming the others.
         """
         ...
 

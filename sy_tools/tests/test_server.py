@@ -123,6 +123,7 @@ WIRING = [
     ),
     ("set-status", {"issue": "PROJ-5", "status": "in-review"}, "set_status", ("PROJ-5", "in-review"), {}),
     ("assign", {"issue": "PROJ-6"}, "assign", ("PROJ-6", "@me"), {"unless_taken": False}),
+    ("assign", {"issue": "PROJ-6", "unless_taken": True}, "assign", ("PROJ-6", "@me"), {"unless_taken": True}),
     ("link-parent", {"issue": "PROJ-7", "parent": "PROJ-8"}, "link_parent", ("PROJ-7", "PROJ-8"), {}),
     ("add-dependency", {"issue": "PROJ-9", "blocked_by": "PROJ-10"}, "add_dependency", ("PROJ-9", "PROJ-10"), {}),
     (

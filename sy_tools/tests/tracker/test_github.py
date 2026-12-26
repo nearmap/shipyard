@@ -2310,8 +2310,9 @@ async def test_an_assignment_the_read_back_does_not_confirm_is_a_failure(monkeyp
 
 
 @pytest.mark.anyio
-async def test_a_claim_leaves_an_issue_somebody_else_owns_alone_and_names_them(monkeypatch, board):
-    read = _json({"url": ISSUE_URL, "assignees": [{"login": "hubot"}]})
+@pytest.mark.parametrize("owners", [["hubot"], ["OctoCat", "hubot"]])
+async def test_a_claim_leaves_an_issue_somebody_else_owns_alone_and_names_them(monkeypatch, board, owners):
+    read = _json({"url": ISSUE_URL, "assignees": [{"login": login} for login in owners]})
     fake = _install(monkeypatch, _json({"login": "octocat"}), read)
 
     claimed = await adapter.GithubAdapter().assign("7", unless_taken=True)
@@ -2321,7 +2322,7 @@ async def test_a_claim_leaves_an_issue_somebody_else_owns_alone_and_names_them(m
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("owners", [[], ["OctoCat", "hubot"]])
+@pytest.mark.parametrize("owners", [[], ["OctoCat"]])
 async def test_a_claim_assigns_an_issue_nobody_or_this_account_owns(monkeypatch, board, owners):
     fake = _install(
         monkeypatch,

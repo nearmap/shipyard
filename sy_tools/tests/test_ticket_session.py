@@ -212,3 +212,26 @@ def test_a_workflow_claude_starts_keeps_the_title_the_user_chose(scratch, tmp_pa
     )
     _started(monkeypatch, capsys, transcript)
     assert server.ticket_session(ticket="AM-12")["session"]["name"] == "my glossary work"
+
+
+def test_a_started_workflow_records_the_title_the_session_has_until_a_prompt_renames_it(
+    scratch, tmp_path, monkeypatch, capsys
+):
+    transcript = tmp_path / "b.jsonl"
+    transcript.write_text('{"type":"custom-title","customTitle":"AM-12 sy:doit"}\n')
+    _started(monkeypatch, capsys, transcript)
+    found = server.ticket_session(ticket="AM-12")["session"]
+    assert (found["name"], found["workflow"]) == ("AM-12 sy:doit", "ship"), "a peer reaches the session by this name"
+
+    monkeypatch.setattr(ticket_session, "_written_run", lambda event: ("ship", "AM-12"))
+    prompt = {"hook_event_name": "UserPromptSubmit", "prompt": "go on", "session_title": "AM-12 sy:doit"}
+    renamed = ticket_session.record({**prompt, "session_id": "session-b"})
+    assert renamed is not None
+    entry, title = renamed
+    assert entry["name"] == title == "AM-12 sy:ship"
+
+
+def test_a_skill_that_records_nothing_leaves_the_transcript_unread(scratch, tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(ticket_session, "_own_title", lambda event: pytest.fail("read the transcript"))
+    for call in ({"skill": "sy:tighten", "args": "AM-12"}, {"skill": "other:thing"}):
+        assert _started(monkeypatch, capsys, tmp_path / "b.jsonl", tool_input=call) == (0, "")

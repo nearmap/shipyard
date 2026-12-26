@@ -43,17 +43,22 @@ def record(event: dict[str, Any]) -> tuple[dict[str, Any], str | None] | None:
     Only a `RECORDING` workflow names a session: any other `/sy:<workflow> <TICKET>` prompt names nothing and
     records nothing. A prompt that is no ticket run names the session after the run its transcript last wrote.
     The title is `None` when the session already carries it, or carries a title the user chose: a title this
-    hook did not write is never overwritten.
+    hook did not write is never overwritten. It is also `None` for a started skill, since only a prompt event may
+    set one: that record keeps the title the session has, which is the one peers can reach.
     """
     started = event.get("hook_event_name") == "PostToolUse"
-    if started:
-        if event_agent(event):
-            return None
-        event = {**event, "session_title": _own_title(event)}
+    if started and event_agent(event):
+        return None
     match = PROMPT.match(run_state.started_command(event) or "")
     if match:
         workflow, ticket = match.groups()
-        return _entry(event, workflow, ticket) if workflow in RECORDING else None
+        if workflow not in RECORDING:
+            return None
+        if not started:
+            return _entry(event, workflow, ticket)
+        current = _own_title(event)
+        entry, _ = _entry({**event, "session_title": current}, workflow, ticket)
+        return {**entry, "name": current or entry["name"]}, None
     if started:
         return None
     current = event.get("session_title") or None
@@ -99,8 +104,6 @@ def main() -> int:
         if found is None:
             return 0
         entry, title = found
-        if event.get("hook_event_name") == "PostToolUse":
-            title = None  # only a prompt event may set a title
         write(entry)
     except (OSError, ValueError, config.ConfigError) as exc:
         # A non-zero UserPromptSubmit exit other than 2 never blocks the prompt; stderr reaches the user.
@@ -145,9 +148,14 @@ def _own_title(event: dict[str, Any]) -> str | None:
 
 
 def _recorded(title: str, session_id: str) -> bool:
-    """Whether `session_id` already holds the record named `title`, so its prompts need no transcript scan."""
-    held = load(title.split(" ", 1)[0])
-    return held is not None and held["session_id"] == session_id and held["name"] == title
+    """Whether `session_id` holds the record named `title`, with no rename to its workflow still to make."""
+    ticket, workflow = title.split(" ")[:2]
+    held = load(ticket)
+    return held is not None and (held["session_id"], held["name"], f"sy:{held['workflow']}") == (
+        session_id,
+        title,
+        workflow,
+    )
 
 
 def _written_run(event: dict[str, Any]) -> tuple[str, str] | None:

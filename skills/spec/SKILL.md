@@ -19,7 +19,7 @@ $ARGUMENTS
 
 ## Claim
 
-Claim an existing Task before any research, without asking: `assign` with `unless_taken: true`, then set it `ready-to-spec` unless it reads `done`. On `taken_by`, first ask through `AskUserQuestion`, naming them: stop, or take it over (`assign` without the flag).
+Before any research, read an existing Task and, unless `done`, claim it without asking: `assign` with `unless_taken: true`, then move a `backlog` one to `ready-to-spec`. On `taken_by`, first ask through `AskUserQuestion`, naming them: stop, or take it over (`assign` without the flag).
 
 ## Resume a draft
 
@@ -174,7 +174,7 @@ A `request changes` answer revises the draft and returns to this step, rewriting
 
 ### Step 2 — after approval, post the full plan
 
-Both labeled parts are revealed here, in full. This step never writes the Task body, not even for one this run just created. It edits no comment already on the issue either: an earlier plan version stays posted exactly as it was, and the new version corrects it by naming what it supersedes. That additive form is what the retroactive-honesty invariant in `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/write-integrity.md` takes here — an overruled record is corrected on the record that overrules it, never emptied out.
+This step reveals both labeled parts in full. It never writes the Task body, even one this run created. It edits no comment already on the issue either: an earlier plan version stays posted exactly as it was, and the new version corrects it by naming what it supersedes. That additive form is what the retroactive-honesty invariant in `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/write-integrity.md` takes here — an overruled record is corrected on the record that overrules it, never emptied out.
 
 1. run `/sy:tighten` over the `/sy:ship` half alone; the sign-off half had its own pass at Step 1, before it was presented. The `/sy:tighten` pass over the `/sy:ship` half completes before any tracker mutation.
 

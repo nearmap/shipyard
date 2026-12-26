@@ -326,9 +326,9 @@ class GithubAdapter:
             )
         if unless_taken:
             read = _view(issue, "url,assignees")
-            owners = _assignee_logins(read)
-            if owners and not _names(owners, target):
-                return {"id": str(read.get("url") or issue), "taken_by": owners}
+            others = [login for login in _assignee_logins(read) if not _names([login], target)]
+            if others:
+                return {"id": str(read.get("url") or issue), "taken_by": others}
         url = _edit(issue, "--add-assignee", assignee)
         logins = _assignee_logins(_view(url, "assignees"))
         if not _names(logins, target):

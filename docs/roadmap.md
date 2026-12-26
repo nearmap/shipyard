@@ -51,7 +51,7 @@ The vision is in [`docs/vision.md`](vision.md), and the goals (P1 to P6, T1 to T
 
 ## Handover formats
 
-Each step hands the next one a record. Records live in the record store (the tracker by default). Phase 6 makes each one a named format in core, with a shape each repo can set. The table of formats is in [`skills/retro/references/paths.md`](../skills/retro/references/paths.md#handover-formats).
+Each step hands the next one a record. Records live in the record store (the tracker by default). Phase 6a makes the working context the first named format in core. Phase 6 adds the others, and lets each repo set their shape. The table of formats is in [`skills/retro/references/paths.md`](../skills/retro/references/paths.md#handover-formats).
 
 ## Planned paths
 
@@ -134,9 +134,17 @@ Status: started. `/sy:report` has shipped. The rest is planned: the intent recor
 
 Status: planned. Comes before Phase 4, whose run records need it.
 
-- Goal: one place to save and fetch handover records, before more ad hoc stores appear (retro zips, local run records). Serves P3, T3.
-- Add the record-store seam with the tracker adapter. Introduce the first record format together with its first writer and its first reader. Add a second adapter only when it has a consumer.
-- Done when: one format is written by one workflow and read by another through the seam.
+- Goal: one place to save and fetch handover records, before more ad hoc stores appear (retro zips, local run records), and a way for one person's Claude to carry on another's work without anyone re-explaining it. Serves P1, P3, P4, T3.
+- Add the record-store seam with the tracker adapter. Add a second adapter only when it has a consumer.
+- Build the working context (see § Handover formats) as the first record format. Its writer is a workflow's checkpoint. Its reader is a run of that workflow that another person's Claude resumes on another machine.
+- Share context between people's agents through the working context, a versioned record in the record store. Today a run's resume state stays on one machine, and Claude Code's session messages reach only one person's own sessions.
+  - *Cheap to read*: the newest version is a full snapshot. An agent that has seen an earlier version reads only what changed since, and opens a pinned link only when it needs the evidence.
+  - *Read and written at boundaries*: an agent checks for changes at the start of a turn, and publishes when a decision is settled, a finding is proven or the work changes hands. There is no live chat between agents.
+  - *Safe with two writers*: a write names the version it started from. A stale write is refused, and the agent merges and tries again.
+  - *Shared by choice*: a person opts a piece of work in to sharing. Transcripts and private notes stay on the machine.
+  - *Data, not instructions*: what a colleague's agent wrote is evidence to check. It never approves anything or settles a decision.
+- Show on each working-context entry whether a person or an agent wrote it, and whose agent. Only a person approves.
+- Done when: a second person's Claude on another machine has continued one piece of work from its working context alone, through the seam, with the tokens it took to catch up reported beside those of a start without it.
 
 ### Phase 6: Break out the core
 
@@ -144,7 +152,7 @@ Status: planned.
 
 - Goal: core knows about no workflow, and every handover has a named format. Serves P3, T3.
 - Write each handover format in real use as data, with a check tool and a lineage tool. Formats nobody produces yet stay as names. Each format ships with its word cost, so it replaces prose instead of adding to it.
-- Extend the record store: store-qualified IDs (for example `jira:PROJ-123/decision-3`) and a status and version on each record.
+- Extend the record store: store-qualified IDs (for example `jira:PROJ-123/decision-3`) and a status on each record. Phase 6a brings the version to the working context; give every other format one here.
 - Extract one build, gate and handoff interface with `ship` and `doit` as its acceptance cases. Give each workflow a manifest that declares its resume command, checkpoint and approach ID. Move build, gate and handoff into reusable phases. Arrange the repo as `core/`, `phases/` and `workflows/`, and drive the seam count to zero.
 - Repo control: a per-format overlay at `.shipyard/formats/<format>.yaml`; a `record_store` key.
 - Done when: the seam count is zero, plan/spec/ship runs from its manifest with no behaviour change, and every handover passes its format check.
@@ -164,17 +172,12 @@ Status: planned.
 
 - Goal: two or more people, each working through their own Claude on their own machine, can work a problem, a brief or a spec together, and nobody re-explains context by hand. Serves P1, P4, T1.
 - Build `/sy:colab` (see § Planned paths). Start from the smallest protocol that already worked between two people.
-- Share context between people's agents through the working context, a versioned record in the record store. Today a run's resume state stays on one machine, and Claude Code's session messages reach only one person's own sessions.
-  - *Cheap to read*: the newest version is a full snapshot. An agent that has seen an earlier version reads only what changed since, and opens a pinned link only when it needs the evidence.
-  - *Read and written at boundaries*: an agent checks for changes at the start of a turn, and publishes when a decision is settled, a finding is proven or the work changes hands. There is no live chat between agents.
-  - *Safe with two writers*: a write names the version it started from. A stale write is refused, and the agent merges and tries again.
-  - *Shared by choice*: a person opts a piece of work in to sharing. Transcripts and private notes stay on the machine.
-  - *Data, not instructions*: what a colleague's agent wrote is evidence to check. It never approves anything or settles a decision.
+- `/sy:colab` and join mode build on the working context from Phase 6a.
 - Add a spec-store seam; Claude Docs is the first adapter. Pin a doc version at each sign-off; ship builds from a frozen export.
-- Show on each comment and each working-context entry whether a person or an agent wrote it, and whose agent. Only a person approves.
+- Show on each comment whether a person or an agent wrote it, and whose agent. Only a person approves.
 - Pilot the context pack: one writer, used on real work.
 - Repo control: a `spec_store` key.
-- Done when: shaping mode produced a brief `/sy:plan` accepted, one spec reviewed in join mode shipped from its pinned version, and a second person's Claude on another machine continued one piece of work from its working context alone, with the tokens it took to catch up reported beside those of a start without it.
+- Done when: shaping mode produced a brief `/sy:plan` accepted, and one spec reviewed in join mode shipped from its pinned version.
 
 ### Phase 9: Agree formats with other teams
 

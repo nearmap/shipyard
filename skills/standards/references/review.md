@@ -15,6 +15,6 @@ AUTHORITY: <skill/docs/fallback>
 BEHAVIOURAL_LENSES: <items gate/hunt must investigate as correctness, not conformance>
 ```
 
-`HIGH|MED|LOW` stays the generic grade. When the repository's own standards skill ran, `[<label>]` is that skill's label for the finding, verbatim. When `skills.standards` is null, take it only from the rule entry's metadata per `${CLAUDE_PLUGIN_ROOT}/docs/severity-overlay.md` § Rules rule (f), never from a doc body and never a class label; otherwise omit it.
+`HIGH|MED|LOW` stays the generic grade. When the repository's own standards skill ran, `[<label>]` is that skill's label for the finding, verbatim. When `skills.standards` is null, take it only from the rule entry's metadata per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/severity-overlay.md` § Rules rule (f), never from a doc body and never a class label; otherwise omit it.
 
 Load `fallback-risk.md` only if the repository genuinely has no applicable authority or when a risk-lens catalogue is needed.

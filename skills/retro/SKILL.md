@@ -9,7 +9,7 @@ description: >-
 argument-hint: "[discover [--since YYYY-MM-DD] [--reuse latest|<dir>] | collate <folder>]"
 ---
 
-Discovery mode: evidence of how one person works, linked to what their PRs did, scored against the goals in `${CLAUDE_PLUGIN_ROOT}/docs/vision.md`. Nothing here reads the tracker, and nothing leaves this machine until the person approves it.
+Discovery mode: evidence of how one person works, linked to what their PRs did, scored against the goals in `${CLAUDE_PLUGIN_ROOT}/skills/retro/references/goals.md`. Nothing here reads the tracker, and nothing leaves this machine until the person approves it.
 
 $ARGUMENTS
 

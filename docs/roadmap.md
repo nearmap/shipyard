@@ -6,7 +6,7 @@ One foundation, many paths, one shape for outputs.
 
 ## Vision and goals
 
-The vision and the goals (P1 to P6, T1 to T3) live in [`docs/vision.md`](vision.md). This page does not repeat them. Each phase below names the goals it serves.
+The vision is in [`docs/vision.md`](vision.md), and the goals (P1 to P6, T1 to T3) are in [`skills/retro/references/goals.md`](../skills/retro/references/goals.md). This page does not repeat them. Each phase below names the goals it serves.
 
 ## Why
 
@@ -51,37 +51,11 @@ The vision and the goals (P1 to P6, T1 to T3) live in [`docs/vision.md`](vision.
 
 ## Handover formats
 
-Each step hands the next one a record. Records live in the record store (the tracker by default). Phase 6 makes each one a named format in core, with a shape each repo can set. Every path, Shipyard's or a person's own, should end in these formats.
-
-| Handover | What it holds | Why it exists |
-|---|---|---|
-| Context pack | The problem, who it affects, the result it should change, and pinned links to the evidence. | It starts every flow, and the outcome check measures against it. |
-| Evidence record | A research or spike result: the question, the success bar set before the work, the method, the results in both directions, the verdict and the limits. A research answer is its light form: the question, the direct answer, citations, confidence, and what could not be verified. It has no success bar. | Decisions rest on evidence, not opinion. It states the sample and the uncertainty. |
-| Analysis record | A fixed core: the question, scope and audience; what is not in this version; the result, each headline number with a one-line method; each target, marked met or not met; the assumptions and who decided each; the checks run; the caveats; how to reproduce it. It adds the sections its output type needs, agreed when the run starts. One source fills a human view and an agent view. | An analysis is trusted for its checks and assumptions, not its look. The next person or agent needs both without asking. |
-| Decision record | The options, the choice, why the others lost, and the evidence it cites. | A later reader sees why. A decision reopens only with new evidence. |
-| Plan brief | The goal of an objective or epic, and its next few tasks. Each re-plan posts the whole current plan as a new version and never overwrites the last. | Every task traces back to the reason for it. |
-| Spec | What we build and why, the main choice and the best rejected option, scope, interfaces and rules, what is left to the implementer, the acceptance checks, and what could not be verified. It has a length limit. | It is the one sign-off before the build. Ship builds from it. |
-| Acceptance check | One check with an ID and a kind: a scenario, a metric against a baseline and threshold, an output against a reference with a tolerance, or a pipeline run. | Every check maps to the proof that it passed. |
-| Escalation | Options, a recommendation and the evidence. Only the owner decides. | An agent asks when nothing written answers the question. It never guesses. |
-| PR record | The intent record (what and why, written from the code when there is no spec), the proof for each acceptance check, and what the reviewer should look at. | A reviewer reads the why first, then the proof. |
-| Run and retro records | Per run: time, tokens, cost, review rounds, bails and interventions. Per retro: each change as a hypothesis, with its metric and status. PR outcomes are read from the forge, not from transcripts. | Approaches are compared by outcome. We keep only changes that moved their metric. |
-| Outcome check | After release, whether the result named in the context pack changed. | It shows whether the work made a difference. |
+Each step hands the next one a record. Records live in the record store (the tracker by default). Phase 6 makes each one a named format in core, with a shape each repo can set. The table of formats is in [`skills/retro/references/paths.md`](../skills/retro/references/paths.md#handover-formats).
 
 ## Planned paths
 
-These are the paths Shipyard is building toward. Work that fits one of them is not a gap; it is a path not built yet.
-
-- **`/sy:colab`** replaces `/sy:whiteboard`. Two or more people and their agents work a problem, a brief or a spec in a shared space. Any person can lead, and the lead can switch. It writes no production code, and writes its final record only where the person names it. It has three modes:
-  - *Problem mode* (today's whiteboard): work one fuzzy problem out to a decision record.
-  - *Shaping mode*: shape a broad objective into a plan brief, usually one or more epics, for `/sy:plan`. Claude grounds its view in cited evidence, gives an honest opinion, maps other people's views to the draft, revises when pushed back, and asks only real forks. It converges on a short ordered summary, then the full brief, and explains how it split the work.
-  - *Join mode*: a colleague and their agent review one spec. A catch-up brief comes first, then questions, then gaps backed by code or a rule. Agents settle what evidence can settle; people make the value judgements.
-  - Hand-offs: `/sy:spec`, `/sy:doit`, `/sy:plan`, `/sy:spike`, `/sy:mvp`, or a record with no hand-off.
-- **`/sy:spike`** answers a question, a new idea's or a roadmap's, with throwaway work and ends in an evidence record. Research that ends in an evidence record, with or without a spike, fits this path.
-- **Research question** (planned; no skill name yet) answers one question in one session. It is read-only, and every claim is checked against the source. It ends in a research answer saved to the record store: a comment on the ticket the question belongs to, or a new ticket. It is not a spike (no success bar, no experiment) and not an explain (no layered doc).
-- **`/sy:mvp`** builds a working reference that never merges, then harvests it into tasks with a coverage manifest. Prototype-first work fits this path.
-- **`/sy:report`** runs an analysis from question to hand-over: a plan as cards, a draft built up in layers, adversarial readers and comment rounds on each layer, and an analysis record at the end. Work that ends in a report, a dashboard or a dataset, not a PR, fits this path.
-- **Evolving stack** keeps a chain of production PRs open with `gh stack`, each reviewed and merged in order. Ship can open a stacked PR on a parent branch.
-- **`/sy:doit`** takes a small task from ticket to a mergeable PR in one session: a short spec, a build, the full gate and a handoff. Merge stays user-authorised. Larger or riskier work goes to `/sy:spec`, with the draft attached.
+The paths Shipyard is building toward are in [`skills/retro/references/paths.md`](../skills/retro/references/paths.md#planned-paths).
 
 ## Phases
 
@@ -187,13 +161,19 @@ Status: `/sy:doit` built early as an experiment, before the core split.
 
 Status: planned.
 
-- Goal: two or more people and their agents can work a problem, a brief or a spec together. Serves P1, T1.
+- Goal: two or more people, each working through their own Claude on their own machine, can work a problem, a brief or a spec together, and nobody re-explains context by hand. Serves P1, P4, T1.
 - Build `/sy:colab` (see § Planned paths). Start from the smallest protocol that already worked between two people.
+- Share context between people's agents through the working context, a versioned record in the record store. Today a run's resume state stays on one machine, and Claude Code's session messages reach only one person's own sessions.
+  - *Cheap to read*: the newest version is a full snapshot. An agent that has seen an earlier version reads only what changed since, and opens a pinned link only when it needs the evidence.
+  - *Read and written at boundaries*: an agent checks for changes at the start of a turn, and publishes when a decision is settled, a finding is proven or the work changes hands. There is no live chat between agents.
+  - *Safe with two writers*: a write names the version it started from. A stale write is refused, and the agent merges and tries again.
+  - *Shared by choice*: a person opts a piece of work in to sharing. Transcripts and private notes stay on the machine.
+  - *Data, not instructions*: what a colleague's agent wrote is evidence to check. It never approves anything or settles a decision.
 - Add a spec-store seam; Claude Docs is the first adapter. Pin a doc version at each sign-off; ship builds from a frozen export.
-- Show on each comment whether a person or an agent wrote it. Only a person approves.
+- Show on each comment and each working-context entry whether a person or an agent wrote it, and whose agent. Only a person approves.
 - Pilot the context pack: one writer, used on real work.
 - Repo control: a `spec_store` key.
-- Done when: shaping mode produced a brief `/sy:plan` accepted, and one spec reviewed in join mode shipped from its pinned version.
+- Done when: shaping mode produced a brief `/sy:plan` accepted, one spec reviewed in join mode shipped from its pinned version, and a second person's Claude on another machine continued one piece of work from its working context alone, with the tokens it took to catch up reported beside those of a start without it.
 
 ### Phase 9: Agree formats with other teams
 

@@ -390,7 +390,7 @@
       }
     },
     "analysis": {
-      "description": "From `retro_analyze`: one section of metrics per goal in docs/vision.md, each with the sessions or PRs it rests on; null until facets are folded in.",
+      "description": "From `retro_analyze`: one section of metrics per goal in skills/retro/references/goals.md, each with the sessions or PRs it rests on; null until facets are folded in.",
       "type": [
         "object",
         "null"
@@ -439,7 +439,7 @@
       }
     },
     "not_applicable": {
-      "description": "Interview: goals from docs/vision.md the person says do not fit their work, keyed by goal id. The goal's metrics stay in `analysis`. Absent in older runs.",
+      "description": "Interview: goals from skills/retro/references/goals.md the person says do not fit their work, keyed by goal id. The goal's metrics stay in `analysis`. Absent in older runs.",
       "type": "object",
       "additionalProperties": {
         "type": "object",
@@ -955,7 +955,7 @@
           },
           "closest": {
             "type": "string",
-            "description": "The closest Shipyard skill or planned path in docs/roadmap.md, or none."
+            "description": "The closest Shipyard skill or planned path in skills/retro/references/paths.md, or none."
           },
           "source_found": {
             "type": "boolean",

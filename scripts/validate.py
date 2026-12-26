@@ -116,6 +116,8 @@ DOCS_MCP_REFERENCE = "skills/shared/references/docs-mcp.md"
 DOCS_MCP_AVAILABILITY_HEADING = "## Availability is discovered, never assumed"
 # The glossary skill's contract, which every skill or agent naming `skills.glossary` cites.
 GLOSSARY_REFERENCE = "skills/shared/references/glossary.md"
+# A path a reader opens: from the plugin root, or relative. A bare `docs/x.md` is a pointer for a person.
+DOCS_READ = re.compile(r"(?:\$\{?CLAUDE_PLUGIN_ROOT\}?|\.\.?)/docs(?![\w-])[\w./-]*")
 # An MCP tool name under any server but `sy`'s: an agent naming one is written for one repository's setup.
 FOREIGN_MCP_TOOL = re.compile(r"\bmcp__(?!sy__|plugin_sy_sy__)[\w-]+")
 # The lowest number an adapter's `body_limit` could plausibly be. Both real limits are 32k and 64k, and
@@ -278,6 +280,7 @@ REQUIRED = {
     "skills/shared/references/agent-returns.md",
     "skills/shared/references/scope-discipline.md",
     "skills/shared/references/dispositions.md",
+    "skills/shared/references/severity-overlay.md",
     "skills/shared/references/preflight.md",
     "skills/shared/references/debate.md",
     "skills/shared/references/review-effort.md",
@@ -1319,6 +1322,20 @@ def glossary_citations() -> list[str]:
         and "skills.glossary" in (text := p.read_text(encoding="utf-8"))
         and GLOSSARY_REFERENCE not in text
     ]
+
+
+def check_docs_context_reads(errors: list[str]) -> None:
+    """No skill or agent reads a path into the plugin's `docs/` (SY-014); `/sy:help` is exempt."""
+    for p in sorted([*(ROOT / "skills").rglob("*.md"), *(ROOT / "agents").glob("*.md")]):
+        rel = p.relative_to(ROOT).as_posix()
+        if rel.startswith("skills/help/"):
+            continue
+        for hit in DOCS_READ.findall(p.read_text(encoding="utf-8")):
+            fail(
+                f"{rel}: reads {hit}; what an agent acts on lives under skills/ or agents/, and a link for the user "
+                "is a bare docs/<file> (SY-014)",
+                errors,
+            )
 
 
 def check_contract_completeness(errors: list[str]) -> None:
@@ -2558,6 +2575,7 @@ def main() -> int:
     check_agent_floors(errors)
     check_agent_frontmatter_tiers(errors)
     check_docs_mcp_citations(errors)
+    check_docs_context_reads(errors)
     check_contract_completeness(errors)
     check_hooks(errors)
     check_invariants(errors)

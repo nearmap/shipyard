@@ -54,6 +54,29 @@ def test_a_file_naming_the_glossary_without_its_reference_is_warned_never_failed
     assert "glossary_citations()" in inspect.getsource(validate.main), "a check nothing calls protects nothing"
 
 
+def test_a_brief_reading_context_from_docs_is_refused_and_help_or_a_link_for_the_user_is_not(tmp_path, monkeypatch):
+    (tmp_path / "agents").mkdir()
+    (tmp_path / "agents" / "root.md").write_text("Grade per `${CLAUDE_PLUGIN_ROOT}/docs/scale.md`.\n")
+    for skill, text in {
+        "directory": "Read every file in `${CLAUDE_PLUGIN_ROOT}/docs/`.\n",
+        "relative": "Read `../../docs/vision.md`.\n",
+        "unbraced": "Read `$CLAUDE_PLUGIN_ROOT/docs/vision.md`.\n",
+        "sibling": "Read `${CLAUDE_PLUGIN_ROOT}/docs-mcp.md`.\n",
+        "link": "Print a link to `docs/configuration.md`.\n",
+        "help": "Read `${CLAUDE_PLUGIN_ROOT}/docs/usage.md`.\n",
+    }.items():
+        (tmp_path / "skills" / skill).mkdir(parents=True)
+        (tmp_path / "skills" / skill / "SKILL.md").write_text(text)
+    monkeypatch.setattr(validate, "ROOT", tmp_path)
+    errors: list[str] = []
+    validate.check_docs_context_reads(errors)
+    refused = ["agents/root.md", *(f"skills/{s}/SKILL.md" for s in ("directory", "relative", "unbraced"))]
+    assert [e.split(":")[0] for e in errors] == refused, errors
+    assert "check_docs_context_reads(errors)" in inspect.getsource(validate.main), (
+        "a check nothing calls protects nothing"
+    )
+
+
 _EMBEDDED_RULE = (
     "---\n"
     "name: tighten\n"

@@ -30,7 +30,7 @@ Check the change against these, and against correctness on any realistic path wh
 - LOW: latent (unreachable today), hardening, test quality, standards conformance, or imprecision that changes nobody's action. Test gaps and standards violations default here unless they mask a realistic regression; an overlay may override that default.
 - NIT: true, but it changes nothing a user, caller or reader would see or do. You may emit NIT. Rewording, retoning, or more fully restating prose that is already true is not a finding.
 
-Repo overlay: when the dispatch names a `severity_overlay_path`, read that file and grade with it under `${CLAUDE_PLUGIN_ROOT}/docs/severity-overlay.md` § Rules, and pass the path unchanged into every `sy:hunt` and `repo-review` dispatch. A finding that cites a repository rule carries `rule: <source> <pointer> [<label>]` and takes its grade and label source under rule (f) there; read a rule entry's metadata through the docs MCP where the repository names one. With no path, the generic scale applies unchanged and no rule label is read.
+Repo overlay: when the dispatch names a `severity_overlay_path`, read that file and grade with it under `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/severity-overlay.md` § Rules, and pass the path unchanged into every `sy:hunt` and `repo-review` dispatch. A finding that cites a repository rule carries `rule: <source> <pointer> [<label>]` and takes its grade and label source under rule (f) there; read a rule entry's metadata through the docs MCP where the repository names one. With no path, the generic scale applies unchanged and no rule label is read.
 
 ## Also watch for
 

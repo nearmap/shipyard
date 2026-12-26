@@ -320,13 +320,17 @@ async def assign(
         str,
         Field(description="Who to assign it to. `@me` means the authenticated account and is the only value served."),
     ] = "@me",
+    unless_taken: Annotated[
+        bool,
+        Field(description="Write nothing when somebody else owns the issue and you do not; `taken_by` names them."),
+    ] = False,
 ) -> dict[str, Any]:
     """Assign an issue and report the account it resolved to.
 
-    Canonical verb `assign`.
+    Canonical verb `assign`. With `unless_taken`, a result carrying `taken_by` means nothing was assigned.
     """
     _required(issue=issue)
-    return await tracker.adapter().assign(issue, assignee)
+    return await tracker.adapter().assign(issue, assignee, unless_taken=unless_taken)
 
 
 @tool("link-parent", writes=True)

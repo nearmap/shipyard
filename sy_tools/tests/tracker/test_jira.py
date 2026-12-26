@@ -1414,6 +1414,26 @@ async def test_assign_reads_the_account_once_and_reuses_it(credentials, monkeypa
 
 
 @pytest.mark.anyio
+async def test_a_claim_leaves_an_issue_somebody_else_owns_alone_and_names_them(credentials, monkeypatch):
+    owner = {"accountId": "someone-else", "displayName": "Sam Other"}
+    calls = _transport(monkeypatch, MYSELF_BODY, {"fields": {"assignee": owner}})
+    assert await adapter.JiraAdapter().assign("PROJ-7", unless_taken=True) == {
+        "id": "PROJ-7",
+        "taken_by": ["Sam Other"],
+    }
+    assert [c["method"] for c in calls] == ["GET", "GET"], "nothing is written"
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("owner", [None, {"accountId": MYSELF_BODY["accountId"]}])
+async def test_a_claim_assigns_an_issue_nobody_or_this_account_owns(credentials, monkeypatch, owner):
+    calls = _transport(monkeypatch, MYSELF_BODY, {"fields": {"assignee": owner}}, (204, None))
+    claimed = await adapter.JiraAdapter().assign("PROJ-7", unless_taken=True)
+    assert claimed == {"id": "PROJ-7", "assignee": MYSELF_BODY["accountId"]}
+    assert calls[-1]["method"] == "PUT"
+
+
+@pytest.mark.anyio
 async def test_assign_refuses_anyone_but_the_authenticated_account(credentials, monkeypatch):
     """Silently self-assigning instead would land the work on the wrong person's board."""
     calls = _transport(monkeypatch, MYSELF_BODY)

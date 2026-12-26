@@ -84,7 +84,7 @@ Every handover heading block carries an `Approach:` line naming the path the wor
 ## Loop mapping
 
 - `/sy:plan` ↔ epic roadmap + direct executable children created in `ready-to-spec`, or `backlog` while an open blocker holds them, max the resolved `plan.max_active_tasks` cap active (resolve per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/config-values.md`).
-- `/sy:spec` ↔ a new highest-version plan comment; the approved plan moves the task to `ready` and assigns it.
+- `/sy:spec` ↔ task/bug assigned and `ready-to-spec` at start, + a new highest-version plan comment; the approved plan moves the task to `ready`.
 - `/sy:ship` ↔ `in-progress` on build, `in-review` at a reviewable gated PR, `done` after merge;
   retrospective and standalone logs live on the task.
 - `/sy:spike` ↔ task under its own epic, or a selected experiment epic; `in-progress` during, `done` at verdict.

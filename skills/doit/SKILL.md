@@ -18,7 +18,7 @@ $ARGUMENTS
 
 ## 1. Scope it
 
-Plan against fresh `origin/<default_branch>` (`get_config {"key": "default_branch"}`). Do `/sy:spec` §1's premise and prior-work check, and stop on its terms when the premise fails (`${CLAUDE_PLUGIN_ROOT}/skills/spec/SKILL.md`). Read an existing Task's body and comments directly, and write nothing to it before §4's sign-off. Confirm the scope and ask every question as `/sy:spec` § Scope before routing and §1 do. Read the surface directly: doit dispatches no `sy:sweep` or `sy:trace`. Read durable memory early (`memory_list`, per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/memory.md`), and refute a lesson this research contradicts with `memory_refute`. Resolve standards in the `repo-standards` delegate, as `/sy:spec` §3's first bullet does.
+Claim an existing Task first, per `${CLAUDE_PLUGIN_ROOT}/skills/spec/SKILL.md` § Claim. Plan against fresh `origin/<default_branch>` (`get_config {"key": "default_branch"}`). Do `/sy:spec` §1's premise and prior-work check, and stop on its terms when the premise fails. Read the Task directly; write nothing more to it before §4's sign-off. Confirm the scope and ask every question as `/sy:spec` § Scope before routing and §1 do. Read the surface directly: doit dispatches no `sy:sweep` or `sy:trace`. Read durable memory early (`memory_list`, per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/memory.md`), and refute a lesson this research contradicts with `memory_refute`. Resolve standards in the `repo-standards` delegate, as `/sy:spec` §3's first bullet does.
 
 ## 2. Route work that is not one small PR
 
@@ -30,14 +30,14 @@ An analysis that decides whether or how to make one known change is that PR's re
 - an open decision changes scope, design or acceptance, and it cannot be put as named candidates without more research;
 - the work does not fit one PR.
 
-An open question that a cheap read-only check can settle in minutes is not a route: run the check, or ask through `AskUserQuestion` with running it as one option. Nor is a lens in the standards contract's `LENSES`, which becomes a verification obligation, or an owner choice between named candidates, which §4's sign-off asks. Send a status naming the condition and evidence, then end with the routed command and the same argument. Write nothing to the tracker on this path.
+An open question that a cheap read-only check can settle in minutes is not a route: run the check, or ask through `AskUserQuestion` with running it as one option. Nor is a lens in the standards contract's `LENSES`, which becomes a verification obligation, or an owner choice between named candidates, which §4's sign-off asks. Name the condition and evidence, then end with the routed command and the same argument. Write nothing else to the tracker.
 
 ## 3. Draft the short plan
 
-Draft both halves `/sy:spec` §7 defines, with every field it requires: `/sy:ship` and its workers read those fields by name. Write each one as short as the task allows, under `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/context-economy.md`.
+Draft both halves `/sy:spec` §7 defines, with every field it requires: `/sy:ship` and its workers read those fields by name. Keep each short, per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/context-economy.md`.
 
 - Before the sign-off, run the debate pass `spec.debate` selects over the core decision, as `/sy:spec` §3's debate bullet does (`${CLAUDE_PLUGIN_ROOT}/skills/shared/references/debate.md`). Choose this pass's effort and the `sy:spec-gate` review's per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/review-effort.md`. A text-or-metadata-only ticket takes that bullet's exception. A `CONTESTED` item that needs research beyond a direct read routes as §2 does.
-- After drafting and any debate, confirm the working tree is at `PLAN_BASE_SHA`, then dispatch `sy:spec-gate`, seeded as `/sy:spec` §3's spec-gate bullet seeds it, including `PLAN_BASE_SHA` and the repo path. Disposition every finding before the sign-off, as that bullet does. The re-dispatch rule and the cap-denial question are in `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/spec-gate.md`.
+- After drafting and any debate, confirm the working tree is at `PLAN_BASE_SHA`, then dispatch `sy:spec-gate`, seeded as `/sy:spec` §3's spec-gate bullet seeds it, including `PLAN_BASE_SHA` and the repo path. Disposition every finding before the sign-off. The re-dispatch rule and the cap-denial question are in `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/spec-gate.md`.
 - A Bug keeps `/sy:spec` §3's standing regression obligation.
 - `pre-gate checkpoint` is `none` unless the user asks for one.
 - For UI work, draft an acceptance criterion for how the change is checked in a real browser: the flows, who opens it, and whether the agent smoke-tests it. §4 asks about it.
@@ -50,13 +50,13 @@ Run `/sy:tighten` over the sign-off half before it is shown, with the `/sy:ship`
 
 ## 4. One sign-off
 
-Put the sign-off summary to the user as `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/user-interaction.md` § Question says: what this builds, why this way, the risks, and what it leaves out. Close the turn with one `AskUserQuestion`: approve and ship / request changes / see the fuller version / take it to `/sy:spec` / other. Keep the pre-`/sy:tighten` half: it is the fuller version. A debate `values-call` replaces approve and ship, and the `/sy:spec` option, with one approve option per candidate; at three, Other covers request changes. The same call asks §3's browser-check and Epic questions, your draft as the first option; write the answers in before posting, with no `sy:spec-gate` re-run for them alone. Name what approval authorizes: create the Task under its Epic when the goal is new, post the plan as one new `# Execution Plan v<N>` comment, set the Task `ready` and assigned to you and its Epic `in-progress`, then ship here (§5); `/sy:ship` branches, pushes, opens a draft PR and moves the Task through its statuses. Do not infer approval from a reply that does not answer the question.
+Put the sign-off summary to the user as `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/user-interaction.md` § Question says: what this builds, why this way, the risks, and what it leaves out. Close the turn with one `AskUserQuestion`: approve and ship / request changes / see the fuller version / take it to `/sy:spec` / other. Keep the pre-`/sy:tighten` half: it is the fuller version. A debate `values-call` replaces approve and ship, and the `/sy:spec` option, with one approve option per candidate; at three, Other covers request changes. The same call asks §3's browser-check and Epic questions, your draft as the first option; write the answers in before posting, with no `sy:spec-gate` re-run for them alone. Name what approval authorizes: create the Task under its Epic and assign it to you when the goal is new, post the plan as one new `# Execution Plan v<N>` comment, set the Task `ready` and its Epic `in-progress`, then ship here (§5); `/sy:ship` branches, pushes, opens a draft PR and moves the Task through its statuses. Do not infer approval from a reply that does not answer the question.
 
 Request changes revises the draft and returns to this step, re-running `sy:spec-gate` only when the revision is material. Take it to `/sy:spec` stops as §2 does.
 
 ## 5. Post and ship
 
-1. When the goal is new, create the Task under its Epic and read it back.
+1. When the goal is new, create the Task under its Epic, `assign` it to yourself and read it back.
 2. Post the plan, verify that it is the highest version, and set the Task `ready`, as `/sy:spec` §7 Step 2 items 2-4 do. The heading block gets one more line, `Approach: doit`, after `Supersedes:` when that line is present.
 3. Only once the `sy: main-thread context is about <N>k tokens` line has appeared, ask through `AskUserQuestion`, stating that size: run `/compact`, then reply to carry on with `/sy:ship <task>` here (Recommended) / ship now without compacting / stop, and run `/sy:ship <task>` in a fresh session, where the posted plan is the handover. On compact or stop, end the turn.
 4. Start `/sy:ship <task>` (`${CLAUDE_PLUGIN_ROOT}/skills/ship/SKILL.md`) through `Skill` and follow it in full. When that is refused, stop with that command.

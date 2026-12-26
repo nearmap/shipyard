@@ -12,7 +12,8 @@ Commands:
       with no title of the user's names the session after the run its transcript last wrote through a state tool,
       so a goal-first run is named once its ticket exists, but never takes a record another session holds.
       PostToolUse on `Skill`: the same record for a workflow Claude started itself, never for a refused start or a
-      launched worker's. The title follows on a later prompt.
+      launched worker's. The title follows on the next prompt, unless the
+      session is titled after another ticket.
 """
 
 from __future__ import annotations
@@ -64,8 +65,11 @@ def record(event: dict[str, Any]) -> tuple[dict[str, Any], str | None] | None:
     current = event.get("session_title") or None
     if current is not None and not OWN_TITLE.fullmatch(current):
         return None
-    if current is not None and _recorded(current, str(event.get("session_id") or "")):
-        return None
+    if current is not None:
+        ticket, titled = current.split(" ")[:2]
+        mine = load(ticket)
+        if mine is not None and (mine["session_id"], mine["name"]) == (str(event.get("session_id") or ""), current):
+            return None if titled == f"sy:{mine['workflow']}" else _entry(event, mine["workflow"], ticket)
     found = _written_run(event)
     if found is None:
         return None
@@ -145,17 +149,6 @@ def _own_title(event: dict[str, Any]) -> str | None:
         if isinstance(title, str):
             return title
     return None
-
-
-def _recorded(title: str, session_id: str) -> bool:
-    """Whether `session_id` holds the record named `title`, with no rename to its workflow still to make."""
-    ticket, workflow = title.split(" ")[:2]
-    held = load(ticket)
-    return held is not None and (held["session_id"], held["name"], f"sy:{held['workflow']}") == (
-        session_id,
-        title,
-        workflow,
-    )
 
 
 def _written_run(event: dict[str, Any]) -> tuple[str, str] | None:

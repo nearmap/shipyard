@@ -223,7 +223,7 @@ def test_a_started_workflow_records_the_title_the_session_has_until_a_prompt_ren
     found = server.ticket_session(ticket="AM-12")["session"]
     assert (found["name"], found["workflow"]) == ("AM-12 sy:doit", "ship"), "a peer reaches the session by this name"
 
-    monkeypatch.setattr(ticket_session, "_written_run", lambda event: ("ship", "AM-12"))
+    monkeypatch.setattr(ticket_session, "_written_run", lambda event: ("doit", "AM-12"))
     prompt = {"hook_event_name": "UserPromptSubmit", "prompt": "go on", "session_title": "AM-12 sy:doit"}
     renamed = ticket_session.record({**prompt, "session_id": "session-b"})
     assert renamed is not None

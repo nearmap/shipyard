@@ -320,13 +320,17 @@ async def assign(
         str,
         Field(description="Who to assign it to. `@me` means the authenticated account and is the only value served."),
     ] = "@me",
+    unless_taken: Annotated[
+        bool,
+        Field(description="Write nothing when anybody else owns the issue, even beside you; `taken_by` names them."),
+    ] = False,
 ) -> dict[str, Any]:
     """Assign an issue and report the account it resolved to.
 
     Canonical verb `assign`.
     """
     _required(issue=issue)
-    return await tracker.adapter().assign(issue, assignee)
+    return await tracker.adapter().assign(issue, assignee, unless_taken=unless_taken)
 
 
 @tool("link-parent", writes=True)
@@ -2139,9 +2143,10 @@ async def worker_result(
 
     `running` carries a fresh `wait_command` and the worker's `message_address` for `SendMessage` ("" until its
     session registers). `done` carries the worker's final `result`, `is_error`, `exit_code`, `session_id`, `account`
-    and `transcript`; an exit code of 0 is not a return, so read `result` for one. `limited`: the worker stopped on
-    a confirmed usage limit. `lost`: the launcher is gone and the worker left no complete result; `note` names a
-    worker process that still runs, so read again once it is gone.
+    and `transcript`; an exit code of 0 is not a return, so read `result` for one. When background work woke the
+    worker after it answered, `earlier_results` lists those answers, oldest first, on `done` and `limited`. `limited`:
+    the worker stopped on a confirmed usage limit. `lost`: the launcher is gone and the worker left no complete result;
+    `note` names a worker process that still runs, so read again once it is gone.
     """
     try:
         return await to_thread.run_sync(lambda: accounts.result(run_id.strip(), wait_seconds))

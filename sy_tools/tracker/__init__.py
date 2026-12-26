@@ -128,8 +128,12 @@ class TrackerAdapter(Protocol):
         """Move `issue` into the column this repo names for canonical `status`, and report the native name."""
         ...
 
-    async def assign(self, issue: str, assignee: str = "@me") -> dict:
-        """Assign `issue` and report the resolved account. `@me` is the caller need both adapters serve."""
+    async def assign(self, issue: str, assignee: str = "@me", unless_taken: bool = False) -> dict:
+        """Assign `issue` and report the resolved account. `@me` is the caller need both adapters serve.
+
+        With `unless_taken`, an issue anybody else owns, even beside this account, is left alone: the result is
+        `{"id", "taken_by"}`, naming the others.
+        """
         ...
 
     async def link_parent(self, issue: str, parent: str) -> dict:

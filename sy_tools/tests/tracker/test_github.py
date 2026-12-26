@@ -2310,6 +2310,33 @@ async def test_an_assignment_the_read_back_does_not_confirm_is_a_failure(monkeyp
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize("owners", [["hubot"], ["OctoCat", "hubot"]])
+async def test_a_claim_leaves_an_issue_somebody_else_owns_alone_and_names_them(monkeypatch, board, owners):
+    read = _json({"url": ISSUE_URL, "assignees": [{"login": login} for login in owners]})
+    fake = _install(monkeypatch, _json({"login": "octocat"}), read)
+
+    claimed = await adapter.GithubAdapter().assign("7", unless_taken=True)
+
+    assert claimed == {"id": ISSUE_URL, "taken_by": ["hubot"]}
+    assert not any("edit" in call for call in fake.calls), fake.calls
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("owners", [[], ["OctoCat"]])
+async def test_a_claim_assigns_an_issue_nobody_or_this_account_owns(monkeypatch, board, owners):
+    fake = _install(
+        monkeypatch,
+        _json({"login": "octocat"}),
+        _json({"url": ISSUE_URL, "assignees": [{"login": login} for login in owners]}),
+        (0, f"{ISSUE_URL}\n", ""),
+        _json({"assignees": [{"login": "octocat"}]}),
+    )
+
+    assert await adapter.GithubAdapter().assign("7", unless_taken=True) == {"id": ISSUE_URL, "assignee": "octocat"}
+    assert any("--add-assignee" in call for call in fake.calls)
+
+
+@pytest.mark.anyio
 async def test_assign_refuses_anyone_but_me_before_calling_gh(monkeypatch, board):
     fake = _install(monkeypatch)
 

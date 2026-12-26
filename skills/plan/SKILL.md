@@ -3,9 +3,8 @@ name: plan
 description: >-
   Turn a large objective or existing Epic into a living roadmap with a configured cap
   (plan.max_active_tasks) of active Tasks, real seams, dependency order, and flat
-  tracker execution.
+  tracker execution. Use when the user asks to plan or re-plan work spanning several PRs.
 argument-hint: "[large objective or existing epic key (<epic>)]"
-disable-model-invocation: true
 effort: high
 ---
 
@@ -26,7 +25,7 @@ $ARGUMENTS
 - An issue surfaced mid-ship earns its own leaf only when `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/scope-discipline.md` does not fold it into the current PR.
 - Roadmap, Epic and leaf text uses the repository's glossary terms when `skills.glossary` resolves non-null, per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/glossary.md` § Text.
 - The objective is stable; the path adapts to shipped evidence.
-- Ask through `AskUserQuestion` only when the answer changes seam, sequence, blocker, or outcome — see `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/user-interaction.md`. At an approval point that authorizes tracker writes, name the mutations the go-ahead covers — create/edit the Epic, create/edit its children, and post the plan checkpoint.
+- Ask through `AskUserQuestion` only when the answer changes seam, sequence, blocker, or outcome — see `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/user-interaction.md`. Every tracker write waits for an approval; name the mutations the go-ahead covers: create/edit the Epic or its children, move a status, post the checkpoint.
 
 ## Scope and delegation
 

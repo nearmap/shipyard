@@ -29,12 +29,25 @@
         ]
       },
       {
-        "matcher": "^(Agent|Task|mcp__plugin_sy_sy__.*|mcp__sy__.*|SendMessage|Cron.*|RemoteTrigger|PushNotification|EnterWorktree|ExitWorktree|ListAgents|Monitor|PowerShell)$",
+        "matcher": "^(Agent|Task|Skill|mcp__plugin_sy_sy__.*|mcp__sy__.*|SendMessage|Cron.*|RemoteTrigger|PushNotification|EnterWorktree|ExitWorktree|ListAgents|Monitor|PowerShell)$",
         "hooks": [
           {
             "type": "command",
             "command": "PYTHONPATH=\"${CLAUDE_PLUGIN_ROOT}\" python -P -m sy_tools.guards.agent_tool_guard",
             "onFailure": "block"
+          }
+        ]
+      },
+      {
+        "matcher": "^Skill$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "PYTHONPATH=\"${CLAUDE_PLUGIN_ROOT}\" python -P -m sy_tools.run_state hook || exit 1"
+          },
+          {
+            "type": "command",
+            "command": "PYTHONPATH=\"${CLAUDE_PLUGIN_ROOT}\" python -P -m sy_tools.session_check hook"
           }
         ]
       },
@@ -101,6 +114,15 @@
       }
     ],
     "PostToolUse": [
+      {
+        "matcher": "^Skill$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "PYTHONPATH=\"${CLAUDE_PLUGIN_ROOT}\" python -P -m sy_tools.ticket_session hook || exit 1"
+          }
+        ]
+      },
       {
         "hooks": [
           {

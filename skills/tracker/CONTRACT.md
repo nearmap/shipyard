@@ -25,7 +25,7 @@ Shipyard is opinionated about the **six** lifecycle columns and their workflow m
 | Canonical | Column config key | Set when | Meaning |
 |---|---|---|---|
 | `backlog` | `columns.backlog` | `/sy:plan` or a harvest creates a blocked item | queued, not yet specced |
-| `ready-to-spec` | `columns.ready_to_spec` (optional) | `/sy:plan` or a harvest creates an unblocked item; `/sy:spec` or `/sy:doit` starts one | next up, or in spec |
+| `ready-to-spec` | `columns.ready_to_spec` (optional) | `/sy:plan` or a harvest creates an unblocked item; spec or doit starts one | next up, or in spec |
 | `ready` | `columns.ready` | `/sy:spec` plan approved | specced, ready to build |
 | `in-progress` | `columns.in_progress` | a build or analysis starts | active work |
 | `in-review` | `columns.in_review` | gate on a reviewable PR, or a report released for sign-off | awaiting review |
@@ -59,7 +59,7 @@ The complete set of tracker operations. An adapter must implement every verb.
 | `update-issue` | Replace an issue's Markdown body. |
 | `find-issues` | Query by status / type / parent / free text within the configured project. |
 | `set-status` | Move an issue to a canonical status. |
-| `assign` | Assign an issue (self-assign is the default caller need). |
+| `assign` | Self-assign an issue. With `unless_taken`, another owner blocks it: `taken_by`. |
 | `link-parent` | Re-parent an existing issue under another. |
 | `add-dependency` | Record that issue X is blocked by issue Y. |
 | `add-link` | Record a non-blocking relation: issue X `relates`, `duplicates`, `clones` or `causes` issue Y — see below. |

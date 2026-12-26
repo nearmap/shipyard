@@ -323,12 +323,16 @@ class JiraAdapter:
             )
         return {"id": issue, "status": status, "native": moved}
 
-    async def assign(self, issue: str, assignee: str = "@me") -> dict:
+    async def assign(self, issue: str, assignee: str = "@me", unless_taken: bool = False) -> dict:
         """Assign `issue` to the authenticated account; any other assignee is refused, not coerced."""
         if assignee != "@me":
             raise TrackerError(f"only self-assignment is supported by this adapter; got {assignee!r}, expected '@me'")
         base, auth = _credentials()
         account_id = await self._account(base, auth)
+        if unless_taken:
+            owner = (await _read_fields(base, auth, issue, ("assignee",))).get("assignee")
+            if owner and _field(owner, "accountId") != account_id:
+                return {"id": issue, "taken_by": [_field(owner, "displayName") or _field(owner, "accountId") or "?"]}
         await _send_json("PUT", f"{base}{API}/issue/{issue}/assignee", auth, {"accountId": account_id})
         return {"id": issue, "assignee": account_id}
 

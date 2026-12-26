@@ -5,8 +5,8 @@ description: >-
   understand it: author a verified, layered explainer doc through an isolated investigation, then
   walk it with you one layer at a time, with checkpoints, live repros on challenge, and a decision
   — never a lecture — as the endpoint. Never reads or writes the tracker.
+  Use when the user asks to be taught or walked through one, not for a quick answer.
 argument-hint: "[topic to investigate | path to an existing explainer doc to run]"
-disable-model-invocation: true
 effort: high
 ---
 
@@ -24,4 +24,4 @@ Present that brief as a **Status** update, then close with one **optional sugges
 
 `references/running.md` owns the walk: one layer per turn, an `AskUserQuestion` checkpoint after each, live repros the moment something is challenged, a decision (not a fact) at the end.
 
-No tracker read or write, at any point — this is about your understanding, not the project record.
+No tracker read or write, at any point.

@@ -13,8 +13,8 @@ Load before a BUILD or GATE dispatch when `get_config {"key": "accounts.workers"
 
 ## Results
 
-- `done` with a `result` that ends in one status block of the phase agent's § Return contract (`${CLAUDE_PLUGIN_ROOT}/agents/ship-build.md` or `${CLAUDE_PLUGIN_ROOT}/agents/ship-gate.md`): process that block as the worker's return.
-- `limited`, `lost`, `done` without that block, or `done` with `is_error`: the worker returned nothing, so call no `ship_phase` `return`. Run `references/resume-checks.md` § Reconcile against ground truth and § Adopt in-flight work, then call `worker_launch` with `retry_of: <run_id>` and a continuation prompt that carries the adopted work.
+- On `done` or `limited`, find the newest answer that ends in one status block, searching `result`, then `earlier_results` from last to first. The block is the phase agent's § Return contract (`${CLAUDE_PLUGIN_ROOT}/agents/ship-build.md` or `${CLAUDE_PLUGIN_ROOT}/agents/ship-gate.md`). Process it as the worker's return, unless a later answer contradicts it.
+- `lost`, no such block, or a contradicted one: the worker returned nothing, so call no `ship_phase` `return`. Run `references/resume-checks.md` § Reconcile against ground truth and § Adopt in-flight work, then call `worker_launch` with `retry_of: <run_id>` and a continuation prompt that carries the adopted work.
 - `no_account` from `worker_launch`: tell the user its `reason` and that the phase runs on this session's account, then send that same prompt through the Agent tool.
 - `worker_launch` refuses, naming a live worker pid: run the wait command it names with `run_in_background`, then call `worker_result` for that run and act on its status: launch again only when it returned nothing. Never use the Agent tool while it lives: two workers would write one worktree.
 - `worker_launch` refuses because two runs ended without a return: ask the user with `AskUserQuestion`.

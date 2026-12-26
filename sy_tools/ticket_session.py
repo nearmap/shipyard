@@ -11,6 +11,9 @@ Commands:
       unless the user gave the session a title of their own, and write the record. Any other prompt in a session
       with no title of the user's names the session after the run its transcript last wrote through a state tool,
       so a goal-first run is named once its ticket exists, but never takes a record another session holds.
+      PostToolUse on `Skill`: the same record for a workflow Claude started itself, never for a refused start or a
+      launched worker's. The title follows on the next prompt, unless the
+      session is titled after another ticket.
 """
 
 from __future__ import annotations
@@ -26,6 +29,7 @@ from typing import Any
 
 from . import config, run_state
 from .atomic import atomic_write
+from .guards.actor import event_agent
 
 FILENAME = "session.json"
 PROMPT = re.compile(r"\s*/sy:([a-z][a-z-]*)\s+([A-Za-z][A-Za-z0-9_]*-\d+)(?:\s|$)")
@@ -40,17 +44,32 @@ def record(event: dict[str, Any]) -> tuple[dict[str, Any], str | None] | None:
     Only a `RECORDING` workflow names a session: any other `/sy:<workflow> <TICKET>` prompt names nothing and
     records nothing. A prompt that is no ticket run names the session after the run its transcript last wrote.
     The title is `None` when the session already carries it, or carries a title the user chose: a title this
-    hook did not write is never overwritten.
+    hook did not write is never overwritten. It is also `None` for a started skill, since only a prompt event may
+    set one: that record keeps the title the session has, which is the one peers can reach.
     """
-    match = PROMPT.match(str(event.get("prompt") or ""))
+    started = event.get("hook_event_name") == "PostToolUse"
+    if started and event_agent(event):
+        return None
+    match = PROMPT.match(run_state.started_command(event) or "")
     if match:
         workflow, ticket = match.groups()
-        return _entry(event, workflow, ticket) if workflow in RECORDING else None
+        if workflow not in RECORDING:
+            return None
+        if not started:
+            return _entry(event, workflow, ticket)
+        current = _own_title(event)
+        entry, _ = _entry({**event, "session_title": current}, workflow, ticket)
+        return {**entry, "name": current or entry["name"]}, None
+    if started:
+        return None
     current = event.get("session_title") or None
     if current is not None and not OWN_TITLE.fullmatch(current):
         return None
-    if current is not None and _recorded(current, str(event.get("session_id") or "")):
-        return None
+    if current is not None:
+        ticket, titled = current.split(" ")[:2]
+        mine = load(ticket)
+        if mine is not None and (mine["session_id"], mine["name"]) == (str(event.get("session_id") or ""), current):
+            return None if titled == f"sy:{mine['workflow']}" else _entry(event, mine["workflow"], ticket)
     found = _written_run(event)
     if found is None:
         return None
@@ -84,7 +103,8 @@ def main() -> int:
         print("usage: python -P -m sy_tools.ticket_session hook", file=sys.stderr)
         return 1
     try:
-        found = record(json.load(sys.stdin))
+        event = json.load(sys.stdin)
+        found = record(event)
         if found is None:
             return 0
         entry, title = found
@@ -115,10 +135,20 @@ def _entry(event: dict[str, Any], workflow: str, ticket: str) -> tuple[dict[str,
     return entry, None if keep or current == title else title
 
 
-def _recorded(title: str, session_id: str) -> bool:
-    """Whether `session_id` already holds the record named `title`, so its prompts need no transcript scan."""
-    held = load(title.split(" ", 1)[0])
-    return held is not None and held["session_id"] == session_id and held["name"] == title
+def _own_title(event: dict[str, Any]) -> str | None:
+    """The session's custom title from its transcript, since only prompt and start events carry `session_title`."""
+    path = Path(str(event.get("transcript_path") or ""))
+    rows = path.read_bytes().splitlines() if path.is_file() else []
+    for row in reversed(rows):
+        if b'"type":"custom-title"' not in row:
+            continue
+        try:
+            title = json.loads(row).get("customTitle")
+        except ValueError:
+            continue  # a line still being written
+        if isinstance(title, str):
+            return title
+    return None
 
 
 def _written_run(event: dict[str, Any]) -> tuple[str, str] | None:

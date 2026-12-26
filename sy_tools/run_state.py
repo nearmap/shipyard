@@ -7,7 +7,8 @@ Commands:
   PYTHONPATH="${CLAUDE_PLUGIN_ROOT}" python -P -m sy_tools.run_state hook
       SessionStart: print the resume block of the run this session's transcript last wrote, else of the run this
       branch's ticket drives, or nothing when there is none.
-      UserPromptSubmit: on a run's own resume command, give the model that block when the run has a saved question.
+      UserPromptSubmit, or PreToolUse on `Skill`: on a run's own resume command, typed or started by Claude, give the
+      model that block when the run has a saved question.
 """
 
 from __future__ import annotations
@@ -24,7 +25,7 @@ from typing import Any
 
 from . import config
 from .atomic import atomic_write
-from .guards.actor import event_agent
+from .guards.actor import event_agent, shipyard_skill
 
 FILENAME = "run-state.json"
 SHIP_FILENAME = "ship-state.yaml"
@@ -225,6 +226,17 @@ def resumed(prompt: str, cwd: Path) -> tuple[Path, dict[str, Any]] | None:
     return None
 
 
+def started_command(event: dict[str, Any]) -> str | None:
+    """The prompt a UserPromptSubmit event carries, or the `/<skill> <args>` a main-session `Skill` call stands for."""
+    if event.get("hook_event_name") == "UserPromptSubmit":
+        return str(event.get("prompt") or "")
+    if event.get("tool_name") != "Skill" or event.get("agent_id"):
+        return None
+    call = event.get("tool_input") or {}
+    ours = shipyard_skill(call.get("skill"), Path(str(event.get("cwd") or ".")))
+    return f"/{f'sy:{ours}' if ours else call.get('skill')} {call.get('args') or ''}".rstrip()
+
+
 def session_run(transcript: Path) -> Path | None:
     """The state file this session's own main thread last wrote through a state tool, else none.
 
@@ -315,8 +327,8 @@ def block(path: Path, state: dict[str, Any]) -> str:
 def main() -> int:
     """Run the `hook` command: silent with no active run, the block on stdout with one, loud on a broken file.
 
-    On UserPromptSubmit the block goes out as `additionalContext`, and only for a prompt that resumes a run with a
-    saved question.
+    On UserPromptSubmit, and on PreToolUse for a skill Claude starts, the block goes out as `additionalContext`, and
+    only for a command that resumes a run with a saved question.
 
     Silent in a launched worker, whose main thread is a Shipyard agent: the block addresses its parent.
     """
@@ -327,21 +339,28 @@ def main() -> int:
     if event_agent(event):
         return 0
     cwd = Path(event.get("cwd") or os.getcwd())
-    prompted = event.get("hook_event_name") == "UserPromptSubmit"
+    command = started_command(event)
+    if command is None and event.get("hook_event_name") == "PreToolUse":
+        return 0
+    prompted = command is not None
     transcript = event.get("transcript_path")
     own = session_run(Path(transcript)) if transcript and not prompted else None
     try:
-        if prompted:
-            found = resumed(str(event.get("prompt") or ""), cwd)
+        if command is not None:
+            found = resumed(command, cwd)
+        elif own is not None:
+            found = _own_run(own)
         else:
-            found = active(cwd) if own is None else _own_run(own)
+            found = active(cwd)
         text = block(*found) if found else ""
     except (ValueError, OSError, config.ConfigError) as exc:
         # Exit 1 blocks neither a session start nor a prompt; stderr reaches the user, who can fix the file.
         print(f"sy run_state: cannot read the active run's state: {exc}", file=sys.stderr)
         return 1
     if text and prompted:
-        text = json.dumps({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": text}})
+        text = json.dumps(
+            {"hookSpecificOutput": {"hookEventName": event["hook_event_name"], "additionalContext": text}}
+        )
     if text:
         print(text)
     return 0

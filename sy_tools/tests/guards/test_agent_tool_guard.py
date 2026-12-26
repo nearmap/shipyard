@@ -241,6 +241,37 @@ def test_harness_tools_are_denied_to_shipyard_agents_only(tool: str, agent: str)
     assert decision(_event(tool, "other:trace", "a1")) is None
 
 
+def _invocable() -> set[str]:
+    skills = (AGENTS_DIR.parent / "skills").glob("*/SKILL.md")
+    return {p.parent.name for p in skills if "disable-model-invocation" not in p.read_text(encoding="utf-8")}
+
+
+@pytest.mark.parametrize("skill", ["doit", "explain", "plan", "report", "ship", "spec"])
+def test_a_workflow_that_asks_the_user_starts_only_in_the_main_session(skill: str) -> None:
+    assert skill in _invocable(), "the case is a skill Claude can start"
+    assert decision(_event("Skill", skill=f"sy:{skill}")) is None
+    assert decision(_event("Skill", "sy:ship-build", skill=f"sy:{skill}")) is not None, "a launched worker process"
+    assert decision(_event("Skill", "general-purpose", "a1", skill=f"sy:{skill}")) is not None
+    assert decision(_event("Skill", "general-purpose", "a1", skill=skill)) is not None, "the unprefixed name"
+
+
+@pytest.mark.parametrize("own", [".claude/skills/ship/SKILL.md", ".claude/commands/ship.md"])
+def test_a_repository_s_own_skill_of_the_same_name_is_not_shipyard_s(tmp_path: Path, own: str) -> None:
+    below = tmp_path / "src"
+    below.mkdir()
+    bare = {**_event("Skill", "general-purpose", "a1", skill="ship"), "cwd": str(below)}
+    assert decision(bare) is not None, "with no skill of its own, `ship` is Shipyard's"
+    (tmp_path / own).parent.mkdir(parents=True)
+    (tmp_path / own).write_text("x")
+    assert decision(bare) is None
+    assert decision({**bare, "tool_input": {"skill": "sy:ship"}}) is not None
+
+
+def test_a_subagent_still_starts_the_helper_skills() -> None:
+    for skill in ("sy:ci", "sy:pr", "sy:tighten", "sy:standards", "other:spec", "shipyard-standards"):
+        assert decision(_event("Skill", "sy:ship-gate", "a1", skill=skill)) is None, skill
+
+
 def test_only_a_refused_monitor_says_how_to_wait() -> None:
     assert agent_tool_guard.MONITOR_INSTEAD in (decision(_event("Monitor", "sy:hunt", "a1")) or "")
     assert agent_tool_guard.MONITOR_INSTEAD not in (decision(_event("CronCreate", "sy:hunt", "a1")) or "")
@@ -263,7 +294,7 @@ def test_a_launched_worker_may_send_a_message_only_to_its_launching_parent(monke
 def test_the_hook_matcher_hits_every_governed_tool_and_no_other() -> None:
     hooks = json.loads((AGENTS_DIR.parent / "hooks" / "hooks.json").read_text(encoding="utf-8"))["hooks"]["PreToolUse"]
     matcher = next(h["matcher"] for h in hooks if "agent_tool_guard" in h["hooks"][0]["command"])
-    governed = agent_tool_guard.HARNESS_TOOLS | agent_tool_guard.DISPATCH_TOOLS | {"PowerShell"}
+    governed = agent_tool_guard.HARNESS_TOOLS | agent_tool_guard.DISPATCH_TOOLS | {"PowerShell", "Skill"}
     governed |= {f"{p}get-issue" for p in agent_tool_guard.SY_PREFIXES}
     missed = [t for t in governed if not re.search(matcher, t)]
     assert not missed, f"matcher misses {missed}"

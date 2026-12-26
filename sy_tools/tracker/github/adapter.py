@@ -152,9 +152,9 @@ class GithubAdapter:
         """Move `issue` to the board column this repo names for the canonical `status`."""
         return await to_thread.run_sync(self._sync_set_status, issue, status)
 
-    async def assign(self, issue: str, assignee: str = "@me") -> dict:
+    async def assign(self, issue: str, assignee: str = "@me", unless_taken: bool = False) -> dict:
         """Assign `issue` to the authenticated account. Only `@me` is supported."""
-        return await to_thread.run_sync(self._sync_assign, issue, assignee)
+        return await to_thread.run_sync(self._sync_assign, issue, assignee, unless_taken)
 
     async def link_parent(self, issue: str, parent: str) -> dict:
         """Make `parent` the parent issue of `issue`, using GitHub's native sub-issue relation."""
@@ -304,7 +304,7 @@ class GithubAdapter:
         self._set_field(url, STATUS_FIELD, option)
         return {"id": url, "status": status, "native": option}
 
-    def _sync_assign(self, issue: str, assignee: str) -> dict:
+    def _sync_assign(self, issue: str, assignee: str, unless_taken: bool) -> dict:
         """Self-assign, reporting the account the write actually landed on.
 
         Any other assignee is refused rather than silently redirected to `@me`, and the returned
@@ -324,13 +324,14 @@ class GithubAdapter:
                 "gh reported no login for the authenticated account, so an assignment to '@me' could not "
                 "be confirmed against one; nothing was assigned."
             )
+        if unless_taken:
+            read = _view(issue, "url,assignees")
+            others = [login for login in _assignee_logins(read) if not _names([login], target)]
+            if others:
+                return {"id": str(read.get("url") or issue), "taken_by": others}
         url = _edit(issue, "--add-assignee", assignee)
-        logins = [
-            login
-            for entry in _as_list(_view(url, "assignees").get("assignees"), "nodes")
-            if isinstance(entry, dict) and (login := str(entry.get("login") or ""))
-        ]
-        if not any(login.strip().lower() == target.strip().lower() for login in logins):
+        logins = _assignee_logins(_view(url, "assignees"))
+        if not _names(logins, target):
             raise TrackerError(
                 f"{url} does not read back as assigned to {target}; the assignment is unconfirmed "
                 f"(assignees: {logins or 'none'})."
@@ -988,6 +989,17 @@ def _summary(data: dict[str, Any], item: dict[str, Any]) -> dict[str, Any]:
         "labels": _labels(data),
         "url": url,
     }
+
+
+def _assignee_logins(data: dict) -> list[str]:
+    """The logins in a `gh issue view` read of `assignees`."""
+    entries = _as_list(data.get("assignees"), "nodes")
+    return [login for entry in entries if isinstance(entry, dict) and (login := str(entry.get("login") or ""))]
+
+
+def _names(logins: list[str], target: str) -> bool:
+    """Whether `target` is one of `logins`; GitHub logins are case-insensitive."""
+    return target.strip().lower() in (login.strip().lower() for login in logins)
 
 
 def _comments(data: dict[str, Any]) -> list[dict[str, str]]:

@@ -1,5 +1,5 @@
-"""UserPromptSubmit: say when a skill bound under `models.sessions` runs on a model or effort other than its binding,
-and record which Shipyard version the session runs (`session_versions`).
+"""UserPromptSubmit, and PreToolUse on `Skill`: say when a skill bound under `models.sessions` runs on a model or effort
+other than its binding, and record which Shipyard version the session runs (`session_versions`).
 
 Commands:
   PYTHONPATH="${CLAUDE_PLUGIN_ROOT}" python -P -m sy_tools.session_check hook
@@ -8,6 +8,7 @@ Commands:
       naming what to switch to. Silent when they match or the prompt runs no bound skill. A session with no reply
       yet cannot be checked, and says so. A version that cannot be recorded is said in the same message. The same
       process gives the model the reminder `advisories.note_stop` left when the last turn asked the user in prose.
+      For a skill Claude starts itself, only that binding notice.
 """
 
 from __future__ import annotations
@@ -20,7 +21,7 @@ import subprocess
 import sys
 from typing import Any
 
-from . import config, session_versions
+from . import config, run_state, session_versions
 from .dispatch_check import SYNTHETIC
 from .guards import advisories
 
@@ -33,6 +34,13 @@ def main() -> int:
         print("usage: python -P -m sy_tools.session_check hook", file=sys.stderr)
         return 1
     event = json.load(sys.stdin)
+    if event.get("hook_event_name") == "PreToolUse":
+        command = run_state.started_command(event) or ""
+        transcript = Path(str(event.get("transcript_path") or ""))
+        notice = check(command, transcript) if command.startswith("/sy:") else None
+        if notice:
+            print(json.dumps({"systemMessage": notice}))
+        return 0
     notices = [
         _record_version(str(event.get("session_id") or "")),
         check(str(event.get("prompt") or ""), Path(str(event.get("transcript_path") or ""))),

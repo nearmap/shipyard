@@ -177,3 +177,61 @@ def test_a_run_whose_state_file_is_gone_names_nothing_and_does_not_fail(tmp_path
     (scratch / "AM-12" / run_state.FILENAME).unlink()
     for title in (None, "AM-12 sy:doit"):
         assert _prompt(monkeypatch, capsys, transcript, title=title) == (0, "")
+
+
+def _started(monkeypatch, capsys, transcript: Path, **event) -> tuple[int, str]:
+    call = {"tool_name": "Skill", "tool_input": {"skill": "sy:ship", "args": "AM-12"}, "session_id": "session-b"}
+    base = {"hook_event_name": "PostToolUse", "cwd": "/repo", "transcript_path": str(transcript)}
+    monkeypatch.setattr(sys, "argv", ["ticket_session", "hook"])
+    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps({**base, **call, **event})))
+    return ticket_session.main(), capsys.readouterr().out
+
+
+def test_a_workflow_claude_starts_takes_over_the_ticket_s_record(scratch, tmp_path, monkeypatch, capsys):
+    _hook(monkeypatch, capsys, "/sy:spec AM-12")
+    transcript = tmp_path / "b.jsonl"
+    worker = {"agent_type": "sy:ship-gate"}
+    for ignored in (
+        worker,
+        {"agent_id": "a1"},
+        {"tool_input": {"skill": "sy:tighten", "args": "AM-12"}},
+        {"tool_input": {}},
+    ):
+        assert _started(monkeypatch, capsys, transcript, **ignored) == (0, "")
+        assert server.ticket_session(ticket="AM-12")["session"]["session_id"] == SESSION
+    assert _started(monkeypatch, capsys, transcript) == (0, ""), "only a prompt event may set a title"
+    found = server.ticket_session(ticket="AM-12")["session"]
+    assert (found["session_id"], found["workflow"], found["name"]) == ("session-b", "ship", "AM-12 sy:ship")
+
+
+def test_a_workflow_claude_starts_keeps_the_title_the_user_chose(scratch, tmp_path, monkeypatch, capsys):
+    transcript = tmp_path / "b.jsonl"
+    rows = [{"type": "custom-title", "customTitle": title} for title in ("old name", "my glossary work", 7)]
+    transcript.write_text(
+        "".join(json.dumps(r, separators=(",", ":")) + "\n" for r in rows) + '{"type":"custom-title","custom'
+    )
+    _started(monkeypatch, capsys, transcript)
+    assert server.ticket_session(ticket="AM-12")["session"]["name"] == "my glossary work"
+
+
+def test_a_started_workflow_records_the_title_the_session_has_until_a_prompt_renames_it(
+    scratch, tmp_path, monkeypatch, capsys
+):
+    transcript = tmp_path / "b.jsonl"
+    transcript.write_text('{"type":"custom-title","customTitle":"AM-12 sy:doit"}\n')
+    _started(monkeypatch, capsys, transcript)
+    found = server.ticket_session(ticket="AM-12")["session"]
+    assert (found["name"], found["workflow"]) == ("AM-12 sy:doit", "ship"), "a peer reaches the session by this name"
+
+    monkeypatch.setattr(ticket_session, "_written_run", lambda event: ("doit", "AM-12"))
+    prompt = {"hook_event_name": "UserPromptSubmit", "prompt": "go on", "session_title": "AM-12 sy:doit"}
+    renamed = ticket_session.record({**prompt, "session_id": "session-b"})
+    assert renamed is not None
+    entry, title = renamed
+    assert entry["name"] == title == "AM-12 sy:ship"
+
+
+def test_a_skill_that_records_nothing_leaves_the_transcript_unread(scratch, tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(ticket_session, "_own_title", lambda event: pytest.fail("read the transcript"))
+    for call in ({"skill": "sy:tighten", "args": "AM-12"}, {"skill": "other:thing"}):
+        assert _started(monkeypatch, capsys, tmp_path / "b.jsonl", tool_input=call) == (0, "")

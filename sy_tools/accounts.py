@@ -333,6 +333,9 @@ def result(run_id: str, wait_seconds: int = 0) -> dict[str, Any]:
     outlived its wrapper and then finished reads as any other, with an `exit_code` of -1. `lost` is a wrapper gone
     with no exit and no complete output recorded; while its worker process lives, `note` names that pid. How the run
     ended is recorded once, in its `worker_runs` entry, and never while its worker process lives.
+
+    `earlier_results`, present only when background work started another turn after the worker answered, holds the
+    answers before the last one, oldest first: the worker's report is often there, on a `limited` run too.
     """
     run = _run_dir(run_id)
     deadline = time.monotonic() + max(0, wait_seconds)
@@ -358,6 +361,8 @@ def result(run_id: str, wait_seconds: int = 0) -> dict[str, Any]:
             return {"status": "lost", **base, "note": note}
         finished = _finish(run, meta, attempt, out)
         ended = {"session_id": finished["session_id"], "transcript": finished["transcript"]}
+        if out.get("earlier_results"):
+            ended["earlier_results"] = out["earlier_results"]
         if finished.get("limited"):
             return {"status": "limited", **base, **ended}
         stderr_file = run / f"stderr.{n}.log"

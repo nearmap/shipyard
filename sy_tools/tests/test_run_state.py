@@ -287,6 +287,22 @@ def test_a_question_saved_in_the_run_state_comes_back_on_the_resume_command(
     assert "cleared_question" not in server.run_state(key, {"next": "again"})
 
 
+def test_a_saved_question_comes_back_when_claude_starts_the_command_itself(scratch, checkout, monkeypatch, capsys):
+    _save("PROJ-1", pending_question=QUESTIONS)
+
+    def started(args: str, skill: str = "sy:plan", **extra) -> tuple[int, str, str]:
+        call = {"tool_name": "Skill", "tool_input": {"skill": skill, "args": args}, **extra}
+        return _hook(monkeypatch, capsys, checkout, checkout / "fresh.jsonl", hook_event_name="PreToolUse", **call)
+
+    code, out, err = started("PROJ-1")
+    said = json.loads(out)["hookSpecificOutput"]
+    assert (code, err, said["hookEventName"]) == (0, "", "PreToolUse")
+    assert run_state.ASK_AGAIN in said["additionalContext"]
+    assert run_state.ASK_AGAIN in started("PROJ-1", "plan")[1], "a bare name reaches the same skill"
+    assert started("PROJ-1", "other:plan") == started("PROJ-2") == (0, "", "")
+    assert started("PROJ-1", agent_id="a1") == (0, "", ""), "a subagent resumes no run"
+
+
 def test_a_question_is_refused_under_a_resume_command_that_would_never_ask_it(scratch, checkout):
     unmatchable = {"workflow": "doit", "resume_command": "/sy:doit fix the login"}
     with pytest.raises(server.ToolError, match=r"'/sy:doit fix the login'.*fix-the-login"):

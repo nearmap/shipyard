@@ -11,7 +11,7 @@ None returned: with `comments_truncated` set, stop and ask where the plan is. Ot
 
 ## Reconcile leaves
 
-Settle `status_also` first (`${CLAUDE_PLUGIN_ROOT}/skills/tracker/CONTRACT.md` § Statuses). Classify every non-terminal leaf: `active`, `still valid`, `blocked`, or `superseded`. Move a `backlog` leaf whose blockers are all delivered to `ready-to-spec`, unless the checkpoint, or a later comment on the leaf, holds it on a trigger that has not fired.
+Settle `status_also` first (`${CLAUDE_PLUGIN_ROOT}/skills/tracker/CONTRACT.md` § Statuses). Classify every non-terminal leaf: `active`, `still valid`, `blocked`, or `superseded`. At CAPTURE, move a `backlog` leaf whose blockers are all delivered to `ready-to-spec`, unless the checkpoint, or a later comment on the leaf, holds it on a trigger that has not fired.
 
 For superseded/decomposed work: draft replacements, obtain approval via `AskUserQuestion`, then follow the `tracker` skill's canonical decomposition.
 

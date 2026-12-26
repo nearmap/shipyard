@@ -96,3 +96,31 @@ def test_a_version_that_cannot_be_recorded_is_said_beside_the_notice(tmp_path: P
     assert session_check.main() == 0
     said = json.loads(capsys.readouterr().out)["systemMessage"]
     assert "cannot record this session's Shipyard version: OSError: no git" in said and "at low effort" in said, said
+
+
+def test_a_skill_claude_starts_gets_the_binding_notice_and_records_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    transcript = str(_transcript(tmp_path, "claude-sonnet-5-5", "low"))
+    event = {
+        "session_id": "s-2",
+        "hook_event_name": "PreToolUse",
+        "tool_name": "Skill",
+        "tool_input": {"skill": "sy:spec", "args": "AM-1"},
+        "transcript_path": transcript,
+    }
+
+    def said(**extra: object) -> str:
+        monkeypatch.setattr(session_check.sys, "argv", ["session_check", "hook"])
+        monkeypatch.setattr(session_check.sys, "stdin", io.StringIO(json.dumps({**event, **extra})))
+        assert session_check.main() == 0
+        return capsys.readouterr().out
+
+    assert "runs claude-sonnet-5-5 at low effort" in json.loads(said())["systemMessage"]
+    assert said(agent_id="a1") == ""
+    assert said(tool_input={"skill": "other:spec"}) == "", "another plugin's skill of the same name"
+    own = tmp_path / ".claude" / "skills" / "spec" / "SKILL.md"
+    own.parent.mkdir(parents=True)
+    own.write_text("x")
+    assert said(tool_input={"skill": "spec"}, cwd=str(tmp_path)) == "", "the repository's own skill"
+    assert session_versions.recorded("s-2")[0] == []

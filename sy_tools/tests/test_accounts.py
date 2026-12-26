@@ -382,6 +382,24 @@ def test_report_reads_auth_status_under_the_worker_environment(seats):
     assert "ANTHROPIC_API_KEY" in (root / "primary" / "auth-env-names").read_text(), "the primary keeps the session env"
 
 
+def test_a_report_that_background_work_talked_over_comes_back_in_earlier_results(seats):
+    root, configured = seats
+    out = {"is_error": False, "result": "noted", "earlier_results": ["STATUS: done"], "session_id": "s1"}
+    configured.append(_seat(root, "w", "b@x", out))
+    started = accounts.launch("sy:ship-gate", "brief", str(root))
+    done = accounts.result(started["run_id"], wait_seconds=20)
+    assert (done["status"], done["result"], done["earlier_results"]) == ("done", "noted", ["STATUS: done"])
+
+
+def test_a_report_survives_a_usage_limit_that_hits_a_later_turn(seats):
+    root, configured = seats
+    configured.append(_seat(root, "w", "b@x", {**LIMITED_OUT, "earlier_results": ["STATUS: done"]}))
+    _transcript(configured[0], "s-limited", LIMIT_RECORD)
+    started = accounts.launch("sy:ship-gate", "brief", str(root))
+    read = accounts.result(started["run_id"], wait_seconds=20)
+    assert (read["status"], read["earlier_results"]) == ("limited", ["STATUS: done"])
+
+
 def test_launch_starts_the_worker_in_a_stripped_environment_on_the_parent_config_root(seats):
     root, configured = seats
     configured.append(_seat(root, "w", "b@x", {"is_error": False, "result": "no status block", "session_id": "s1"}))
@@ -395,6 +413,7 @@ def test_launch_starts_the_worker_in_a_stripped_environment_on_the_parent_config
         0,
         "no status block",
     )
+    assert "earlier_results" not in done
     names = set((root / "w" / "env-names").read_text().split())
     assert not names & {*accounts.SESSION_NAMES, *accounts.AUTH_NAMES}, names
     config_root, ceiling = (root / "w" / "env-values").read_text().split()

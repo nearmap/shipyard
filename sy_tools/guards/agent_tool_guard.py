@@ -5,7 +5,8 @@ Shipyard's agents get the session's full tool pool. This hook keeps the few rule
 subagent never calls a `sy` tool `sy_tools/server.py` marks `writes=True` unless `WRITE_GRANTS` names that
 write for it, only `DISPATCHERS` may start further agents, and every dispatch of a Shipyard agent, from any
 caller, passes no `model` or `effort` below the agent's resolved floor (`agent_floor`). The main
-session and other plugins' agents are never governed as callers. A subagent call with an `agent_id` but no
+session and other plugins' agents are never governed as callers, except that no subagent or worker starts a
+`MAIN_SESSION_SKILLS` workflow. A subagent call with an `agent_id` but no
 `agent_type` on a governed write is denied, since it cannot be attributed. Any error in this hook denies
 the call, so a broken guard is loud rather than open.
 
@@ -30,7 +31,7 @@ import re
 import sys
 
 from sy_tools import config
-from sy_tools.guards.actor import event_agent, shipyard_agent
+from sy_tools.guards.actor import event_agent, shipyard_agent, shipyard_skill
 
 PARENT_ADDRESS = "SHIPYARD_PARENT_MESSAGE_ADDRESS"
 """The worker env name carrying its launching session's `uds:` address, the one recipient the worker may message."""
@@ -77,6 +78,8 @@ HARNESS_TOOLS = frozenset(
         "Monitor",
     }
 )
+MAIN_SESSION_SKILLS = frozenset({"doit", "explain", "plan", "report", "ship", "spec"})
+"""The workflows Claude may start itself, and only in the main session: each asks the user, whom no subagent reaches."""
 MONITOR_INSTEAD = (
     "To wait for your own `run_in_background` command, end your turn without handing back: its notice wakes you. "
     "A subagent in a headless session runs it in the foreground instead: ending its turn there returns."
@@ -88,6 +91,8 @@ def decision(event: dict) -> str | None:
     tool = str(event.get("tool_name") or "")
     if tool in DISPATCH_TOOLS:
         return _dispatch_reason(event)
+    if tool == "Skill":
+        return _skill_reason(event)
     if tool in HARNESS_TOOLS:
         agent = event_agent(event)
         if agent is None or _replies_to_parent(agent, tool, event):
@@ -107,6 +112,14 @@ def decision(event: dict) -> str | None:
     if write in WRITE_GRANTS.get(agent, frozenset()):
         return None
     return f"agent_tool_guard: sy:{agent} may not call `{write}`; the parent session owns that write."
+
+
+def _skill_reason(event: dict) -> str | None:
+    raw = (event.get("tool_input") or {}).get("skill")
+    name = shipyard_skill(raw, Path(str(event.get("cwd") or ".")))
+    if name not in MAIN_SESSION_SKILLS or not (event.get("agent_id") or event_agent(event)):
+        return None
+    return f"agent_tool_guard: a subagent may not start `{raw}`: it asks the user, so only the main session runs it."
 
 
 def _replies_to_parent(agent: str, tool: str, event: dict) -> bool:

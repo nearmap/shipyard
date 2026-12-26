@@ -4,8 +4,8 @@ description: >-
   Run one analysis from question to hand-over: a report, a dashboard, a dataset or any other output that is not a PR.
   Plan it as cards, draft it in markdown, build it up in layers, and review each layer adversarially and with you
   through artifact comments. It hands over one artifact with a human view and an agent view.
+  Use when the user asks for an analysis or report other people will use, not for a quick answer.
 argument-hint: "<task>, or a free-text goal"
-disable-model-invocation: true
 effort: high
 ---
 

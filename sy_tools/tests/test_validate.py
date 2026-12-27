@@ -1498,6 +1498,15 @@ def test_a_missing_file_that_states_the_claude_minimum_is_warned_never_raised(tm
     assert len(warnings) == 1 and warnings[0].startswith("install.sh: "), warnings
 
 
+@pytest.mark.parametrize("text", [None, "{"], ids=["missing", "invalid-json"])
+def test_an_unreadable_manifest_is_warned_never_raised(tmp_path, monkeypatch, text):
+    _claude_minimum_tree(tmp_path, monkeypatch)
+    manifest = tmp_path / ".claude-plugin/plugin.json"
+    manifest.unlink() if text is None else manifest.write_text(text, encoding="utf-8")
+    warnings = validate.claude_minimum_drift()
+    assert len(warnings) == 1 and "cannot read the minimum Claude Code" in warnings[0], warnings
+
+
 @pytest.mark.parametrize(
     "engines", [None, "2.1.358", {"claude-code": None}, {"claude-code": ">=2.1"}, {"claude-code": ">=2.1.358 <3"}]
 )

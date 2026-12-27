@@ -1268,7 +1268,11 @@ def skill_effort_drift() -> list[str]:
 
 def claude_minimum_drift() -> list[str]:
     """Each file whose stated minimum Claude Code is not the one plugin.json's `engines` declares, as warnings."""
-    manifest = json.loads((ROOT / ".claude-plugin/plugin.json").read_text(encoding="utf-8"))
+    try:
+        manifest = json.loads((ROOT / ".claude-plugin/plugin.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        # `check_structure` fails the run on this; raising here would hide the errors collected so far.
+        return [f".claude-plugin/plugin.json: cannot read the minimum Claude Code: {exc}"]
     declared = _json_path(manifest, "engines", "claude-code")
     minimum = re.fullmatch(r">=(\d+\.\d+\.\d+)", str(declared))
     if not minimum:

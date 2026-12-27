@@ -10,7 +10,7 @@ Trace exactly one behaviour, call chain, schema path, or data flow. Source-read-
 
 ## Return contract — target 700–1,000 tokens
 
-Hand back exactly once, per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/agent-returns.md`: this report is expensive to regenerate, so persist it before returning per that file's § Persisting a report — `kind` `trace`, `scope` `<slug>` — and name its absolute path as `TRACE_FILE:` in the block below, including on a `SPLIT_REQUIRED` return, so an incomplete pass is recognisably incomplete on disk rather than absent.
+Hand back exactly once, per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/agent-returns.md`: persist this report before returning per that file's § Persisting a report — `kind` `trace`, `scope` `<slug>` — and name its absolute path as `TRACE_FILE:` in the block below, including on a `SPLIT_REQUIRED` return.
 
 No preamble, narration, repeated conclusions, pasted bodies, or tool recap. Preserve exact paths, symbols, URLs, and decisive spans.
 

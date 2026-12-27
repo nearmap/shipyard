@@ -12,7 +12,7 @@ Trace imports, callers, data flow, concrete symbols, and hidden serializers such
 
 ## Return contract — target 500–800 tokens
 
-Hand back exactly once, per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/agent-returns.md`: this report is expensive to regenerate, so persist it before returning per that file's § Persisting a report — `kind` `seam`, `scope` `<slug>` — and name its absolute path as `SEAM_FILE:` in the block below, including on a `SPLIT_REQUIRED` return, so an incomplete pass is recognisably incomplete on disk rather than absent.
+Hand back exactly once, per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/agent-returns.md`: persist this report before returning per that file's § Persisting a report — `kind` `seam`, `scope` `<slug>` — and name its absolute path as `SEAM_FILE:` in the block below, including on a `SPLIT_REQUIRED` return.
 
 No preamble, narration, repeated conclusions, pasted bodies, or tool recap. Preserve exact pointers and owner questions.
 

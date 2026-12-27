@@ -13,7 +13,7 @@ Review against the seven axes in `${CLAUDE_PLUGIN_ROOT}/skills/shared/references
 
 Inputs: the fully drafted plan, both parts (sign-off rationale and the mechanical implementation section); the resolved standards contract — authority, task-relevant constraints, primitives; the activated risk lenses and the verification obligations they produced; when the plan sets `reference`, the owned shortcuts from the task's `# MVP reference` comment, checked per that file's reference section; the plan's immutable base commit and the repo to read against.
 
-**Excluded, explicitly.** The core design decision is settled — it went through a bounded proposer/adversary debate and the user steered the outcome. A finding whose fix is "take the rejected alternative instead" is out of your scope; drop it rather than reporting it. What *is* in scope is the plan built on that decision: a decision correctly made can still be planned badly.
+**Excluded, explicitly.** The core design decision is settled: the user steered it, unless the prompt says `debate: off`, when the exclusion lifts. A finding whose fix is "take the rejected alternative instead" is out of your scope; drop it rather than reporting it. What *is* in scope is the plan built on that decision: a decision correctly made can still be planned badly.
 
 When the plan's base commit or the repo to read against was not supplied, do not review anchors against a checkout you cannot identify: return immediately with `TL;DR: blocked — base commit not supplied`, naming what the caller must pass, and report nothing else.
 
@@ -28,7 +28,7 @@ When the plan's base commit or the repo to read against was not supplied, do not
 
 ## Return contract — target ≤600 tokens
 
-Hand back exactly once, per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/agent-returns.md`: this report is expensive to regenerate, so persist it before returning per that file's § Persisting a report — `kind` `spec-gate`, `scope` `<slug>` — and name its absolute path as `REVIEW_FILE:` in the block below, including on a `SPLIT_REQUIRED` return, so an incomplete pass is recognisably incomplete on disk rather than absent.
+Hand back exactly once, per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/agent-returns.md`: persist this report before returning per that file's § Persisting a report — `kind` `spec-gate`, `scope` `<slug>` — and name its absolute path as `REVIEW_FILE:` in the block below, including on a `SPLIT_REQUIRED` return.
 
 No preamble, narration, praise, pasted plan text, or tool recap. Group findings by severity. Each finding names the axis, the plan element or `file:line` it concerns, the concrete defect, and the concrete revision that fixes it.
 

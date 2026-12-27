@@ -20,7 +20,7 @@ The plugin is available only for that invocation — nothing is registered. If `
 
 Persistent installs come from a **marketplace**: a directory or repo that contains a `.claude-plugin/marketplace.json` listing one or more plugins. This repo ships one (it lists the `sy` plugin at its root), so it is its own marketplace. Add the marketplace from GitHub, then install the plugin from it.
 
-**From GitHub (no clone).** `claude plugin marketplace add` accepts a GitHub `owner/repo` shorthand (or a full `https://`/`git@` URL); Claude Code clones it for you. Append `#<ref>` (or `@<ref>`) to pin a branch, a tag, or a full 40-character commit SHA; a SHA pin needs Claude Code 2.1.325 or later. Private repos authenticate with your existing git credentials (`gh auth login`, SSH agent, or a credential helper). `marketplace add` just makes the catalog visible; the plugin's scope is chosen at `install`, below.
+**From GitHub (no clone).** `claude plugin marketplace add` accepts a GitHub `owner/repo` shorthand (or a full `https://`/`git@` URL). Append `#<ref>` (or `@<ref>`) to pin a branch, a tag, or a full 40-character commit SHA. Private repos authenticate with your existing git credentials (`gh auth login`, SSH agent, or a credential helper). `marketplace add` just makes the catalog visible; the plugin's scope is chosen at `install`, below.
 
 ```bash
 claude plugin marketplace add nearmap/shipyard   # registers the marketplace, named "shipyard"
@@ -46,9 +46,9 @@ claude plugin update sy@shipyard --scope project
 claude plugin uninstall sy@shipyard --scope project
 ```
 
-`update` only acts when `.claude-plugin/plugin.json`'s `version` has actually moved — it fetches the marketplace's git remote regardless, but a same-version fetch is a no-op even if new commits landed. If `update` reports "already at the latest version" right after a change you know shipped, the maintainer forgot to bump the version (see [`CONTRIBUTING.md`](../CONTRIBUTING.md)); there's nothing to do on the consumer side but wait for the bump.
+`update` only acts when `.claude-plugin/plugin.json`'s `version` has moved, even if new commits landed. If `update` reports "already at the latest version" right after a change you know shipped, it merged into a version you already have, or the maintainer forgot to bump the version ([SY-012](standards/SY-012-version-bump.md)). Wait for the next version, or uninstall and install again to get it now.
 
-Only `--plugin-dir` (the one-session dev mode above) needs a local checkout. Either way, the commands are namespaced by the plugin name (`sy`), as in `/sy:plan`; [the README](../README.md#the-loop) lists them all.
+[The README](../README.md#the-loop) lists the commands.
 
 ### Choose an install scope
 
@@ -60,7 +60,7 @@ Only `--plugin-dir` (the one-session dev mode above) needs a local checkout. Eit
 | `local` | `--scope local` | this repo's `.claude/settings.local.json` | just you, in this repo only — gitignored |
 | `user` | *(none — the default)* | `~/.claude/settings.json` | you, in **every** project on this machine, not just this one |
 
-`project` is the natural fit for Shipyard: it is already configured per repository (see [`configuration.md`](configuration.md)), so committing the plugin declaration alongside `.shipyard/config.json` makes the repo itself the source of truth for "this repo runs Shipyard, configured like this."
+`project` fits because Shipyard is configured per repository: commit the plugin declaration with `.shipyard/config.json`.
 
 **`--scope project` alone does not make a fresh clone work.** It writes `enabledPlugins: { "sy@shipyard": true }` — an intent — but a collaborator whose machine has never run `marketplace add` has no `shipyard` marketplace to resolve that name against. Close that gap by also adding `extraKnownMarketplaces` to the same `.claude/settings.json`, pointing at this repo, so the marketplace itself travels with the clone:
 
@@ -84,13 +84,13 @@ cd /path/to/shipyard
 ./install.sh
 ```
 
-The preflight fails hard when `pixi` is missing — for every tracker, since the MCP server launches as `pixi run sy-server` — and then pre-warms that environment with `pixi install --locked`, which fails rather than re-resolving if this checkout's `pixi.lock` and `pyproject.toml` have drifted apart. It then validates the resolved configuration through the same resolver the `validate_config` tool uses and stops on any configuration error — except when tracker settings are all that is missing, where it prints a note and carries on, since `/sy:help` never reads the tracker — and prints the resolved configuration — the `get_config {}` report, as JSON — so you can see each value and the layer it came from. It fails hard when `CLAUDE_CODE_SUBAGENT_MODEL` is set — it outranks the per-invocation model parameter on Claude Code before 2.1.251, or when `CLAUDE_CODE_SUBAGENT_MODEL_FORCE=1`, and would reroute the reviewer — and warns non-fatally when a tool the configured tracker needs is missing, except with `"tracker": "github"`, where a missing `gh` is a hard error.
+The preflight fails hard when `pixi` is missing — for every tracker, since the MCP server launches as `pixi run sy-server` — and then pre-warms that environment with `pixi install --locked`, which fails rather than re-resolving if this checkout's `pixi.lock` and `pyproject.toml` have drifted apart. It then validates the resolved configuration through the same resolver the `validate_config` tool uses and stops on any configuration error — except when tracker settings are all that is missing, where it prints a note and carries on, since `/sy:help` never reads the tracker — and prints the resolved configuration — the `get_config {}` report, as JSON — so you can see each value and the layer it came from. It fails hard when `CLAUDE_CODE_SUBAGENT_MODEL` is set, which outranks the per-invocation model parameter when `CLAUDE_CODE_SUBAGENT_MODEL_FORCE=1`, and would reroute the reviewer — and warns non-fatally when a tool the configured tracker needs is missing, except with `"tracker": "github"`, where a missing `gh` is a hard error.
 
 ## Required tools
 
 | Tool | Version | Used for | When you need it |
 |---|---|---|---|
-| Claude Code | ≥ 2.1.316 | Loading the plugin; must support plugins, `hooks` (with `agent_type` in a subagent's `PreToolUse` input, and a hook's `onFailure`, from 2.1.295), `model` in agent frontmatter, and the `Agent` tool's per-dispatch `effort` parameter | Always (2.1.316 is the release the agents' tool access was last probed against, and 2.1.311 is where subagents first reach MCP servers that finish connecting after they start) |
+| Claude Code | ≥ 2.1.358 | Loading the plugin and running its hooks, agents and MCP server | Always; see [If your Claude Code is too old](#if-your-claude-code-is-too-old) |
 | Python | 3.12+, on `PATH`, invoked as `python` | Validation, and the hooks (usage accounting, the review guard, the spec-gate round cap, the gate-round backstop `gate_stop` on SubagentStop, the open-dispatch stop guard `stop_guard` on SubagentHandback and SubagentStop, the eval-event log, the context watch, the warn-only `advisories` that the review guard and context watch carry, the update notice), which run outside the server's own environment | Always |
 | `pixi` | any recent | The `sy` MCP server's environment — it provides the interpreter, the SDK, and the dev/CI tooling from the committed `pixi.lock` | Always (the server is launched as `pixi run sy-server` and will not start without it) |
 | `gh` | ≥ 2.94.0, authenticated | The code host (PRs and CI, via `/sy:pr` and `/sy:ci`) for **every** tracker, and the transport for the GitHub tracker adapter | Always (the 2.94.0 floor is required by the GitHub tracker's sub-issue and dependency flags) |
@@ -98,6 +98,12 @@ The preflight fails hard when `pixi` is missing — for every tracker, since the
 | `acli` | Atlassian CLI | The Jira tracker adapter's transport | Jira tracker only (`"tracker": "jira"`) |
 
 For the GitHub tracker, `gh` also needs `project` + `read:project` scopes (`gh auth refresh -s project,read:project`). See [`github-setup.md`](github-setup.md) for the one-time board setup.
+
+### If your Claude Code is too old
+
+Claude Code 2.1.323 and later checks this minimum and says which version you need. A new install gets the newest Shipyard release that works on your version, or is refused. An update is skipped. An installed copy that needs a newer Claude Code does not load; `claude plugin list` says why. A copy read from a local folder (`--plugin-dir`, or a marketplace added by path) loads anyway, untested, as does any copy on most versions before 2.1.323.
+
+Run `claude update`, then install or update Shipyard again. If the `stable` channel has not reached the minimum yet, first set `"autoUpdatesChannel": "latest"` in `~/.claude/settings.json`; Homebrew and Linux packages [choose a channel differently](https://code.claude.com/docs/en/setup#configure-release-channel).
 
 ## Next steps
 

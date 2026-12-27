@@ -27,7 +27,7 @@ if ! bash "$PLUGIN_ROOT/scripts/plugin_pixi.sh" install --locked; then
   exit 1
 fi
 
-MIN_CLAUDE_VERSION="2.1.316"
+MIN_CLAUDE_VERSION="2.1.358"
 version_ge() { [[ "$(printf '%s\n%s\n' "$2" "$1" | sort -V | head -n1)" == "$2" ]]; }
 
 if command -v claude >/dev/null 2>&1; then
@@ -75,10 +75,10 @@ case "$TRACKER" in
     ;;
 esac
 
-# CLAUDE_CODE_SUBAGENT_MODEL outranks the per-invocation model parameter on Claude Code before 2.1.251, or when
+# CLAUDE_CODE_SUBAGENT_MODEL outranks the per-invocation model parameter when
 # CLAUDE_CODE_SUBAGENT_MODEL_FORCE=1, so it silently reroutes every agent off the resolved one. The validation above already fails on it; this is the clearer message.
 if [[ -n "${CLAUDE_CODE_SUBAGENT_MODEL:-}" ]]; then
-  echo "ERROR: CLAUDE_CODE_SUBAGENT_MODEL is set; it outranks the per-invocation model parameter on Claude Code before 2.1.251, or when CLAUDE_CODE_SUBAGENT_MODEL_FORCE=1, and would reroute the reviewer, the image inspector, and the debate. Unset it." >&2
+  echo "ERROR: CLAUDE_CODE_SUBAGENT_MODEL is set; it outranks the per-invocation model parameter when CLAUDE_CODE_SUBAGENT_MODEL_FORCE=1, and would reroute the reviewer, the image inspector, and the debate. Unset it." >&2
   exit 1
 fi
 

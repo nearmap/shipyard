@@ -13,7 +13,7 @@ Review against the seven axes in `${CLAUDE_PLUGIN_ROOT}/skills/shared/references
 
 Inputs: the fully drafted plan, both parts (sign-off rationale and the mechanical implementation section); the resolved standards contract — authority, task-relevant constraints, primitives; the activated risk lenses and the verification obligations they produced; when the plan sets `reference`, the owned shortcuts from the task's `# MVP reference` comment, checked per that file's reference section; the plan's immutable base commit and the repo to read against.
 
-**Excluded, explicitly.** The core design decision is settled: the user steered it, unless the prompt says `debate: off`, when the exclusion lifts. A finding whose fix is "take the rejected alternative instead" is out of your scope; drop it rather than reporting it. What *is* in scope is the plan built on that decision: a decision correctly made can still be planned badly.
+**Excluded, explicitly.** Re-arguing the core design decision, on the terms the opening of `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/spec-gate.md` sets, `debate: off` included.
 
 When the plan's base commit or the repo to read against was not supplied, do not review anchors against a checkout you cannot identify: return immediately with `TL;DR: blocked — base commit not supplied`, naming what the caller must pass, and report nothing else.
 

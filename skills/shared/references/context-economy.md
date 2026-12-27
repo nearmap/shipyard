@@ -1,6 +1,6 @@
 # Context economy
 
-Every agent-facing artifact Shipyard writes is loaded into a finite budget and read by a model that gets worse at using it the fuller it gets: recall is weakest in the middle of a long context, and instructions dilute each other. A sentence added to a brief competes with every other sentence there. This file is the single copy of that rule for Shipyard's own artifacts: skills, agent briefs, plans, roadmaps, PR descriptions, state briefs, handoff records. Cite it from wherever an artifact gets authored; never restate it there.
+Every agent-facing artifact Shipyard writes is loaded into a finite budget. A sentence added to a brief competes with every other sentence there. This file is the single copy of that rule for Shipyard's own artifacts: skills, agent briefs, plans, roadmaps, PR descriptions, state briefs, handoff records. Cite it from wherever an artifact gets authored; never restate it there.
 
 ## The two cut tests
 
@@ -17,7 +17,7 @@ A settled decision is stated, not re-argued. A standing rule keeps a one-clause 
 
 An artifact with two labeled parts — a human half and an agent half, a sign-off summary and a mechanical plan — carries each fact in exactly one of them. Repetition across that boundary is not redundancy for safety; it is two copies that drift, and a reader of either half cannot tell which one is current. Cross-reference across the boundary instead of copying over it.
 
-The rule does not stop at that boundary; it holds *within* a half as well. A fact stated in one section of an agent half and again in another is the same pair of drifting copies, minus the labeled seam that made the duplication easy to see. State it once, in the section whose reader acts on it, and point at that section from anywhere else that needs it.
+The same holds within a half: state a fact once, in the section whose reader acts on it, and point there from elsewhere.
 
 ## Evidence is not instruction
 

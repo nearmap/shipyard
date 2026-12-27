@@ -1269,13 +1269,14 @@ def skill_effort_drift() -> list[str]:
 def claude_minimum_drift() -> list[str]:
     """Each file whose stated minimum Claude Code is not the one plugin.json's `engines` declares, as warnings."""
     manifest = json.loads((ROOT / ".claude-plugin/plugin.json").read_text(encoding="utf-8"))
-    declared = manifest.get("engines", {}).get("claude-code", "")
-    minimum = re.fullmatch(r">=(\d+\.\d+\.\d+)", declared)
+    declared = _json_path(manifest, "engines", "claude-code")
+    minimum = re.fullmatch(r">=(\d+\.\d+\.\d+)", str(declared))
     if not minimum:
         return [f".claude-plugin/plugin.json: engines.claude-code is {declared!r}, not a plain '>=X.Y.Z' minimum"]
     warnings = []
     for rel, pattern in CLAUDE_MINIMUM_STATEMENTS.items():
-        stated = re.findall(pattern, (ROOT / rel).read_text(encoding="utf-8"), re.M)
+        path = ROOT / rel
+        stated = re.findall(pattern, path.read_text(encoding="utf-8"), re.M) if path.is_file() else "nothing (no file)"
         if stated != [minimum[1]]:
             warnings.append(
                 f"{rel}: states the minimum Claude Code as {stated}, expected ['{minimum[1]}'] once, as plugin.json's "

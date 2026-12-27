@@ -8,6 +8,6 @@ A change under `skills/`, `agents/`, `hooks/`, `sy_tools/` or `scripts/` ships u
 
 `claude plugin update` gates on that string, not the git SHA: without a bump, copies installed at that version stay on stale content. After merging the last change for a version, tag it with `claude plugin tag --push` so the tag and `plugin.json` agree.
 
-A finding names a PR whose diff from its merge-base with the target branch changes one of those paths and leaves `version` unchanged, when that version is released; a delta-range or path-limited review checks `version` against that merge-base, not the range's base.
+A finding names a PR whose diff from its merge-base with the target branch changes one of those paths and leaves `version` unchanged, when the version now on the target branch is released; a delta-range or path-limited review checks `version` against that merge-base, not the range's base.
 
 Enforced by: `shipyard-standards` review mode (`.claude/skills/shipyard-standards/SKILL.md`).

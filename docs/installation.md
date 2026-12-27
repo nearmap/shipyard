@@ -20,7 +20,7 @@ The plugin is available only for that invocation — nothing is registered. If `
 
 Persistent installs come from a **marketplace**: a directory or repo that contains a `.claude-plugin/marketplace.json` listing one or more plugins. This repo ships one (it lists the `sy` plugin at its root), so it is its own marketplace. Add the marketplace from GitHub, then install the plugin from it.
 
-**From GitHub (no clone).** `claude plugin marketplace add` accepts a GitHub `owner/repo` shorthand (or a full `https://`/`git@` URL); Append `#<ref>` (or `@<ref>`) to pin a branch, a tag, or a full 40-character commit SHA. Private repos authenticate with your existing git credentials (`gh auth login`, SSH agent, or a credential helper). `marketplace add` just makes the catalog visible; the plugin's scope is chosen at `install`, below.
+**From GitHub (no clone).** `claude plugin marketplace add` accepts a GitHub `owner/repo` shorthand (or a full `https://`/`git@` URL). Append `#<ref>` (or `@<ref>`) to pin a branch, a tag, or a full 40-character commit SHA. Private repos authenticate with your existing git credentials (`gh auth login`, SSH agent, or a credential helper). `marketplace add` just makes the catalog visible; the plugin's scope is chosen at `install`, below.
 
 ```bash
 claude plugin marketplace add nearmap/shipyard   # registers the marketplace, named "shipyard"
@@ -60,7 +60,7 @@ claude plugin uninstall sy@shipyard --scope project
 | `local` | `--scope local` | this repo's `.claude/settings.local.json` | just you, in this repo only — gitignored |
 | `user` | *(none — the default)* | `~/.claude/settings.json` | you, in **every** project on this machine, not just this one |
 
-`project` fits Shipyard because it is configured per repository: committing both files makes the repo the source of truth for them.
+`project` fits because Shipyard is configured per repository: commit the plugin declaration with `.shipyard/config.json`.
 
 **`--scope project` alone does not make a fresh clone work.** It writes `enabledPlugins: { "sy@shipyard": true }` — an intent — but a collaborator whose machine has never run `marketplace add` has no `shipyard` marketplace to resolve that name against. Close that gap by also adding `extraKnownMarketplaces` to the same `.claude/settings.json`, pointing at this repo, so the marketplace itself travels with the clone:
 
@@ -101,7 +101,7 @@ For the GitHub tracker, `gh` also needs `project` + `read:project` scopes (`gh a
 
 ### If your Claude Code is too old
 
-Claude Code 2.1.323 and later checks this minimum, and its message names the version you need. A new install gets the newest Shipyard release that works on your version, or is refused. An update is skipped, and you keep the version you have. An installed copy that needs a newer Claude Code does not load; `claude plugin list` says why. Before 2.1.323, and with `--plugin-dir`, Shipyard loads anyway, untested.
+Claude Code 2.1.323 and later checks this minimum and says which version you need. A new install gets the newest Shipyard release that works on your version, or is refused. An update is skipped. An installed copy that needs a newer Claude Code does not load; `claude plugin list` says why. A copy read from a local folder (`--plugin-dir`, or a marketplace added by path) loads anyway, untested, as does any copy on most versions before 2.1.323.
 
 Run `claude update`, then install or update Shipyard again. If the `stable` channel has not reached the minimum yet, first set `"autoUpdatesChannel": "latest"` in `~/.claude/settings.json`; Homebrew and Linux packages [choose a channel differently](https://code.claude.com/docs/en/setup#configure-release-channel).
 

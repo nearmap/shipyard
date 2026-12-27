@@ -1463,13 +1463,19 @@ def test_frontmatter_that_drifts_from_its_binding_tier_is_warned(tmp_path, monke
 
 
 def _claude_minimum_tree(root: Path, monkeypatch) -> None:
-    for rel in (".claude-plugin/plugin.json", *validate.CLAUDE_MINIMUM_STATEMENTS):
+    """Synthetic files that agree: copies of the real ones would make a report-only check fail this suite."""
+    for rel, text in {
+        ".claude-plugin/plugin.json": '{"name": "sy", "engines": {"claude-code": ">=2.1.400"}}',
+        "install.sh": 'set -e\nMIN_CLAUDE_VERSION="2.1.400"\n',
+        "docs/installation.md": "| Tool | Version |\n|---|---|\n| Claude Code | ≥ 2.1.400 | Always |\n",
+        "agent-guide.md": "Required tools: Claude Code ≥ 2.1.400 (see the docs), Python 3.12+.\n",
+    }.items():
         (root / rel).parent.mkdir(parents=True, exist_ok=True)
-        (root / rel).write_text((REAL_ROOT / rel).read_text(encoding="utf-8"), encoding="utf-8")
+        (root / rel).write_text(text, encoding="utf-8")
     monkeypatch.setattr(validate, "ROOT", root)
 
 
-def test_the_shipped_minimum_claude_versions_agree(tmp_path, monkeypatch):
+def test_agreeing_claude_minimums_are_not_warned_and_the_check_only_reports(tmp_path, monkeypatch):
     _claude_minimum_tree(tmp_path, monkeypatch)
     assert validate.claude_minimum_drift() == []
     assert "+ claude_minimum_drift()" in inspect.getsource(validate.main), "a new check reports, never fails"
@@ -1479,15 +1485,22 @@ def test_the_shipped_minimum_claude_versions_agree(tmp_path, monkeypatch):
 @pytest.mark.parametrize("replacement", ["2.0.1", ""], ids=["other-version", "missing"])
 def test_a_file_that_states_another_claude_minimum_is_warned(tmp_path, monkeypatch, rel, replacement):
     _claude_minimum_tree(tmp_path, monkeypatch)
-    manifest = json.loads((tmp_path / ".claude-plugin/plugin.json").read_text(encoding="utf-8"))
-    minimum = manifest["engines"]["claude-code"].removeprefix(">=")
     text = (tmp_path / rel).read_text(encoding="utf-8")
-    (tmp_path / rel).write_text(text.replace(minimum, replacement), encoding="utf-8")
+    (tmp_path / rel).write_text(text.replace("2.1.400", replacement), encoding="utf-8")
     warnings = validate.claude_minimum_drift()
     assert len(warnings) == 1 and warnings[0].startswith(f"{rel}: "), warnings
 
 
-@pytest.mark.parametrize("engines", [None, {"claude-code": ">=2.1"}, {"claude-code": ">=2.1.358 <3"}])
+def test_a_missing_file_that_states_the_claude_minimum_is_warned_never_raised(tmp_path, monkeypatch):
+    _claude_minimum_tree(tmp_path, monkeypatch)
+    (tmp_path / "install.sh").unlink()
+    warnings = validate.claude_minimum_drift()
+    assert len(warnings) == 1 and warnings[0].startswith("install.sh: "), warnings
+
+
+@pytest.mark.parametrize(
+    "engines", [None, "2.1.358", {"claude-code": None}, {"claude-code": ">=2.1"}, {"claude-code": ">=2.1.358 <3"}]
+)
 def test_a_manifest_without_a_plain_claude_minimum_is_warned(tmp_path, monkeypatch, engines):
     _claude_minimum_tree(tmp_path, monkeypatch)
     manifest = {"name": "sy"} | ({"engines": engines} if engines else {})

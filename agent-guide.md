@@ -41,7 +41,7 @@ claude plugin install sy@shipyard                     # global (default): every 
 cd /path/to/shipyard && ./install.sh
 ```
 
-Required tools: Claude Code ≥ 2.1.316 (see `docs/installation.md` for the floor's rationale), Python 3.12+ on PATH as `python`, `gh` ≥ 2.94.0 authenticated (every tracker uses it for PRs/CI). Jira additionally needs `acli`.
+Required tools: Claude Code ≥ 2.1.358 (`docs/installation.md` says what an older version does), Python 3.12+ on PATH as `python`, `gh` ≥ 2.94.0 authenticated (every tracker uses it for PRs/CI). Jira additionally needs `acli`.
 
 ## Configuring a repo
 

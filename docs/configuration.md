@@ -168,7 +168,7 @@ The rest are low because their output is mechanical, or because the caller or `s
 
 ### Effort is set per dispatch
 
-The `Agent` tool takes an `effort` parameter (Claude Code 2.1.292 and later), so effort resolves and dispatches exactly like model: `agent_model` reports the agent's `models.agents.<name>.effort`, clamped up to its `min_effort` floor, and the dispatch passes that value. A caller with its own source of truth — a ship profile's effort — passes it as `agent_model`'s `effort` argument and gets the same clamp. So:
+The `Agent` tool takes an `effort` parameter, so effort resolves and dispatches exactly like model: `agent_model` reports the agent's `models.agents.<name>.effort`, clamped up to its `min_effort` floor, and the dispatch passes that value. A caller with its own source of truth — a ship profile's effort — passes it as `agent_model`'s `effort` argument and gets the same clamp. So:
 
 - changing `models.agents.<name>.effort` and reloading changes the next dispatch, never a running agent;
 - an omitted effort is filled from the binding; frontmatter names only `model:`;

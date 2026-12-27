@@ -1462,6 +1462,40 @@ def test_frontmatter_that_drifts_from_its_binding_tier_is_warned(tmp_path, monke
     assert len(warnings) == 1 and "is not its binding's 'standard'" in warnings[0], warnings
 
 
+def _claude_minimum_tree(root: Path, monkeypatch) -> None:
+    for rel in (".claude-plugin/plugin.json", *validate.CLAUDE_MINIMUM_STATEMENTS):
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_text((REAL_ROOT / rel).read_text(encoding="utf-8"), encoding="utf-8")
+    monkeypatch.setattr(validate, "ROOT", root)
+
+
+def test_the_shipped_minimum_claude_versions_agree(tmp_path, monkeypatch):
+    _claude_minimum_tree(tmp_path, monkeypatch)
+    assert validate.claude_minimum_drift() == []
+    assert "+ claude_minimum_drift()" in inspect.getsource(validate.main), "a new check reports, never fails"
+
+
+@pytest.mark.parametrize("rel", sorted(validate.CLAUDE_MINIMUM_STATEMENTS))
+@pytest.mark.parametrize("replacement", ["2.0.1", ""], ids=["other-version", "missing"])
+def test_a_file_that_states_another_claude_minimum_is_warned(tmp_path, monkeypatch, rel, replacement):
+    _claude_minimum_tree(tmp_path, monkeypatch)
+    manifest = json.loads((tmp_path / ".claude-plugin/plugin.json").read_text(encoding="utf-8"))
+    minimum = manifest["engines"]["claude-code"].removeprefix(">=")
+    text = (tmp_path / rel).read_text(encoding="utf-8")
+    (tmp_path / rel).write_text(text.replace(minimum, replacement), encoding="utf-8")
+    warnings = validate.claude_minimum_drift()
+    assert len(warnings) == 1 and warnings[0].startswith(f"{rel}: "), warnings
+
+
+@pytest.mark.parametrize("engines", [None, {"claude-code": ">=2.1"}, {"claude-code": ">=2.1.358 <3"}])
+def test_a_manifest_without_a_plain_claude_minimum_is_warned(tmp_path, monkeypatch, engines):
+    _claude_minimum_tree(tmp_path, monkeypatch)
+    manifest = {"name": "sy"} | ({"engines": engines} if engines else {})
+    (tmp_path / ".claude-plugin/plugin.json").write_text(json.dumps(manifest), encoding="utf-8")
+    warnings = validate.claude_minimum_drift()
+    assert len(warnings) == 1 and "engines.claude-code is" in warnings[0], warnings
+
+
 @pytest.mark.parametrize(
     ("defaults_edit", "prose", "expect"),
     [

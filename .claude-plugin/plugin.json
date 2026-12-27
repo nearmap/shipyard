@@ -8,6 +8,9 @@
   },
   "repository": "https://github.com/nearmap/shipyard",
   "license": "MIT",
+  "engines": {
+    "claude-code": ">=2.1.358"
+  },
   "keywords": [
     "workflow",
     "code-review",

@@ -238,6 +238,13 @@ POLLER_CALL_SITES = (
     "skills/ship/references/merge-accounting.md",
 )
 
+# Each file that restates plugin.json's minimum Claude Code, and the line that does; `claude_minimum_drift` reads them.
+CLAUDE_MINIMUM_STATEMENTS = {
+    "install.sh": r'^MIN_CLAUDE_VERSION="([^"]*)"',
+    "docs/installation.md": r"^\| Claude Code \| ≥ (\S+) \|",
+    "agent-guide.md": r"Claude Code ≥ (\d[\d.]*)",
+}
+
 REQUIRED = {
     ".claude-plugin/plugin.json",
     "hooks/hooks.json",
@@ -1257,6 +1264,24 @@ def skill_effort_drift() -> list[str]:
         for skill in sorted(declared.keys() | sessions.keys())
         if declared.get(skill) != (shipped := sessions.get(skill, {}).get("effort"))
     ]
+
+
+def claude_minimum_drift() -> list[str]:
+    """Each file whose stated minimum Claude Code is not the one plugin.json's `engines` declares, as warnings."""
+    manifest = json.loads((ROOT / ".claude-plugin/plugin.json").read_text(encoding="utf-8"))
+    declared = manifest.get("engines", {}).get("claude-code", "")
+    minimum = re.fullmatch(r">=(\d+\.\d+\.\d+)", declared)
+    if not minimum:
+        return [f".claude-plugin/plugin.json: engines.claude-code is {declared!r}, not a plain '>=X.Y.Z' minimum"]
+    warnings = []
+    for rel, pattern in CLAUDE_MINIMUM_STATEMENTS.items():
+        stated = re.findall(pattern, (ROOT / rel).read_text(encoding="utf-8"), re.M)
+        if stated != [minimum[1]]:
+            warnings.append(
+                f"{rel}: states the minimum Claude Code as {stated}, expected ['{minimum[1]}'] once, as plugin.json's "
+                "engines.claude-code declares"
+            )
+    return warnings
 
 
 def model_names_outside_tiers() -> list[str]:
@@ -2600,6 +2625,7 @@ def main() -> int:
         + agent_model_drift()
         + skill_effort_drift()
         + model_names_outside_tiers()
+        + claude_minimum_drift()
         + budget_errors(ROOT)
     )
     if "--word-table" in sys.argv[1:]:

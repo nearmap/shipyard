@@ -1,6 +1,6 @@
 {
-  "base": "eb91e74ef665fb0715627bba2637cc2104e8e5fc",
-  "core_workflow_names": 97,
+  "base": "45bdd618cc49077b06922e9fdb8f38f3a887962a",
+  "core_workflow_names": 62,
   "phases": {
     "agent:comment-tag": {
       "own": 286,
@@ -8,9 +8,9 @@
       "total": 984
     },
     "agent:debate": {
-      "own": 441,
-      "refs": 1394,
-      "total": 1835
+      "own": 423,
+      "refs": 1391,
+      "total": 1814
     },
     "agent:debater": {
       "own": 352,
@@ -23,19 +23,19 @@
       "total": 1251
     },
     "agent:gate": {
-      "own": 1636,
-      "refs": 7792,
-      "total": 9428
+      "own": 1617,
+      "refs": 6938,
+      "total": 8555
     },
     "agent:gate-triage": {
-      "own": 252,
-      "refs": 3623,
-      "total": 3875
+      "own": 234,
+      "refs": 3604,
+      "total": 3838
     },
     "agent:hunt": {
       "own": 408,
-      "refs": 2334,
-      "total": 2742
+      "refs": 2315,
+      "total": 2723
     },
     "agent:img-inspector": {
       "own": 419,
@@ -43,19 +43,19 @@
       "total": 1117
     },
     "agent:repo-review": {
-      "own": 1232,
-      "refs": 7969,
-      "total": 9201
+      "own": 1230,
+      "refs": 7020,
+      "total": 8250
     },
     "agent:repo-standards": {
-      "own": 569,
+      "own": 567,
       "refs": 929,
-      "total": 1498
+      "total": 1496
     },
     "agent:seam": {
-      "own": 235,
+      "own": 217,
       "refs": 698,
-      "total": 933
+      "total": 915
     },
     "agent:session-read": {
       "own": 810,
@@ -63,19 +63,19 @@
       "total": 1508
     },
     "agent:ship-build": {
-      "own": 471,
-      "refs": 4476,
-      "total": 4947
+      "own": 428,
+      "refs": 4473,
+      "total": 4901
     },
     "agent:ship-gate": {
       "own": 591,
-      "refs": 5052,
-      "total": 5643
+      "refs": 5049,
+      "total": 5640
     },
     "agent:ship-start": {
       "own": 273,
-      "refs": 4061,
-      "total": 4334
+      "refs": 4051,
+      "total": 4324
     },
     "agent:slice": {
       "own": 341,
@@ -83,9 +83,9 @@
       "total": 1039
     },
     "agent:spec-gate": {
-      "own": 644,
+      "own": 626,
       "refs": 1923,
-      "total": 2567
+      "total": 2549
     },
     "agent:sweep": {
       "own": 233,
@@ -93,14 +93,14 @@
       "total": 931
     },
     "agent:trace": {
-      "own": 230,
+      "own": 205,
       "refs": 698,
-      "total": 928
+      "total": 903
     },
     "skill:afk": {
-      "own": 445,
-      "refs": 3870,
-      "total": 4315
+      "own": 447,
+      "refs": 3861,
+      "total": 4308
     },
     "skill:ci": {
       "own": 338,
@@ -109,74 +109,73 @@
     },
     "skill:config": {
       "own": 1131,
-      "refs": 1568,
-      "total": 2699
+      "refs": 1553,
+      "total": 2684
     },
     "skill:doit": {
-      "own": 1121,
-      "refs": 11707,
-      "total": 12828
+      "own": 1143,
+      "refs": 11608,
+      "total": 12751
     },
     "skill:explain": {
-      "own": 285,
-      "refs": 1191,
-      "total": 1476
+      "own": 290,
+      "refs": 1179,
+      "total": 1469
     },
     "skill:help": {
       "own": 448,
-      "refs": 14639,
-      "total": 15087
+      "refs": 14637,
+      "total": 15085
     },
     "skill:init-repo": {
-      "own": 1287,
-      "refs": 4281,
-      "total": 5568
+      "own": 1304,
+      "refs": 4247,
+      "total": 5551
     },
     "skill:mvp": {
-      "own": 840,
-      "refs": 4000,
-      "total": 4840
+      "own": 787,
+      "refs": 3951,
+      "total": 4738
     },
     "skill:plan": {
-      "own": 733,
-      "refs": 5589,
-      "total": 6322
+      "own": 560,
+      "refs": 5686,
+      "total": 6246
     },
     "skill:pr": {
-      "own": 1933,
-      "refs": 2906,
-      "total": 4839
+      "own": 1935,
+      "refs": 2815,
+      "total": 4750
     },
     "skill:report": {
-      "new": true,
-      "own": 1339,
-      "refs": 7021,
-      "total": 8360
+      "own": 1147,
+      "refs": 7118,
+      "total": 8265
     },
     "skill:retro": {
       "own": 210,
-      "refs": 3301,
-      "total": 3511
+      "refs": 3126,
+      "total": 3336
     },
     "skill:ship": {
-      "own": 2785,
-      "refs": 17788,
-      "total": 20573
+      "own": 2776,
+      "refs": 17782,
+      "total": 20558
     },
     "skill:shutdown": {
-      "own": 1012,
-      "refs": 3977,
-      "total": 4989
+      "own": 1015,
+      "refs": 3953,
+      "total": 4968
     },
     "skill:spec": {
-      "own": 3839,
-      "refs": 15329,
-      "total": 19168
+      "own": 3849,
+      "refs": 15218,
+      "total": 19067
     },
     "skill:spike": {
-      "own": 812,
-      "refs": 2682,
-      "total": 3494
+      "own": 726,
+      "refs": 2767,
+      "total": 3493
     },
     "skill:standards": {
       "own": 113,
@@ -185,18 +184,18 @@
     },
     "skill:tighten": {
       "own": 4269,
-      "refs": 14366,
-      "total": 18635
+      "refs": 14290,
+      "total": 18559
     },
     "skill:tracker": {
-      "own": 1095,
-      "refs": 3640,
-      "total": 4735
+      "own": 1116,
+      "refs": 3618,
+      "total": 4734
     },
     "skill:whiteboard": {
       "own": 1344,
-      "refs": 10058,
-      "total": 11402
+      "refs": 10044,
+      "total": 11388
     }
   }
 }

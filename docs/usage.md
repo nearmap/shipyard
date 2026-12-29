@@ -28,7 +28,7 @@ Every other command checks the tracker is genuinely usable — configured *and* 
 
 `/sy:plan` interviews you through `AskUserQuestion`, one question or a small batch at a time, maps the code with read-only agents, and writes a living roadmap onto a single Epic: the goals in its body, the whole current plan in its newest `# Current plan` comment. Work becomes direct child tasks, each one PR, spike or report; at most a configured cap (`plan.max_active_tasks`) are active at once, and everything further out stays as text. The roadmap's shape always goes through a bounded debate (`sy:debate`) first, and you steer the disagreement. It ends with a table of the active tasks, what each is, its status, and the command that starts it: `/sy:spec` or `/sy:doit` for a PR, `/sy:spike` for a question the plan waits on, `/sy:report` when the output is the delivery.
 
-Re-enter later with `/sy:plan <epic>` to read what shipped since the last checkpoint and reshape the roadmap. You run `/sy:plan` when you start an objective and whenever the roadmap needs revisiting — not once per task.
+Re-enter later with `/sy:plan <epic>` to read what shipped since the last checkpoint and reshape the roadmap. Run it whenever the roadmap needs revisiting. `/sy:plan <room link> E2` plans an epic a planning room agreed.
 
 ## 2. Spec
 

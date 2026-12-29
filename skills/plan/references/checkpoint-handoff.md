@@ -2,11 +2,11 @@
 
 ## Epic body = goals
 
-The body holds the North Star, constraints, what is out of scope, a link to the repository's roadmap doc when it has one, and the line "The current plan is the newest `# Current plan` comment." Edit it only when one of those changes, or to drop an old map or pointer after the checkpoint that carries the plan is posted and read back. Either edit is a full rewrite the user approves first.
+The body holds the North Star, constraints, what is out of scope, a link to the repository's roadmap doc when it has one, any `Room:` line, and the line "The current plan is the newest `# Current plan` comment." Edit it only when one of those changes, or to drop an old map or pointer after the checkpoint that carries the plan is posted and read back. Either edit is a full rewrite the user approves first.
 
 ## Checkpoint = the whole current plan
 
-Each planning run that changes the plan posts one comment. Re-entry reads nothing older than the newest, so carry forward everything still true, never point at an earlier one, and shorten it rather than split it when it is over the size limit. `human` opens with `# Current plan (checkpoint <n>, <date>)`, then holds, in short plain lines, after a `/sy:tighten` pass:
+With a `Room:` line, first save its answers per `${CLAUDE_PLUGIN_ROOT}/skills/colab/references/planning.md`. Re-entry reads nothing older than the newest, so carry forward everything still true, never point at an earlier one, and shorten it rather than split it when it is over the size limit. `human` opens with `# Current plan (checkpoint <n>, <date>)`, then holds, in short plain lines, after a `/sy:tighten` pass:
 
 - what changed and why: what shipped, and what retrospectives, usage and verdicts taught you;
 - the active set, in order (≤ the resolved `plan.max_active_tasks` cap, per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/config-values.md`): key, outcome, kickoff line;

@@ -24,8 +24,8 @@ Every item in a room is a heading with a reference and a title, then its fields,
 - One plain sentence comes next. It is optional for facts, axioms and words.
 - The fields are one unbroken list of `- <Label>: <value>` lines. Anything after the list is free: longer reasons, tables, and a toggle headed "For agents".
 - A list of references is separated by commas. Link each one to its item's heading where the item exists. The doc server does not check that a link lands, so take the id from a read. A reference to an item added in the same batch stays bare; link it in the next batch.
-- A `Yes` line is `- Yes: <name>, <date>, rev <n>: "<their words>"`.
-- State changes are direct edits. A suggestion is not part of the text until someone accepts it.
+- A `Yes` line is `- Yes: <name>, <date>, rev <n>: "<their words>"`. Straight and curly quotes are both right: the doc server turns them curly.
+- State changes are direct edits.
 - The last two lines of the tab are `Checked to: rev <n>` and `End of room.` New items go above them.
 
 ## Example
@@ -34,6 +34,7 @@ Every item in a room is a heading with a reference and a title, then its fields,
 # One place to see when each branch is open
 
 Goal: anyone can see today's opening hours for all six library branches in one place.
+
 Join with `/sy:colab <this doc's link>`.
 
 ## Questions
@@ -54,7 +55,7 @@ Every branch edits the same calendar, and the site reads it.
 - For: [F1](#k7.12), [A1](#k7.30)
 - Against: [F2](#k7.18)
 - Yes: Ana, 12 March, rev 41: "one calendar is fine, we stop keeping our own"
-- Yes: Ben, 13 March, rev 44: "yes, as long as I can still close early"
+- Yes: Ben, 13 March, rev 44: "yes, one calendar works for us"
 
 ### Q1b A form each branch fills in
 

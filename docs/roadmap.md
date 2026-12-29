@@ -35,7 +35,7 @@ The vision is in [`docs/vision.md`](vision.md), and the goals (P1 to P6, T1 to T
 
 - Spec and ship are the core at the bottom layer: every task ends in a spec that ship can build. Above them, work is planned in layers: colab shapes epics, `/sy:plan` creates tasks, and spike or MVP harvests create more tasks. doit, prototype first and an evolving stack are other paths to a shippable spec.
 - The core/workflow split stays inside one `sy` plugin, with internal layers. The validator enforces the direction of dependency.
-- `/sy:colab` and `/sy:whiteboard` both stay: several people agree what to build in a colab room, and a whiteboard works out one problem. Joining a colleague's spec is a colab mode, not a separate skill.
+- `/sy:colab` and `/sy:whiteboard` both stay for now: several people agree what to build in a colab room, and a whiteboard works out one problem. Joining a colleague's spec is a colab mode, not a separate skill.
 - Every `/sy:doit` run has a tracker ticket. doit creates one when none exists.
 - Shared specs are drafted in a spec store. Claude Docs is the first backend. At sign-off, a frozen export goes to the record store.
 - Handover records live in a record store, not in the code repo. The store is a thin seam with the tracker seam's pattern, so each team keeps the store it already uses. The default adapter is the tracker: a versioned attachment on the issue, plus a comment with the human summary and a pointer. A git-folder adapter keeps records as files at fixed paths. Agents fetch a record by ID when they need it. Living knowledge of the system stays in the codebase.
@@ -172,7 +172,7 @@ Status: started. `/sy:colab`'s shaping mode has shipped, on a Claude Doc. The re
 
 - Goal: two or more people, each working through their own Claude on their own machine, can work a problem, a brief or a spec together, and nobody re-explains context by hand. Serves P1, P4, T1.
 - Build `/sy:colab`'s join mode for specs (see § Planned paths). Start from the smallest protocol that already worked between two people. It builds on the working context from Phase 6a.
-- Save a room's settled answers as a tracker attachment when a plan is signed off, until Phase 6a's record store holds them.
+- Save a room's settled answers when a plan is signed off (see § Planned paths).
 - Add a spec-store seam; Claude Docs is the first adapter. Pin a doc version at each sign-off; ship builds from a frozen export.
 - Show on each comment whether a person or an agent wrote it, and whose agent. Only a person approves.
 - Pilot the context pack: one writer, used on real work.

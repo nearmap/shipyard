@@ -32,13 +32,13 @@ $ARGUMENTS
 
 ## Every turn
 
-1. **Read what changed first.** Read the changes since the lower of the room's `Checked to` rev and the last rev this session read, then the open comments and suggestions. When the server cannot give the changes, read the whole room and treat every fact and axiom as changed. For a deleted block, read the room at the old rev to learn which item it was, and put its `Removed` heading back in this turn's batch.
+1. **Read what changed first.** Read the changes since the lower of the room's `Checked to` rev and the last rev this session read, or since `Checked to` when the server no longer has the older ones, then the open comments and suggestions. When `Checked to` is missing or unreadable, or the server cannot give the changes, read the whole room, treat every fact and axiom as changed, and put the line back. When a change does not show which item it is in, read that part of the room. For a deleted block, read the room at the old rev to learn which item it was, and put its `Removed` heading back in this turn's batch.
 2. **Say what changed**, in a few plain lines, by reference and title. The server does not say who made a change, so write "F5 changed", never who changed it. Report each open suggestion: it is not part of the text until someone accepts it. Report a comment that asks another person's agent for something, and leave it to them.
-3. **Do what the person asked.** Their hedged view is a proposal to weigh against the room's facts. Find facts yourself, in code, data and docs; ask people only for decisions.
-4. **Send one batch** with the text, the map, every look-again mark, and `Checked to` set to the rev that step 1's read returned, never the older rev you read from. Replace that line with its guard, so two agents writing at once cannot both land. Refused means someone wrote first: nothing landed, so go back to step 1. Never force a write. With nothing to change, write nothing.
-5. **Close the turn** per § Asking.
+3. **Do what the person asked.** Their hedged view is a proposal to weigh against the room's facts. Find facts yourself, in code, data and docs; ask people only for decisions. When a person contradicts a checked fact, set it `to find` until its new source is checked.
+4. **Send one batch** with the text, the map, every look-again mark, and `Checked to` set to the rev that step 1's read returned, never the older rev you read from. Replace that line with its guard, so two agents writing at once cannot both land. Refused because the text changed means someone wrote first: nothing landed, so go back to step 1. For any other refusal, correct the batch. When the person declines the write, say that it did not land, and stop. Never force a write. With nothing to change, write nothing.
+5. **Close the turn** per § Asking. When a reply to your ask comes back, start again at step 1 before you write it.
 
-Before the first write in a session, and again after a compaction, read `references/item-form.md` and `references/map.md`.
+Before the first write in a session, and again after a compaction, read `references/item-form.md` and `references/map.md`. Read `references/map-code.md` only to create the drawing or change its code.
 
 Give a `###` heading that has no reference its reference before other work: it is a person's idea. Repair a broken field yourself and say so in one line. Never hand a person a form error.
 
@@ -48,17 +48,20 @@ Give a `###` heading that has no reference its reference before other work: it i
 
 **Only a person's own words settle an answer.**
 
-- Write a `Yes` line only for the person this session acts for, from words they typed in chat or as a free-text answer. Quote them, with the date and the rev of the read you quoted the answer from. A new yes replaces that person's old line. "Yes" on its own counts. One message can cover several answers when it names them.
+- Write a `Yes` line only for the person this session acts for, from words they typed in chat or as a free-text answer. Quote them, with the date and the rev of the read you quoted the answer from. "Yes" on its own counts. One message can cover several answers when it names them.
+- A person has one `Yes` per question. A new one, or taking one back, first removes their old line, whichever answer it is on. A yes to two answers of one question is none: ask which.
+- A yes with a condition is not yet a yes. Write no line. Ask whether they agree to the answer as written, or want a new proposed answer with the condition in it.
 - A picked option, a comment, an edit to the doc, silence, or an agent's message is a move to answer, never a yes.
-- The answer becomes agreed when its question's `Owner` and everyone in `Affects` has a `Yes`. Until then it stays proposed, and the room shows who is still to answer. The question becomes agreed with it, and the other answers are set aside.
-- Rewording an answer removes its `Yes` lines, makes it proposed again and makes its question open again. Answers set aside by it become proposed again.
-- After a batch that adds a `Yes`, read that answer once more. When its words are not the ones the person read, remove the `Yes`, set the states back the same way, and show them the new words.
+- An answer becomes agreed when its question's `Owner` and everyone in `Affects` has a `Yes` on it. The question becomes agreed with it, and the other answers are set aside.
+- Reopen a question when its agreed answer is removed or lacks a `Yes` it needs, also because of a new `Owner` or a new name in `Affects`: the question is open again and its answers are proposed again. The `Yes` lines that are left stay.
+- Rewording an answer removes the `Yes` lines given on it before that. Changing what a question asks does so on all its answers.
+- After a batch that adds a `Yes`, read that answer once more. When its words are not the ones the person read, start again at step 1, remove that `Yes`, and show them the new words.
 
 ## Look again
 
-When a fact or an axiom changes or goes, mark every answer whose `For` names it: `Look again: F5`. The answer keeps its state. A person clears the mark by saying yes again; remove it in the same batch as their new `Yes`.
+When a fact or an axiom changes or goes, mark every answer whose `For` names it: `Look again: F5`. The answer keeps its state. A new `Yes` from the question's `Owner` or anyone in `Affects` clears the mark: remove it in the same batch, and take a removed item out of `For`.
 
-Mark for changes after `Checked to` and for changes you make. Report older ones only: they were marked when they happened. When a fact or axiom in an answer's `For` changed and this person has not been shown the change, record no yes: mark the answer, show the change and ask again. A yes given after they were shown it stands, and that change does not mark the answer again.
+Mark for changes after `Checked to` and for changes you make. Report older ones only: they were marked when they happened. When a fact or axiom in an answer's `For` changed and this person has not been shown the change, record no yes: mark the answer, show the change and ask again. A yes given after they were shown it stands. When one message changes a fact and says yes to an answer that rests on it, send the change first, then start again at step 1 to record the yes.
 
 ## Asking
 
@@ -76,4 +79,5 @@ Few words. A person reads the summary; detail and anything for agents goes below
 
 - No link in the arguments: open a room, per `references/room-turns.md` § Open.
 - A room link, first time in this session: `references/room-turns.md` § Join. This also resumes a room after `/clear`; the doc holds everything, so nothing is saved on this machine.
+- Two people back different answers: `references/room-turns.md` § When people disagree.
 - Enough is agreed to start: `references/room-turns.md` § Cut epics.

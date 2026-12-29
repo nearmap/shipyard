@@ -3,8 +3,8 @@
 ## Open
 
 1. Say the goal back in one sentence: what will be true when this is done, and for whom. Ask who else is affected. Continue when the person confirms.
-2. Look for work already done or under way, in the code, the docs and any room the person names.
-3. Create the doc, private, titled with the goal. Write the goal, the join line, the first questions with an `Owner` and `Affects`, the person's ideas as proposed answers, and the facts found so far, each with its source. Put the map above the first question. Then read the doc back once, and send one batch that links the references and sets `Checked to` to that read's rev.
+2. Look for work already done or under way, in the code, the docs and any room the person names. Send a broad search of code or docs to `sy:sweep`.
+3. Create the doc, private, titled with the goal. Write the goal, the join line, the first questions with an `Owner` and `Affects`, the person's ideas as proposed answers, and the facts found so far, each with its source. Then read the doc back once, and send one batch that links the references, puts the doc's link in the join line, places the map, and adds `Checked to` with that read's rev.
 4. Look at a picture of the map, per `references/map.md`.
 5. Give the link. Tell the person to share it themselves, with edit access, and that others join with `/sy:colab <link>`.
 
@@ -13,8 +13,8 @@ Start with two to five questions. One that depends on another says so in its fir
 ## Join
 
 1. Read the room. When it does not open, it may be private or gone, and the two look the same: ask the person to get access from whoever sent it, and stop. With view access only, catch the person up and say what needs edit access.
-2. Ask who the person is when no `Owner`, `Affects` or `Yes` name is clearly theirs. A new person is added to `Affects` where they say a question affects them. On an agreed question, a new name in `Affects` or a new `Owner` makes the answer proposed and the question open until that person says yes.
-3. Find where they left off: the rev in their newest `Yes`. With none, treat the whole room as new.
+2. Ask who the person is when no `Owner`, `Affects` or `Yes` name is clearly theirs. A new person is added to `Affects` where they say a question affects them.
+3. Find where they left off: the rev in their newest `Yes`, and read the changes since it. With none, treat the whole room as new.
 4. Do step 1 of `SKILL.md` § Every turn, so that changes since `Checked to` are marked. Its step 2 is this catch-up, in this order: the goal in one line; what was settled, changed or marked look again since then, and the rev you counted from; what waits on them; what waits on others.
 5. Go on with steps 3 to 5 of that section: ask what waits on them. Their own ideas go in as proposed answers, beside the ones there, never over them.
 
@@ -26,13 +26,13 @@ Write both answers under the question, each with what it rests on. Find the fact
 
 ## Cut epics
 
-Do this when the answers an epic needs are agreed. An epic resting on a proposed or look-again answer stays `not ready`.
+Do this when the answers an epic needs are agreed. A new epic resting on a proposed or look-again answer starts `not ready`.
 
-- One result a person can check, and one owner, by name, who said yes to owning it.
+- One result a person can check, and one owner, by name. Quote their yes to owning it below the fields.
 - About one epic for each person, never more than two each.
 - Two to seven steps, as text. Each step is about one PR.
 - Everything further out goes in Later, as one line each.
 
 These sizes are starting values. Say when an epic is over them, and carry on.
 
-An epic is `ready` when its answers are agreed, none is marked look again, and it has an owner, a result and a next step. It goes back to `not ready` in the batch that marks or reopens one of its answers. Only the next step becomes tasks, at most the resolved `plan.max_active_tasks`. The owner takes the epic to `/sy:plan`, and updates its state on their next turn here.
+An epic becomes `ready` in the batch that leaves all its answers agreed and none marked look again, once its owner has said yes to owning it and it has a result and a next step. A `ready` epic goes back to `not ready` in the batch that leaves one of its answers marked or not agreed. A `building` or `done` epic keeps its state: list it as waiting on its owner. The owner takes the epic to `/sy:plan`, and updates its state on their next turn here.

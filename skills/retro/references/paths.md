@@ -2,11 +2,11 @@
 
 ## Planned paths
 
-These are the paths Shipyard is building toward. Work that fits one of them is not a gap; it is a path not built yet.
+These are the paths Shipyard is building toward. Work that fits one of them is not a gap: the path is built, or still to be built.
 
 - **`/sy:colab`**: two or more people and their agents work a problem, a brief or a spec in a shared space. Any person can lead, and the lead can switch. It writes no production code. It has three modes:
-  - *Problem mode* (planned; `/sy:whiteboard` does this today): work one fuzzy problem out to a decision record.
-  - *Shaping mode* (built, on one Claude Doc): shape a broad objective into one or more epics for `/sy:plan`. Each question holds the proposed answers and the facts they rest on, and an answer is agreed only in the words of the people it affects. Its settled answers go to a tracker attachment when a plan is signed off (planned), until the record store exists; a room that reaches no plan keeps them in the doc.
+  - *Problem mode* (undecided; `/sy:whiteboard` does this today): work one fuzzy problem out to a decision record.
+  - *Shaping mode* (built, on one Claude Doc): shape a broad objective into one or more epics for `/sy:plan`. Each question holds the proposed answers and the facts they rest on, and an answer is agreed only in the words of the people it affects. Its settled answers go to a tracker attachment when a plan is signed off (planned), until the record store exists; a room that reaches no plan has no ticket to attach them to, so they stay in the doc.
   - *Join mode* (planned): a colleague and their agent review one spec. A catch-up brief, built from the working context, comes first, then questions, then gaps backed by code or a rule. Agents settle what evidence can settle; people make the value judgements.
   - Hand-offs: `/sy:plan` from shaping mode. The planned modes add `/sy:spec`, `/sy:doit`, `/sy:spike`, `/sy:mvp`, or a record with no hand-off.
 - **`/sy:spike`** answers a question, a new idea's or a roadmap's, with throwaway work and ends in an evidence record. Research that ends in an evidence record, with or without a spike, fits this path.

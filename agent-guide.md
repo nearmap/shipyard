@@ -13,7 +13,7 @@ Shipyard is a Claude Code plugin that runs a `plan → spec → ship` delivery l
 - **Doit**: `/sy:doit` writes a short spec for one small, low-risk task, takes one sign-off, posts it as the Task's plan, and runs `/sy:ship` unchanged in the same session. It usually runs the debate and the spec-gate review at a lower effort (chosen within `spec.review_effort`), and routes to `/sy:spec` when the surface is too large to read directly, an open decision cannot yet be put as named candidates, or the work needs more than one PR; no-PR work goes to `/sy:report` or `/sy:spike`.
 - **Ship**: `/sy:ship <task>` builds the plan in its own worktree, gets CI green, and runs `sy:gate` — an independent reviewer in an isolated read-only checkout, that must refute-test every bug candidate before reporting it. Head, CI-green, and reviewed commits must converge before it stops.
 - **Whiteboard**: `/sy:whiteboard` works a fuzzy problem out with the user on one Claude whiteboard before any spike, plan or spec. It reads the board every turn, records a decision only from the user's chat answer, and never writes to the tracker.
-- **Colab**: `/sy:colab` opens or joins one Claude Doc where people and their agents agree what to build. Only a person's words settle an answer. No tracker writes.
+- **Colab**: `/sy:colab` opens or joins one Claude Doc where people and their agents agree what to build. Only a person's words settle an answer. It never uses the tracker, so it works before `/sy:init-repo`; `docs/usage.md` § Supporting commands lists what it needs.
 - **MVP**: `/sy:mvp` builds a working MVP fast on a branch that never merges, skipping spec, gate, and merge standards and recording every shortcut. At harvest its head commit is pinned and decomposed into PR-sized tasks that go through the normal spec → ship loop.
 - **Report**: `/sy:report` runs an analysis that ends in a report, a dashboard or a dataset: a brief the user approves, cards, then layers, each checked by adversarial readers before the user comments.
 - **Merge**: never automatic. The user's explicit word is required every time.
@@ -42,7 +42,7 @@ claude plugin install sy@shipyard                     # global (default): every 
 cd /path/to/shipyard && ./install.sh
 ```
 
-Required tools: Claude Code ≥ 2.1.358 (`docs/installation.md` says what an older version does), Python 3.12+ on PATH as `python`, `gh` ≥ 2.94.0 authenticated (every tracker uses it for PRs/CI). Jira additionally needs `acli`.
+Required tools: Claude Code ≥ 2.1.358 (`docs/installation.md` says what an older version does), Python 3.12+ on PATH as `python`, `pixi`, `gh` ≥ 2.94.0 authenticated (every tracker uses it for PRs/CI). Jira additionally needs `acli`.
 
 ## Configuring a repo
 
@@ -64,7 +64,7 @@ Optional settings worth knowing: `models.tiers.frontier` (default `fable`) is wh
 
 Verify any setup with the `sy` server's config tools — `get_config {}` for every value plus the layer it came from, `validate_config {}` for every problem, each naming its key and layer. If the plugin is not loaded in this session yet, `./install.sh` from the checkout does both on the way through.
 
-If the user chose `project` scope above and wants every collaborator to get Shipyard on clone without each person running `marketplace add` themselves, add `extraKnownMarketplaces` alongside `enabledPlugins` — see `docs/installation.md`'s "Choose an install scope" for the exact JSON and its caveats (each collaborator still confirms the install themselves; there is no zero-touch path).
+If the user chose `project` scope above and wants every collaborator to get Shipyard on clone without each person running `marketplace add` themselves, add `extraKnownMarketplaces` alongside `enabledPlugins` — see `docs/installation.md`'s "Choose an install scope" for the exact JSON.
 
 ### Ad-hoc setup questions: look it up, don't answer from memory
 
@@ -72,12 +72,12 @@ The user will ask setup questions mid-onboarding that this guide doesn't cover �
 
 ### Ask before you explore
 
-Ask the tracker and its identifiers up front (see step 2 below) — they're things the user already knows, and answering them costs nothing. Once the plugin is loaded, step 4 hands the rest to `/sy:init-repo`, which is where the remaining discovery actually happens: the tracker's *actual* lifecycle values (column/status names, GitHub's `Type`/`Status` field options), since the user may not recall a board's exact spelling. That discovery means querying the tracker (`gh project view`/`gh project field-list`, `acli jira project view`, and similar), which can return large listings, plus possibly checking the target repo for an existing `.claude/settings.json`. Hand a board listing or a multi-file survey to a subagent (`Explore`, or a plain `general-purpose` `Agent` dispatch) scoped to exactly the tracker and project/board the user named, returning just the resolved values, because those listings are large; one short lookup runs inline. Asking first, rather than exploring blind, is what makes the subsequent discovery a single targeted lookup instead of an open-ended probe — true whether this guide's session or `/sy:init-repo` is the one doing it.
+Ask the tracker and its identifiers up front (see step 2 below) — they're things the user already knows, and answering them costs nothing. Once the plugin is loaded, step 4 hands the rest to `/sy:init-repo`, which is where the remaining discovery actually happens: the tracker's *actual* lifecycle values (column/status names, GitHub's `Type`/`Status` field options), since the user may not recall a board's exact spelling. That discovery means querying the tracker (`gh project view`/`gh project field-list`, `acli jira project view`, and similar), which can return large listings, plus possibly checking the target repo for an existing `.claude/settings.json`. Hand a board listing or a multi-file survey to a subagent (`Explore`, or a plain `general-purpose` `Agent` dispatch) scoped to exactly the tracker and project/board the user named, returning just the resolved values, because those listings are large; one short lookup runs inline.
 
 ## First-run walkthrough
 
 1. Give the user a short pitch — 2-3 sentences, not a wall of text. Don't paste "What Shipyard is"/"Concept model" at them verbatim; those sections are your background, not user-facing copy. For example: *"Shipyard turns an objective into a merged, independently-reviewed PR: plan a roadmap once, then per task it drafts a plan you approve, builds it, and gets an adversarial review before you merge — with the whole trail recorded on your tracker (Jira or GitHub Projects)."*
-2. Before doing anything else, ask the user in one batched `AskUserQuestion` call, never a prose list of questions: which tracker (Jira or GitHub Projects), install scope (this repo only, or global — see "Installing"), and the identifiers only they know — Jira site/project key/email, or GitHub Projects owner/number. Nothing below should start until these are answered.
+2. Before doing anything else, ask the user in one batched `AskUserQuestion` call, never a prose list of questions: which tracker (Jira or GitHub Projects), install scope (this repo only, or global — see "Installing"), and the identifiers only they know — Jira site/project key/email, or GitHub Projects owner/number. Nothing below should start until these are answered. With no tracker yet and `/sy:colab` wanted first, ask only the scope, do step 3, check that a new session has the Claude Docs tools, and have the user type `/sy:colab <goal>`. `validate_config`'s tracker errors are expected; steps 4-8 wait until they pick a tracker.
 3. Load the plugin per the chosen scope (Installing, above).
 4. Hand the rest of setup to the plugin's own wizard: `/sy:init-repo`, seeded with what step 2 already answered so it never re-asks. If the newly loaded plugin's commands aren't available in this session yet, say so and start a fresh one (`claude -n "init shipyard" "/sy:init-repo"`) rather than improvising the discovery/write steps by hand — `/sy:init-repo` discovers the board's actual lifecycle values, writes `.shipyard/config.json` and `config.local.json` split correctly between shared and personal, and proves the result live before declaring success, which this guide alone cannot do.
 5. Name a session and start the loop: `claude -n "plan <objective>" "/sy:plan <objective>"`.
@@ -89,7 +89,9 @@ Ask the tracker and its identifiers up front (see step 2 below) — they're thin
 
 Once the plugin is loaded, a question about Shipyard itself — not the recipes below, but anything else, like "what setting controls the gate model" — is `/sy:help <question>`, not a guess from memory: it reads `docs/configuration.md`, this guide, and the relevant skill/agent files, and cites its source.
 
-- Any command stops immediately with a named `## Action needed` block, before doing any real work: that's the tracker preflight — config is missing or present-but-dead (revoked token, login never done, wrong project key). The message names the exact gap; the fix is usually re-running `/sy:init-repo`, or (for a teammate joining an already-configured repo) just exporting their own personal credential in the environment.
+- A command that uses the tracker stops immediately with a named `## Action needed` block, before doing any real work: that's the tracker preflight — config is missing or present-but-dead (revoked token, login never done, wrong project key). The message names the exact gap; the fix is usually re-running `/sy:init-repo`, or (for a teammate joining an already-configured repo) just exporting their own personal credential in the environment.
+- `/sy:colab` stops and names a missing tool: the session has no Claude Docs tools. They come with a claude.ai login, not an API key or a third-party provider, and `/mcp` lists them. A room that will not open is private or gone: ask whoever sent the link for edit access.
+- `/sy:colab` asks for approval on every write: in `/permissions`, allow the doc server's `batch` and `update` tools (`mcp__<server>__batch`). That covers every doc the user can edit, and an organization's `ask` setting still wins.
 - `/sy:ship` refuses to build: the plan's base commit has drifted from `default_branch` — re-run `/sy:spec` to refresh it.
 - The reviewer seems to be running the wrong model: check `CLAUDE_CODE_SUBAGENT_MODEL` isn't set — it outranks the per-invocation model parameter when `CLAUDE_CODE_SUBAGENT_MODEL_FORCE=1`, and silently reroutes every agent off whatever the resolver decided. `validate_config` and `./install.sh` both fail on it. Otherwise call `agent_model {"name": "gate"}`, which reports the resolved model, what config asked for, and whether a floor clamped it.
 - A tracker verb is missing or behaves oddly: it belongs in `skills/tracker/<name>/ADAPTER.md` — never in a core skill or agent.
@@ -105,5 +107,3 @@ Once the plugin is loaded, a question about Shipyard itself — not the recipes 
 - Task/issue IDs (`PROJ-123`, `#123`) pass straight through to the tracker — don't reformat or reinterpret them.
 - The highest execution plan version on a task is the plan, and no posted comment is edited — flag that a new `/sy:spec` run supersedes an existing unshipped plan rather than stacking silently.
 - This is a Claude Code plugin: install it with `claude plugin` / `--plugin-dir`, never by copying or symlinking files into `~/.claude`.
-- For a persistent install, ask whether it should be scoped to this repo or global before running `claude plugin install` — don't default to `--scope user` (global) silently; see "Installing" above.
-- Open with a short pitch, not the full "What Shipyard is"/"Concept model" text — those sections are your reference, not a script to recite.

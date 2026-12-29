@@ -72,6 +72,12 @@ To ask for a yes, put the answer's full wording in the question and end with: to
 
 List what waits on other people by reference and title, with no question mark. Then give the room's link, and say that `/clear` is safe and `/sy:colab <link>` resumes.
 
+## Recycle
+
+- Boundary: at the end of a turn, after its write and check.
+- Checkpoint: none. The doc holds everything, so nothing is saved on this machine.
+- Resume: `/sy:colab <link>`.
+
 ## Writing
 
 Few words. A person reads the summary; detail and anything for agents goes below the fields. Room text follows the `text.reader` setting, resolved per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/config-values.md`, and the repository's glossary per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/glossary.md`. A word two people use for two things gets a `W` item each before the talk goes on.
@@ -79,6 +85,6 @@ Few words. A person reads the summary; detail and anything for agents goes below
 ## Where next
 
 - No link in the arguments: open a room, per `references/room-turns.md` § Open.
-- A room link, first time in this session: `references/room-turns.md` § Join. This also resumes a room after `/clear`; the doc holds everything, so nothing is saved on this machine.
+- A room link, first time in this session: `references/room-turns.md` § Join. This also resumes a room after `/clear`.
 - Two people back different answers: `references/room-turns.md` § When people disagree.
 - Enough is agreed to start: `references/room-turns.md` § Cut epics.

@@ -84,7 +84,7 @@ cd /path/to/shipyard
 ./install.sh
 ```
 
-The preflight fails hard when `pixi` is missing — for every tracker, since the MCP server launches as `pixi run sy-server` — and then pre-warms that environment with `pixi install --locked`, which fails rather than re-resolving if this checkout's `pixi.lock` and `pyproject.toml` have drifted apart. It then validates the resolved configuration through the same resolver the `validate_config` tool uses and stops on any configuration error — except when tracker settings are all that is missing, where it prints a note and carries on, since `/sy:help` never reads the tracker — and prints the resolved configuration — the `get_config {}` report, as JSON — so you can see each value and the layer it came from. It fails hard when `CLAUDE_CODE_SUBAGENT_MODEL` is set, which outranks the per-invocation model parameter when `CLAUDE_CODE_SUBAGENT_MODEL_FORCE=1`, and would reroute the reviewer — and warns non-fatally when a tool the configured tracker needs is missing, except with `"tracker": "github"`, where a missing `gh` is a hard error.
+The preflight fails hard when `pixi` is missing — for every tracker, since the MCP server launches as `pixi run sy-server` — and then pre-warms that environment with `pixi install --locked`, which fails rather than re-resolving if this checkout's `pixi.lock` and `pyproject.toml` have drifted apart. It then validates the resolved configuration through the same resolver the `validate_config` tool uses and stops on any configuration error — except when tracker settings are all that is missing, where it prints a note and carries on, since `/sy:help` and `/sy:colab` never read the tracker — and prints the resolved configuration — the `get_config {}` report, as JSON — so you can see each value and the layer it came from. It fails hard when `CLAUDE_CODE_SUBAGENT_MODEL` is set, which outranks the per-invocation model parameter when `CLAUDE_CODE_SUBAGENT_MODEL_FORCE=1`, and would reroute the reviewer — and warns non-fatally when a tool the configured tracker needs is missing, except with `"tracker": "github"`, where a missing `gh` is a hard error.
 
 ## Required tools
 
@@ -107,7 +107,7 @@ Run `claude update`, then install or update Shipyard again. If the `stable` chan
 
 ## Next steps
 
-- Run `/sy:init-repo` for an interactive walkthrough of the configuration below — it asks only for what your `.claude/settings.json` doesn't already have, so a teammate joining an already-configured repo answers a short exchange, not a full interview.
+- Run `/sy:init-repo` for an interactive walkthrough of the configuration below — it asks only for what your `.shipyard/config.json` doesn't already have, so a teammate joining an already-configured repo answers a short exchange, not a full interview.
 - [`configuration.md`](configuration.md) — configure a repo by hand (tracker choice, column names, per-agent models) — what `/sy:init-repo` writes for you.
 - [`github-setup.md`](github-setup.md) — one-time GitHub Projects board and field setup (GitHub tracker only).
 - [`usage.md`](usage.md) — the day-to-day `plan → spec → ship` loop.

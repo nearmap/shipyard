@@ -2,7 +2,7 @@
 
 One-time setup for the GitHub tracker adapter (`"tracker": "github"`). After it, `/sy:plan`, `/sy:spec`, and `/sy:ship` drive the board through the `sy` MCP server's canonical verbs — you never touch GraphQL or node IDs by hand.
 
-**No organization is required.** Shipyard drives issue **Type** and **Status** as Projects v2 single-select fields, which work identically on a personal (user-owned) project and an org project. It does not use GitHub's native `issue_type` (org-only) or labels. Sub-issues, dependencies, comments, and the board all work on GitHub Free for a personal private repo. This is the same setup whether the board is owned by `@me` (a user) or an org — only the `--owner` value differs.
+**No organization is required.** Shipyard drives issue **Type** and **Status** as Projects v2 single-select fields, which work identically on a personal (user-owned) project and an org project. It does not use GitHub's native `issue_type` (org-only) or labels. Sub-issues, dependencies, comments, and the board all work on GitHub Free for a personal private repo. A personal private project cannot be moved into a Free org, and does not need to be. This is the same setup whether the board is owned by `@me` (a user) or an org — only the `--owner` value differs.
 
 Prerequisites: `gh` ≥ 2.94.0 (`gh --version`) and `gh auth status` with `project` + `read:project` scopes (`gh auth refresh -s project,read:project` if missing).
 
@@ -20,7 +20,7 @@ Note the `number` — it is the `<number>` in `tracker_config.project` below.
 
 Shipyard drives **five** lifecycle columns — `backlog`, `ready`, `in-progress`, `in-review`, `done` — but you choose the option **names**. Several roles can share one option; `done` needs its own. A fresh board defaults to only `Todo/In Progress/Done`; to give each role its own, use for example `Backlog, Ready, In progress, In review, Done`. (GitHub's standard board template already uses exactly these.) Editing options is a web-UI action: open the board → click the **Status** column header → **Edit values**.
 
-You point Shipyard at whatever you named them via env vars in step 5 (matching is case-insensitive), so there is no need to rename an existing board. Docs: [About single-select fields](https://docs.github.com/en/issues/planning-and-tracking-with-projects/understanding-fields/about-single-select-fields).
+You point Shipyard at whatever you named them in step 5 (matching is case-insensitive), so there is no need to rename an existing board. Docs: [About single-select fields](https://docs.github.com/en/issues/planning-and-tracking-with-projects/understanding-fields/about-single-select-fields).
 
 ## 3. Add a `Type` single-select field with options `Epic`, `Task`, `Bug`
 
@@ -42,11 +42,9 @@ The adapter relies on native done-transitions (the asymmetry vs Jira). On a new 
 
 Docs: [Using the built-in automations](https://docs.github.com/en/issues/planning-and-tracking-with-projects/automating-your-project/using-the-built-in-automations). `/sy:ship` also calls `set-status ... done` for parity, so a board without these does not break.
 
-## 5. Set the config in the repo's `.claude/settings.json`
+## 5. Set the config in the repo's `.shipyard/config.json`
 
-Put this in the repo's `.claude/settings.json` `env` block — it is per-repo, so different repos on the same machine can use different boards and column names:
-
-`.shipyard/config.json`:
+It is per-repo, so different repos on the same machine can use different boards and column names:
 
 ```json
 {
@@ -81,9 +79,3 @@ validate_config {}
 That is a tool call, not a terminal command: run `/sy:config` in a session to get the same report with explanation, or ask the agent to call it. From a checkout of the plugin, `./install.sh` also validates the resolved configuration on the way through.
 
 Then call the `preflight` verb, which is the live half: it proves `gh` is authenticated and that Projects v2 is actually reachable with this credential, not just that config is present. Once it succeeds, `docs/smoke_mcp.py` exercises every canonical verb end to end (it creates real issues; see the script header for the opt-in and the cleanup switch).
-
----
-
-## Note on organizations and native issue types
-
-If you already have an org, an org-owned board works the same way — just set `tracker_config.project=<org>/<number>`. The project `Type` field (not GitHub's native, org-only `issue_type`) is what makes that possible: behaviour is identical either way, so a personal private project — which cannot be moved into a Free org — is fully supported too.

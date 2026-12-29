@@ -18,7 +18,7 @@ The trailing argument is the first prompt, so the session opens straight into th
 /sy:init-repo
 ```
 
-Every other command checks the tracker is genuinely usable — configured *and* live, not just present — as its first step, and stops with a named `## Action needed` block if it is not. `/sy:init-repo` is the fast path to fixing that: it reads whatever config already resolves, names any leftover `SY_*` variable still waiting to be retired by hand, asks only for what is actually missing, and writes each value to the right layer. On a repo someone already configured, joining it is usually just exporting your own credential; on a brand-new repo, it is the full interview. See [`configuration.md`](configuration.md) for what every value means and where it's allowed to live.
+Every command that uses the tracker first checks that it is configured *and* live, and stops with a named `## Action needed` block if it is not. `/sy:init-repo` is the fast path to fixing that: it reads whatever config already resolves, names any leftover `SY_*` variable still waiting to be retired by hand, asks only for what is actually missing, and writes each value to the right layer. On a repo someone already configured, joining it is usually just exporting your own credential; on a brand-new repo, it is the full interview. See [`configuration.md`](configuration.md) for what every value means and where it's allowed to live.
 
 ## 1. Plan
 
@@ -28,7 +28,7 @@ Every other command checks the tracker is genuinely usable — configured *and* 
 
 `/sy:plan` interviews you through `AskUserQuestion`, one question or a small batch at a time, maps the code with read-only agents, and writes a living roadmap onto a single Epic: the goals in its body, the whole current plan in its newest `# Current plan` comment. Work becomes direct child tasks, each one PR, spike or report; at most a configured cap (`plan.max_active_tasks`) are active at once, and everything further out stays as text. The roadmap's shape always goes through a bounded debate (`sy:debate`) first, and you steer the disagreement. It ends with a table of the active tasks, what each is, its status, and the command that starts it: `/sy:spec` or `/sy:doit` for a PR, `/sy:spike` for a question the plan waits on, `/sy:report` when the output is the delivery.
 
-Re-enter later with `/sy:plan <epic>` to read what shipped since the last checkpoint and reshape the roadmap. Run it whenever the roadmap needs revisiting. `/sy:plan <room link> E2` plans an epic a planning room agreed.
+Re-enter later with `/sy:plan <epic>` to read what shipped since the last checkpoint and reshape the roadmap. Run it whenever the roadmap needs revisiting. `/sy:plan <room link> E2` plans an epic from a planning room: its agreed answers replace the interview, and are saved as a file on the Epic.
 
 ## 2. Spec
 
@@ -62,7 +62,7 @@ Merging needs your explicit word. When you authorize it, ship re-verifies the he
 
 - `/sy:doit <goal or task>`: a small, low-risk task from goal to reviewable PR in one session. It writes a short spec with a `/sy:spec` plan's fields, asks for one sign-off, posts the plan on the Task, then runs `/sy:ship` unchanged. Its debate and spec-gate review usually run at a lower effort (chosen within `spec.review_effort`), so it routes to `/sy:spec` when the surface is too large to read, a decision needs research before it can be put to you as candidates, or the work needs more than one PR. Work with no PR goes to `/sy:report` or `/sy:spike`. The gate still reviews at its own floor, and you still approve the merge. If the session ends after the plan is posted, `/sy:ship <task>` resumes it.
 - `/sy:whiteboard <problem | ticket>`: a design session on [a shared whiteboard](../README.md#before-the-loop-whiteboard), handed off on request to `/sy:spike`, `/sy:plan`, `/sy:spec` or `/sy:mvp`. `/sy:whiteboard <slug>` resumes it.
-- `/sy:colab <goal | room link>`: people and their agents agree what to build in a Claude Doc you share (needs Claude Docs tools).
+- `/sy:colab <goal | room link>`: people and their agents agree what to build in a Claude Doc, before anyone plans it. It needs `pixi` and the Claude Docs tools (from a claude.ai login), and no tracker. You share the doc, with edit access; each person joins in their own session, with Shipyard, by the room link. The same link resumes it, so keep it: without one, a new room opens. An epic's owner takes it on with `/sy:plan <room link> E2`.
 - `/sy:spike <problem>` — before committing to a project, or for a question a roadmap waits on, run a reproducible throwaway experiment that measures the gain and the regression in both directions and ends with a verdict, pressure-tested every time by a `sy:debate` pass, plus, if it clears the bar, a ready-made `/sy:plan` brief.
 - `/sy:mvp <ticket or objective>` — build a working MVP fast on a dedicated branch that never merges into `default_branch`, deliberately skipping `/sy:spec`, the gate, and merge standards: localhost first, deployed only on your word, every shortcut recorded as a `Shortcut:` commit trailer. When you call it done, the harvest pins the branch's head commit and decomposes it into PR-sized Tasks under the epic, each in `ready-to-spec`, or `backlog` while a blocker holds it — each ported by hand from that commit through the normal `/sy:spec` → `/sy:ship` loop — plus a coverage manifest mapping every changed path and shortcut to an owning Task or a recorded drop. `/sy:shutdown` deletes the MVP branch once every harvested Task is done.
 - `/sy:report <task or goal>` — run an analysis whose output is not a PR. You approve a short brief; it plans the sections as cards and builds them up in layers, and adversarial readers check each layer before you comment on it in the artifact. Choose `quick` for an answer you need soon, or `production` when others rely on it. Ask for only a plan, or only a review of a draft, and it writes nothing to the tracker.
@@ -75,16 +75,6 @@ Merging needs your explicit word. When you authorize it, ship re-verifies the he
 - `/sy:help <question>` — answers from the plugin's own docs (`configuration.md`, `agent-guide.md`, the skill/agent files) and cites the source; never touches the tracker or your code.
 - `/sy:tighten <text>` — cut a piece of writing to what it needs to be and pitch it at the reader `text.reader` names, without dropping a decision or a caveat. The other commands invoke it for you on the durable text they author; run it directly on anything you are about to send by hand.
 - `/sy:config` — inspect, validate, change, and reload this repo's configuration; shows every resolved value with the layer it came from.
-
-## Naming every phase
-
-Because spec and ship are separate long sessions, launch each with its own name so your session history reads as a timeline of the work:
-
-```bash
-claude -n "plan billing epic"        "/sy:plan add usage-based billing to the API"
-claude -n "spec PROJ-123"            "/sy:spec PROJ-123"
-claude -n "ship PROJ-123"            "/sy:ship PROJ-123"
-```
 
 ## What lands on your tracker
 

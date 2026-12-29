@@ -45,7 +45,7 @@ SHARED_FACET_KEYS = frozenset(
     {"session_id", "start", "repo", "work_type", "approach", "planning_layer", "outputs", "outcome", "human_turns"}
 ) | {"friction", "summary"}
 SCRUBBED_FACET_KEYS = {"cwd": None, "approach_own_words": "", "friction_detail": ""}
-PLANNING_SKILLS = ("sy:plan", "sy:spec", "sy:doit", "sy:mvp", "sy:spike", "sy:whiteboard")
+PLANNING_SKILLS = ("sy:plan", "sy:spec", "sy:doit", "sy:mvp", "sy:spike", "sy:whiteboard", "sy:colab")
 KEY_TOOLS = ("Skill", "Agent", "Task", "AskUserQuestion", "ExitPlanMode")
 _PR_URL = re.compile(r"https://[^/\s]+/([^/\s]+/[^/\s]+)/pull/(\d+)")
 _COMMAND = re.compile(r"<command-name>([^<]*)</command-name>(?:.*?<command-args>([^<]*)</command-args>)?", re.S)

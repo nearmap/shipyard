@@ -4,11 +4,11 @@
 
 These are the paths Shipyard is building toward. Work that fits one of them is not a gap; it is a path not built yet.
 
-- **`/sy:colab`** replaces `/sy:whiteboard`. Two or more people and their agents work a problem, a brief or a spec in a shared space. Any person can lead, and the lead can switch. It writes no production code, and writes its final record only where the person names it. It has three modes:
-  - *Problem mode* (today's whiteboard): work one fuzzy problem out to a decision record.
-  - *Shaping mode*: shape a broad objective into a plan brief, usually one or more epics, for `/sy:plan`. Claude grounds its view in cited evidence, gives an honest opinion, maps other people's views to the draft, revises when pushed back, and asks only real forks. It converges on a short ordered summary, then the full brief, and explains how it split the work.
-  - *Join mode*: a colleague and their agent review one spec. A catch-up brief, built from the working context, comes first, then questions, then gaps backed by code or a rule. Agents settle what evidence can settle; people make the value judgements.
-  - Hand-offs: `/sy:spec`, `/sy:doit`, `/sy:plan`, `/sy:spike`, `/sy:mvp`, or a record with no hand-off.
+- **`/sy:colab`**: two or more people and their agents work a problem, a brief or a spec in a shared space. Any person can lead, and the lead can switch. It writes no production code. It has three modes:
+  - *Problem mode* (planned; `/sy:whiteboard` does this today): work one fuzzy problem out to a decision record.
+  - *Shaping mode* (built, on one Claude Doc): shape a broad objective into one or more epics for `/sy:plan`. Each question holds the proposed answers and the facts they rest on, and an answer is agreed only in the words of the people it affects. Its settled answers go to a tracker attachment when a plan is signed off (planned), until the record store exists; a room that reaches no plan keeps them in the doc.
+  - *Join mode* (planned): a colleague and their agent review one spec. A catch-up brief, built from the working context, comes first, then questions, then gaps backed by code or a rule. Agents settle what evidence can settle; people make the value judgements.
+  - Hand-offs: `/sy:plan` from shaping mode. The planned modes add `/sy:spec`, `/sy:doit`, `/sy:spike`, `/sy:mvp`, or a record with no hand-off.
 - **`/sy:spike`** answers a question, a new idea's or a roadmap's, with throwaway work and ends in an evidence record. Research that ends in an evidence record, with or without a spike, fits this path.
 - **Research question** (planned; no skill name yet) answers one question in one session. It is read-only, and every claim is checked against the source. It ends in a research answer saved to the record store: a comment on the ticket the question belongs to, or a new ticket. It is not a spike (no success bar, no experiment) and not an explain (no layered doc).
 - **`/sy:mvp`** builds a working reference that never merges, then harvests it into tasks with a coverage manifest. Prototype-first work fits this path.

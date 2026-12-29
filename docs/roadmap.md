@@ -35,7 +35,7 @@ The vision is in [`docs/vision.md`](vision.md), and the goals (P1 to P6, T1 to T
 
 - Spec and ship are the core at the bottom layer: every task ends in a spec that ship can build. Above them, work is planned in layers: colab shapes epics, `/sy:plan` creates tasks, and spike or MVP harvests create more tasks. doit, prototype first and an evolving stack are other paths to a shippable spec.
 - The core/workflow split stays inside one `sy` plugin, with internal layers. The validator enforces the direction of dependency.
-- `/sy:colab` replaces `/sy:whiteboard`. Joining a colleague's spec is a colab mode, not a separate skill.
+- `/sy:colab` and `/sy:whiteboard` both stay: several people agree what to build in a colab room, and a whiteboard works out one problem. Joining a colleague's spec is a colab mode, not a separate skill.
 - Every `/sy:doit` run has a tracker ticket. doit creates one when none exists.
 - Shared specs are drafted in a spec store. Claude Docs is the first backend. At sign-off, a frozen export goes to the record store.
 - Handover records live in a record store, not in the code repo. The store is a thin seam with the tracker seam's pattern, so each team keeps the store it already uses. The default adapter is the tracker: a versioned attachment on the issue, plus a comment with the human summary and a pointer. A git-folder adapter keeps records as files at fixed paths. Agents fetch a record by ID when they need it. Living knowledge of the system stays in the codebase.
@@ -59,7 +59,7 @@ The paths Shipyard is building toward are in [`skills/retro/references/paths.md`
 
 ## Phases
 
-`/sy:plan` details each phase when it starts. Phase 0 goes first. Phases 1 and 2 run in parallel after it. Phase 3 needs at least three approved discovery files. Phases 4 to 8 do not wait for Phase 3; its team review can change them later. Phase 6a comes before Phase 4. Phases 5 to 8 run in order, beside Phase 4. Phase 9 needs the Phase 6 formats and the context pack piloted in Phase 8.
+`/sy:plan` details each phase when it starts. Phase 0 goes first. Phases 1 and 2 run in parallel after it. Phase 3 needs at least three approved discovery files. Phases 4 to 8 do not wait for Phase 3; its team review can change them later. Phase 6a comes before Phase 4. Phases 5 to 8 run in order, beside Phase 4, except colab's shaping mode, which waits for no other phase. Phase 9 needs the Phase 6 formats and the context pack piloted in Phase 8.
 
 ### Phase 0: Fix the basics
 
@@ -168,11 +168,11 @@ Status: `/sy:doit` built early as an experiment, before the core split.
 
 ### Phase 8: Work together
 
-Status: planned.
+Status: started. `/sy:colab`'s shaping mode has shipped, on a Claude Doc. The rest is planned.
 
 - Goal: two or more people, each working through their own Claude on their own machine, can work a problem, a brief or a spec together, and nobody re-explains context by hand. Serves P1, P4, T1.
-- Build `/sy:colab` (see § Planned paths). Start from the smallest protocol that already worked between two people.
-- `/sy:colab` and join mode build on the working context from Phase 6a.
+- Build `/sy:colab`'s join mode for specs (see § Planned paths). Start from the smallest protocol that already worked between two people. It builds on the working context from Phase 6a.
+- Save a room's settled answers as a tracker attachment when a plan is signed off, until Phase 6a's record store holds them.
 - Add a spec-store seam; Claude Docs is the first adapter. Pin a doc version at each sign-off; ship builds from a frozen export.
 - Show on each comment whether a person or an agent wrote it, and whose agent. Only a person approves.
 - Pilot the context pack: one writer, used on real work.

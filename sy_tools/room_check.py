@@ -224,7 +224,7 @@ def _fenced_lines(lines: list[str], room: Room) -> set[int]:
     fenced: set[int] = set()
     mark, start = "", 0
     for number, line in enumerate(lines, 1):
-        match = FENCE.fullmatch(line if mark else LIST_MARK.sub("", line))
+        match = FENCE.fullmatch(line)
         if not match:
             continue
         run, rest = match[1], match[2]
@@ -242,7 +242,7 @@ def _fenced_lines(lines: list[str], room: Room) -> set[int]:
 
 def _heading(line: str) -> tuple[int, str] | None:
     """The level and text of a heading at any indentation, in a list or a quote too, or None."""
-    bare = LIST_MARK.sub("", line.lstrip(" \t>"))
+    bare = LIST_MARK.sub("", line.lstrip().lstrip("> \t"))
     text = bare.lstrip("#")
     level = len(bare) - len(text)
     if not 1 <= level <= 6:
@@ -416,8 +416,8 @@ def _read_yes(value: str, line: int) -> Yes | None:
 def read_rows(text: str) -> Rows:
     """Read the rows in the map's code, in pasted row lines, or in a saved reply of the doc server.
 
-    Only JSON objects are decoded; the code around them is not interpreted. Raises `NoMapError` for a reply that
-    holds no code.
+    Only JSON objects are decoded. A row that is not JSON is a problem in the result; other code is not interpreted.
+    Raises `NoMapError` for a reply that holds no code.
     """
     code, draft = _published(text) or (text, False)
     rows = Rows(draft=draft)

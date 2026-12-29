@@ -66,12 +66,7 @@ def test_the_example_in_the_form_and_the_rows_in_the_map_s_code_pass(run):
         pytest.param("### F3 Removed", "### F3 removed.", id="a removed item written another way"),
         pytest.param("  - Ben counted", "  - F1\n    Ben counted", id="a note under a reference the field has"),
         pytest.param("  - Ben counted", "  - none\n  -\n  - see F2\n  - Ben counted", id="notes that name nothing new"),
-        pytest.param(
-            "Four branches keep",
-            "- ```text\n  ### F9 No\n  ```\n\nFour branches keep",
-            id="a fence that opens on a bullet",
-        ),
-        pytest.param("```text\n", "```text\n- ```\n", id="a bullet closes no fence"),
+        pytest.param("Four branches keep", "- ```\n\nFour branches keep", id="a fence mark alone on a bullet"),
         pytest.param(
             "```text\n### F9 Not an item\n", "````\n```\n### F9 No\n````\n\n```\n", id="a shorter fence closes nothing"
         ),
@@ -389,7 +384,14 @@ line 40: error: an item heading that cannot be read: "{quoted}"
 
 
 @pytest.mark.parametrize(
-    "heading", ["  ### F8 In a toggle", "### Q1B In capitals", "- ### L2 On a bullet", "> 1. ### L2 In a quote"]
+    "heading",
+    [
+        "  ### F8 In a toggle",
+        "### Q1B In capitals",
+        "- ### L2 On a bullet",
+        "> 1. ### L2 In a quote",
+        "\u3000### F8 Indented wide",
+    ],
 )
 def test_a_heading_that_is_nearly_an_item_is_an_error_at_any_depth(run, heading):
     room = change(ROOM, ("  The North branch has a wall chart.", heading))

@@ -13,7 +13,7 @@ One drawing inside the doc, above the first question. It shows what depends on w
 
 Two inline lists feed it. Keep every value a plain string: with a list as a value, the doc server rewrites the code.
 
-- `items`: one for each question, answer, fact, axiom and epic. `id`, `kind`, `state`, `again` (`yes` or empty), `label` (the title, shortened to about 28 characters).
+- `items`: one for each question, answer, fact, axiom and epic. `id`, `kind`, `state`, `again` (`yes` or empty), `label` (the title, shortened to about 28 characters, 20 in capitals, 14 in wide scripts such as Japanese).
 - `links`: one for each reference in a For, Against or Rests on field. `from` is the item relied on, `to` the item relying on it, `how` is `for`, `against` or `rests on`.
 
 Edit only the rows that differ; send the whole drawing again only when its code changes. After drawing it, or changing its code, take a screenshot with the doc server's read tool: an accepted write does not prove that it draws. Fix each of the `errors` in the reply. Then send the saved file to `sy:img-inspector`, per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/image-inspection.md`: name the references that should show, and ask whether each has a box and whether any words are cut off. Fix what it finds and look again.

@@ -50,7 +50,7 @@ export default () => {
     const side = (m, left) => left ? m.a : m.b;
     const end = (e, left) => { const all = lines.filter(m => side(m, left) === side(e, left)).sort((m, n) => rowOf(side(m, !left).id) - rowOf(side(n, !left).id)); return Y(side(e, left)) + 22 + (all.indexOf(e) - (all.length - 1) / 2) * Math.min(9, 36 / Math.max(1, all.length - 1)); };
     const rest = links.filter(l => l.to === on).map(l => l.from);
-    const near = !sel ? [] : [on, questionOf(on), ...mine, ...rest, ...rest.map(questionOf), ...(mine.length ? right.map(r => r.id) : [])];
+    const near = !sel ? [] : [on, questionOf(on), ...mine, ...rest, ...rest.map(id => questionOf(id)), ...(mine.length ? right.map(r => r.id) : [])];
     const lit = r => !sel || near.includes(r.id);
     const height = 84 + 54 * Math.max(rows, right.length);
     return <svg viewBox={`0 0 760 ${height}`} role='img' aria-label='Questions, answers and what rests on them' fontSize='12'>

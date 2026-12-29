@@ -172,7 +172,7 @@ Status: started. `/sy:colab`'s shaping mode has shipped, on a Claude Doc. The re
 
 - Goal: two or more people, each working through their own Claude on their own machine, can work a problem, a brief or a spec together, and nobody re-explains context by hand. Serves P1, P4, T1.
 - Build `/sy:colab`'s join mode for specs (see § Planned paths). Start from the smallest protocol that already worked between two people. It builds on the working context from Phase 6a.
-- Save a room's settled answers when a plan is signed off (see § Planned paths).
+- Save a room's settled answers to a tracker attachment when a plan is signed off, until the record store exists. A room that reaches no plan has no ticket to attach them to, so they stay in the doc.
 - Add a spec-store seam; Claude Docs is the first adapter. Pin a doc version at each sign-off; ship builds from a frozen export.
 - Show on each comment whether a person or an agent wrote it, and whose agent. Only a person approves.
 - Pilot the context pack: one writer, used on real work.

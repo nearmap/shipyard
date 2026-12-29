@@ -35,4 +35,4 @@ Do this when the answers an epic needs are agreed. A new epic resting on a propo
 
 These sizes are starting values. Say when an epic is over them, and carry on.
 
-An epic becomes `ready` in the batch that leaves all its answers agreed and none marked look again, once its owner has said yes to owning it and it has a result and a next step. A `ready` epic goes back to `not ready` in the batch that leaves one of its answers marked or not agreed. A `building` or `done` epic keeps its state: list it as waiting on its owner. The owner takes the epic to `/sy:plan`, and updates its state on their next turn here.
+An epic becomes `ready` in the batch that leaves all its answers agreed and none marked look again, once its owner has said yes to owning it and it has a result and a next step. A `ready` epic goes back to `not ready` in the batch that leaves any of this untrue. A `building` or `done` epic keeps its state: list it as waiting on its owner. The owner takes the epic to `/sy:plan`, and updates its state on their next turn here.

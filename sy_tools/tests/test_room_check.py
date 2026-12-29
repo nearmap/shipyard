@@ -1888,6 +1888,22 @@ NO_BEN, NO_BEN_Q1A = in_answer(
     problems=["Q1a: agreed without a Yes from Ben"],
     doubts=["Q1a: agreed without a Yes from Ben"],
 )
+TWO_Q1C = """\
+### Q1c A list on paper only
+
+- State: proposed
+- For: F1
+- Against: none
+
+### Q1c A list on the phone
+
+- State: agreed
+- For: F1
+- Against: none
+- Yes: Ana, 20 March, rev 60: "this one now"
+- Yes: Ben, 20 March, rev 61: "this one now"
+
+"""
 OPEN_FENCE, OPEN_FENCE_Q1A = in_answer(
     "One list means",
     "~~~\nOne list means",
@@ -2131,6 +2147,11 @@ Two are at the desk.
             [Q1 | {"problems": [UNSETTLED]}, Q1A | {"doubts": [UNSETTLED]}, F1, F2, A1],
             id="another agreed answer",
         ),
+        pytest.param(
+            ("## What we know", f"{TWO_Q1C}## What we know"),
+            [Q1, Q1A | {"doubts": ["Q1 has more than one agreed answer"]}, F1, F2, A1],
+            id="another agreed answer whose reference stands twice",
+        ),
     ],
 )
 def test_each_doubt_of_an_agreed_answer(records, edit, items):
@@ -2295,17 +2316,47 @@ def test_a_yes_that_cannot_be_read_is_a_doubt_and_its_words_are_not_saved(save, 
     )
 
 
-@pytest.mark.parametrize(
-    ("old", "new"),
-    [
-        pytest.param(
-            "- State: agreed\n- For", 'Yes: Ana, 9 March: "yes, a list"\n\n- State: agreed\n- For', id="a line"
-        ),
-        pytest.param("- State: agreed\n- For", "**Yes:** Ana, fine\n\n- State: agreed\n- For", id="a bold line"),
-    ],
-)
-def test_a_yes_above_the_fields_is_not_saved(save, old, new):
-    assert save(change(ANSWERS, (old, new)))[3] == SAVED
+@pytest.mark.parametrize("line", ['Yes: Ana, 9 March: "yes, a list"', "**Yes:** Ana, 9 March: “yes, a list”"])
+def test_a_quoted_yes_above_the_fields_is_left_out_of_the_saved_file_with_a_note(save, line):
+    room = change(ANSWERS, ("- State: agreed\n- For", f"{line}\n\n- State: agreed\n- For"))
+    note = "(A quoted yes is left out here.)"
+    assert save(room)[3] == change(SAVED, ("State: agreed\n", f"{note}\n\nState: agreed\n"))
+
+
+@pytest.mark.parametrize("sentence", ["Yes: every branch writes in it.", "**Yes:** the van counts as a branch."])
+def test_an_answer_whose_own_words_start_with_yes_is_saved_whole(save, sentence):
+    edit = ("Every branch writes in the same list.", sentence)
+    assert save(change(ANSWERS, edit))[3] == change(SAVED, edit)
+
+
+def test_the_saved_text_of_an_item_with_no_fields_ends_with_the_item(save):
+    room = change(ANSWERS, ("- State: held", "It is written down once."))
+    assert save(room)[3] == change(
+        SAVED,
+        ("State: agreed\n", "State: agreed\n\nDoubt: A1: State is missing\n"),
+        ("A1 A tool is listed once\n", "A1 A tool is listed once\n\nIt is written down once.\n"),
+    )
+
+
+@pytest.mark.parametrize("before", ["", "Bring your card.\n\n"], ids=["the room", "a line more before it"])
+def test_a_doubt_in_the_saved_file_names_the_item_and_no_line_number(save, before):
+    room = change(
+        ANSWERS, ("## Questions", f"{before}## Questions"), ("The lists are on paper.", "#### Q2 maybe later")
+    )
+    doubt = "Doubt: Q1: a heading that starts like an item"
+    assert save(room)[3] == change(SAVED, ("State: agreed\n", f"State: agreed\n\n{doubt}\n"))
+
+
+def test_a_state_that_cannot_be_read_is_a_doubt_and_its_words_are_not_saved(save):
+    room = change(ANSWERS, ("- State: agreed\n- For", '- State: agreed, Ana: "fine by me"\n- For'))
+    doubts = f"Doubt: Q1a: its state cannot be read\n\nDoubt: {UNSETTLED}"
+    assert save(room)[3] == change(SAVED, ("State: agreed\n", f"State: missing\n\n{doubts}\n"))
+
+
+def test_the_saved_file_says_when_a_part_of_rests_on_cannot_be_read(save):
+    room = change(ANSWERS, ("[Q1a](#t2.14)", "[Q1a](#t2.14), [Q3b](#t2.80) (van)"))
+    note = "Rests on: a part of it cannot be read, so an answer may be missing here."
+    assert save(room)[3] == change(SAVED, ("\nSteps:\n", f"\n{note}\n\nSteps:\n"))
 
 
 def test_an_answer_whose_fields_are_all_unreadable_saves_no_yes(save):

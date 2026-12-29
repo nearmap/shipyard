@@ -40,6 +40,7 @@ from . import stop_guard, usage
 from .atomic import atomic_write
 
 END = "End of room."
+LEFT_OUT = "(A quoted yes is left out here.)"
 STATES = {
     "question": ("open", "agreed"),
     "answer": ("proposed", "agreed", "set aside"),
@@ -131,9 +132,9 @@ class Yes:
 class Item:
     """One item: `values` holds each field's text by lower-case label, `state` is empty unless its kind has it.
 
-    `text` is all that is under its heading, down to the line `last`, and `above` the part above its fields, without a
-    line that starts `Yes:`. `unlisted` means that a line of its fields could not be read or is in the wrong place, so
-    its links cannot be told.
+    `text` is all that is under its heading, down to the line `last`, and `above` the part above its fields, with a
+    fixed note in place of a quoted yes. `unlisted` means that a line of its fields could not be read or is in the
+    wrong place, so its links cannot be told.
     """
 
     ref: str
@@ -247,8 +248,13 @@ def parse_room(text: str) -> Room:
         if item.kind in LABELS and not item.removed:
             first_field = _read_fields(item, body, room)
             above = lines[item.line : min(item.last, first_field - 1)]
-            item.above = _trimmed([line for line in above if _bare_label(line.strip()) != "yes"])
+            item.above = _trimmed([LEFT_OUT if _is_quoted_yes(line) else line for line in above])
     return room
+
+
+def _is_quoted_yes(line: str) -> bool:
+    """Whether the line starts `Yes:` and quotes someone; without a quote it may be the answer's own sentence."""
+    return _bare_label(line.strip()) == "yes" and any(mark in line for mark in '"“”')
 
 
 def _trimmed(lines: list[str]) -> str:
@@ -353,7 +359,8 @@ def _read_fields(item: Item, body: list[tuple[int, str]], room: Room) -> int:
         elif label == "state":
             item.state = value.casefold() if value.casefold() in STATES[item.kind] else ""
             if value and not item.state:
-                room.problems.append(_error(item, f"{_quote(value)} is not a state of this kind of item", line))
+                what = f"{_quote(value)} is not a state of this kind of item"
+                room.problems.append(_error(item, what, line, rule="state"))
         item.values.setdefault(label, value)
         if label == "yes":
             if yes := _read_yes(value, line):
@@ -980,8 +987,8 @@ def _names(value: str) -> dict[str, str]:
     return {name.casefold(): name for name in names if name}
 
 
-def _error(item: Item, what: str, line: int = 0, quote: str | None = None) -> Problem:
-    return Problem(line or item.line, item.ref, "error", what, quote)
+def _error(item: Item, what: str, line: int = 0, quote: str | None = None, rule: str = "") -> Problem:
+    return Problem(line or item.line, item.ref, "error", what, quote, rule)
 
 
 def _warning(item: Item, what: str, line: int = 0, quote: str | None = None, rule: str = "") -> Problem:
@@ -1055,7 +1062,7 @@ class Records:
         }
 
     def doubts(self, answer: Item, quoting: bool = True) -> list[str]:
-        """What in the text speaks against the answer; without `quoting`, no line is shown, since it may be a Yes."""
+        """What in the text speaks against the answer; without `quoting`, it shows no line and gives no line number."""
         question = answer.ref[:-1]
         basis = list(dict.fromkeys([answer.ref, question, *answer.named("for")]))
         doubts = []
@@ -1069,12 +1076,17 @@ class Records:
         doubts += [f"a heading of {ref} cannot be read" for ref in basis if ref in self.room.unread]
         if self.room.checked_to is None:
             doubts.append("the room has no readable Checked to line")
-        problems = [problem for ref in basis for problem in self.problems[ref]] + self.second_yeses[question]
+        problems = [(ref, problem) for ref in basis for problem in self.problems[ref]]
+        problems += [(problem.where, problem) for problem in self.second_yeses[question]]
         only_agreed = answer.state == "agreed" and self.agreed[question] == 1
-        for problem in dict.fromkeys(problems):
+        # The check does not count the answers of a question when it cannot tell which heading is meant.
+        if self.agreed[question] > 1 and not any(problem.rule == "settled" for _, problem in problems):
+            doubts.append(f"{question} has more than one agreed answer")
+        for ref, problem in dict.fromkeys(problems):
             if problem.rule in ("target", "against") or (problem.rule == "settled" and only_agreed):
                 continue
-            doubts.append(f"{problem.where}: {problem.text if quoting else problem.what}")
+            what = "its state cannot be read" if problem.rule == "state" else problem.what
+            doubts.append(f"{problem.where}: {problem.text}" if quoting else f"{ref}: {what}")
         return doubts
 
     def settled(self, epic: Item, link: str, day: str) -> str:
@@ -1085,6 +1097,7 @@ class Records:
         """
         steps = [f"- {step.ref} {step.title}" for step in self._steps(epic) if not step.removed]
         checked_to = self.room.checked_to
+        _, whole = _read_references(epic.values["rests on"], epic.line)
         parts = [
             f"# Settled answers for {epic.ref}",
             f"Room: {link}",
@@ -1096,6 +1109,7 @@ class Records:
             f"## {epic.ref} {epic.title}",
             f"Owner: {epic.values.get('owner') or 'missing'}",
             f"Result: {epic.values.get('result') or 'missing'}",
+            "" if whole else "Rests on: a part of it cannot be read, so an answer may be missing here.",
             "\n".join(["Steps:", "", *steps]) if steps else "Steps: none",
             self.room.goal,
             "What each person said is in the room, at the rev beside their name.",

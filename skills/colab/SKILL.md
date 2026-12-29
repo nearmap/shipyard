@@ -26,7 +26,7 @@ $ARGUMENTS
 
 | Command | For |
 |---|---|
-| `/sy:whiteboard` | one person working out how to approach a problem |
+| `/sy:whiteboard` | working out how to approach one problem, before there is a goal to share |
 | `/sy:plan` | turning an agreed epic into tasks |
 | `/sy:spec` | one task's execution plan |
 

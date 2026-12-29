@@ -165,7 +165,7 @@ def denials(rows: list[dict[str, Any]]) -> int:
     return _count_since_launch(
         rows,
         lambda use, result: (
-            use.get("name") == HANDBACK and result.get("is_error") is True and MARKER in _text(result.get("content"))
+            use.get("name") == HANDBACK and result.get("is_error") is True and MARKER in text_of(result.get("content"))
         ),
     )
 
@@ -246,7 +246,7 @@ def _open_commands(rows: list[dict[str, Any]]) -> set[str]:
             elif opened := data.get("backgroundTaskId") or (name == "Monitor" and data.get("taskId")):
                 live.add(str(opened))
             elif name in ("Bash", "Monitor") and not data:
-                live.update(OPENED_TEXT.findall(_text(result.get("content")))[-1:])
+                live.update(OPENED_TEXT.findall(text_of(result.get("content")))[-1:])
     return live
 
 
@@ -268,7 +268,7 @@ def _structured(row: dict[str, Any], result: dict[str, Any]) -> dict[str, Any]:
     data = row.get("toolUseResult")
     if data is None:
         try:
-            data = json.loads(_text(result.get("content")))
+            data = json.loads(text_of(result.get("content")))
         except json.JSONDecodeError:
             return {}
     return data if isinstance(data, dict) else {}
@@ -280,7 +280,7 @@ def _launched_id(use: dict[str, Any], data: dict[str, Any], result: dict[str, An
         return None
     if data:
         return str(data["agentId"]) if data.get("status") == "async_launched" and data.get("agentId") else None
-    launched = LAUNCHED_TEXT.match(_text(result.get("content")))
+    launched = LAUNCHED_TEXT.match(text_of(result.get("content")))
     return launched.group(1) if launched else None
 
 
@@ -299,7 +299,7 @@ def _ended_by(row: dict[str, Any]) -> list[str]:
     if origin.get("kind") == "peer" and origin.get("handback"):
         return [str(origin.get("from"))]
     if origin.get("kind") == "task-notification":
-        notices = NOTIFIED.findall(_text(attachment.get("prompt") or _content(row)))
+        notices = NOTIFIED.findall(text_of(attachment.get("prompt") or _content(row)))
         return [task_id for task_id, notice in notices if _is_end(notice)]
     return []
 
@@ -319,7 +319,8 @@ def _content(row: dict[str, Any]) -> Any:
     return message.get("content") if isinstance(message, dict) else None
 
 
-def _text(content: Any) -> str:
+def text_of(content: Any) -> str:
+    """The text of a message's or a result's content, its parts joined by line breaks; empty when it has none."""
     if isinstance(content, list):
         return "\n".join(str(b.get("text") or "") for b in content if isinstance(b, dict))
     return content if isinstance(content, str) else ""

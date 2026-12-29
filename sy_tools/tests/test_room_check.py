@@ -40,9 +40,6 @@ def change(text: str, *edits: tuple[str, str]) -> str:
     return text
 
 
-# A room with nothing wrong
-
-
 def test_the_clean_room_has_every_form_the_export_gives_and_no_problem(run):
     assert run() == (0, CLEAN)
 
@@ -65,6 +62,16 @@ def test_the_example_in_the_form_and_the_rows_in_the_map_s_code_pass(run):
         pytest.param("- Owner: Ana\n- Affects: @Ben", "- Owner: ANA\n- Affects: ben, Ana", id="names in any case"),
         pytest.param("## Later\n", "## Later\n\n#### E2E tests\n", id="a level 4 heading is free text"),
         pytest.param("## Later\n", "## Later\n\n#A5 is a paper size.\n", id="a hash that starts no heading"),
+        pytest.param("# Book a", "# Q1 2027: book a", id="a title that starts like a quarter"),
+        pytest.param("### F3 Removed", "### F3 removed.", id="a removed item written another way"),
+        pytest.param("  - Ben counted", "  - F1\n    Ben counted", id="a note under a reference the field has"),
+        pytest.param("  - Ben counted", "  - none\n  -\n  - see F2\n  - Ben counted", id="notes that name nothing new"),
+        pytest.param(
+            "Four branches keep",
+            "- ```text\n  ### F9 No\n  ```\n\nFour branches keep",
+            id="a fence that opens on a bullet",
+        ),
+        pytest.param("```text\n", "```text\n- ```\n", id="a bullet closes no fence"),
         pytest.param(
             "```text\n### F9 Not an item\n", "````\n```\n### F9 No\n````\n\n```\n", id="a shorter fence closes nothing"
         ),
@@ -87,9 +94,6 @@ def test_the_example_in_the_form_and_the_rows_in_the_map_s_code_pass(run):
 )
 def test_the_same_room_written_another_way_passes(run, old, new):
     assert run(change(ROOM, (old, new))) == (0, CLEAN)
-
-
-# Errors in the text
 
 
 @pytest.mark.parametrize(
@@ -253,6 +257,58 @@ line 109: error: an item heading that cannot be read: "### E1b: Write to the dia
             id="a step that cannot be read still counts",
         ),
         pytest.param(
+            "- For: [F1](#p4.11), [A1](#p4.12)\n",
+            "- For:\n  - [F1](#p4.11)\n  - [A1](#p4.12)\n",
+            """\
+Q1a: error: For has references on a line of their own: "[F1](#p4.11)"
+Q1a: error: For has references on a line of their own: "[A1](#p4.12)"
+2 errors, 0 warnings
+""",
+            id="references nested under their field",
+        ),
+        pytest.param(
+            "- For: [F1](#p4.11), [A1](#p4.12)\n",
+            "- For: [F1](#p4.11)\n\n  [A1](#p4.12)\n",
+            """\
+Q1a: error: For has references on a line of their own: "[A1](#p4.12)"
+1 error, 0 warnings
+""",
+            id="one more reference in a paragraph under its field",
+        ),
+        pytest.param(
+            "- For: [F1](#p4.11), [A1](#p4.12)\n",
+            "- **For:** [F1](#p4.11), [A1](#p4.12)\n",
+            """\
+Q1a: warning: For is missing
+Q1a: error: a line in the fields that cannot be read: "**For:** [F1](#p4.11), [A1](#p4.12)"
+1 error, 1 warning
+""",
+            id="a bold label gives no advice to remove its links",
+        ),
+        pytest.param(
+            "- State: set aside\n",
+            "- State: set aside\n\nBen likes this.\n\n",
+            """\
+Q1b: warning: For is missing
+Q1b: warning: Against is missing
+Q1b: error: a line outside the fields: "For: [F2](#p4.13)"
+Q1b: error: a line outside the fields: "Against: [A1](#p4.12)"
+2 errors, 2 warnings
+""",
+            id="a paragraph inside the fields of an answer",
+        ),
+        pytest.param(
+            "- Rests on:",
+            "\nA note.\n\n- Rests on:",
+            """\
+E1: warning: Rests on is missing
+E1: warning: Next step is missing
+E1: error: a line outside the fields: "Rests on: [Q1a](#p4.14)"
+1 error, 2 warnings
+""",
+            id="a paragraph inside the fields of an epic",
+        ),
+        pytest.param(
             "- State: to find",
             "- State: held",
             """\
@@ -318,6 +374,7 @@ def test_an_error_in_the_text(run, old, new, expected):
         ("###  Q2 Who fixes it", "### Q2 Who fixes it"),
         ("###Q2 Who fixes it", "###Q2 Who fixes it"),
         ("# Q2 Who fixes it", "# Q2 Who fixes it"),
+        ("#### Q2 Who fixes it", "#### Q2 Who fixes it"),
     ],
 )
 def test_a_heading_that_is_nearly_an_item_counts_as_that_item(run, heading, quoted):
@@ -331,13 +388,52 @@ line 40: error: an item heading that cannot be read: "{quoted}"
     )
 
 
-@pytest.mark.parametrize("heading", ["  ### F8 In a toggle", "###### f8. Too deep", "### Q1B In capitals", "## e1C"])
+@pytest.mark.parametrize(
+    "heading", ["  ### F8 In a toggle", "### Q1B In capitals", "- ### L2 On a bullet", "> 1. ### L2 In a quote"]
+)
 def test_a_heading_that_is_nearly_an_item_is_an_error_at_any_depth(run, heading):
     room = change(ROOM, ("  The North branch has a wall chart.", heading))
     assert run(room) == (
         1,
         f"""\
 line 71: error: an item heading that cannot be read: "{heading.strip()}"
+1 error, 0 warnings
+""",
+    )
+
+
+def test_an_item_with_no_fields_at_another_level_is_a_warning_and_not_there(run):
+    room = change(ROOM, ("## What we know", "## F7 goals"), ("- Against: none", "- Against: F7"))
+    assert run(room, ROWS + '{"from": "F7", "to": "Q2a", "how": "against"}') == (
+        1,
+        """\
+Q2a: error: Against names F7, which no heading has
+line 52: warning: a heading that starts like an item: "F7 goals"
+1 error, 1 warning
+""",
+    )
+
+
+def test_a_mark_that_cannot_be_read_gives_no_advice_to_clear_it(run):
+    room = change(ROOM, ("- Yes: Ana,", "- **Look again:** F1\n- Yes: Ana,"))
+    rows = change(ROWS, ('"answer", "state": "agreed", "again": ""', '"answer", "state": "agreed", "again": "yes"'))
+    assert run(room, rows) == (
+        1,
+        """\
+Q1a: error: a line in the fields that cannot be read: "**Look again:** F1"
+1 error, 0 warnings
+""",
+    )
+
+
+def test_the_map_is_compared_on_an_item_with_a_field_word_in_its_free_text(run):
+    room = change(ROOM, ("- Against: [A1](#p4.12)\n", "- Against: [A1](#p4.12)\n\nFound:\n\n- Source: a chart\n"))
+    assert run(room) == (0, CLEAN)
+    assert run(room, change(ROWS, ('"set aside", "again": ""', '"set aside", "again": "yes"'))) == (
+        1,
+        """\
+Q1b: error: the map has again "yes", the text has ""
+change: {"id": "Q1b", "kind": "answer", "state": "set aside", "again": "", "label": "A diary for each branch"}
 1 error, 0 warnings
 """,
     )
@@ -494,9 +590,6 @@ L1: error: this reference is on more than one heading
     )
 
 
-# Warnings in the text
-
-
 @pytest.mark.parametrize(
     ("old", "new", "expected"),
     [
@@ -584,6 +677,24 @@ L1: error: this reference is on more than one heading
             id="a word that starts like a reference",
         ),
         pytest.param(
+            "## What we know",
+            "## Q3 goals\n\n- Owner: Ana",
+            'line 52: warning: a heading that starts like an item: "Q3 goals"',
+            id="a group named after a quarter",
+        ),
+        pytest.param(
+            "  The North branch has a wall chart.",
+            "#### Q1 2027",
+            'line 71: warning: a heading that starts like an item: "Q1 2027"',
+            id="a level 4 heading named after a quarter",
+        ),
+        pytest.param(
+            "### W1 Branch",
+            "# W1 Branch",
+            'line 85: warning: a heading that starts like an item: "W1 Branch"',
+            id="a word at level 1, below the title",
+        ),
+        pytest.param(
             "End of room.\n",
             "End of room.\n\nOne more thing\nand another\n",
             'line 119: warning: text below "End of room."',
@@ -592,13 +703,13 @@ L1: error: this reference is on more than one heading
         pytest.param(
             "- Against: none\n",
             '- Against: none\n\nLater:\n\n- Yes: Ben, 14 March, rev 50: "fine"\n',
-            'Q2a: warning: a Yes line outside the fields: "Yes: Ben, 14 March, rev 50: "fine""',
+            'Q2a: warning: a line outside the fields: "Yes: Ben, 14 March, rev 50: "fine""',
             id="a yes outside the fields",
         ),
         pytest.param(
             "- Against: none\n",
             "- Against: none\n  - Look again: F2\n",
-            'Q2a: warning: a Look again line outside the fields: "Look again: F2"',
+            'Q2a: warning: a line outside the fields: "Look again: F2"',
             id="a mark nested under a field",
         ),
         pytest.param(
@@ -658,9 +769,6 @@ def test_an_agreed_answer_when_nobody_can_tell_whose_yes_it_needs(run, old, new,
         f"Q1a: warning: agreed, but cannot tell whose yes is needed: Q1 has no {expected}",
         "0 errors, 2 warnings",
     ]
-
-
-# Warnings that need the map changed in step with the text
 
 
 def test_an_agreed_answer_on_a_contested_axiom(run):
@@ -848,9 +956,6 @@ def test_a_map_label_that_may_differ_from_its_title(run, title, label):
     assert run(room, rows) == (0, CLEAN)
 
 
-# The map
-
-
 @pytest.mark.parametrize(
     ("old", "new", "expected"),
     [
@@ -1034,6 +1139,32 @@ map: error: no rows found
     )
 
 
+@pytest.mark.parametrize(
+    "row",
+    [
+        "{from: 'F1', to: 'Q1b', how: 'against'}",
+        "{'from': 'F1', 'to': 'Q1b', 'how': 'against'}",
+        "{kind: 'fact', id: 'F9', state: 'held'}",
+        '{"kind": "fact", "id": "F9", "state": "held",}',
+    ],
+)
+def test_a_row_that_is_not_json_is_an_error(run, row):
+    assert run(rows=f"{ROWS}{row}") == (
+        1,
+        f"""\
+map: error: a row that does not decode: "{row}"
+1 error, 0 warnings
+""",
+    )
+
+
+def test_the_drawing_s_own_objects_are_not_rows(run):
+    code = (
+        "{id: '', row: 0} {id: 'E1', row: 0} {id: 'c1', x: 12} {id: q.id, row: 1} {from: '', to: ''} {id: `${q.id}x`}"
+    )
+    assert run(rows=ROWS + code) == (0, CLEAN)
+
+
 def test_code_that_mostly_does_not_decode_is_given_up_with_an_error(run):
     code, printed = run(rows=ROWS + '{"a": x} ' * 1001)
     assert (code, printed) == (
@@ -1078,7 +1209,9 @@ def test_a_saved_reply_is_read_for_its_code_and_says_when_a_draft_is_open(run):
     )
 
 
-# What is printed
+def test_a_long_reply_that_starts_with_its_notes_is_read_for_its_code(run):
+    reply = json.dumps({"notesForClaude": "long", "verdict": "allow", "value": {"code": ROWS}}, separators=(",", ":"))
+    assert run(rows=reply) == (0, CLEAN)
 
 
 def test_what_people_wrote_is_printed_short_on_one_line_and_with_no_control_characters(run):
@@ -1115,9 +1248,6 @@ def test_a_very_long_room_is_read_in_a_few_seconds(run, line):
     assert time.monotonic() - started < 10
 
 
-# Bad arguments and files
-
-
 @pytest.mark.parametrize("arguments", [[], ["room.md"], ["room.md", "--map", "n7.42", "--rows", "rows.txt"]])
 def test_one_source_of_the_map_is_required(capsys, arguments):
     with pytest.raises(SystemExit) as stopped:
@@ -1148,9 +1278,6 @@ def test_a_saved_reply_with_no_code_is_exit_2(tmp_path, capsys, reply):
         "the reply holds no code for the map: read the map again; if a fresh read fails too, "
         "save the map's code to a file and pass --rows\n",
     )
-
-
-# Which map read
 
 
 SESSION = "11112222-3333-4444-5555-666677778888"

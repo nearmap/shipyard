@@ -11,7 +11,7 @@ Commands:
       The same, with the map's code, its rows or a saved reply in a file.
 
 Exit 0 when there is no error (warnings may print), 1 when there is at least one, 2 on bad arguments, a file that
-cannot be read, or no usable read of the map; the stderr line then says what to do.
+cannot be read, or no usable read of the map; for the last, stderr says what to do.
 """
 
 from __future__ import annotations
@@ -21,6 +21,7 @@ from collections import Counter, defaultdict
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from itertools import takewhile
 import json
 import os
 from pathlib import Path
@@ -66,6 +67,11 @@ LIST_ENTRY = re.compile(rf"({REF})|\[({REF})\]\(([^()\s]+)\)")
 FENCE = re.compile(r"\s*(`{3,}|~{3,})(.*)")
 CHECKED_TO = re.compile(r"Checked to: rev [0-9]+\s*")
 YES_REV = re.compile(r", rev [0-9]+: ")
+LIST_MARK = re.compile(r"^\s*(?:[-*+]|[0-9]+[.)])(?:\s+|$)")
+# A row written as JavaScript: `id` or `from` holds a reference, and `kind` or `to` stands beside it. The drawing's own
+# objects, such as `{id: 'E1', row: 0}`, have neither.
+JS_ROW = re.compile(rf"""\{{(?=[^{{}}]*\b(?:kind|to)['"]?\s*:)[^{{}}]*?\b(?:id|from)['"]?\s*:\s*(['"`]){REF}\1""")
+REPLY = re.compile(r'^\{"(?:verdict|notesForClaude)"', re.MULTILINE)
 
 # Each piece that does not decode may be scanned to the end of the code; a real map has next to none.
 MAX_UNREADABLE = 1000
@@ -104,7 +110,7 @@ class Yes:
 class Item:
     """One item: `values` holds each field's text by lower-case label, `state` is empty unless its kind has it.
 
-    `unlisted` means that one of its lists of references could not be read, so its links cannot be told.
+    `unlisted` means that a line of its fields could not be read or is in the wrong place, so its links cannot be told.
     """
 
     ref: str
@@ -122,7 +128,7 @@ class Item:
 
     @property
     def removed(self) -> bool:
-        return self.title == "Removed"
+        return self.title.casefold().rstrip(".") == "removed"
 
     @property
     def marked(self) -> bool:
@@ -139,6 +145,7 @@ class Room:
     cut: bool = False
 
     def repeated(self) -> set[str]:
+        """The references that are on more than one heading, removed items included."""
         return {ref for ref, count in Counter(item.ref for item in self.items).items() if count > 1}
 
     def unique(self) -> dict[str, Item]:
@@ -167,9 +174,6 @@ class Report:
     draft: bool = False
 
 
-# Reading the room
-
-
 def parse_room(text: str) -> Room:
     """Read a room's markdown export; what cannot be read is a problem in the result, never skipped in silence."""
     lines = text.replace("\u00a0", " ").split("\n")
@@ -192,7 +196,7 @@ def parse_room(text: str) -> Room:
             continue
         heading = _heading(line)
         if heading:
-            _report_heading(heading, line, number, room)
+            _report_heading(heading, lines, number, room)
         if heading and heading[0] <= 3 and line.startswith("#"):
             open_item = False
         elif open_item:
@@ -220,7 +224,7 @@ def _fenced_lines(lines: list[str], room: Room) -> set[int]:
     fenced: set[int] = set()
     mark, start = "", 0
     for number, line in enumerate(lines, 1):
-        match = FENCE.fullmatch(line)
+        match = FENCE.fullmatch(line if mark else LIST_MARK.sub("", line))
         if not match:
             continue
         run, rest = match[1], match[2]
@@ -237,8 +241,8 @@ def _fenced_lines(lines: list[str], room: Room) -> set[int]:
 
 
 def _heading(line: str) -> tuple[int, str] | None:
-    """The level and text of a heading at any indentation, or None."""
-    bare = line.lstrip()
+    """The level and text of a heading at any indentation, in a list or a quote too, or None."""
+    bare = LIST_MARK.sub("", line.lstrip(" \t>"))
     text = bare.lstrip("#")
     level = len(bare) - len(text)
     if not 1 <= level <= 6:
@@ -249,14 +253,25 @@ def _heading(line: str) -> tuple[int, str] | None:
     return level, text.strip()
 
 
-def _report_heading(heading: tuple[int, str], line: str, number: int, room: Room) -> None:
+def _report_heading(heading: tuple[int, str], lines: list[str], number: int, room: Room) -> None:
     level, text = heading
-    if ref := _near_reference(text):
+    line, above = lines[number - 1], lines[: number - 1]
+    ref = _near_reference(text)
+    if ref and (level == 3 or _has_state(lines[number:])):
         room.unread.add(ref)
         room.problems.append(_line_error(number, f"an item heading that cannot be read: {_quote(line)}"))
+    elif ref and (level > 1 or any(line.startswith("# ") for line in above)):
+        what = f"a heading that starts like an item: {_quote(text)}"
+        room.problems.append(Problem(number, f"line {number}", "warning", what))
     elif level == 3 and line.startswith("#"):
         what = f"a heading with no reference: {_quote(text)}"
         room.problems.append(Problem(number, f"line {number}", "warning", what))
+
+
+def _has_state(below: list[str]) -> bool:
+    """Whether a State line, bold or not, comes before the next heading."""
+    own = takewhile(lambda line: not _heading(line), below)
+    return any(_label(LIST_MARK.sub("", line).replace("*", "")) == "state" for line in own)
 
 
 def _near_reference(text: str) -> str:
@@ -271,10 +286,12 @@ def _near_reference(text: str) -> str:
 
 def _read_fields(item: Item, body: list[tuple[int, str]], room: Room) -> None:
     entries = _field_list(_lists(body))
+    fields = {line: _label(entry) for line, entry in entries}
     for line, entry in entries:
         label, value = _label(entry), entry.partition(":")[2].strip()
         if label not in LABELS[item.kind]:
             room.problems.append(_error(item, f"a line in the fields that cannot be read: {_quote(entry)}", line))
+            item.unlisted = True
             continue
         if label in item.values and label != "yes":
             room.problems.append(_error(item, f"{label.capitalize()} is given more than once", line))
@@ -295,9 +312,7 @@ def _read_fields(item: Item, body: list[tuple[int, str]], room: Room) -> None:
                 item.unlisted = True
                 what = f"{label.capitalize()} is not a list of references: {_quote(value)}"
                 room.problems.append(_error(item, what, line))
-    if item.kind == "answer":
-        in_list = {line for line, _ in entries}
-        _report_outside(item, [(n, line) for n, line in body if n not in in_list], room)
+    _report_misplaced(item, body, fields, room)
 
 
 def _lists(body: list[tuple[int, str]]) -> list[list[tuple[int, str]]]:
@@ -334,16 +349,30 @@ def _looks_like_field(entry: str) -> bool:
     return bool(colon) and 1 <= len(before.split()) <= 2 and (not after or after[0].isspace())
 
 
-def _report_outside(item: Item, body: list[tuple[int, str]], room: Room) -> None:
+def _report_misplaced(item: Item, body: list[tuple[int, str]], fields: dict[int, str], room: Room) -> None:
+    """Report references under a field's line, and field lines outside the list; `fields` is each line's label."""
+    above = ""
     for number, line in body:
-        entry = line.strip()
-        if entry[:1] in ("-", "*") and entry[1:2].isspace():
-            entry = entry[1:].strip()
+        if line.strip() and not line[0].isspace():
+            above = fields.get(number, "")
+        if number in fields:
+            continue
+        entry = LIST_MARK.sub("", line).strip()
         label, value = _label(entry), entry.partition(":")[2].strip()
-        references, readable = _read_references(value, number) if label == "look again" else ([], False)
-        if (references and readable) or (label == "yes" and _read_yes(value, number)):
-            what = f"a {label.capitalize()} line outside the fields: {_quote(entry)}"
-            room.problems.append(_warning(item, what, number))
+        nested, whole = _read_references(entry, number)
+        references, readable = _read_references(value, number) if label in LABELS[item.kind] else ([], False)
+        what = ""
+        if above in TAKES and whole and {new.ref for new in nested} - {own.ref for own in item.references[above]}:
+            what = f"{above.capitalize()} has references on a line of their own: {_quote(entry)}"
+        elif references and readable and label in MAP_LINKS and label not in item.values:
+            what = f"a line outside the fields: {_quote(entry)}"
+        if what:
+            item.unlisted = True
+            room.problems.append(_error(item, what, number))
+        elif (references and readable and label == "look again") or (
+            item.kind == "answer" and label == "yes" and _read_yes(value, number)
+        ):
+            room.problems.append(_warning(item, f"a line outside the fields: {_quote(entry)}", number))
 
 
 def _read_references(value: str, line: int) -> tuple[list[Reference], bool]:
@@ -384,9 +413,6 @@ def _read_yes(value: str, line: int) -> Yes | None:
     return Yes(name, line)
 
 
-# Reading the map's rows
-
-
 def read_rows(text: str) -> Rows:
     """Read the rows in the map's code, in pasted row lines, or in a saved reply of the doc server.
 
@@ -403,7 +429,7 @@ def read_rows(text: str) -> Rows:
             value, end = _decode(code, at)
             _take_rows(value, rows)
             unreadable += value is None
-        if value is None and key in ("id", "from"):
+        if value is None and (key in ("id", "from") or JS_ROW.match(code, at)):
             rows.problems.append(_bad_row(code[at : at + 200]))
         if unreadable > MAX_UNREADABLE:
             rows.problems.append(Problem(AFTER_TEXT, "map", "error", "too much of the code cannot be read"))
@@ -479,10 +505,10 @@ def _decode(text: str, at: int) -> tuple[Any, int]:
 
 def _reply(text: str) -> dict[str, Any] | None:
     """The doc server's reply in `text`, empty when it does not decode; None when no line starts one."""
-    at = ("\n" + text).find('\n{"verdict"')
-    if at < 0:
+    start = REPLY.search(text)
+    if not start:
         return None
-    reply, _ = _decode(text, at)
+    reply, _ = _decode(text, start.start())
     return reply if isinstance(reply, dict) else {}
 
 
@@ -496,8 +522,6 @@ def _published(text: str) -> tuple[str, bool] | None:
         raise NoMapError(f"the reply holds no code for the map: {READ_AGAIN}")
     return value["code"], value.get("draft") is not None
 
-
-# Finding the map read in the session's transcripts
 
 # A moment in the session: a record's time, its line in the transcript, and the block's place in the record.
 Moment = tuple[datetime, int, int]
@@ -576,7 +600,7 @@ def _calls_naming(transcripts: list[Path], node: str) -> tuple[list[Call], list[
                 if call and call.answered is None:
                     call.answered = (time, number, block)
                     call.failed = result.get("is_error") is True
-                    call.reply = _text(result.get("content"))
+                    call.reply = stop_guard.text_of(result.get("content"))
     return list(calls.values()), broken
 
 
@@ -610,15 +634,6 @@ def _time(row: dict[str, Any] | None) -> datetime | None:
     except ValueError:
         return None
     return time.replace(tzinfo=time.tzinfo or UTC)
-
-
-def _text(content: object) -> str:
-    if isinstance(content, list):
-        return "\n".join(str(part.get("text") or "") for part in content if isinstance(part, dict))
-    return content if isinstance(content, str) else ""
-
-
-# Checking
 
 
 def check(room: Room, rows: Rows) -> Report:
@@ -809,6 +824,9 @@ def _compare_items(room: Room, rows: Rows, report: Report) -> None:
             report.add.append(dict(zip(ITEM_VALUES, values, strict=True)))
             continue
         wanted = {"kind": item.kind, "again": again} | ({"state": item.state} if item.state else {})
+        if item.unlisted and "look again" not in item.values:
+            # The line that could not be read may be the mark.
+            del wanted["again"]
         wrong = {key: value for key, value in wanted.items() if row[key] != value}
         for key, value in wrong.items():
             what = f'the map has {key} {_quote(row[key])}, the text has "{value}"'
@@ -878,9 +896,6 @@ def _label_comparable(title: str) -> bool:
 def _straight(text: str) -> str:
     """The text as it was before the doc server curled its quotes."""
     return text.translate(str.maketrans("\u201c\u201d\u2018\u2019", "\"\"''"))
-
-
-# Small helpers and printing
 
 
 def _kind(ref: str) -> str:

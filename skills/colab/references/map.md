@@ -6,7 +6,7 @@ One drawing inside the doc, above the first question. It shows what depends on w
 
 - It opens on every question, its answers, and the epics that rest on them.
 - Selecting an answer, or a question that has answers, swaps the epics for the facts and axioms behind it. A dashed red line counts against.
-- Each box shows its reference, title and state. A marked answer shows `look again` in place of its state; its hover text keeps the state.
+- Each box shows its reference, title and state. A marked answer shows `look again` in place of its state, unless it is set aside; its hover text keeps the state.
 - Words, steps, later items and removed items are not drawn.
 
 ## Rows

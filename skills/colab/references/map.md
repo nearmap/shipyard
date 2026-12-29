@@ -16,4 +16,20 @@ Two inline lists feed it. Keep every value a plain string: with a list as a valu
 - `items`: one for each question, answer, fact, axiom and epic. `id`, `kind`, `state`, `again` (`yes` or empty), `label` (the title, shortened to about 28 characters, 20 in capitals, 14 in wide scripts such as Japanese).
 - `links`: one for each reference in a For, Against or Rests on field. `from` is the item relied on, `to` the item relying on it, `how` is `for`, `against` or `rests on`.
 
-Edit only the rows that differ; send the whole drawing again only when its code changes. After drawing it, or changing its code, take a screenshot with the doc server's read tool: an accepted write does not prove that it draws. Fix each of the `errors` in the reply. Then send the saved file to `sy:img-inspector`, per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/image-inspection.md`: name the references that should show, and ask whether each has a box and whether any words are cut off. Fix what it finds and look again.
+Edit only the rows that differ, as § Check prints them; send the whole drawing again only when its code changes. After drawing it, or changing its code, take a screenshot with the doc server's read tool: an accepted write does not prove that it draws. Fix each of the `errors` in the reply. Then send the saved file to `sy:img-inspector`, per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/image-inspection.md`: name the references that should show, and ask whether each has a box and whether any words are cut off. Fix what it finds and look again.
+
+## Check
+
+Export the room tab as markdown, then run:
+
+`pixi run --manifest-path ${CLAUDE_PLUGIN_ROOT}/pyproject.toml room-check <absolute path of the export> --map <the map's node id>`
+
+The node id is the one the room read gives for the drawing. The command uses your newest read of the map's code, so read that code first when this batch changed the map or step 1 showed someone else's change. When opening a room, run it after the second batch.
+
+Repair each error by starting again at step 1 of the turn. When the map differs, read it again first: someone may have written in between.
+
+- Repair the form only. Never make up a state, a yes, its rev or its words.
+- When the text does not show which repair is right, change nothing: ask this person, or list it as waiting on whoever it belongs to. A turn may end with such an error.
+- A yes you cannot read: when it is this person's, ask for it again and replace the line. When it is someone else's, leave it and list it as waiting on them.
+
+Tell the person each warning on an item this turn changed or that waits on them.

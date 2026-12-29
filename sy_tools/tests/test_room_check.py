@@ -353,6 +353,17 @@ line 34: error: an item heading that cannot be read: "### Q1b. A diary for each 
     )
 
 
+def test_a_list_that_cannot_be_read_gives_no_advice_to_remove_its_links(run):
+    room = change(ROOM, ("- Against: [A1](#p4.12)", "- Against: A1 and F1"))
+    assert run(room, ROWS) == (
+        1,
+        """\
+Q1b: error: Against is not a list of references: "A1 and F1"
+1 error, 0 warnings
+""",
+    )
+
+
 @pytest.mark.parametrize(
     "value",
     ["F1 and A1", "F1; A1", "f1", "[F1 the rooms](#p4.11)", "[F1](#p4.11),", "none, F1", "[F1](#p4.11", "[F1]()"],

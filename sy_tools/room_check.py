@@ -102,7 +102,10 @@ class Yes:
 
 @dataclass
 class Item:
-    """One item: `values` holds each field's text by lower-case label, `state` is empty unless its kind has it."""
+    """One item: `values` holds each field's text by lower-case label, `state` is empty unless its kind has it.
+
+    `unlisted` means that one of its lists of references could not be read, so its links cannot be told.
+    """
 
     ref: str
     title: str
@@ -111,6 +114,7 @@ class Item:
     values: dict[str, str] = field(default_factory=dict)
     references: dict[str, list[Reference]] = field(default_factory=lambda: defaultdict(list))
     yeses: list[Yes] = field(default_factory=list)
+    unlisted: bool = False
 
     @property
     def kind(self) -> str:
@@ -288,6 +292,7 @@ def _read_fields(item: Item, body: list[tuple[int, str]], room: Room) -> None:
             references, readable = _read_references(value, line)
             item.references[label] += references
             if not readable:
+                item.unlisted = True
                 what = f"{label.capitalize()} is not a list of references: {_quote(value)}"
                 room.problems.append(_error(item, what, line))
     if item.kind == "answer":
@@ -822,13 +827,14 @@ def _compare_items(room: Room, rows: Rows, report: Report) -> None:
 
 
 def _compare_links(room: Room, rows: Rows, report: Report) -> None:
-    unique, repeated, unclear = room.unique(), room.repeated(), _unclear(room)
+    unique, repeated = room.unique(), room.repeated()
+    unclear = _unclear(room) | {ref for ref, item in unique.items() if item.unlisted}
     wanted = {
         (reference.ref, item.ref, label): None
         for item in unique.values()
         for label in MAP_LINKS
         for reference in item.references[label]
-        if reference.ref not in repeated
+        if reference.ref not in repeated and item.ref not in unclear
     }
     extra: dict[tuple[str, str], list[str]] = defaultdict(list)
     for source, to, how in rows.links:

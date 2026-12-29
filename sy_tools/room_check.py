@@ -9,14 +9,20 @@ Commands:
       newest read of that node.
   pixi run --manifest-path "${CLAUDE_PLUGIN_ROOT}/pyproject.toml" room-check <room.md> --rows <file>
       The same, with the map's code, its rows or a saved reply in a file.
+  pixi run --manifest-path "${CLAUDE_PLUGIN_ROOT}/pyproject.toml" room-check <room.md> --records [REF ...]
+      Reads the text only. Prints one JSON object: the items asked for and what they rest on, with their text, or
+      every item without it. An answer's `doubts` is empty when nothing in the text speaks against it.
+      With one epic and `--save <file> --link <the room's link>`, also writes its settled answers as markdown.
 
 Exit 0 when there is no error (warnings may print), 1 when there is at least one, 2 on bad arguments, a file that
-cannot be read, or no usable read of the map; for the last, stderr says what to do.
+cannot be read, or no usable read of the map; for the last, stderr says what to do. With --records, exit 0 says only
+that the records were printed, and 2 that nothing was printed or saved.
 """
 
 from __future__ import annotations
 
 import argparse
+from bisect import bisect_right
 from collections import Counter, defaultdict
 from collections.abc import Iterator
 from dataclasses import dataclass, field
@@ -31,6 +37,7 @@ from typing import Any
 import unicodedata
 
 from . import stop_guard, usage
+from .atomic import atomic_write
 
 END = "End of room."
 STATES = {
@@ -64,9 +71,10 @@ REF = r"(?:[QE][1-9][0-9]*[a-z]?|[FAWL][1-9][0-9]*)"
 ITEM_HEADING = re.compile(rf"### ({REF})\s+(\S.*)")
 NEAR_REF = re.compile(r"([QE])([0-9]+)([a-z]?)|([FAWL])([0-9]+)", re.IGNORECASE | re.ASCII)
 LIST_ENTRY = re.compile(rf"({REF})|\[({REF})\]\(([^()\s]+)\)")
+ITEM_LINK = re.compile(rf"\[({REF})\]\([^()\s]+\)")
 FENCE = re.compile(r"\s*(`{3,}|~{3,})(.*)")
-CHECKED_TO = re.compile(r"Checked to: rev [0-9]+\s*")
-YES_REV = re.compile(r", rev [0-9]+: ")
+CHECKED_TO = re.compile(r"Checked to: rev ([0-9]{1,15})\s*")
+YES_REV = re.compile(r", rev ([0-9]{1,15}): ")
 LIST_MARK = re.compile(r"^\s*(?:[-*+]|[0-9]+[.)])(?:\s+|$)")
 # A row written as JavaScript: `id` or `from` holds a reference, and `kind` or `to` stands beside it. The drawing's own
 # objects, such as `{id: 'E1', row: 0}`, have neither.
@@ -87,10 +95,21 @@ class NoMapError(Exception):
 
 @dataclass(frozen=True)
 class Problem:
+    """One problem: `quote` is the line of the room that `what` is about, when it shows one.
+
+    `rule` names the check, for the ones that `Records.doubts` treats apart.
+    """
+
     line: int
     where: str
     level: str
     what: str
+    quote: str | None = None
+    rule: str = ""
+
+    @property
+    def text(self) -> str:
+        return self.what if self.quote is None else f"{self.what}: {_quote(self.quote)}"
 
 
 @dataclass(frozen=True)
@@ -104,18 +123,25 @@ class Reference:
 class Yes:
     name: str
     line: int
+    date: str
+    rev: int
 
 
 @dataclass
 class Item:
     """One item: `values` holds each field's text by lower-case label, `state` is empty unless its kind has it.
 
-    `unlisted` means that a line of its fields could not be read or is in the wrong place, so its links cannot be told.
+    `text` is all that is under its heading, down to the line `last`, and `above` the part above its fields, without a
+    line that starts `Yes:`. `unlisted` means that a line of its fields could not be read or is in the wrong place, so
+    its links cannot be told.
     """
 
     ref: str
     title: str
     line: int
+    last: int = 0
+    text: str = ""
+    above: str = ""
     state: str = ""
     values: dict[str, str] = field(default_factory=dict)
     references: dict[str, list[Reference]] = field(default_factory=lambda: defaultdict(list))
@@ -134,6 +160,10 @@ class Item:
     def marked(self) -> bool:
         return self.values.get("look again", "").casefold() not in ("", "none")
 
+    def named(self, label: str) -> list[str]:
+        """The references in one field, each once."""
+        return list(dict.fromkeys(reference.ref for reference in self.references[label]))
+
 
 @dataclass
 class Room:
@@ -143,6 +173,8 @@ class Room:
     unread: set[str] = field(default_factory=set)
     problems: list[Problem] = field(default_factory=list)
     cut: bool = False
+    checked_to: int | None = None
+    goal: str = ""
 
     def repeated(self) -> set[str]:
         """The references that are on more than one heading, removed items included."""
@@ -183,7 +215,7 @@ def parse_room(text: str) -> Room:
         room.problems.append(_line_error(last, f'the text stops before "{END}", so the export was cut'))
         room.cut = True
         return room
-    _read_end(lines, room)
+    footer = _read_end(lines, room)
     fenced = _fenced_lines(lines, room)
     bodies: list[tuple[Item, list[tuple[int, str]]]] = []
     open_item = False
@@ -191,32 +223,54 @@ def parse_room(text: str) -> Room:
         if number in fenced:
             continue
         if match := ITEM_HEADING.fullmatch(line):
-            bodies.append((Item(match[1], match[2].rstrip(), number), []))
+            if open_item:
+                bodies[-1][0].last = number - 1
+            bodies.append((Item(match[1], match[2].rstrip(), number, last=len(lines)), []))
             open_item = True
             continue
         heading = _heading(line)
         if heading:
             _report_heading(heading, lines, number, room)
         if heading and heading[0] <= 3 and line.startswith("#"):
+            if open_item:
+                bodies[-1][0].last = number - 1
             open_item = False
         elif open_item:
             bodies[-1][1].append((number, line))
+        elif line.startswith("Goal:") and not room.goal:
+            room.goal = line.partition(" Join with")[0].rstrip()
     for item, body in bodies:
         room.items.append(item)
+        if item.line < footer:
+            item.last = min(item.last, footer - 1)
+        item.text = _trimmed(lines[item.line : item.last])
         if item.kind in LABELS and not item.removed:
-            _read_fields(item, body, room)
+            first_field = _read_fields(item, body, room)
+            above = lines[item.line : min(item.last, first_field - 1)]
+            item.above = _trimmed([line for line in above if _bare_label(line.strip()) != "yes"])
     return room
 
 
-def _read_end(lines: list[str], room: Room) -> None:
+def _trimmed(lines: list[str]) -> str:
+    """The lines without the blank ones at either end."""
+    full = [n for n, line in enumerate(lines) if line.strip()]
+    return "\n".join(lines[full[0] : full[-1] + 1]) if full else ""
+
+
+def _read_end(lines: list[str], room: Room) -> int:
+    """Read the last two lines; the number of the first of them, or of the last when the other cannot be read."""
     end = lines.index(END)
     above = next((n for n in range(end - 1, -1, -1) if lines[n].strip()), end)
-    if not CHECKED_TO.fullmatch(lines[above]):
-        what = f'the line above "{END}" is not "Checked to: rev <number>": {_quote(lines[above])}'
-        room.problems.append(_line_error(above + 1, what))
+    checked_to = CHECKED_TO.fullmatch(lines[above])
+    if checked_to:
+        room.checked_to = int(checked_to[1])
+    else:
+        what = f'the line above "{END}" is not "Checked to: rev <number>"'
+        room.problems.append(_line_error(above + 1, what, lines[above]))
     below = next((n for n in range(end + 1, len(lines)) if lines[n].strip()), None)
     if below is not None:
         room.problems.append(Problem(below + 1, f"line {below + 1}", "warning", f'text below "{END}"'))
+    return above + 1 if checked_to else end + 1
 
 
 def _fenced_lines(lines: list[str], room: Room) -> set[int]:
@@ -259,19 +313,18 @@ def _report_heading(heading: tuple[int, str], lines: list[str], number: int, roo
     ref = _near_reference(text)
     if ref and (level == 3 or _has_state(lines[number:])):
         room.unread.add(ref)
-        room.problems.append(_line_error(number, f"an item heading that cannot be read: {_quote(line)}"))
+        room.problems.append(_line_error(number, "an item heading that cannot be read", line))
     elif ref and (level > 1 or any(line.startswith("# ") for line in above)):
-        what = f"a heading that starts like an item: {_quote(text)}"
-        room.problems.append(Problem(number, f"line {number}", "warning", what))
+        what = "a heading that starts like an item"
+        room.problems.append(Problem(number, f"line {number}", "warning", what, text))
     elif level == 3 and line.startswith("#"):
-        what = f"a heading with no reference: {_quote(text)}"
-        room.problems.append(Problem(number, f"line {number}", "warning", what))
+        room.problems.append(Problem(number, f"line {number}", "warning", "a heading with no reference", text))
 
 
 def _has_state(below: list[str]) -> bool:
     """Whether a State line, bold or not, comes before the next heading."""
     own = takewhile(lambda line: not _heading(line), below)
-    return any(_label(LIST_MARK.sub("", line).replace("*", "")) == "state" for line in own)
+    return any(_bare_label(line) == "state" for line in own)
 
 
 def _near_reference(text: str) -> str:
@@ -284,13 +337,15 @@ def _near_reference(text: str) -> str:
     return letter.upper() + digits.lstrip("0") + second.lower()
 
 
-def _read_fields(item: Item, body: list[tuple[int, str]], room: Room) -> None:
-    entries = _field_list(_lists(body))
+def _read_fields(item: Item, body: list[tuple[int, str]], room: Room) -> int:
+    """Read the item's fields; the number of their first line, or of its first list when none is one of fields."""
+    lists = _lists(body)
+    entries = _field_list(lists)
     fields = {line: _label(entry) for line, entry in entries}
     for line, entry in entries:
         label, value = _label(entry), entry.partition(":")[2].strip()
         if label not in LABELS[item.kind]:
-            room.problems.append(_error(item, f"a line in the fields that cannot be read: {_quote(entry)}", line))
+            room.problems.append(_error(item, "a line in the fields that cannot be read", line, entry))
             item.unlisted = True
             continue
         if label in item.values and label != "yes":
@@ -304,15 +359,17 @@ def _read_fields(item: Item, body: list[tuple[int, str]], room: Room) -> None:
             if yes := _read_yes(value, line):
                 item.yeses.append(yes)
             else:
-                room.problems.append(_error(item, f"a Yes that cannot be read: {_quote(value)}", line))
+                room.problems.append(_error(item, "a Yes that cannot be read", line, value))
         elif label in TAKES:
             references, readable = _read_references(value, line)
             item.references[label] += references
             if not readable:
                 item.unlisted = True
-                what = f"{label.capitalize()} is not a list of references: {_quote(value)}"
-                room.problems.append(_error(item, what, line))
+                what = f"{label.capitalize()} is not a list of references"
+                room.problems.append(_error(item, what, line, value))
     _report_misplaced(item, body, fields, room)
+    first = entries or next(iter(lists), [])
+    return first[0][0] if first else AFTER_TEXT
 
 
 def _lists(body: list[tuple[int, str]]) -> list[list[tuple[int, str]]]:
@@ -344,6 +401,11 @@ def _label(entry: str) -> str:
     return before.casefold() if colon else ""
 
 
+def _bare_label(line: str) -> str:
+    """The label a line starts with, bold or not and in a list or not."""
+    return _label(LIST_MARK.sub("", line).replace("*", ""))
+
+
 def _looks_like_field(entry: str) -> bool:
     before, colon, after = entry.partition(":")
     return bool(colon) and 1 <= len(before.split()) <= 2 and (not after or after[0].isspace())
@@ -363,16 +425,16 @@ def _report_misplaced(item: Item, body: list[tuple[int, str]], fields: dict[int,
         references, readable = _read_references(value, number) if label in LABELS[item.kind] else ([], False)
         what = ""
         if above in TAKES and whole and {new.ref for new in nested} - {own.ref for own in item.references[above]}:
-            what = f"{above.capitalize()} has references on a line of their own: {_quote(entry)}"
+            what = f"{above.capitalize()} has references on a line of their own"
         elif references and readable and label in MAP_LINKS and label not in item.values:
-            what = f"a line outside the fields: {_quote(entry)}"
+            what = "a line outside the fields"
         if what:
             item.unlisted = True
-            room.problems.append(_error(item, what, number))
+            room.problems.append(_error(item, what, number, entry))
         elif (references and readable and label == "look again") or (
             item.kind == "answer" and label == "yes" and _read_yes(value, number)
         ):
-            room.problems.append(_warning(item, f"a line outside the fields: {_quote(entry)}", number))
+            room.problems.append(_warning(item, "a line outside the fields", number, entry))
 
 
 def _read_references(value: str, line: int) -> tuple[list[Reference], bool]:
@@ -410,7 +472,7 @@ def _read_yes(value: str, line: int) -> Yes | None:
     words = quoted[1:-1].strip()
     if not (name and date and words and quoted[0] in '"“”' and quoted[-1] in '"“”'):
         return None
-    return Yes(name, line)
+    return Yes(name, line, date, int(rev[1]))
 
 
 def read_rows(text: str) -> Rows:
@@ -699,7 +761,8 @@ def _check_gaps(room: Room) -> Iterator[Problem]:
                 or (label in ("state", "source") and item.ref not in unique)
             )
             if gap and not allowed:
-                yield _warning(item, f"{label.capitalize()} is {gap}")
+                rule = "against" if label == "against" else ""
+                yield _warning(item, f"{label.capitalize()} is {gap}", rule=rule)
 
 
 def _gap(item: Item, label: str) -> str:
@@ -720,7 +783,8 @@ def _check_answers(room: Room) -> Iterator[Problem]:
         for yes in item.yeses:
             person = (parent, yes.name.casefold())
             if person in said_yes:
-                yield _warning(item, f"a second Yes from {_plain(yes.name)} under {parent}", yes.line)
+                what = f"a second Yes from {_plain(yes.name)} under {parent}"
+                yield _warning(item, what, yes.line, rule="second yes")
             said_yes.add(person)
         if item.kind != "answer" or item.state != "agreed":
             continue
@@ -759,7 +823,8 @@ def _check_questions(room: Room) -> Iterator[Problem]:
         states = Counter(answer.state for answer in answers[item.ref])
         settled = states["agreed"] == 1 and states["set aside"] == len(answers[item.ref]) - 1
         if item.state == "agreed" and not settled and item.ref not in unclear:
-            yield _warning(item, "agreed, but not with exactly one agreed answer and every other set aside")
+            what = "agreed, but not with exactly one agreed answer and every other set aside"
+            yield _warning(item, what, rule="settled")
         if item.state == "open" and states["agreed"]:
             yield _warning(item, "open, but it has an agreed answer")
 
@@ -802,11 +867,12 @@ def _check_targets(room: Room) -> Iterator[Problem]:
             continue
         if id_of.setdefault(link.ref, heading_id) != heading_id and link.ref not in reported:
             reported.add(link.ref)
-            yield Problem(link.line, link.ref, "warning", "linked to two different headings")
+            yield Problem(link.line, link.ref, "warning", "linked to two different headings", rule="target")
         first = ref_of.setdefault(heading_id, link.ref)
         if first != link.ref and (heading_id, link.ref) not in reported:
             reported.add((heading_id, link.ref))
-            yield Problem(link.line, link.ref, "warning", f"linked to the same heading as {first}")
+            what = f"linked to the same heading as {first}"
+            yield Problem(link.line, link.ref, "warning", what, rule="target")
 
 
 def _compare_items(room: Room, rows: Rows, report: Report) -> None:
@@ -914,16 +980,16 @@ def _names(value: str) -> dict[str, str]:
     return {name.casefold(): name for name in names if name}
 
 
-def _error(item: Item, what: str, line: int = 0) -> Problem:
-    return Problem(line or item.line, item.ref, "error", what)
+def _error(item: Item, what: str, line: int = 0, quote: str | None = None) -> Problem:
+    return Problem(line or item.line, item.ref, "error", what, quote)
 
 
-def _warning(item: Item, what: str, line: int = 0) -> Problem:
-    return Problem(line or item.line, item.ref, "warning", what)
+def _warning(item: Item, what: str, line: int = 0, quote: str | None = None, rule: str = "") -> Problem:
+    return Problem(line or item.line, item.ref, "warning", what, quote, rule)
 
 
-def _line_error(line: int, what: str) -> Problem:
-    return Problem(line, f"line {line}", "error", what)
+def _line_error(line: int, what: str, quote: str | None = None) -> Problem:
+    return Problem(line, f"line {line}", "error", what, quote)
 
 
 def _plain(text: str) -> str:
@@ -943,12 +1009,204 @@ def _json(row: dict[str, Any]) -> str:
 
 def render(report: Report) -> list[str]:
     """The lines to print: the problems, the map rows to change, add and remove, and the count."""
-    lines = [f"{problem.where}: {problem.level}: {problem.what}" for problem in report.problems]
+    lines = [f"{problem.where}: {problem.level}: {problem.text}" for problem in report.problems]
     for action, rows in (("change", report.change), ("add", report.add), ("remove", report.remove)):
         lines += [f"{action}: {_json(row)}" for row in rows]
     levels = Counter(problem.level for problem in report.problems)
     count = ", ".join(f"{levels[level]} {level}{'' if levels[level] == 1 else 's'}" for level in ("error", "warning"))
     return [*lines, count + ("; an unpublished draft of the map is open" if report.draft else "")]
+
+
+class Records:
+    """The room's items for a skill that plans from them, each answer with what in the text speaks against it."""
+
+    def __init__(self, room: Room) -> None:
+        self.room = room
+        self.items: dict[str, list[Item]] = defaultdict(list)
+        self.problems: dict[str, list[Problem]] = defaultdict(list)
+        self.second_yeses: dict[str, list[Problem]] = defaultdict(list)
+        for item in room.items:
+            self.items[item.ref].append(item)
+        self.agreed = Counter(item.ref[:-1] for item in room.items if item.kind == "answer" and item.state == "agreed")
+        starts = [item.line for item in room.items]
+        for problem in check(room, Rows()).problems:
+            ref = problem.where
+            if ref == f"line {problem.line}":
+                at = bisect_right(starts, problem.line) - 1
+                if at < 0 or problem.line > room.items[at].last:
+                    continue
+                ref = room.items[at].ref
+            self.problems[ref].append(problem)
+            if problem.rule == "second yes":
+                self.second_yeses[ref[:-1]].append(problem)
+
+    def read(self, asked: list[str]) -> dict[str, Any]:
+        """The records of the items asked for and what they rest on, or of every item when none is asked for."""
+        items = self._wanted(asked) if asked else self.room.items
+        named = [*asked, *(ref for item in items for ref in _names_of(item))]
+        absent = [ref for ref in dict.fromkeys(named) if not self.items[ref]]
+        revs = [yes.rev for item in items for yes in item.yeses]
+        checked_to = self.room.checked_to
+        return {
+            "checked_to": checked_to,
+            "since": min(revs if checked_to is None else [*revs, checked_to]) if revs else None,
+            "items": [self._record(item, with_text=bool(asked)) for item in items]
+            + [{"ref": ref, "kind": _kind(ref), "doubts": [self._absence(ref)]} for ref in absent],
+        }
+
+    def doubts(self, answer: Item, quoting: bool = True) -> list[str]:
+        """What in the text speaks against the answer; without `quoting`, no line is shown, since it may be a Yes."""
+        question = answer.ref[:-1]
+        basis = list(dict.fromkeys([answer.ref, question, *answer.named("for")]))
+        doubts = []
+        if answer.removed:
+            doubts.append("it is removed")
+        # The check itself reports a state that is missing or cannot be read, and a heading that is missing or twice.
+        if answer.state not in ("", "agreed"):
+            doubts.append(f"its state is {answer.state}, not agreed")
+        if answer.marked:
+            doubts.append("it is marked look again")
+        doubts += [f"a heading of {ref} cannot be read" for ref in basis if ref in self.room.unread]
+        if self.room.checked_to is None:
+            doubts.append("the room has no readable Checked to line")
+        problems = [problem for ref in basis for problem in self.problems[ref]] + self.second_yeses[question]
+        only_agreed = answer.state == "agreed" and self.agreed[question] == 1
+        for problem in dict.fromkeys(problems):
+            if problem.rule in ("target", "against") or (problem.rule == "settled" and only_agreed):
+                continue
+            doubts.append(f"{problem.where}: {problem.text if quoting else problem.what}")
+        return doubts
+
+    def settled(self, epic: Item, link: str, day: str) -> str:
+        """The answers the epic rests on, as markdown that can be read without the room.
+
+        The epic's state and next step stand above the line `---`, so the part below stays the same when only they
+        move. What a person said in a Yes is left out.
+        """
+        steps = [f"- {step.ref} {step.title}" for step in self._steps(epic) if not step.removed]
+        checked_to = self.room.checked_to
+        parts = [
+            f"# Settled answers for {epic.ref}",
+            f"Room: {link}",
+            f"Saved: {day}",
+            f"Checked to: {'missing' if checked_to is None else f'rev {checked_to}'}",
+            f"Epic state: {epic.state or 'missing'}",
+            f"Next step: {epic.values.get('next step') or 'missing'}",
+            "---",
+            f"## {epic.ref} {epic.title}",
+            f"Owner: {epic.values.get('owner') or 'missing'}",
+            f"Result: {epic.values.get('result') or 'missing'}",
+            "\n".join(["Steps:", "", *steps]) if steps else "Steps: none",
+            self.room.goal,
+            "What each person said is in the room, at the rev beside their name.",
+        ]
+        for ref in _answers_of(epic):
+            parts += self._settled_answer(ref)
+        return ITEM_LINK.sub(r"\1", "\n\n".join(part for part in parts if part)) + "\n"
+
+    def _settled_answer(self, ref: str) -> list[str]:
+        parts = self._titled("##", ref[:-1])
+        if not self.items[ref]:
+            parts += [f"### {ref}", f"Doubt: {self._absence(ref)}"]
+        for answer in self.items[ref]:
+            parts += [f"### {ref} {answer.title}", answer.above, f"State: {answer.state or 'missing'}"]
+            parts += [f"Doubt: {doubt}" for doubt in self.doubts(answer, quoting=False)]
+            for label in ("for", "against"):
+                for named in answer.named(label):
+                    parts += self._titled(f"#### {label.capitalize()}:", named)
+            if answer.yeses:
+                yeses = "\n".join(f"- {yes.name}, {yes.date}, rev {yes.rev}" for yes in answer.yeses)
+                parts += ["#### Yes", yeses]
+        return parts
+
+    def _titled(self, mark: str, ref: str) -> list[str]:
+        """A heading for the item, the text above its fields and its source."""
+        if not self.items[ref]:
+            return [f"{mark} {ref}", f"Not given: {self._absence(ref)}"]
+        parts = []
+        for item in self.items[ref]:
+            source = item.values.get("source")
+            parts += [f"{mark} {ref} {item.title}", item.above, f"Source: {source}" if source else ""]
+        return parts
+
+    def _wanted(self, asked: list[str]) -> list[Item]:
+        """The items asked for and those they bring, in document order."""
+        wanted = dict.fromkeys(asked)
+        waiting = list(wanted)
+        while waiting:
+            for item in self.items[waiting.pop()]:
+                new = [ref for ref in self._brings(item) if ref not in wanted]
+                wanted |= dict.fromkeys(new)
+                waiting += new
+        return [item for item in self.room.items if item.ref in wanted]
+
+    def _brings(self, item: Item) -> list[str]:
+        if item.kind == "epic":
+            return [*(step.ref for step in self._steps(item)), *_answers_of(item)]
+        return [item.ref[:-1], *item.named("for"), *item.named("against")] if item.kind == "answer" else []
+
+    def _steps(self, epic: Item) -> list[Item]:
+        return [item for item in self.room.items if item.kind == "step" and item.ref[:-1] == epic.ref]
+
+    def _absence(self, ref: str) -> str:
+        return "its heading cannot be read" if ref in self.room.unread else "the room has no such item"
+
+    def _record(self, item: Item, with_text: bool) -> dict[str, Any]:
+        labels = LABELS.get(item.kind, ())
+        record: dict[str, Any] = {"ref": item.ref, "kind": item.kind, "title": item.title, "state": item.state}
+        if "owner" in labels:
+            record["owner"] = item.values.get("owner", "")
+        record["removed"] = item.removed
+        record["references"] = {label: item.named(label) for label in labels if label in TAKES}
+        if item.kind == "answer":
+            record["yes"] = [{"name": yes.name, "date": yes.date, "rev": yes.rev} for yes in item.yeses]
+        if with_text:
+            record["text"] = item.text
+        record["problems"] = [f"{problem.where}: {problem.text}" for problem in self.problems[item.ref]]
+        if item.kind == "answer":
+            record["doubts"] = self.doubts(item)
+        return record
+
+
+def _names_of(item: Item) -> list[str]:
+    """Every reference the item names, its question first."""
+    question = [item.ref[:-1]] if item.kind == "answer" else []
+    return [*question, *(reference.ref for references in item.references.values() for reference in references)]
+
+
+def _answers_of(epic: Item) -> list[str]:
+    return [ref for ref in epic.named("rests on") if _kind(ref) == "answer"]
+
+
+def _today() -> str:
+    return datetime.now(UTC).date().isoformat()
+
+
+def _print_records(room: Room, asked: list[str], save: Path | None, link: str) -> int:
+    """Print the records and write the file `save`, or print why not and do neither."""
+    if room.cut:
+        print(room.problems[0].what, file=sys.stderr)
+        return 2
+    records = Records(room)
+    if save is not None:
+        epic = room.unique().get(asked[0])
+        if epic is None or not _answers_of(epic):
+            why = "rests on no answer" if epic else "is not on one readable heading in the room"
+            print(f"nothing was saved: {asked[0]} {why}", file=sys.stderr)
+            return 2
+        try:
+            atomic_write(save, records.settled(epic, link, _today()))
+        except (OSError, ValueError) as error:
+            print(f"the answers cannot be saved: {error}", file=sys.stderr)
+            return 2
+    print(_json(records.read(asked)))
+    return 0
+
+
+def _reference(text: str) -> str:
+    if not re.fullmatch(REF, text):
+        raise argparse.ArgumentTypeError(f"not a reference: {_quote(text)}")
+    return text
 
 
 def _session_map(node: str) -> str:
@@ -975,16 +1233,30 @@ def main(argv: list[str] | None = None) -> int:
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("--map", metavar="NODE", help="the map's node id, as this session last read it")
     source.add_argument("--rows", type=Path, metavar="FILE", help="the map's code, its rows or a saved reply")
+    source.add_argument(
+        "--records", nargs="*", type=_reference, metavar="REF", help="print these items, or every item, as JSON"
+    )
+    parser.add_argument("--save", type=Path, metavar="FILE", help="with --records and one epic: save its answers here")
+    parser.add_argument("--link", metavar="URL", help="the room's link, for the saved file")
     args = parser.parse_args(argv)
+    asked = list(dict.fromkeys(args.records or []))
+    if args.save is not None or args.link is not None:
+        one_epic = len(asked) == 1 and _kind(asked[0]) == "epic"
+        if args.save is None or args.link is None or not one_epic:
+            parser.error("--save and --link go together, with --records and one epic")
     try:
         room = parse_room(args.room.read_bytes().decode("utf-8-sig"))
-        rows = read_rows(_session_map(args.map) if args.rows is None else args.rows.read_bytes().decode("utf-8-sig"))
+        if args.records is None:
+            map_text = _session_map(args.map) if args.rows is None else args.rows.read_bytes().decode("utf-8-sig")
+            rows = read_rows(map_text)
     except (OSError, UnicodeDecodeError) as error:
         print(f"a file cannot be read: {error}", file=sys.stderr)
         return 2
     except NoMapError as error:
         print(error, file=sys.stderr)
         return 2
+    if args.records is not None:
+        return _print_records(room, asked, args.save, args.link)
     report = check(room, rows)
     print("\n".join(render(report)))
     return 1 if any(problem.level == "error" for problem in report.problems) else 0

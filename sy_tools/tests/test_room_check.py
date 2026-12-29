@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 import json
 from pathlib import Path
 import time
+from typing import Any
 
 import pytest
 
@@ -13,6 +15,8 @@ from sy_tools import room_check
 FIXTURES = Path(__file__).parent / "fixtures" / "room"
 ROOM = (FIXTURES / "room.md").read_text(encoding="utf-8")
 ROWS = (FIXTURES / "map-rows.txt").read_text(encoding="utf-8")
+ANSWERS = (FIXTURES / "answers.md").read_text(encoding="utf-8")
+SAVED = (FIXTURES / "answers-E1.md").read_text(encoding="utf-8")
 FORM = Path(__file__).resolve().parents[2] / "skills" / "colab" / "references"
 CLEAN = "0 errors, 0 warnings\n"
 
@@ -1250,8 +1254,17 @@ def test_a_very_long_room_is_read_in_a_few_seconds(run, line):
     assert time.monotonic() - started < 10
 
 
-@pytest.mark.parametrize("arguments", [[], ["room.md"], ["room.md", "--map", "n7.42", "--rows", "rows.txt"]])
-def test_one_source_of_the_map_is_required(capsys, arguments):
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        [],
+        ["room.md"],
+        ["room.md", "--map", "n7.42", "--rows", "rows.txt"],
+        ["room.md", "--map", "n7.42", "--records"],
+        ["room.md", "--rows", "rows.txt", "--records", "Q1a"],
+    ],
+)
+def test_one_source_of_the_map_or_the_records_is_required(capsys, arguments):
     with pytest.raises(SystemExit) as stopped:
         room_check.main(arguments)
     assert stopped.value.code == 2
@@ -1524,3 +1537,997 @@ def test_a_transcript_folder_that_cannot_be_listed_is_exit_2(run_map, monkeypatc
         "",
         "part of this session's transcripts cannot be read: save the map's code to a file and pass --rows\n",
     )
+
+
+Q1 = {
+    "ref": "Q1",
+    "kind": "question",
+    "title": "Where the list of tools lives",
+    "state": "agreed",
+    "owner": "Ana",
+    "removed": False,
+    "references": {},
+    "text": """\
+Three branches keep three lists.
+
+- State: agreed
+- Owner: Ana
+- Affects: Ben
+
+The lists are on paper.""",
+    "problems": [],
+}
+Q1A: dict[str, Any] = {
+    "ref": "Q1a",
+    "kind": "answer",
+    "title": "One shared list",
+    "state": "agreed",
+    "removed": False,
+    "references": {"for": ["F1", "A1"], "against": ["F2"], "look again": []},
+    "yes": [{"name": "Ana", "date": "12 March", "rev": 41}, {"name": "Ben", "date": "13 March", "rev": 44}],
+    "text": """\
+Every branch writes in the same list. It replaces [Q1b](#t2.16).
+
+- State: agreed
+- For: [F1](#t2.11), [A1](#t2.12)
+- Against: [F2](#t2.13)
+- Yes: Ana, 12 March, rev 41: "one list is fine"
+- Yes: Ben, 13 March, rev 44: “yes, we stop keeping ours”
+
+One list means one place to correct a mistake.""",
+    "problems": [],
+    "doubts": [],
+}
+F1 = {
+    "ref": "F1",
+    "kind": "fact",
+    "title": "All three branches have a screen",
+    "state": "checked",
+    "removed": False,
+    "references": {},
+    "text": """\
+Two are at the desk.
+
+- State: checked
+- Source: the branch list, 10 March
+
+The third is in the hall.""",
+    "problems": [],
+}
+F2 = {
+    "ref": "F2",
+    "kind": "fact",
+    "title": "One branch changes its tools every week",
+    "state": "to find",
+    "removed": False,
+    "references": {},
+    "text": "- State: to find",
+    "problems": [],
+}
+A1 = {
+    "ref": "A1",
+    "kind": "axiom",
+    "title": "A tool is listed once",
+    "state": "held",
+    "removed": False,
+    "references": {},
+    "text": "- State: held",
+    "problems": [],
+}
+E1 = {
+    "ref": "E1",
+    "kind": "epic",
+    "title": "The site lends a tool",
+    "state": "ready",
+    "owner": "Ana",
+    "removed": False,
+    "references": {"rests on": ["Q1a"], "next step": ["E1a"]},
+    "text": """\
+One page lends every tool.
+
+- State: ready
+- Owner: Ana
+- Result: a loan shows in the list within a minute
+- Rests on: [Q1a](#t2.14)
+- Next step: [E1a](#t2.15)
+
+Ana, 13 March: "yes, I will own E1\"""",
+    "problems": [],
+}
+E1A = {
+    "ref": "E1a",
+    "kind": "step",
+    "title": "Read the list",
+    "state": "",
+    "removed": False,
+    "references": {},
+    "text": "",
+    "problems": [],
+}
+E1B = E1A | {"ref": "E1b", "title": "Write to the list"}
+# A room with Q1b still proposed, or agreed too: the check says this of Q1.
+UNSETTLED = "Q1: agreed, but not with exactly one agreed answer and every other set aside"
+TWICE = "this reference is on more than one heading"
+
+
+@pytest.fixture
+def records(tmp_path, capsys):
+    """Run `--records` on a room; the JSON object it printed."""
+
+    def read(*asked: str, room: str = ANSWERS) -> dict:
+        room_file = tmp_path / "room.md"
+        room_file.write_bytes(room.encode())
+        assert room_check.main([str(room_file), "--records", *asked]) == 0
+        printed = capsys.readouterr()
+        assert printed.err == ""
+        return json.loads(printed.out)
+
+    return read
+
+
+def test_the_example_in_the_form_gives_the_record_of_an_agreed_answer(records):
+    example = (FORM / "item-form.md").read_text(encoding="utf-8").split("```markdown\n", 1)[1].split("\n```", 1)[0]
+    printed = records("Q1a", room=example)
+    assert [record["ref"] for record in printed["items"]] == ["Q1", "Q1a", "F1", "F2", "A1"]
+    assert printed["items"][1] == {
+        "ref": "Q1a",
+        "kind": "answer",
+        "title": "One shared calendar",
+        "state": "agreed",
+        "removed": False,
+        "references": {"for": ["F1", "A1"], "against": ["F2"], "look again": []},
+        "yes": [{"name": "Ana", "date": "12 March", "rev": 41}, {"name": "Ben", "date": "13 March", "rev": 44}],
+        "text": """\
+Every branch edits the same calendar, and the site reads it.
+
+- State: agreed
+- For: [F1](#k7.12), [A1](#k7.30)
+- Against: [F2](#k7.18)
+- Yes: Ana, 12 March, rev 41: "one calendar is fine, we stop keeping our own"
+- Yes: Ben, 13 March, rev 44: "yes, one calendar works for us\"""",
+        "problems": [],
+        "doubts": [],
+    }
+
+
+@pytest.mark.parametrize(
+    ("asked", "since", "items"),
+    [
+        pytest.param(["Q1a"], 41, [Q1, Q1A, F1, F2, A1], id="an answer brings its question and both its lists"),
+        pytest.param(["E1"], 41, [Q1, Q1A, F1, F2, A1, E1, E1A, E1B], id="an epic brings its steps and its answers"),
+        pytest.param(["Q1"], None, [Q1], id="a question brings nothing"),
+        pytest.param(["E1b", "F1", "E1b"], None, [F1, E1B], id="in document order, each once"),
+        pytest.param(["Q1a", "F9"], 41, [Q1, Q1A, F1, F2, A1, "F9"], id="one with no heading comes last"),
+        pytest.param(["L7", "Q1", "Q4b", "E3"], None, [Q1, "L7", "Q4b", "E3"], id="those with none in the order named"),
+    ],
+)
+def test_the_items_asked_for_come_with_what_they_rest_on(records, asked, since, items):
+    kinds = {"F9": "fact", "L7": "later item", "Q4b": "answer", "E3": "epic"}
+    whole = [
+        {"ref": item, "kind": kinds[item], "doubts": ["the room has no such item"]} if isinstance(item, str) else item
+        for item in items
+    ]
+    assert records(*asked) == {"checked_to": 46, "since": since, "items": whole}
+
+
+def test_with_no_reference_every_item_is_there_without_its_text(records):
+    room = change(ANSWERS, ("- Next step: [E1a](#t2.15)", "- Next step: E1c"))
+    assert records(room=room) == {
+        "checked_to": 46,
+        "since": 41,
+        "items": [
+            {
+                "ref": "Q1",
+                "kind": "question",
+                "title": "Where the list of tools lives",
+                "state": "agreed",
+                "owner": "Ana",
+                "removed": False,
+                "references": {},
+                "problems": [],
+            },
+            {
+                "ref": "Q1a",
+                "kind": "answer",
+                "title": "One shared list",
+                "state": "agreed",
+                "removed": False,
+                "references": {"for": ["F1", "A1"], "against": ["F2"], "look again": []},
+                "yes": [{"name": "Ana", "date": "12 March", "rev": 41}, {"name": "Ben", "date": "13 March", "rev": 44}],
+                "problems": [],
+                "doubts": [],
+            },
+            {
+                "ref": "Q1b",
+                "kind": "answer",
+                "title": "A list for each branch",
+                "state": "set aside",
+                "removed": False,
+                "references": {"for": ["F2"], "against": ["A1"], "look again": []},
+                "yes": [],
+                "problems": [],
+                "doubts": ["its state is set aside, not agreed"],
+            },
+            {
+                "ref": "F1",
+                "kind": "fact",
+                "title": "All three branches have a screen",
+                "state": "checked",
+                "removed": False,
+                "references": {},
+                "problems": [],
+            },
+            {
+                "ref": "F2",
+                "kind": "fact",
+                "title": "One branch changes its tools every week",
+                "state": "to find",
+                "removed": False,
+                "references": {},
+                "problems": [],
+            },
+            {
+                "ref": "F3",
+                "kind": "fact",
+                "title": "Removed",
+                "state": "",
+                "removed": True,
+                "references": {},
+                "problems": [],
+            },
+            {
+                "ref": "A1",
+                "kind": "axiom",
+                "title": "A tool is listed once",
+                "state": "held",
+                "removed": False,
+                "references": {},
+                "problems": [],
+            },
+            {
+                "ref": "W1",
+                "kind": "word",
+                "title": "Branch",
+                "state": "",
+                "removed": False,
+                "references": {},
+                "problems": [],
+            },
+            {
+                "ref": "E1",
+                "kind": "epic",
+                "title": "The site lends a tool",
+                "state": "ready",
+                "owner": "Ana",
+                "removed": False,
+                "references": {"rests on": ["Q1a"], "next step": ["E1c"]},
+                "problems": ["E1: Next step names E1c, which no heading has"],
+            },
+            {
+                "ref": "E1a",
+                "kind": "step",
+                "title": "Read the list",
+                "state": "",
+                "removed": False,
+                "references": {},
+                "problems": [],
+            },
+            {
+                "ref": "E1b",
+                "kind": "step",
+                "title": "Write to the list",
+                "state": "",
+                "removed": False,
+                "references": {},
+                "problems": [],
+            },
+            {"ref": "E1c", "kind": "step", "doubts": ["the room has no such item"]},
+        ],
+    }
+
+
+def test_the_text_of_an_item_is_as_written_and_ends_at_the_next_item_or_group(records):
+    old = "- State: to find\n"
+    new = "- State: to find\n\n#### Why\n\n  - a note\n\n~~~\n### F8 No\n\n~~~\n \n"
+    printed = records("W1", "F2", room=change(ANSWERS, (old, new)))
+    assert [record["text"] for record in printed["items"]] == [
+        "- State: to find\n\n#### Why\n\n  - a note\n\n~~~\n### F8 No\n\n~~~",
+        "A building that lends tools.\n\n```text\n### F9 Not an item\n```",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("edit", "checked_to", "since"),
+    [
+        pytest.param(("rev 41", "rev 45"), 46, 44, id="the lowest yes, not the first"),
+        pytest.param(("rev 46", "rev 40"), 40, 40, id="Checked to when it is lower"),
+        pytest.param(("Checked to: rev 46\n\n", ""), None, 41, id="the yes when there is no Checked to"),
+    ],
+)
+def test_since_is_the_lowest_rev_printed(records, edit, checked_to, since):
+    printed = records("Q1a", room=change(ANSWERS, edit))
+    assert (printed["checked_to"], printed["since"]) == (checked_to, since)
+
+
+def in_answer(old: str, new: str, **fields: object) -> tuple[tuple[str, str], dict]:
+    """An edit of the lines under Q1a, and Q1a's record with the edited text and `fields`."""
+    return (old, new), Q1A | {"text": change(Q1A["text"], (old, new))} | fields
+
+
+REOPENED = ("agreed\n- Owner: Ana\n- Affects", "open\n- Owner: Ana\n- Affects")
+PROPOSED, PROPOSED_Q1A = in_answer(
+    "- State: agreed\n- For",
+    "- State: proposed\n- For",
+    state="proposed",
+    doubts=["its state is proposed, not agreed", UNSETTLED],
+)
+NO_STATE, NO_STATE_Q1A = in_answer(
+    "- State: agreed\n- For",
+    "- For",
+    state="",
+    problems=["Q1a: State is missing"],
+    doubts=["Q1a: State is missing", UNSETTLED],
+)
+MARKED, MARKED_Q1A = in_answer(
+    "ours”\n",
+    "ours”\n- Look again: F2\n",
+    references={"for": ["F1", "A1"], "against": ["F2"], "look again": ["F2"]},
+    doubts=["it is marked look again"],
+)
+NAMES_F9, NAMES_F9_Q1A = in_answer(
+    "[F1](#t2.11)",
+    "F9",
+    references={"for": ["F9", "A1"], "against": ["F2"], "look again": []},
+    problems=["Q1a: For names F9, which no heading has"],
+    doubts=["Q1a: For names F9, which no heading has"],
+)
+NO_BEN, NO_BEN_Q1A = in_answer(
+    "- Yes: Ben, 13 March, rev 44: “yes, we stop keeping ours”\n",
+    "",
+    yes=[{"name": "Ana", "date": "12 March", "rev": 41}],
+    problems=["Q1a: agreed without a Yes from Ben"],
+    doubts=["Q1a: agreed without a Yes from Ben"],
+)
+OPEN_FENCE, OPEN_FENCE_Q1A = in_answer(
+    "One list means",
+    "~~~\nOne list means",
+    problems=["line 27: a code fence that is never closed"],
+    doubts=["line 27: a code fence that is never closed"],
+)
+
+
+@pytest.mark.parametrize(
+    ("edit", "items"),
+    [
+        pytest.param(
+            ("### Q1a One shared list", "### Q1a Removed"),
+            [
+                Q1 | {"problems": [UNSETTLED]},
+                Q1A
+                | {
+                    "title": "Removed",
+                    "state": "",
+                    "removed": True,
+                    "references": {"for": [], "against": [], "look again": []},
+                    "yes": [],
+                    "doubts": ["it is removed", UNSETTLED],
+                },
+            ],
+            id="it is removed",
+        ),
+        pytest.param(PROPOSED, [Q1 | {"problems": [UNSETTLED]}, PROPOSED_Q1A, F1, F2, A1], id="it is not agreed"),
+        pytest.param(NO_STATE, [Q1 | {"problems": [UNSETTLED]}, NO_STATE_Q1A, F1, F2, A1], id="it has no state"),
+        pytest.param(MARKED, [Q1, MARKED_Q1A, F1, F2, A1], id="it is marked look again"),
+        pytest.param(
+            ("### Q1a One", "### Q1a: One"),
+            [{"ref": "Q1a", "kind": "answer", "doubts": ["its heading cannot be read"]}],
+            id="its heading cannot be read",
+        ),
+        pytest.param(
+            ("## What we know", "### q1a An older list\n\n## What we know"),
+            [Q1, Q1A | {"doubts": ["a heading of Q1a cannot be read"]}, F1, F2, A1],
+            id="a second heading of it cannot be read",
+        ),
+        pytest.param(
+            ("### Q1 Where", "### Q1: Where"),
+            [
+                Q1A | {"doubts": ["a heading of Q1 cannot be read"]},
+                F1,
+                F2,
+                A1,
+                {"ref": "Q1", "kind": "question", "doubts": ["its heading cannot be read"]},
+            ],
+            id="its question's heading cannot be read",
+        ),
+        pytest.param(
+            ("### F1 All", "### F1: All"),
+            [
+                Q1,
+                Q1A | {"doubts": ["a heading of F1 cannot be read"]},
+                F2,
+                A1,
+                {"ref": "F1", "kind": "fact", "doubts": ["its heading cannot be read"]},
+            ],
+            id="the heading of an item in For cannot be read",
+        ),
+        pytest.param(
+            ("### Q1a One shared list", "### Q5a One shared list"),
+            [{"ref": "Q1a", "kind": "answer", "doubts": ["the room has no such item"]}],
+            id="it is missing",
+        ),
+        pytest.param(
+            ("### Q1 Where", "### W2 Where"),
+            [
+                Q1A
+                | {
+                    "problems": ["Q1a: its question Q1 has no heading"],
+                    "doubts": ["Q1a: its question Q1 has no heading"],
+                },
+                F1,
+                F2,
+                A1,
+                {"ref": "Q1", "kind": "question", "doubts": ["the room has no such item"]},
+            ],
+            id="its question is missing",
+        ),
+        pytest.param(
+            NAMES_F9,
+            [Q1, NAMES_F9_Q1A, F2, A1, {"ref": "F9", "kind": "fact", "doubts": ["the room has no such item"]}],
+            id="an item in For is missing",
+        ),
+        pytest.param(
+            ("### F3 Removed", "### Q1a Removed"),
+            [
+                Q1,
+                Q1A | {"problems": [f"Q1a: {TWICE}"], "doubts": [f"Q1a: {TWICE}"]},
+                F1,
+                F2,
+                Q1A
+                | {
+                    "title": "Removed",
+                    "state": "",
+                    "removed": True,
+                    "references": {"for": [], "against": [], "look again": []},
+                    "yes": [],
+                    "text": "",
+                    "problems": [f"Q1a: {TWICE}"],
+                    "doubts": ["it is removed", f"Q1a: {TWICE}"],
+                },
+                A1,
+            ],
+            id="its heading stands twice",
+        ),
+        pytest.param(
+            ("### F3 Removed", "### Q1 Removed"),
+            [
+                Q1 | {"problems": [f"Q1: {TWICE}"]},
+                Q1A | {"doubts": [f"Q1: {TWICE}"]},
+                F1,
+                F2,
+                Q1
+                | {"title": "Removed", "state": "", "owner": "", "removed": True, "text": ""}
+                | {"problems": [f"Q1: {TWICE}"]},
+                A1,
+            ],
+            id="its question's heading stands twice",
+        ),
+        pytest.param(
+            ("### F3 Removed", "### F1 Removed"),
+            [
+                Q1,
+                Q1A | {"doubts": [f"F1: {TWICE}"]},
+                F1 | {"problems": [f"F1: {TWICE}"]},
+                F2,
+                F1 | {"title": "Removed", "state": "", "removed": True, "text": "", "problems": [f"F1: {TWICE}"]},
+                A1,
+            ],
+            id="the heading of an item in For stands twice",
+        ),
+        pytest.param(NO_BEN, [Q1, NO_BEN_Q1A, F1, F2, A1], id="a problem on it"),
+        pytest.param(
+            REOPENED,
+            [
+                Q1
+                | {
+                    "state": "open",
+                    "text": """\
+Three branches keep three lists.
+
+- State: open
+- Owner: Ana
+- Affects: Ben
+
+The lists are on paper.""",
+                    "problems": ["Q1: open, but it has an agreed answer"],
+                },
+                Q1A | {"doubts": ["Q1: open, but it has an agreed answer"]},
+                F1,
+                F2,
+                A1,
+            ],
+            id="a problem on its question",
+        ),
+        pytest.param(
+            ("- Source: the branch list, 10 March\n", ""),
+            [
+                Q1,
+                Q1A | {"doubts": ["F1: Source is missing"]},
+                F1
+                | {
+                    "text": "Two are at the desk.\n\n- State: checked\n\nThe third is in the hall.",
+                    "problems": ["F1: Source is missing"],
+                },
+                F2,
+                A1,
+            ],
+            id="a problem on an item in For",
+        ),
+        pytest.param(
+            ("- State: held", "- State: contested"),
+            [
+                Q1,
+                Q1A
+                | {
+                    "problems": ["Q1a: agreed, but A1 is contested"],
+                    "doubts": ["Q1a: agreed, but A1 is contested"],
+                },
+                F1,
+                F2,
+                A1 | {"state": "contested", "text": "- State: contested"},
+            ],
+            id="its axiom is contested",
+        ),
+        pytest.param(OPEN_FENCE, [Q1, OPEN_FENCE_Q1A, F1, F2, A1], id="a line in it"),
+        pytest.param(
+            ("The lists are on paper.", "~~~"),
+            [
+                Q1
+                | {
+                    "text": """\
+Three branches keep three lists.
+
+- State: agreed
+- Owner: Ana
+- Affects: Ben
+
+~~~""",
+                    "problems": ["line 15: a code fence that is never closed"],
+                },
+                Q1A | {"doubts": ["line 15: a code fence that is never closed"]},
+                F1,
+                F2,
+                A1,
+            ],
+            id="a line in its question",
+        ),
+        pytest.param(
+            ("The third is in the hall.", "#### F1 notes"),
+            [
+                Q1,
+                Q1A | {"doubts": ['line 44: a heading that starts like an item: "F1 notes"']},
+                F1
+                | {
+                    "text": """\
+Two are at the desk.
+
+- State: checked
+- Source: the branch list, 10 March
+
+#### F1 notes""",
+                    "problems": ['line 44: a heading that starts like an item: "F1 notes"'],
+                },
+                F2,
+                A1,
+            ],
+            id="a line in an item in For",
+        ),
+        pytest.param(
+            ("[A1](#t2.12)\n\n", '[A1](#t2.12)\n- Yes: Ana, 20 March, rev 60: "a list each"\n\n'),
+            [Q1, Q1A | {"doubts": ["Q1b: a second Yes from Ana under Q1"]}, F1, F2, A1],
+            id="a later yes on another answer",
+        ),
+        pytest.param(
+            ("- State: set aside", "- State: agreed"),
+            [Q1 | {"problems": [UNSETTLED]}, Q1A | {"doubts": [UNSETTLED]}, F1, F2, A1],
+            id="another agreed answer",
+        ),
+    ],
+)
+def test_each_doubt_of_an_agreed_answer(records, edit, items):
+    revs = [yes["rev"] for item in items for yes in item.get("yes", [])]
+    since = 41 if revs else None
+    assert records("Q1a", room=change(ANSWERS, edit)) == {"checked_to": 46, "since": since, "items": items}
+
+
+def test_a_lost_checked_to_is_a_doubt_on_every_answer(records):
+    doubts = ["the room has no readable Checked to line"]
+    assert records("Q1a", room=change(ANSWERS, ("Checked to: rev 46\n", ""))) == {
+        "checked_to": None,
+        "since": 41,
+        "items": [Q1, Q1A | {"doubts": doubts}, F1, F2, A1],
+    }
+
+
+NO_AGAINST, NO_AGAINST_Q1A = in_answer(
+    "- Against: [F2](#t2.13)\n",
+    "",
+    references={"for": ["F1", "A1"], "against": [], "look again": []},
+    problems=["Q1a: Against is missing"],
+)
+EMPTY_AGAINST, EMPTY_AGAINST_Q1A = in_answer(
+    "- Against: [F2](#t2.13)", "- Against:", references={"for": ["F1", "A1"], "against": [], "look again": []}
+)
+
+
+@pytest.mark.parametrize(
+    ("edit", "items"),
+    [
+        pytest.param(
+            ("- State: set aside", "- State: proposed"),
+            [Q1 | {"problems": [UNSETTLED]}, Q1A, F1, F2, A1],
+            id="a new idea beside the agreed answer",
+        ),
+        pytest.param(("### Q1b A list", "### Q1b: A list"), [Q1, Q1A, F1, F2, A1], id="a heading below it"),
+        pytest.param(NO_AGAINST, [Q1, NO_AGAINST_Q1A, F1, A1], id="a missing Against"),
+        pytest.param(EMPTY_AGAINST, [Q1, EMPTY_AGAINST_Q1A, F1, A1], id="an empty Against"),
+        pytest.param(
+            ("- Against: [A1](#t2.12)", "- Against: [A1](#t9.99)"),
+            [Q1, Q1A, F1, F2, A1 | {"problems": ["A1: linked to two different headings"]}],
+            id="two headings for one reference",
+        ),
+        pytest.param(
+            ("[Q1a](#t2.14)", "[Q1a](#t2.13)"),
+            [Q1, Q1A | {"problems": ["Q1a: linked to the same heading as F2"]}, F1, F2, A1],
+            id="one heading for two references",
+        ),
+        pytest.param(
+            ("- State: to find", "- State: guessed"),
+            [
+                Q1,
+                Q1A,
+                F1,
+                F2
+                | {
+                    "state": "",
+                    "text": "- State: guessed",
+                    "problems": ['F2: "guessed" is not a state of this kind of item'],
+                },
+                A1,
+            ],
+            id="a problem on an item in Against",
+        ),
+        pytest.param(
+            ("A building that lends tools.", "#### W1 notes"), [Q1, Q1A, F1, F2, A1], id="a line elsewhere in the room"
+        ),
+    ],
+)
+def test_what_is_no_doubt(records, edit, items):
+    assert records("Q1a", room=change(ANSWERS, edit)) == {"checked_to": 46, "since": 41, "items": items}
+
+
+def test_the_question_s_problem_is_a_doubt_on_an_answer_that_is_not_the_agreed_one(records):
+    assert records("Q1b", room=change(ANSWERS, ("- State: set aside", "- State: proposed"))) == {
+        "checked_to": 46,
+        "since": None,
+        "items": [
+            Q1 | {"problems": [UNSETTLED]},
+            {
+                "ref": "Q1b",
+                "kind": "answer",
+                "title": "A list for each branch",
+                "state": "proposed",
+                "removed": False,
+                "references": {"for": ["F2"], "against": ["A1"], "look again": []},
+                "yes": [],
+                "text": "- State: proposed\n- For: [F2](#t2.13)\n- Against: [A1](#t2.12)",
+                "problems": [],
+                "doubts": ["its state is proposed, not agreed", UNSETTLED],
+            },
+            F2,
+            A1,
+        ],
+    }
+
+
+@pytest.mark.parametrize("asked", ["foo", "e1", "Q0", "Q1A", "F1a", "Q1a,", " Q1a", "Q1a\n", ""])
+def test_a_bad_reference_is_exit_2(tmp_path, capsys, asked):
+    (tmp_path / "room.md").write_text(ANSWERS, encoding="utf-8")
+    with pytest.raises(SystemExit) as stopped:
+        room_check.main([str(tmp_path / "room.md"), "--records", "Q1", asked])
+    assert stopped.value.code == 2
+    printed = capsys.readouterr()
+    assert printed.out == ""
+    assert "not a reference" in printed.err
+
+
+@pytest.fixture
+def save(tmp_path, capsys, monkeypatch):
+    """Save E1's answers of a room on 14 March 2026; the exit code, what was printed, and the file or None."""
+    monkeypatch.setattr(room_check, "_today", lambda: "2026-03-14")
+
+    def run_save(room: str = ANSWERS, epic: str = "E1") -> tuple[int, str, str, str | None]:
+        room_file, saved = tmp_path / "room.md", tmp_path / "answers.md"
+        room_file.write_bytes(room.encode())
+        saved.unlink(missing_ok=True)
+        arguments = ["--records", epic, "--save", str(saved), "--link", "https://docs.example/tools"]
+        code = room_check.main([str(room_file), *arguments])
+        printed = capsys.readouterr()
+        return code, printed.out, printed.err, saved.read_text(encoding="utf-8") if saved.exists() else None
+
+    return run_save
+
+
+def test_the_saved_file_holds_the_settled_answers_and_the_records_are_printed_too(save):
+    code, out, err, saved = save()
+    assert (code, err) == (0, "")
+    assert json.loads(out) == {"checked_to": 46, "since": 41, "items": [Q1, Q1A, F1, F2, A1, E1, E1A, E1B]}
+    assert saved == SAVED
+
+
+def test_a_doubt_is_in_the_saved_file_under_its_answer(save):
+    code, _, _, saved = save(change(ANSWERS, MARKED))
+    assert code == 0
+    assert saved == change(
+        SAVED, ("State: agreed\n\n#### For: F1", "State: agreed\n\nDoubt: it is marked look again\n\n#### For: F1")
+    )
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "doubt"),
+    [
+        pytest.param(
+            "- Yes: Ben, 13 March, rev 44: ", "- Yes: Ben, 13 March: ", "a Yes that cannot be read", id="no rev"
+        ),
+        pytest.param("- Yes: Ben", "- **Yes:** Ben", "a line in the fields that cannot be read", id="a bold label"),
+        pytest.param("- Yes: Ben", "\nA note.\n\n- Yes: Ben", "a line outside the fields", id="below the fields"),
+    ],
+)
+def test_a_yes_that_cannot_be_read_is_a_doubt_and_its_words_are_not_saved(save, old, new, doubt):
+    code, out, _, saved = save(change(ANSWERS, (old, new)))
+    assert code == 0
+    assert "we stop keeping ours" in out
+    lacking = "Doubt: Q1a: agreed without a Yes from Ben"
+    at_the_line = f"Doubt: Q1a: {doubt}"
+    assert saved == change(
+        SAVED,
+        ("State: agreed\n\n#### For: F1", f"State: agreed\n\n{lacking}\n\n{at_the_line}\n\n#### For: F1"),
+        ("\n- Ben, 13 March, rev 44", ""),
+    )
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        pytest.param(
+            "- State: agreed\n- For", 'Yes: Ana, 9 March: "yes, a list"\n\n- State: agreed\n- For', id="a line"
+        ),
+        pytest.param("- State: agreed\n- For", "**Yes:** Ana, fine\n\n- State: agreed\n- For", id="a bold line"),
+    ],
+)
+def test_a_yes_above_the_fields_is_not_saved(save, old, new):
+    assert save(change(ANSWERS, (old, new)))[3] == SAVED
+
+
+def test_an_answer_whose_fields_are_all_unreadable_saves_no_yes(save):
+    fields = """\
+- State: agreed
+- For: [F1](#t2.11), [A1](#t2.12)
+- Against: [F2](#t2.13)
+- Yes: Ana, 12 March, rev 41: "one list is fine"
+- Yes: Ben, 13 March, rev 44: “yes, we stop keeping ours”
+"""
+    bold = """\
+- **State:** agreed
+- **For:** [F1](#t2.11), [A1](#t2.12)
+- **Against:** [F2](#t2.13)
+- **Yes:** Ana, 12 March, rev 41: "one list is fine"
+- **Yes:** Ben, 13 March, rev 44: “yes, we stop keeping ours”
+"""
+    code, _, _, saved = save(change(ANSWERS, (fields, bold)))
+    assert code == 0
+    assert saved == (
+        SAVED.split("State: agreed", 1)[0]
+        + f"""\
+State: missing
+
+Doubt: Q1a: State is missing
+
+Doubt: Q1a: For is missing
+
+Doubt: {UNSETTLED}
+"""
+    )
+
+
+def test_below_the_line_nothing_changes_when_only_the_epic_moved_on(save):
+    moved = change(
+        ANSWERS,
+        ("- State: ready", "- State: building"),
+        ("- Next step: [E1a](#t2.15)", "- Next step: [E1b](#t2.17)"),
+        ("Checked to: rev 46", "Checked to: rev 52"),
+    )
+    header = """\
+# Settled answers for E1
+
+Room: https://docs.example/tools
+
+Saved: 2026-03-14
+
+Checked to: rev 52
+
+Epic state: building
+
+Next step: E1b
+
+"""
+    assert save(moved)[3] == header + "---\n" + SAVED.split("---\n", 1)[1]
+
+
+def test_the_saved_file_names_what_the_room_does_not_give(save):
+    room = change(
+        ANSWERS,
+        ("Goal: anyone can borrow a tool at all three branches. ", ""),
+        ("### E1a Read the list", "### E1a Removed"),
+        ("### E1b Write to the list", "### W2 Loan"),
+        ("- Against: [F2](#t2.13)", "- Against: F8"),
+        ("[Q1a](#t2.14)", "[Q1a](#t2.14), Q3a"),
+        ("### W1 Branch", "### F8: A guess"),
+    )
+    assert (
+        save(room)[3]
+        == """\
+# Settled answers for E1
+
+Room: https://docs.example/tools
+
+Saved: 2026-03-14
+
+Checked to: rev 46
+
+Epic state: ready
+
+Next step: E1a
+
+---
+
+## E1 The site lends a tool
+
+Owner: Ana
+
+Result: a loan shows in the list within a minute
+
+Steps: none
+
+What each person said is in the room, at the rev beside their name.
+
+## Q1 Where the list of tools lives
+
+Three branches keep three lists.
+
+### Q1a One shared list
+
+Every branch writes in the same list. It replaces Q1b.
+
+State: agreed
+
+#### For: F1 All three branches have a screen
+
+Two are at the desk.
+
+Source: the branch list, 10 March
+
+#### For: A1 A tool is listed once
+
+#### Against: F8
+
+Not given: its heading cannot be read
+
+#### Yes
+
+- Ana, 12 March, rev 41
+- Ben, 13 March, rev 44
+
+## Q3
+
+Not given: the room has no such item
+
+### Q3a
+
+Doubt: the room has no such item
+"""
+    )
+
+
+@pytest.mark.parametrize(
+    ("edit", "epic", "expected"),
+    [
+        pytest.param(("E1 The", "E1 The"), "E2", "E2 is not on one readable heading in the room", id="no such epic"),
+        pytest.param(
+            ("### W1 Branch", "### E1 Branch"),
+            "E1",
+            "E1 is not on one readable heading in the room",
+            id="on two headings",
+        ),
+        pytest.param(("[Q1a](#t2.14)", "none"), "E1", "E1 rests on no answer", id="it rests on nothing"),
+        pytest.param(("[Q1a](#t2.14)", "F1"), "E1", "E1 rests on no answer", id="it rests on no answer"),
+    ],
+)
+def test_an_epic_with_no_answers_to_save_is_exit_2(save, edit, epic, expected):
+    assert save(change(ANSWERS, edit), epic) == (2, "", f"nothing was saved: {expected}\n", None)
+
+
+def test_a_cut_export_is_exit_2_with_no_records_and_no_file(save, tmp_path, capsys):
+    cut = 'the text stops before "End of room.", so the export was cut\n'
+    room = change(ANSWERS, ("\nEnd of room.\n", ""))
+    assert save(room) == (2, "", cut, None)
+    assert room_check.main([str(tmp_path / "room.md"), "--records"]) == 2
+    assert capsys.readouterr() == ("", cut)
+
+
+def test_an_unreadable_room_and_a_file_that_cannot_be_saved_are_exit_2(tmp_path, capsys):
+    room = tmp_path / "room.md"
+    assert room_check.main([str(room), "--records"]) == 2
+    printed = capsys.readouterr()
+    assert (printed.out, printed.err[:23]) == ("", "a file cannot be read: ")
+    room.write_text(ANSWERS, encoding="utf-8")
+    for place in (str(tmp_path / "missing" / "answers.md"), "."):
+        assert room_check.main([str(room), "--records", "E1", "--save", place, "--link", "https://docs.example"]) == 2
+        printed = capsys.readouterr()
+        assert (printed.out, printed.err[:29]) == ("", "the answers cannot be saved: ")
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        ["--records", "E1", "--save", "answers.md"],
+        ["--records", "E1", "--link", "https://docs.example"],
+        ["--records", "--save", "answers.md", "--link", "https://docs.example"],
+        ["--records", "Q1a", "--save", "answers.md", "--link", "https://docs.example"],
+        ["--records", "E1a", "--save", "answers.md", "--link", "https://docs.example"],
+        ["--records", "E1", "E2", "--save", "answers.md", "--link", "https://docs.example"],
+        ["--rows", "rows.txt", "--save", "answers.md", "--link", "https://docs.example"],
+    ],
+)
+def test_saving_takes_a_file_a_link_and_one_epic(tmp_path, capsys, monkeypatch, arguments):
+    monkeypatch.chdir(tmp_path)
+    Path("room.md").write_text(ANSWERS, encoding="utf-8")
+    Path("rows.txt").write_text(ROWS, encoding="utf-8")
+    with pytest.raises(SystemExit) as stopped:
+        room_check.main(["room.md", *arguments])
+    assert stopped.value.code == 2
+    printed = capsys.readouterr()
+    assert printed.out == ""
+    assert "--save and --link go together, with --records and one epic" in printed.err
+    assert not Path("answers.md").exists()
+
+
+def test_the_day_in_the_saved_file_is_the_day_in_utc(monkeypatch):
+    # At any moment, at least one of these two zones is on another day than UTC.
+    for zone in ("Etc/GMT-14", "Etc/GMT+12"):
+        monkeypatch.setenv("TZ", zone)
+        time.tzset()
+        before = f"{datetime.now(UTC):%Y-%m-%d}"
+        day = room_check._today()
+        assert day in (before, f"{datetime.now(UTC):%Y-%m-%d}")
+    monkeypatch.undo()
+    time.tzset()
+
+
+def test_what_people_wrote_is_printed_in_the_records_with_no_control_characters(tmp_path, capsys):
+    room = tmp_path / "room.md"
+    room.write_text(change(ANSWERS, ("One shared list", "One \x1b[2J\u202elist")), encoding="utf-8")
+    assert room_check.main([str(room), "--records", "Q1a"]) == 0
+    out = capsys.readouterr().out
+    assert '"title": "One \\u001b[2J\\u202elist"' in out
+    assert out.count("\n") == 1
+
+
+@pytest.mark.parametrize(
+    "line",
+    ["- Yes: Ben, 13 March, rev " + "9" * 5000 + ': "yes"', "#### Q1a note\n" * 20_000],
+    ids=["a long number", "many problems"],
+)
+def test_the_records_of_a_room_with_very_long_text_are_printed_in_a_few_seconds(records, line):
+    started = time.monotonic()
+    records(room=change(ANSWERS, ("One list means", f"{line}\n\nOne list means")))
+    assert time.monotonic() - started < 10

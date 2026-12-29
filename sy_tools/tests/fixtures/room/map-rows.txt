@@ -1,0 +1,19 @@
+    items: {kind: 'data', data: [
+      {"id": "Q1", "kind": "question", "state": "agreed", "again": "", "label": "Where bookings live"},
+      {"id": "Q1a", "kind": "answer", "state": "agreed", "again": "", "label": "One shared diary"},
+      {"id": "Q1b", "kind": "answer", "state": "set aside", "again": "", "label": "A diary for each branch"},
+      {"id": "Q2", "kind": "question", "state": "open", "again": "", "label": "Who fixes a double booking"},
+      {"id": "Q2a", "kind": "answer", "state": "proposed", "again": "", "label": "The branch that took it"},
+      {"id": "F1", "kind": "fact", "state": "checked", "again": "", "label": "All four have a room"},
+      {"id": "F2", "kind": "fact", "state": "to find", "again": "", "label": "Two move rooms weekly"},
+      {"id": "A1", "kind": "axiom", "state": "held", "again": "", "label": "A room is booked once"},
+      {"id": "E1", "kind": "epic", "state": "ready", "again": "", "label": "The site books a room"}
+    ]},
+    links: {kind: 'data', data: [
+      {"from": "F1", "to": "Q1a", "how": "for"},
+      {"from": "A1", "to": "Q1a", "how": "for"},
+      {"from": "F2", "to": "Q1a", "how": "against"},
+      {"from": "F2", "to": "Q1b", "how": "for"},
+      {"from": "A1", "to": "Q1b", "how": "against"},
+      {"from": "Q1a", "to": "E1", "how": "rests on"}
+    ]}

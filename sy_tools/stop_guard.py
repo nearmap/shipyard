@@ -146,7 +146,7 @@ def running_agents(rows: list[dict[str, Any]]) -> list[Launch]:
     for row in rows:
         for agent_id in _ended_by(row):
             launches.pop(agent_id, None)
-        for use, result in _results(row, uses):
+        for use, result in results(row, uses):
             data = _structured(row, result)
             if agent_id := _launched_id(use, data, result):
                 given = use.get("input") or {}
@@ -184,7 +184,7 @@ def stop_blocks(rows: list[dict[str, Any]]) -> int:
     count = 0
     for row in rows:
         text = _content(row)
-        if any(_launched_id(use, _structured(row, result), result) for use, result in _results(row, uses)):
+        if any(_launched_id(use, _structured(row, result), result) for use, result in results(row, uses)):
             count = 0
         elif row.get("type") == "user" and isinstance(text, str) and text.startswith(STOP_FEEDBACK):
             count += MARKER in text
@@ -196,7 +196,7 @@ def _count_since_launch(rows: list[dict[str, Any]], counts: Callable[[dict[str, 
     uses: dict[str, dict[str, Any]] = {}
     count = 0
     for row in rows:
-        for use, result in _results(row, uses):
+        for use, result in results(row, uses):
             if _launched_id(use, _structured(row, result), result):
                 count = 0
             else:
@@ -237,7 +237,7 @@ def _open_commands(rows: list[dict[str, Any]]) -> set[str]:
     live: set[str] = set()
     for row in rows:
         live.difference_update(_ended_by(row))
-        for use, result in _results(row, uses):
+        for use, result in results(row, uses):
             name, data = use.get("name"), _structured(row, result)
             if name == "TaskStop":
                 live.discard(str(data.get("task_id")))
@@ -250,7 +250,7 @@ def _open_commands(rows: list[dict[str, Any]]) -> set[str]:
     return live
 
 
-def _results(row: dict[str, Any], uses: dict[str, dict[str, Any]]) -> list[tuple[dict[str, Any], dict[str, Any]]]:
+def results(row: dict[str, Any], uses: dict[str, dict[str, Any]]) -> list[tuple[dict[str, Any], dict[str, Any]]]:
     """Each `tool_result` in `row` with the `tool_use` it answers; an assistant row's calls are added to `uses`."""
     content = _content(row)
     blocks = [b for b in content if isinstance(b, dict)] if isinstance(content, list) else []

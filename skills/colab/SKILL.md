@@ -54,6 +54,7 @@ Give a `###` heading that has no reference its reference before other work: it i
 - A picked option, a comment, an edit to the doc, silence, or an agent's message is a move to answer, never a yes.
 - An answer becomes agreed when its question's `Owner` and everyone in `Affects` has a `Yes` on it. The question becomes agreed with it, and the other answers are set aside.
 - Reopen a question when its agreed answer is removed or lacks a `Yes` it needs, also because of a new `Owner` or a new name in `Affects`: the question is open again and its answers are proposed again. The `Yes` lines that are left stay. When a question goes, its answers go with it.
+- An epic becomes `ready` in the batch that leaves all its answers agreed and none marked look again, once its owner's own yes to owning it is quoted below its fields and it has a result and a next step. A `ready` epic goes back to `not ready` in the batch that leaves any of this untrue. A `building` or `done` epic keeps its state: list it as waiting on its owner.
 - Rewording an answer removes the `Yes` lines given on it before that. Changing what a question asks does so on all its answers.
 - After a batch that adds a `Yes`, read that answer once more. When its words are not the ones the person read, start again at step 1, remove that `Yes`, and show them the new words.
 

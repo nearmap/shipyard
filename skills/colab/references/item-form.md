@@ -102,6 +102,8 @@ A building the public can walk into. The van is not a branch.
 - Rests on: [Q1a](#k7.22)
 - Next step: [E1a](#k7.41)
 
+Ana, 13 March: "yes, I will own E1"
+
 ### E1a Read one branch's calendar
 
 ### E1b Show all six

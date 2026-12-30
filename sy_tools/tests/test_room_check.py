@@ -1316,6 +1316,22 @@ def test_a_without_is_not_judged_by_name_when_nobody_can_tell_who_the_question_i
             'a Without that cannot be read: ", decided by Ana, 14 March, rev 51: "x""',
         ),
         ("Without:", 'a Without that cannot be read: ""'),
+        (
+            'Without: Ben, decided by Ana, as Ben is ill, 14 March, rev 51: "x"',
+            'a Without that cannot be read: "Ben, decided by Ana, as Ben is ill, 14 March, rev 51: "x""',
+        ),
+        (
+            'Without: Ben, decided by Ana, 14 March, as Ben is ill, rev 51: "x"',
+            'a Without that cannot be read: "Ben, decided by Ana, 14 March, as Ben is ill, rev 51: "x""',
+        ),
+        (
+            'Without: Ben, decided by Ana, "enough", 14 March, rev 51: "x"',
+            'a Without that cannot be read: "Ben, decided by Ana, "enough", 14 March, rev 51: "x""',
+        ),
+        (
+            'Without: Ben, decided by Ana "enough", 14 March, rev 51: "x"',
+            'a Without that cannot be read: "Ben, decided by Ana "enough", 14 March, rev 51: "x""',
+        ),
         ("No: Cal", 'a No that cannot be read: "Cal"'),
         ('No: "it breaks our rota"', 'a No that cannot be read: ""it breaks our rota""'),
         ("No: Cal, 20 March: it breaks", 'a No that cannot be read: "Cal, 20 March: it breaks"'),
@@ -3272,6 +3288,12 @@ def test_a_yes_that_cannot_be_read_is_a_doubt_and_its_words_are_not_saved(save, 
     )
 
 
+@pytest.mark.parametrize("date", ["Friday, 14 March", "March 14, 2026"])
+def test_a_date_with_a_comma_in_a_without_is_saved_whole(save, date):
+    room = change(ANSWERS, (BEN_SAID_YES, ANA_DECIDED.replace("14 March", date)))
+    assert f"- Without Ben, decided by Ana, {date}, rev 40\n" in save(room)[3]
+
+
 @pytest.mark.parametrize("line", ['Yes: Ana, 9 March: "yes, a list"', "**Yes:** Ana, 9 March: “yes, a list”"])
 def test_a_quoted_yes_above_the_fields_is_left_out_of_the_saved_file_with_a_note(save, line):
     room = change(ANSWERS, ("- State: agreed\n- For", f"{line}\n\n- State: agreed\n- For"))
@@ -3283,6 +3305,7 @@ def test_a_quoted_yes_above_the_fields_is_left_out_of_the_saved_file_with_a_note
     "line",
     [
         'Without: Ben, decided by Ana, 14 March, rev 40: "I decide"',
+        'Without: Ben, decided by Ana, as Ben is ill, 14 March, rev 40: "I decide"',
         "**No:** Ben, 20 March: “it breaks our rota”",
         '- No: Ben, 20 March: "it breaks our rota"',
     ],
@@ -3300,6 +3323,7 @@ def test_a_without_or_a_no_above_the_fields_is_left_out_of_the_saved_file_with_a
         "**Yes:** the van counts as a branch.",
         'No: the "van" is no branch.',
         "Without: a branch, it has no list.",
+        'Without: a "branch" that has no list.',
     ],
 )
 def test_an_answer_whose_own_words_start_with_a_label_is_saved_whole(save, sentence):

@@ -327,13 +327,13 @@ def parse_room(text: str) -> Room:
 
 
 def _is_quoted(line: str) -> bool:
-    """Whether the line quotes a person: a `Yes:` with a quote in it, or a `Without` or a `No` that can be read.
+    """Whether the line quotes a person: a `Yes`, or a `Without` with a decider, that has a quote; or a readable `No`.
 
     Any other line that starts with these words may be the answer's own sentence.
     """
     entry = LIST_MARK.sub("", line.strip()).replace("*", "")
     label, value = _label(entry), entry.partition(":")[2].strip()
-    if label == "yes":
+    if label == "yes" or (label == "without" and DECIDED_BY.search(value)):
         return any(mark in line for mark in QUOTE_MARKS)
     return label in SAID and SAID[label](value, 0) is not None
 
@@ -621,7 +621,12 @@ def _read_without(value: str, line: int) -> Decision | None:
     name, by = _name(name), DECIDED_BY.match(rest)
     # After `decided by`, the rest has the form of a Yes of the person who decided.
     decided = _read_yes(rest[by.end() :], line) if by else None
-    return Decision(name, line, decided.name, decided.date, decided.rev) if name and decided else None
+    if not (name and decided) or any(mark in decided.name + decided.date for mark in QUOTE_MARKS):
+        return None
+    # The saved file shows the date, so words beside it, such as why somebody is away, must not pass for a part of it.
+    if any(len(part.split()) > 1 and not any(map(str.isdigit, part)) for part in decided.date.split(",")):
+        return None
+    return Decision(name, line, decided.name, decided.date, decided.rev)
 
 
 def _read_no(value: str, line: int) -> Objection | None:

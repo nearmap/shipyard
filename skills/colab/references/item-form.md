@@ -34,7 +34,7 @@ Every item in a room is a heading with a reference and a title, then its fields,
 
 ## People
 
-`## People` stands above the map, with the text and list of the example below.
+`## People` stands above the map, with the text and list of the example below. A room without it gets it with the first `Here` line, and no `Driver` until one is named.
 
 - `Driver: <name>`. `Acting: <name>, until <date>`, only while the driver is away. Both change only on the present driver's typed words, quoted below the list, or per `room-turns.md` § Who drives. The first session that sees that an acting period has ended moves its line below the list, as a sentence.
 - `Here: <name> (<mention>), <date>, rev <n>: <references>`, one line for each person: their name as in `Owner`, `Affects` and `Yes`; a mention of them, which a read marks as the session's own person; the rev that this turn's read returned; and the items they last changed, or none; a batch that changes no item leaves these as they are. Each session writes its own person's line only, and puts back any line that its own write broke. Somebody who can only view the room has none.

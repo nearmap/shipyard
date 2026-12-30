@@ -2,7 +2,7 @@
 
 The room holds what people agreed, the tracker holds the work. Never copy a state from one to the other without the epic owner's word.
 
-`validate_config` says whether a tracker is set up; with no such tool there is none. Without one, make no other call and say nothing about it, unless this person asked for something here: then say so in one line. The room part of a turn never waits for the tracker. Make each call through the `tracker` skill (`/sy:tracker`).
+No tracker is set up when there is no `get_config` tool, or when `get_config {"key": "columns.backlog"}` gives `null`. Then make no other call and say nothing about it, unless this person asked for something here: then say so in one line. The room part of a turn never waits for the tracker. Make each call through the `tracker` skill (`/sy:tracker`).
 
 ## Read
 

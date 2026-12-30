@@ -28,7 +28,7 @@ Ask whether they already have a plan or doc for this. Read it once, now: they ma
 
 Write both answers under the question, each with what it rests on. Put each person's reason below the answer's fields, in their own words. Find the fact that would decide it and go and check it. When no fact decides it, say what each choice costs. Then it waits on the driver, who decides per `SKILL.md` § The driver; with no driver, one is named first, per § Who drives. Never merge two answers to make a disagreement go away.
 
-Somebody in `Without` who says no, or yes to another answer of that question, gets a `No` line. The answer stays agreed. List the `No` as waiting on the driver on every turn until the driver keeps the answer, and the `No` moves below the fields with their reason, or reopens it.
+Somebody in `Without` on an agreed answer who says no, or yes to another answer of that question, gets a `No` line. The answer stays agreed. List the `No` as waiting on the driver on every turn until the driver keeps the answer, and the `No` moves below the fields with their reason, or reopens it.
 
 ## Who drives
 

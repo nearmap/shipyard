@@ -1611,6 +1611,111 @@ def test_an_epic_that_is_not_ready_may_rest_on_an_open_answer(run):
     assert run(room, rows) == (0, CLEAN)
 
 
+E1_ON_Q1B = ("[Q1a](#p4.14)", "[Q1a](#p4.14), Q1b")
+E1_ON_Q1B_ROW = '{"from": "Q1b", "to": "E1", "how": "rests on"}'
+L1_ON_Q1B = ("by phone\n", "by phone\n\n- Rests on: [Q1b](#p4.16)\n")
+
+
+@pytest.mark.parametrize("state", ["not ready", "building"])
+def test_a_set_aside_answer_under_an_epic_that_is_not_ready_or_is_building(run, state):
+    room = change(ROOM, E1_ON_Q1B, ("- State: ready", f"- State: {state}"))
+    assert run(room, change(ROWS, ('"ready"', f'"{state}"')) + E1_ON_Q1B_ROW) == (
+        0,
+        """\
+Q1b: warning: set aside, but E1 still rests on it
+0 errors, 1 warning
+""",
+    )
+
+
+@pytest.mark.parametrize(
+    ("later", "expected"),
+    [
+        pytest.param(
+            "### L1 Bookings by phone\n\n- Rests on: Q1b\n",
+            "Q1b: warning: set aside, but L1 still rests on it",
+            id="one",
+        ),
+        pytest.param(
+            "### L2 A van\n\n- Rests on: Q1b\n\n### L1 Bookings by phone\n\n- Rests on: Q1a, Q1b\n",
+            "Q1b: warning: set aside, but L2 and L1 still rest on it",
+            id="two, in the order of the text",
+        ),
+    ],
+)
+def test_a_set_aside_answer_under_later_items(run, later, expected):
+    assert run(change(ROOM, ("### L1 Bookings by phone\n", later))) == (0, f"{expected}\n0 errors, 1 warning\n")
+
+
+def test_a_set_aside_answer_names_each_epic_and_later_item_in_one_warning(run):
+    more = ("by phone\n", "by phone\n\n- Rests on: Q1b\n\n### L2 A van\n\n- Rests on: Q1b\n")
+    room = change(ROOM, E1_ON_Q1B, UNDER_WAY, more)
+    assert run(room, UNDER_WAY_ROWS + E1_ON_Q1B_ROW) == (
+        0,
+        """\
+Q1b: warning: set aside, but E1, L1 and L2 still rest on it
+0 errors, 1 warning
+""",
+    )
+
+
+def test_a_ready_epic_on_a_set_aside_answer_has_only_its_own_warning(run):
+    assert run(change(ROOM, E1_ON_Q1B), ROWS + E1_ON_Q1B_ROW) == (
+        0,
+        """\
+E1: warning: ready, but Q1b is not agreed
+0 errors, 1 warning
+""",
+    )
+
+
+def test_a_done_epic_may_rest_on_a_set_aside_answer(run):
+    room = change(ROOM, E1_ON_Q1B, ("- State: ready", "- State: done"))
+    assert run(room, change(ROWS, ('"ready"', '"done"')) + E1_ON_Q1B_ROW) == (0, CLEAN)
+
+
+@pytest.mark.parametrize(
+    ("edit", "expected"),
+    [
+        pytest.param(("### L1 Bookings by phone", "### L1 Removed"), (0, CLEAN), id="a removed holder"),
+        pytest.param(
+            ("## Later\n", "## Later\n\n### L1 A van\n"),
+            (1, "L1: error: this reference is on more than one heading\n1 error, 0 warnings\n"),
+            id="a holder that stands twice",
+        ),
+        pytest.param(
+            ("### L1 Bookings", "### L1: Bookings"),
+            (
+                1,
+                """\
+line 113: error: an item heading that cannot be read: "### L1: Bookings by phone"
+1 error, 0 warnings
+""",
+            ),
+            id="a holder that cannot be read",
+        ),
+        pytest.param(
+            ("### F3 Removed", "### Q1b Removed"),
+            (1, "Q1b: error: this reference is on more than one heading\n1 error, 0 warnings\n"),
+            id="an answer that stands twice",
+        ),
+        pytest.param(
+            ("### Q1b A diary", "### Q1b: A diary"),
+            (
+                1,
+                """\
+line 34: error: an item heading that cannot be read: "### Q1b: A diary for each branch"
+1 error, 0 warnings
+""",
+            ),
+            id="an answer that cannot be read",
+        ),
+    ],
+)
+def test_a_set_aside_answer_is_not_reported_when_it_or_its_holder_is_removed_or_unclear(run, edit, expected):
+    assert run(change(ROOM, L1_ON_Q1B, edit)) == expected
+
+
 def test_a_removed_item_still_named_in_for(run):
     link = '{"from": "F3", "to": "Q2a", "how": "for"}'
     assert run(change(ROOM, ("- For:\n", "- For: F3\n")), ROWS + link) == (
@@ -3151,6 +3256,14 @@ def test_a_warning_that_is_no_doubt(records, edit, problem):
     items = records("Q1a", room=change(ANSWERS, edit))["items"]
     assert [found for item in items for found in item["problems"]] == [problem]
     assert items[1]["doubts"] == []
+
+
+def test_a_set_aside_answer_that_something_still_rests_on_has_no_new_doubt(records):
+    later = "### L1 A list for the van\n\n- Rests on: Q1b\n\n"
+    items = records("Q1b", room=change(ANSWERS, ("Checked to:", f"{later}Checked to:")))["items"]
+    assert [item["ref"] for item in items] == ["Q1", "Q1b", "F2", "A1"]
+    assert items[1]["problems"] == ["Q1b: set aside, but L1 still rests on it"]
+    assert items[1]["doubts"] == ["its state is set aside, not agreed"]
 
 
 def test_a_fault_in_who_drives_is_no_doubt_and_no_problem_of_an_item(records):

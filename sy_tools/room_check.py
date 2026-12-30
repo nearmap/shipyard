@@ -68,7 +68,7 @@ TAKES = {
     "next step": ("step",),
 }
 # The rules whose problems say nothing against an answer.
-NO_DOUBT = ("target", "against", "waits on", "decided", "people", "same name")
+NO_DOUBT = ("target", "against", "waits on", "decided", "people", "same name", "still rests")
 MAP_LINKS = ("for", "against", "rests on")
 ITEM_VALUES = ("id", "kind", "state", "again", "label")
 KINDS = {"Q": "question", "F": "fact", "A": "axiom", "E": "epic", "W": "word", "L": "later item"}
@@ -883,6 +883,7 @@ def check(room: Room, rows: Rows) -> Report:
     report = Report([*room.problems, *rows.problems], draft=rows.draft)
     for rule in (_check_repeats, _check_references, _check_gaps, _check_answers, _check_questions, _check_epics):
         report.problems += rule(room)
+    report.problems += _check_set_aside(room)
     report.problems += _check_targets(room)
     if rows.items or rows.links:
         _compare_items(room, rows, report)
@@ -1089,6 +1090,23 @@ def _check_epics(room: Room) -> Iterator[Problem]:
                 yield _warning(item, f"ready, but {answer.ref} is not agreed", reference.line)
             elif answer.marked:
                 yield _warning(item, f"ready, but {answer.ref} is marked look again", reference.line)
+
+
+def _check_set_aside(room: Room) -> Iterator[Problem]:
+    """The answers set aside that an epic under way or a Later item still rests on; a ready epic has its own warning."""
+    unique = room.unique()
+    holders: dict[str, list[str]] = defaultdict(list)
+    # A removed item has no fields, so it is never a holder or set aside.
+    for item in unique.values():
+        if item.kind == "later item" or (item.kind == "epic" and item.state in ("not ready", "building")):
+            for ref in item.named("rests on"):
+                holders[ref].append(item.ref)
+    for ref, refs in holders.items():
+        answer = unique.get(ref)
+        if answer and answer.state == "set aside":
+            names = " and ".join(", ".join(refs).rsplit(", ", 1))
+            what = f"set aside, but {names} still {'rests' if len(refs) == 1 else 'rest'} on it"
+            yield _warning(answer, what, rule="still rests")
 
 
 def _check_carried(room: Room) -> Iterator[Problem]:

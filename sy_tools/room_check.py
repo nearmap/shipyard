@@ -50,10 +50,11 @@ STATES = {
 }
 LABELS = {
     "question": ("state", "owner", "affects"),
-    "answer": ("state", "for", "against", "yes", "look again"),
+    "answer": ("state", "for", "against", "yes", "look again", "waits on"),
     "fact": ("state", "source"),
     "axiom": ("state",),
     "epic": ("state", "owner", "result", "rests on", "next step"),
+    "later item": ("rests on",),
 }
 ALL_LABELS = {label for labels in LABELS.values() for label in labels}
 # The kinds of item each reference field may name.
@@ -164,6 +165,15 @@ class Item:
     def marked(self) -> bool:
         return self.values.get("look again", "").casefold() not in ("", "none")
 
+    @property
+    def waits_on(self) -> dict[str, str]:
+        """The names in `Waits on`, each under its lower-case form."""
+        return _names(self.values.get("waits on", ""))
+
+    def may_hide(self, label: str) -> bool:
+        """Whether the field is not there, but a line that could not be read may be it."""
+        return self.unlisted and label not in self.values
+
     def named(self, label: str) -> list[str]:
         """The references in one field, each once."""
         return list(dict.fromkeys(reference.ref for reference in self.references[label]))
@@ -248,7 +258,9 @@ def parse_room(text: str) -> Room:
         if item.line < footer:
             item.last = min(item.last, footer - 1)
         item.text = _trimmed(lines[item.line : item.last])
-        if item.kind in LABELS and not item.removed:
+        if item.kind == "later item" and not item.removed:
+            _read_later(item, body, room)
+        elif item.kind in LABELS and not item.removed:
             first_field = _read_fields(item, body, room)
             above = lines[item.line : min(item.last, first_field - 1)]
             item.above = _trimmed([LEFT_OUT if _is_quoted_yes(line) else line for line in above])
@@ -381,6 +393,32 @@ def _read_fields(item: Item, body: list[tuple[int, str]], room: Room) -> int:
     _report_misplaced(item, body, fields, room)
     first = entries or next(iter(lists), [])
     return first[0][0] if first else AFTER_TEXT
+
+
+def _read_later(item: Item, body: list[tuple[int, str]], room: Room) -> None:
+    """Read a Later item's `Rests on`; every other line in it is free, and a fault in this one is only a warning."""
+    label = "rests on"
+    for number, line in body:
+        if line[:1].isspace() or _bare_label(line) != label:
+            continue
+        entry = LIST_MARK.sub("", line).strip()
+        value = entry.partition(":")[2].strip()
+        what, quote = "", entry
+        if not LIST_MARK.match(line):
+            what = "a line outside the fields"
+        elif label in item.values:
+            what, quote = "Rests on is given more than once", None
+        else:
+            item.values[label] = value
+            if _label(entry) != label:
+                what = "a line in the fields that cannot be read"
+            else:
+                item.references[label], readable = _read_references(value, number)
+                if not readable:
+                    what, quote = "Rests on is not a list of references", value
+        if what:
+            item.unlisted = True
+            room.problems.append(_warning(item, what, number, quote))
 
 
 def _lists(body: list[tuple[int, str]]) -> list[list[tuple[int, str]]]:
@@ -720,6 +758,7 @@ def check(room: Room, rows: Rows) -> Report:
     if rows.items or rows.links:
         _compare_items(room, rows, report)
         _compare_links(room, rows, report)
+    report.problems += _check_carried(room)
     report.problems.sort(key=lambda problem: problem.line)
     return report
 
@@ -738,6 +777,7 @@ def _check_references(room: Room) -> Iterator[Problem]:
     unique = room.unique()
     removed = {ref for ref, item in unique.items() if item.removed}
     for item in room.items:
+        fault = _warning if item.kind == "later item" else _error
         if item.kind in ("answer", "step"):
             parent = item.ref[:-1]
             if parent not in present:
@@ -749,9 +789,9 @@ def _check_references(room: Room) -> Iterator[Problem]:
             for ref, line in {reference.ref: reference.line for reference in references}.items():
                 names = f"{label.capitalize()} names {ref}, "
                 if ref not in present:
-                    yield _error(item, f"{names}which no heading has", line)
+                    yield fault(item, f"{names}which no heading has", line)
                 elif _kind(ref) not in TAKES[label]:
-                    yield _error(item, f"{names}which it does not take", line)
+                    yield fault(item, f"{names}which it does not take", line)
                 elif label == "next step" and ref[:-1] != item.ref:
                     yield _error(item, f"{names}a step of another epic", line)
                 elif ref in removed and (label in ("rests on", "next step") or (label == "for" and ref not in marks)):
@@ -762,10 +802,10 @@ def _check_gaps(room: Room) -> Iterator[Problem]:
     """The fields an item must have and does not."""
     unique = room.unique()
     for item in room.items:
-        for label in LABELS.get(item.kind, ()) if not item.removed else ():
+        for label in LABELS[item.kind] if item.kind in STATES and not item.removed else ():
             gap = _gap(item, label)
             allowed = (
-                label == "yes"
+                label in ("yes", "waits on")
                 or (label == "look again" and gap == "missing")
                 or (label in ("for", "against") and gap == "empty")
                 or (label == "source" and item.state != "checked")
@@ -797,15 +837,42 @@ def _check_answers(room: Room) -> Iterator[Problem]:
                 what = f"a second Yes from {_plain(yes.name)} under {parent}"
                 yield _warning(item, what, yes.line, rule="second yes")
             said_yes.add(person)
-        if item.kind != "answer" or item.state != "agreed":
+        if item.kind != "answer":
+            continue
+        question = unique.get(parent)
+        if item.state != "set aside":
+            yield from _check_waits(item, _people(question) if question else {})
+        if item.state != "agreed":
             continue
         for reference in {reference.ref: reference for reference in item.references["for"]}.values():
             basis = unique.get(reference.ref)
             if basis and basis.state in ("contested", "to find"):
                 yield _warning(item, f"agreed, but {basis.ref} is {basis.state}", reference.line)
-        question = unique.get(parent)
         if question and not question.removed:
             yield from _check_yeses(item, question)
+
+
+def _people(question: Item) -> dict[str, str]:
+    """The question's owner and everyone it affects, or nobody when it does not say who either is."""
+    if _gap(question, "owner") or _gap(question, "affects"):
+        return {}
+    return _names(question.values["owner"]) | _names(question.values["affects"])
+
+
+def _check_waits(answer: Item, people: dict[str, str]) -> Iterator[Problem]:
+    """Whether `Waits on` fits the mark and `people`, which is empty when nobody can tell who they are."""
+    names = answer.waits_on
+    said_yes = {yes.name.casefold() for yes in answer.yeses}
+    if people:
+        said_yes &= people.keys()
+    if answer.marked and said_yes and not names and not answer.may_hide("waits on"):
+        yield _warning(answer, "marked look again, but Waits on names nobody", rule="waits on")
+    if names and not answer.marked and not answer.may_hide("look again"):
+        yield _warning(answer, f"Waits on names {_joined(names)}, but nothing is marked look again", rule="waits on")
+    for key, name in names.items() if people else ():
+        if key not in people:
+            what = f"Waits on names {_plain(name)}, who is not in Owner or Affects of {answer.ref[:-1]}"
+            yield _warning(answer, what, rule="waits on")
 
 
 def _check_yeses(answer: Item, question: Item) -> Iterator[Problem]:
@@ -814,9 +881,8 @@ def _check_yeses(answer: Item, question: Item) -> Iterator[Problem]:
         what = f"agreed, but cannot tell whose yes is needed: {question.ref} has no {' or '.join(unknown)}"
         yield _warning(answer, what)
         return
-    needed = _names(question.values["owner"]) | _names(question.values["affects"])
     given = {yes.name.casefold() for yes in answer.yeses}
-    lacking = [name for key, name in needed.items() if key not in given]
+    lacking = [name for key, name in _people(question).items() if key not in given]
     if lacking:
         yield _warning(answer, f"agreed without a Yes from {_plain(', '.join(lacking))}")
 
@@ -866,6 +932,19 @@ def _check_epics(room: Room) -> Iterator[Problem]:
                 yield _warning(item, f"ready, but {answer.ref} is marked look again", reference.line)
 
 
+def _check_carried(room: Room) -> Iterator[Problem]:
+    """The agreed answers that no epic or Later item rests on, once there is an epic and all of these can be read."""
+    holders = [item for item in room.items if item.kind in ("epic", "later item") and not item.removed]
+    unclear = any(_kind(ref) in ("epic", "later item") for ref in room.repeated() | room.unread)
+    if unclear or any(item.unlisted for item in holders) or not any(item.kind == "epic" for item in holders):
+        return
+    carried = {ref for item in holders for ref in item.named("rests on")}
+    agreed = [ref for ref, item in room.unique().items() if item.kind == "answer" and item.state == "agreed"]
+    if loose := [ref for ref in agreed if ref not in carried]:
+        what = f"agreed, but no epic or Later item rests on: {', '.join(loose)}"
+        yield Problem(AFTER_TEXT, "room", "warning", what)
+
+
 def _check_targets(room: Room) -> Iterator[Problem]:
     """Links that cannot all land on their item: one reference with two heading ids, or one id for two references."""
     id_of: dict[str, str] = {}
@@ -901,8 +980,7 @@ def _compare_items(room: Room, rows: Rows, report: Report) -> None:
             report.add.append(dict(zip(ITEM_VALUES, values, strict=True)))
             continue
         wanted = {"kind": item.kind, "again": again} | ({"state": item.state} if item.state else {})
-        if item.unlisted and "look again" not in item.values:
-            # The line that could not be read may be the mark.
+        if item.may_hide("look again"):
             del wanted["again"]
         wrong = {key: value for key, value in wanted.items() if row[key] != value}
         for key, value in wrong.items():
@@ -927,6 +1005,7 @@ def _compare_links(room: Room, rows: Rows, report: Report) -> None:
     wanted = {
         (reference.ref, item.ref, label): None
         for item in unique.values()
+        if item.kind in STATES
         for label in MAP_LINKS
         for reference in item.references[label]
         if reference.ref not in repeated and item.ref not in unclear
@@ -989,6 +1068,10 @@ def _names(value: str) -> dict[str, str]:
     """The names in a value, each under its lower-case form."""
     names = [_name(name) for name in value.split(",") if value.casefold() != "none"]
     return {name.casefold(): name for name in names if name}
+
+
+def _joined(names: dict[str, str]) -> str:
+    return ", ".join(_plain(name) for name in names.values())
 
 
 def _error(item: Item, what: str, line: int = 0, quote: str | None = None, rule: str = "") -> Problem:
@@ -1075,8 +1158,11 @@ class Records:
         # The check itself reports a state that is missing or cannot be read, and a heading that is missing or twice.
         if answer.state not in ("", "agreed"):
             doubts.append(f"its state is {answer.state}, not agreed")
+        names = _joined(answer.waits_on)
         if answer.marked:
-            doubts.append("it is marked look again")
+            doubts.append("it is marked look again" + (f", and waits on {names}" if names else ""))
+        elif names:
+            doubts.append(f"it waits on {names} to look again")
         doubts += [f"a heading of {ref} cannot be read" for ref in basis if ref in self.room.unread]
         if self.room.checked_to is None:
             doubts.append("the room has no readable Checked to line")
@@ -1087,7 +1173,7 @@ class Records:
         if self.agreed[question] > 1 and not any(problem.rule == "settled" for _, problem in problems):
             doubts.append(f"{question} has more than one agreed answer")
         for ref, problem in dict.fromkeys(problems):
-            if problem.rule in ("target", "against") or (problem.rule == "settled" and only_agreed):
+            if problem.rule in ("target", "against", "waits on") or (problem.rule == "settled" and only_agreed):
                 continue
             what = "its state cannot be read" if problem.rule == "state" else problem.what
             doubts.append(f"{problem.where}: {problem.text}" if quoting else f"{ref}: {what}")
@@ -1178,6 +1264,7 @@ class Records:
         record["references"] = {label: item.named(label) for label in labels if label in TAKES}
         if item.kind == "answer":
             record["yes"] = [{"name": yes.name, "date": yes.date, "rev": yes.rev} for yes in item.yeses]
+            record["waits_on"] = list(item.waits_on.values())
         if with_text:
             record["text"] = item.text
         record["problems"] = [f"{problem.where}: {problem.text}" for problem in self.problems[item.ref]]

@@ -845,13 +845,357 @@ E1: warning: ready, but Q2a is not agreed
 
 
 def test_a_ready_epic_on_a_marked_answer(run):
-    room = change(ROOM, ("- Yes: Ana,", "- Look again: F1\n- Yes: Ana,"))
+    room = change(ROOM, ("- Yes: Ana,", "- Look again: F1\n- Waits on: Ana, Ben\n- Yes: Ana,"))
     rows = change(ROWS, ('"answer", "state": "agreed", "again": ""', '"answer", "state": "agreed", "again": "yes"'))
     assert run(room, rows) == (
         0,
         """\
 E1: warning: ready, but Q1a is marked look again
 0 errors, 1 warning
+""",
+    )
+
+
+LAST_YES = '- Yes: @Ben, 13 March, rev 44: "yes, one diary: it works"\n'
+# With its epic under way, a mark on Q1a is no problem of the epic.
+UNDER_WAY = ("- State: ready", "- State: building")
+UNDER_WAY_ROWS = change(ROWS, ('"ready"', '"building"'))
+Q1A_MARKED = ('"answer", "state": "agreed", "again": ""', '"answer", "state": "agreed", "again": "yes"')
+Q1B_MARKED = ('"set aside", "again": ""', '"set aside", "again": "yes"')
+Q2A_MARKED = ('"proposed", "again": ""', '"proposed", "again": "yes"')
+
+
+@pytest.mark.parametrize(
+    ("mark", "expected"),
+    [
+        pytest.param(
+            "- Look again: F1\n", ["Q1a: warning: marked look again, but Waits on names nobody"], id="the old form"
+        ),
+        pytest.param(
+            "- Look again: F1\n- Waits on: none\n",
+            ["Q1a: warning: marked look again, but Waits on names nobody"],
+            id="none",
+        ),
+        pytest.param(
+            "- Look again: F1\n- Waits on:\n",
+            ["Q1a: warning: marked look again, but Waits on names nobody"],
+            id="an empty line",
+        ),
+        pytest.param(
+            "- Look again: F1\n- Waits on: Bem\n",
+            ["Q1a: warning: Waits on names Bem, who is not in Owner or Affects of Q1"],
+            id="a misspelt name",
+        ),
+        pytest.param(
+            "- Look again: F1\n- Waits on: Bem, Ben, @Cara\n",
+            [
+                "Q1a: warning: Waits on names Bem, who is not in Owner or Affects of Q1",
+                "Q1a: warning: Waits on names Cara, who is not in Owner or Affects of Q1",
+            ],
+            id="each name that is not there",
+        ),
+        pytest.param("- Look again: F1\n- Waits on: Ben\n", [], id="one name"),
+        pytest.param("- Look again: F1\n- Waits on: @Ben\n", [], id="a name with its at sign"),
+        pytest.param("- Look again: F1\n- Waits on: BEN, ana\n", [], id="names in any case"),
+    ],
+)
+def test_a_marked_answer_names_who_has_to_look(run, mark, expected):
+    room = change(ROOM, UNDER_WAY, (LAST_YES, LAST_YES + mark))
+    code, printed = run(room, change(UNDER_WAY_ROWS, Q1A_MARKED))
+    count = {0: "0 errors, 0 warnings", 1: "0 errors, 1 warning", 2: "0 errors, 2 warnings"}[len(expected)]
+    assert (code, printed.splitlines()) == (0, [*expected, count])
+
+
+@pytest.mark.parametrize(
+    ("lines", "names"),
+    [
+        ("- Waits on: Ben\n", "Ben"),
+        ("- Waits on: @Ben, Ana\n", "Ben, Ana"),
+        ("- Look again: none\n- Waits on: Ben\n", "Ben"),
+    ],
+)
+def test_names_that_wait_on_an_answer_with_no_mark(run, lines, names):
+    assert run(change(ROOM, (LAST_YES, LAST_YES + lines))) == (
+        0,
+        f"""\
+Q1a: warning: Waits on names {names}, but nothing is marked look again
+0 errors, 1 warning
+""",
+    )
+
+
+@pytest.mark.parametrize(
+    ("edit", "row"),
+    [
+        pytest.param(
+            ("- For:\n- Against: none\n", "- For:\n- Against: none\n- Look again: F2\n"), Q2A_MARKED, id="no yes"
+        ),
+        pytest.param(
+            (
+                "- For:\n- Against: none\n",
+                '- For:\n- Against: none\n- Yes: Cara, 9 March, rev 30: "fine"\n- Look again: F2\n',
+            ),
+            Q2A_MARKED,
+            id="only a yes of a person who left the question",
+        ),
+        pytest.param(
+            (
+                "- Against: [A1](#p4.12)\n",
+                '- Against: [A1](#p4.12)\n- Yes: Cara, 9 March, rev 30: "fine"\n- Look again: F2\n',
+            ),
+            Q1B_MARKED,
+            id="a mark on a set-aside answer",
+        ),
+        pytest.param(
+            ("- Against: [A1](#p4.12)\n", "- Against: [A1](#p4.12)\n- Waits on: Bem\n"),
+            None,
+            id="names on a set-aside answer",
+        ),
+    ],
+)
+def test_a_mark_or_names_that_need_nothing_more(run, edit, row):
+    assert run(change(ROOM, edit), change(ROWS, row) if row else ROWS) == (0, CLEAN)
+
+
+@pytest.mark.parametrize(
+    ("mark", "again", "expected"),
+    [
+        pytest.param(
+            "- **Look again:** F1\n- Waits on: Ben\n",
+            False,
+            'a line in the fields that cannot be read: "**Look again:** F1"',
+            id="a bold mark",
+        ),
+        pytest.param(
+            "- Look again: F1 and A1\n- Waits on: Ben\n",
+            True,
+            'Look again is not a list of references: "F1 and A1"',
+            id="a mark that is no list of references",
+        ),
+        pytest.param(
+            "- Look again: F1\n- **Waits on:** Ben\n",
+            True,
+            'a line in the fields that cannot be read: "**Waits on:** Ben"',
+            id="names in bold",
+        ),
+        pytest.param(
+            "- Look again: F1\n- Waits for: Ben\n",
+            True,
+            'a line in the fields that cannot be read: "Waits for: Ben"',
+            id="names under another label",
+        ),
+    ],
+)
+def test_a_mark_or_names_that_cannot_be_read_are_one_error_only(run, mark, again, expected):
+    room = change(ROOM, UNDER_WAY, (LAST_YES, LAST_YES + mark))
+    rows = change(UNDER_WAY_ROWS, Q1A_MARKED) if again else UNDER_WAY_ROWS
+    assert run(room, rows) == (1, f"Q1a: error: {expected}\n1 error, 0 warnings\n")
+
+
+Q2_FIELDS = "### Q2 Who fixes a double booking\n\n- State: open\n- Owner: Ben\n- Affects: none\n"
+Q2_ROW = '{"id": "Q2", "kind": "question", "state": "open", "again": "", "label": "Who fixes a double booking"},'
+
+
+@pytest.mark.parametrize(
+    ("edit", "row", "expected"),
+    [
+        pytest.param(
+            (Q2_FIELDS, "### Q2 Removed\n"),
+            "",
+            (0, "Q2a: warning: its question Q2 is removed\n0 errors, 1 warning\n"),
+            id="removed",
+        ),
+        pytest.param(
+            (Q2_FIELDS, f"{Q2_FIELDS}\n### Q2 Removed\n"),
+            Q2_ROW,
+            (1, "Q2: error: this reference is on more than one heading\n1 error, 0 warnings\n"),
+            id="on two headings",
+        ),
+        pytest.param(
+            ("- Owner: Ben\n", ""), Q2_ROW, (0, "Q2: warning: Owner is missing\n0 errors, 1 warning\n"), id="no owner"
+        ),
+        pytest.param(
+            ("- Affects: none\n", ""),
+            Q2_ROW,
+            (0, "Q2: warning: Affects is missing\n0 errors, 1 warning\n"),
+            id="no Affects",
+        ),
+    ],
+)
+def test_a_name_is_not_judged_when_nobody_can_tell_who_the_question_is_for(run, edit, row, expected):
+    marked = ("- For:\n- Against: none\n", "- For:\n- Against: none\n- Look again: F2\n- Waits on: Bem\n")
+    assert run(change(ROOM, edit, marked), change(ROWS, (Q2_ROW, row), Q2A_MARKED)) == expected
+
+
+def test_any_yes_counts_when_nobody_can_tell_who_the_question_is_for(run):
+    marked = '- For:\n- Against: none\n- Yes: Cara, 9 March, rev 30: "fine"\n- Look again: F2\n'
+    room = change(ROOM, ("- Affects: none\n", ""), ("- For:\n- Against: none\n", marked))
+    assert run(room, change(ROWS, Q2A_MARKED)) == (
+        0,
+        """\
+Q2: warning: Affects is missing
+Q2a: warning: marked look again, but Waits on names nobody
+0 errors, 2 warnings
+""",
+    )
+
+
+@pytest.mark.parametrize(
+    ("lines", "expected"),
+    [
+        pytest.param(
+            "- Rests on: the new contract",
+            'L1: warning: Rests on is not a list of references: "the new contract"',
+            id="no list of references",
+        ),
+        pytest.param("- Rests on: F1", "L1: warning: Rests on names F1, which it does not take", id="a fact"),
+        pytest.param("- Rests on: Q9a", "L1: warning: Rests on names Q9a, which no heading has", id="no such answer"),
+        pytest.param(
+            "- Rests on: Q2b\n\n### Q2b Removed",
+            "L1: warning: Rests on names Q2b, which is removed",
+            id="a removed answer",
+        ),
+        pytest.param(
+            "Rests on: [Q1a](#p4.14)",
+            'L1: warning: a line outside the fields: "Rests on: [Q1a](#p4.14)"',
+            id="a paragraph",
+        ),
+        pytest.param(
+            "- **Rests on:** Q1a",
+            'L1: warning: a line in the fields that cannot be read: "**Rests on:** Q1a"',
+            id="a bold label",
+        ),
+        pytest.param(
+            "- Rests on: Q1a\n- Rests on: Q2a", "L1: warning: Rests on is given more than once", id="a second line"
+        ),
+    ],
+)
+def test_a_fault_in_what_a_later_item_rests_on_is_a_warning(run, lines, expected):
+    room = change(ROOM, ("### L1 Bookings by phone\n", f"### L1 Bookings by phone\n\n{lines}\n"))
+    assert run(room) == (0, f"{expected}\n0 errors, 1 warning\n")
+
+
+@pytest.mark.parametrize(
+    "lines",
+    [
+        pytest.param("- Rests on: [Q1a](#p4.14), Q2a", id="the field, which wants no row in the map"),
+        pytest.param("- Rests on:", id="an empty field"),
+        pytest.param("- Rests on: none", id="none"),
+        pytest.param("- Ben: asks\n- Rests on: Q1a\n- see F9", id="the field in a list of its own words"),
+        pytest.param("- Owner: nobody yet\n- Sauce: a guess", id="a list that looks like fields"),
+        pytest.param("- State: ready\n- State: soon\n- For: a van", id="labels of other kinds"),
+        pytest.param("- The van\n  - Rests on: the new contract", id="a line under a list entry"),
+        pytest.param('Look again: F9\n\nYes: Ben, 14 March, rev 50: "fine"', id="lines of an answer"),
+        pytest.param("It rests on: the new contract.", id="a sentence"),
+    ],
+)
+def test_the_other_lines_of_a_later_item_are_free(run, lines):
+    room = change(ROOM, ("### L1 Bookings by phone\n", f"### L1 Bookings by phone\n\n{lines}\n"))
+    assert run(room) == (0, CLEAN)
+
+
+# E1 rests on nothing here, so nothing carries Q1a.
+LOOSE = change(ROOM, ("- Rests on: [Q1a](#p4.14)", "- Rests on: none"))
+LOOSE_ROWS = change(ROWS, (',\n      {"from": "Q1a", "to": "E1", "how": "rests on"}', ""))
+NOT_CARRIED = "room: warning: agreed, but no epic or Later item rests on: Q1a\n0 errors, 1 warning\n"
+E1_ROW = ',\n      {"id": "E1", "kind": "epic", "state": "ready", "again": "", "label": "The site books a room"}'
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "expected"),
+    [
+        pytest.param("## Later\n", "## Later\n", NOT_CARRIED, id="nothing"),
+        pytest.param("### E1b Write to the diary", "### E1b Write to the diary, per Q1a", NOT_CARRIED, id="a step"),
+        pytest.param(
+            "by phone\n", "by phone\n\nWaits for Q1a.\n\n- [Q1a](#p4.14)\n", NOT_CARRIED, id="a Later item's text"
+        ),
+        pytest.param("by phone\n", "by phone\n\n- Rests on: Q2a\n", NOT_CARRIED, id="a Later item on another"),
+        pytest.param("by phone\n", "by phone\n\n- Rests on: Q2a, Q1a\n", CLEAN, id="a Later item on it"),
+        pytest.param(
+            "by phone\n",
+            "by phone\n\n- **Rests on:** Q1a\n",
+            """\
+L1: warning: a line in the fields that cannot be read: "**Rests on:** Q1a"
+0 errors, 1 warning
+""",
+            id="a Later item that cannot be read",
+        ),
+    ],
+)
+def test_an_agreed_answer_is_carried_by_an_epic_or_a_later_item(run, old, new, expected):
+    assert run(change(LOOSE, (old, new)), LOOSE_ROWS) == (0, expected)
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "expected"),
+    [
+        pytest.param(
+            "### E1b Write to the diary\n",
+            "### E1b Write to the diary\n\n### E2: Vans\n",
+            'line 111: error: an item heading that cannot be read: "### E2: Vans"\n1 error, 0 warnings\n',
+            id="an epic's heading",
+        ),
+        pytest.param(
+            "### L1 Bookings by phone",
+            "### L1: Bookings by phone",
+            'line 113: error: an item heading that cannot be read: "### L1: Bookings by phone"\n1 error, 0 warnings\n',
+            id="a Later item's heading",
+        ),
+        pytest.param(
+            "- Rests on: none",
+            "- Rests on: the shared diary",
+            'E1: error: Rests on is not a list of references: "the shared diary"\n1 error, 0 warnings\n',
+            id="an epic's Rests on",
+        ),
+        pytest.param(
+            "### F3 Removed",
+            "### L1 Removed",
+            "L1: error: this reference is on more than one heading\n1 error, 0 warnings\n",
+            id="a Later item on two headings",
+        ),
+        pytest.param(
+            "### F3 Removed",
+            "### E1 Removed",
+            "E1: error: this reference is on more than one heading\n1 error, 0 warnings\n",
+            id="an epic on two headings",
+        ),
+    ],
+)
+def test_no_answer_is_called_not_carried_while_a_part_cannot_be_read(run, old, new, expected):
+    assert run(change(LOOSE, (old, new)), LOOSE_ROWS) == (1, expected)
+
+
+@pytest.mark.parametrize("epics", ["", "### E1 Removed\n\n"], ids=["none", "a removed one"])
+def test_no_answer_has_to_be_carried_before_there_is_an_epic(run, epics):
+    before, rest = ROOM.split("### E1 The site books a room", 1)
+    room = f"{before}{epics}## Later{rest.split('## Later', 1)[1]}"
+    assert run(room, change(LOOSE_ROWS, (E1_ROW, ""))) == (0, CLEAN)
+
+
+def test_an_epic_that_is_done_still_carries_its_answers_and_still_asks_for_the_others(run):
+    done, row = ("- State: ready", "- State: done"), ('"ready"', '"done"')
+    assert run(change(ROOM, done), change(ROWS, row)) == (0, CLEAN)
+    assert run(change(LOOSE, done), change(LOOSE_ROWS, row)) == (0, NOT_CARRIED)
+
+
+def test_the_answers_nothing_carries_are_on_one_line_after_every_other_problem(run):
+    room = change(
+        LOOSE,
+        ("- State: open", "- State: agreed"),
+        (
+            "- State: proposed\n- For:\n- Against: none\n",
+            '- State: agreed\n- For:\n- Against: none\n- Yes: Ben, 9 March, rev 30: "mine"\n',
+        ),
+    )
+    rows = change(LOOSE_ROWS, ('"open"', '"agreed"'), ('"proposed"', '"agreed"'))
+    extra = '{"id": "Q7", "kind": "question", "state": "open", "again": "", "label": "Old"}'
+    assert run(room, rows + extra) == (
+        1,
+        f"""\
+Q7: error: the map has a row that the text does not call for
+room: warning: agreed, but no epic or Later item rests on: Q1a, Q2a
+remove: {extra}
+1 error, 1 warning
 """,
     )
 
@@ -1568,6 +1912,7 @@ Q1A: dict[str, Any] = {
     "removed": False,
     "references": {"for": ["F1", "A1"], "against": ["F2"], "look again": []},
     "yes": [{"name": "Ana", "date": "12 March", "rev": 41}, {"name": "Ben", "date": "13 March", "rev": 44}],
+    "waits_on": [],
     "text": """\
 Every branch writes in the same list. It replaces [Q1b](#t2.16).
 
@@ -1617,7 +1962,7 @@ A1 = {
     "text": "- State: held",
     "problems": [],
 }
-E1 = {
+E1: dict[str, Any] = {
     "ref": "E1",
     "kind": "epic",
     "title": "The site lends a tool",
@@ -1680,8 +2025,9 @@ def test_the_example_in_the_form_gives_the_record_of_an_agreed_answer(records):
         "removed": False,
         "references": {"for": ["F1", "A1"], "against": ["F2"], "look again": []},
         "yes": [{"name": "Ana", "date": "12 March", "rev": 41}, {"name": "Ben", "date": "13 March", "rev": 44}],
+        "waits_on": [],
         "text": """\
-Every branch edits the same calendar, and the site reads it.
+Every branch edits the same calendar, and the site reads it. The cost: each branch gives up its own list.
 
 - State: agreed
 - For: [F1](#k7.12), [A1](#k7.30)
@@ -1737,6 +2083,7 @@ def test_with_no_reference_every_item_is_there_without_its_text(records):
                 "removed": False,
                 "references": {"for": ["F1", "A1"], "against": ["F2"], "look again": []},
                 "yes": [{"name": "Ana", "date": "12 March", "rev": 41}, {"name": "Ben", "date": "13 March", "rev": 44}],
+                "waits_on": [],
                 "problems": [],
                 "doubts": [],
             },
@@ -1748,6 +2095,7 @@ def test_with_no_reference_every_item_is_there_without_its_text(records):
                 "removed": False,
                 "references": {"for": ["F2"], "against": ["A1"], "look again": []},
                 "yes": [],
+                "waits_on": [],
                 "problems": [],
                 "doubts": ["its state is set aside, not agreed"],
             },
@@ -1875,7 +2223,30 @@ MARKED, MARKED_Q1A = in_answer(
     "ours”\n",
     "ours”\n- Look again: F2\n",
     references={"for": ["F1", "A1"], "against": ["F2"], "look again": ["F2"]},
+    problems=["Q1a: marked look again, but Waits on names nobody"],
     doubts=["it is marked look again"],
+)
+WAITS, WAITS_Q1A = in_answer(
+    "ours”\n",
+    "ours”\n- Look again: F2\n- Waits on: Ben\n",
+    references={"for": ["F1", "A1"], "against": ["F2"], "look again": ["F2"]},
+    waits_on=["Ben"],
+    doubts=["it is marked look again, and waits on Ben"],
+)
+WAITS_ON_CARA, WAITS_ON_CARA_Q1A = in_answer(
+    "ours”\n",
+    "ours”\n- Look again: F2\n- Waits on: @Ben, Cara\n",
+    references={"for": ["F1", "A1"], "against": ["F2"], "look again": ["F2"]},
+    waits_on=["Ben", "Cara"],
+    problems=["Q1a: Waits on names Cara, who is not in Owner or Affects of Q1"],
+    doubts=["it is marked look again, and waits on Ben, Cara"],
+)
+NO_MARK, NO_MARK_Q1A = in_answer(
+    "ours”\n",
+    "ours”\n- Waits on: Ana, Ben\n",
+    waits_on=["Ana", "Ben"],
+    problems=["Q1a: Waits on names Ana, Ben, but nothing is marked look again"],
+    doubts=["it waits on Ana, Ben to look again"],
 )
 NAMES_F9, NAMES_F9_Q1A = in_answer(
     "[F1](#t2.11)",
@@ -1936,7 +2307,10 @@ OPEN_FENCE, OPEN_FENCE_Q1A = in_answer(
         ),
         pytest.param(PROPOSED, [Q1 | {"problems": [UNSETTLED]}, PROPOSED_Q1A, F1, F2, A1], id="it is not agreed"),
         pytest.param(NO_STATE, [Q1 | {"problems": [UNSETTLED]}, NO_STATE_Q1A, F1, F2, A1], id="it has no state"),
-        pytest.param(MARKED, [Q1, MARKED_Q1A, F1, F2, A1], id="it is marked look again"),
+        pytest.param(MARKED, [Q1, MARKED_Q1A, F1, F2, A1], id="it is marked look again, with no names"),
+        pytest.param(WAITS, [Q1, WAITS_Q1A, F1, F2, A1], id="it is marked look again and waits on one"),
+        pytest.param(WAITS_ON_CARA, [Q1, WAITS_ON_CARA_Q1A, F1, F2, A1], id="it waits on one who left too"),
+        pytest.param(NO_MARK, [Q1, NO_MARK_Q1A, F1, F2, A1], id="it waits on two with no mark"),
         pytest.param(
             ("### Q1a One", "### Q1a: One"),
             [{"ref": "Q1a", "kind": "answer", "doubts": ["its heading cannot be read"]}],
@@ -2229,6 +2603,37 @@ def test_what_is_no_doubt(records, edit, items):
     assert records("Q1a", room=change(ANSWERS, edit)) == {"checked_to": 46, "since": 41, "items": items}
 
 
+def test_an_answer_nothing_carries_is_no_doubt_and_no_problem_of_an_item(records):
+    room = change(ANSWERS, ("- Rests on: [Q1a](#t2.14)", "- Rests on: none"))
+    assert records("Q1a", room=room) == {"checked_to": 46, "since": 41, "items": [Q1, Q1A, F1, F2, A1]}
+    epic = E1 | {
+        "references": {"rests on": [], "next step": ["E1a"]},
+        "text": change(E1["text"], ("[Q1a](#t2.14)", "none")),
+    }
+    assert records("E1", room=room) == {"checked_to": 46, "since": None, "items": [epic, E1A, E1B]}
+
+
+def test_the_record_of_a_later_item_has_what_it_rests_on(records):
+    later = "### L1 A list for the van\n\nBen asked.\n\n- Rests on: [Q1a](#t2.14), Q9a\n\n"
+    assert records("L1", room=change(ANSWERS, ("Checked to:", f"{later}Checked to:"))) == {
+        "checked_to": 46,
+        "since": None,
+        "items": [
+            {
+                "ref": "L1",
+                "kind": "later item",
+                "title": "A list for the van",
+                "state": "",
+                "removed": False,
+                "references": {"rests on": ["Q1a", "Q9a"]},
+                "text": "Ben asked.\n\n- Rests on: [Q1a](#t2.14), Q9a",
+                "problems": ["L1: Rests on names Q9a, which no heading has"],
+            },
+            {"ref": "Q9a", "kind": "answer", "doubts": ["the room has no such item"]},
+        ],
+    }
+
+
 def test_the_question_s_problem_is_a_doubt_on_an_answer_that_is_not_the_agreed_one(records):
     assert records("Q1b", room=change(ANSWERS, ("- State: set aside", "- State: proposed"))) == {
         "checked_to": 46,
@@ -2243,6 +2648,7 @@ def test_the_question_s_problem_is_a_doubt_on_an_answer_that_is_not_the_agreed_o
                 "removed": False,
                 "references": {"for": ["F2"], "against": ["A1"], "look again": []},
                 "yes": [],
+                "waits_on": [],
                 "text": "- State: proposed\n- For: [F2](#t2.13)\n- Against: [A1](#t2.12)",
                 "problems": [],
                 "doubts": ["its state is proposed, not agreed", UNSETTLED],
@@ -2288,12 +2694,17 @@ def test_the_saved_file_holds_the_settled_answers_and_the_records_are_printed_to
     assert saved == SAVED
 
 
-def test_a_doubt_is_in_the_saved_file_under_its_answer(save):
-    code, _, _, saved = save(change(ANSWERS, MARKED))
+@pytest.mark.parametrize(
+    ("edit", "doubt"),
+    [
+        pytest.param(MARKED, "it is marked look again", id="no names"),
+        pytest.param(WAITS, "it is marked look again, and waits on Ben", id="a name"),
+    ],
+)
+def test_a_doubt_is_in_the_saved_file_under_its_answer(save, edit, doubt):
+    code, _, _, saved = save(change(ANSWERS, edit))
     assert code == 0
-    assert saved == change(
-        SAVED, ("State: agreed\n\n#### For: F1", "State: agreed\n\nDoubt: it is marked look again\n\n#### For: F1")
-    )
+    assert saved == change(SAVED, ("State: agreed\n\n#### For: F1", f"State: agreed\n\nDoubt: {doubt}\n\n#### For: F1"))
 
 
 @pytest.mark.parametrize(

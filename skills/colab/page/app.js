@@ -84,12 +84,14 @@ function driving() {
   const today = new Date().toISOString().slice(0, 10), open = (store.main.drove || []).filter(turn => turn.to == null);
   return { driver: open.findLast(turn => !turn.until)?.who, acting: open.findLast(turn => turn.until >= today) };
 }
+const invited = key => person(key) && !person(key).uid && person(key).left == null;
+const waitedOn = keys => listed(keys.map(key => nameOf(key) + (invited(key) ? ' (invited, not here yet)' : '')));
 const drivesNow = () => driving().acting?.who || driving().driver || 'driver';
 
 const derived = x => store.derived?.items?.[x.id] || {};
 const waitsOn = x => [...new Set(list(derived(x).waits_on).map(key => key === 'driver' ? drivesNow() : key))];
-const look = x => list(derived(x).look);
 const without = x => list(derived(x).without);
+const why = x => withNames(list(derived(x).why).join(' '));
 function state(x) {
   if (x.removed) return 'removed';
   if (x.kind === 'goal') return store.main.goal_agreed ? 'agreed' : 'proposed';
@@ -97,24 +99,29 @@ function state(x) {
   return x.kind === 'epic' && !x.owner && given !== 'building' && given !== 'done' ? 'pencilled' : given;
 }
 const agreedAnswer = question => answersOf(question).find(a => state(a) === 'agreed');
+/* What a reader must look at again: a question has the marks of its agreed answer. */
+const look = x => x.kind === 'question' ? look(agreedAnswer(x.id) || {}) : state(x) === 'set aside' ? [] : list(derived(x).look);
 
-/* Everything people typed about one item. A document that is not its person's own is left out. */
+/* Everything people typed about one item. A document that is not its person's own is left out.
+   Only a word that room/derived names still counts. */
 function voices(x) {
-  const out = [], home = x.kind === 'answer' && item(parent(x.id)) || x;
-  const asked = key => [x, home].some(y => list(derived(y).waits_on).includes(key));
+  const out = [], decidedAt = (x.kind === 'answer' && item(parent(x.id)) || x).decided;
   for (const { id, data } of store.yes) {
-    const { who } = data, said = data.said?.[x.id], decided = data.decided?.[x.id];
+    const { who } = data, name = nameOf(who), said = data.said?.[x.id], decided = data.decided?.[x.id];
     if (person(who)?.uid !== id) continue;
-    if (said) out.push({ ...said, who, did: `said ${said.say === 'no' ? 'no' : 'yes'}${asked(who) ? ', and is asked again' : ''}`, yes: said.say === 'yes' && !asked(who) });
-    if (decided) {
-      const stands = decided.rev === home.decided, covered = list(decided.for);
-      out.push({ ...decided, who, stands, did: `${stands ? 'decided' : 'decided earlier'}: ${decided.to}${covered.length ? `, for ${names(covered)}` : ''}` });
+    if (said) {
+      const say = said.say === 'no' ? 'no' : 'yes', stands = !['aim', 'answer', 'epic'].includes(x.kind) || list(derived(x)[say]).includes(who);
+      out.push({ ...said, line: `${name} said ${say}${stands ? '' : ' to earlier words, asked again'}.` });
     }
-    if (Array.isArray(data.kept)) out.push(...data.kept.filter(kept => kept?.ref === x.id).map(kept => ({ ...kept, who, did: 'kept it as it is' })));
+    if (decided) {
+      const stands = decided.rev === decidedAt, unsaid = stands ? without(x) : list(decided.for);
+      out.push({ ...decided, stands, decision: true, line: `${unsaid.length ? `${names(unsaid)} had not said yes. ` : ''}${name} decided${decided.to === 'agreed' ? '' : `: ${decided.to}`}.${stands ? '' : ' This no longer holds.'}` });
+    }
+    if (Array.isArray(data.kept)) out.push(...data.kept.filter(kept => kept?.ref === x.id).map(kept => ({ ...kept, line: `${name} kept it as it is.` })));
   }
   return out.sort((a, b) => (a.rev || 0) - (b.rev || 0));
 }
-const saidYes = x => voices(x).filter(v => v.yes).map(v => v.who);
+const saidYes = x => list(derived(x).yes);
 
 const branchOf = question => question.branch || 'Other questions';
 const branches = () => [...new Set(all('question').map(branchOf))].map((label, i) => ({ label, color: `var(--b${i % 6})`, questions: all('question', q => branchOf(q) === label) }));
@@ -144,16 +151,19 @@ const TAGS = {
   pencilled: ['', '✎ Pencilled'], 'not ready': ['', 'Not ready'], ready: ['ok', '✓ Ready'], building: ['go', 'Under way'], done: ['ok', '✓ Done'], removed: ['', 'Removed'], none: ['', ''],
 };
 function tag(x) {
-  const [tone, label] = look(x).length ? ['bad', 'Look again'] : without(x).length && state(x) === 'agreed' ? ['ok', '✓ Driver decided'] : TAGS[state(x)] || ['', state(x)];
+  const now = state(x), agreed = now === 'agreed';
+  const [tone, label] = look(x).length ? ['bad', agreed ? 'Agreed, look again' : 'Look again'] : without(x).length && agreed ? ['ok', '✓ Driver decided'] : TAGS[now] || ['', now];
   return label && html`<span class="tag ${tone}">${label}</span>`;
 }
 
+const status = x => [tag(x), state(x) === 'not ready' && why(x) && html` <span>${why(x)}</span>`];
+
 const ref = id => id !== 'goal' && html`<span class="ref">${id}</span>`;
 const heading = x => html`<span class="kind">${icon(x.kind, unsure(x))}<span>${ref(x.id)} <b>${x.title}</b></span></span>`;
-const card = (x, note, cls) => html`<button class="card ${cls}" data-go="${x.id}">${icon(x.kind, unsure(x))}<span>${ref(x.id)} ${x.title}<small>${tag(x)} ${note}</small></span></button>`;
+const card = (x, note, cls) => html`<button class="card ${cls}" data-go="${x.id}">${icon(x.kind, unsure(x))}<span>${ref(x.id)} ${x.title}<small>${status(x)} ${note}</small></span></button>`;
 const cards = (title, found, cls) => found.length > 0 && html`<h3>${title}</h3><div class="cards">${found.map(x => card(x, '', cls))}</div>`;
 const fold = (key, title, body, open = false) => html`<details class="fold" data-fold="${key}" ${(S.folds[key] ?? open) && new Html('open')}><summary>${title}</summary><div>${body}</div></details>`;
-const quote = v => html`<blockquote><b>${nameOf(v.who)}</b> ${v.did} <span class="muted">${day(v.on)}</span>${v.words && html`<p class="prose">${rich(v.words)}</p>`}</blockquote>`;
+const quote = v => html`<blockquote><b>${v.line || nameOf(v.who)}</b> <span class="muted">${day(v.on)}</span>${v.words && html`<p class="prose">${rich(v.words)}</p>`}</blockquote>`;
 const ownerOf = x => x.owner ? nameOf(x.owner) : 'No owner yet';
 const ownerAndNext = epic => [ownerOf(epic), linked(epic.next).map(s => `. Next: ${s.id} ${s.title}`)];
 
@@ -187,9 +197,8 @@ const PANELS = {
 function standing(x) {
   const lines = [
     look(x).length > 0 && `Look again, because of ${listed(look(x))}.`,
-    waitsOn(x).length > 0 && `Waits on ${names(waitsOn(x))}.`,
-    without(x).length > 0 && `The driver decided without a yes from ${names(without(x))}.`,
-    ...list(derived(x).why).map(withNames),
+    waitsOn(x).length > 0 && `Waits on ${waitedOn(waitsOn(x))}.`,
+    why(x),
   ].filter(Boolean);
   return lines.length > 0 && html`<div class="callout">${lines.map(line => html`<p>${rich(line)}</p>`)}</div>`;
 }
@@ -217,34 +226,39 @@ function panel() {
 /* ---- start here ---- */
 
 function aimCard(x) {
-  const yes = saidYes(x), decision = voices(x).find(v => v.stands), epics = naming('epic', 'serves', x.id);
+  const yes = saidYes(x), decision = voices(x).find(v => v.decision && v.stands), epics = naming('epic', 'serves', x.id);
   return html`<article class="aim ${state(x) === 'agreed' && 'done'}"><button data-go="${x.id}">${heading(x)}</button><p>${tag(x)}</p>
-    <p>${yes.length > 0 && `Yes from ${names(yes)}. `}${decision && `${nameOf(decision.who)} ${decision.did}. `}${!yes.length && !decision && 'Nobody has said yes yet. '}${waitsOn(x).length > 0 && html`<span class="bad">Waits on ${names(waitsOn(x))}.</span>`}</p>
+    <p>${yes.length > 0 && `Yes from ${names(yes)}. `}${decision && `${decision.line} `}${!yes.length && !decision && 'Nobody has said yes yet. '}${waitsOn(x).length > 0 && html`<span class="bad">Waits on ${waitedOn(waitsOn(x))}.</span>`}</p>
     <p class="muted">${epics.length ? html`Reached by ${refLinks(epics.map(e => e.id))}.` : 'No epic reaches it yet.'}</p></article>`;
 }
 
-const leftOut = x => html`<div class="left">${card(x)}${list(derived(x).why).map(why => html`<p>${rich(withNames(why))}</p>`)}${voices(x).filter(v => !v.yes).map(quote)}</div>`;
+const leftOut = x => html`<div class="left">${card(x)}${why(x) && html`<p>${rich(why(x))}</p>`}${voices(x).filter(v => v.decision || v.say === 'no').map(quote)}</div>`;
 const change = entry => html`<blockquote><b>${nameOf(entry.who)}</b> <span class="muted">${day(entry.on)}</span><p>${rich(entry.did)}</p>${list(entry.changed).length > 0 && html`<p class="muted">Changed: ${refLinks(list(entry.changed))}</p>`}</blockquote>`;
 
 function waiting() {
   const on = [...items.values()].filter(x => !x.removed && waitsOn(x).length).sort(byRef);
   return [...new Set(on.flatMap(waitsOn))].sort().map(key => {
     const found = on.filter(x => waitsOn(x).includes(key));
-    return fold(`waits-${key}`, `${nameOf(key)} (${found.length})`, html`<div class="cards">${found.map(x => card(x, look(x).length > 0 && `because of ${listed(look(x))}`))}</div>`, found.length < 5);
+    return fold(`waits-${key}`, `${waitedOn([key])}: ${found.length}`, html`<div class="cards">${found.map(x => card(x, look(x).length > 0 && `because of ${listed(look(x))}`))}</div>`, found.length < 5);
   });
 }
 
-const pickUp = () => [
-  ['Ready to start: ask the owner', all('epic', e => state(e) === 'ready'), ownerAndNext],
-  ['Epics that need an owner', all('epic', e => state(e) === 'pencilled')],
-  ['Questions that need an owner', all('question', q => !q.owner && state(q) !== 'agreed')],
-  ['Facts to find', all('fact', f => state(f) === 'to find')],
-].filter(([, found]) => found.length).map(([title, found, note = () => '']) => html`<h4>${title}</h4><div class="cards">${found.map(x => card(x, note(x)))}</div>`);
+function pickUp() {
+  const aimed = e => linked(e.serves).some(aim => !aim.removed && state(aim) !== 'left out');
+  const groups = [
+    ['Ready to start: ask the owner', all('epic', e => state(e) === 'ready' && aimed(e)), ownerAndNext],
+    ['Epics that need an owner', all('epic', e => state(e) === 'pencilled' && aimed(e))],
+    ['Questions that need an owner', all('question', q => !q.owner && state(q) !== 'agreed')],
+    ['Facts to find', all('fact', f => state(f) === 'to find')],
+  ].filter(([, found]) => found.length);
+  return groups.length ? [html`<p>To take something, give your Claude the link to this page and say “I’ll take ${groups[0][1][0].id}”.</p>`,
+    groups.map(([title, found, note = () => '']) => html`<h4>${title}</h4><div class="cards">${found.map(x => card(x, note(x)))}</div>`)] : html`<p>Nothing is free. Ask the driver who needs help.</p>`;
+}
 
 function whoIsHere() {
   const { driver, acting } = driving();
   return Object.entries(store.main.people || {}).map(([key, p]) => html`<li><b>${p.name}</b>${key === driver && ' drives'}${key === acting?.who && ` drives until ${day(acting.until)}`}.
-    <span class="muted">${p.left != null ? 'Left the room.' : p.uid ? `Last here ${day(p.on)}.` : 'Invited, not here yet.'}</span></li>`);
+    <span class="muted">${p.left != null ? 'Left the room.' : invited(key) ? 'Invited, not here yet.' : `Last here ${day(p.on)}.`}</span></li>`);
 }
 
 const RULES = [
@@ -258,23 +272,24 @@ const RULES = [
 function start() {
   const aims = all('aim'), out = aims.filter(x => state(x) === 'left out'), kept = aims.filter(x => !out.includes(x));
   const epics = all('epic').sort((a, b) => depth(a) - depth(b)), now = epics.filter(e => state(e) === 'building');
-  const gaps = list(store.derived?.gaps), [last, ...before] = store.log, held = waiting(), free = pickUp(), missing = store.main.counts?.items - store.items.length;
+  const gaps = list(store.derived?.gaps), [last, ...before] = store.log, held = waiting(), missing = store.main.counts?.items - store.items.length;
   return html`<div class="start">
     ${!store.derived && html`<p class="notice">The states of the items are not worked out yet.</p>`}
     ${missing > 0 && html`<p class="notice">${plural(missing, 'item')} of this room could not be shown here. Ask your Claude to read the whole room.</p>`}
     <section class="goal"><p>The goal ${tag(item('goal'))}</p><h2>${item('goal').title}</h2>
+      <p class="muted">The codes: G is an aim, Q a question, E an epic, F a fact. Choose one to read it.</p>
       ${kept.length ? html`<div class="aims">${kept.map(aimCard)}</div>` : html`<p>No aims yet. The first thing to do is to agree what we want to reach.</p>`}
       ${out.length > 0 && fold('out', `Left out of the goal (${out.length})`, out.map(leftOut))}</section>
     ${last && html`<section class="last"><h3>What changed last</h3>${change(last)}${before.length > 0 && fold('before', `Before that (${before.length})`, before.map(change))}</section>`}
-    <section><h3>The road, roughly in order</h3>${epics.length ? html`<ol class="road">${epics.map(e => html`<li><button data-go="${e.id}" class="${state(e)}">${heading(e)}<span class="meta">${tag(e)}<span>${ownerOf(e)}</span><span>${plural(stepsOf(e.id).length, 'step')}</span></span></button></li>`)}</ol>
+    <section><h3>The road, roughly in order</h3>${epics.length ? html`<ol class="road">${epics.map(e => html`<li><button data-go="${e.id}" class="${state(e)}">${heading(e)}<span class="meta">${status(e)}<span>${ownerOf(e)}</span><span>${plural(stepsOf(e.id).length, 'step')}</span></span></button></li>`)}</ol>
       <p><button class="link" data-tab="road">See how the epics connect</button></p>` : html`<p>No epics yet.</p>`}</section>
     <div class="two">
       <section><h3>Happening now</h3>${now.length ? html`<div class="cards">${now.map(e => card(e, ownerAndNext(e)))}</div>` : html`<p>No epic is under way.</p>`}
-        ${gaps.length > 0 && html`<h3>Gaps in the plan</h3>${bullets(gaps.map(withNames))}`}
-        <h3>What can I pick up?</h3>${free.length ? free : html`<p>Nothing is free. Ask the driver who needs help.</p>`}</section>
-      <section><h3>What waits on whom</h3>${held.length ? held : html`<p>Nothing waits on anybody.</p>`}</section>
-      <section><h3>How this room works</h3>${bullets(RULES)}</section>
-      <section><h3>Who is here</h3><ul>${whoIsHere()}</ul></section>
+        <h3>What waits on whom</h3>${held.length ? held : html`<p>Nothing waits on anybody.</p>`}
+        <h3>What can I pick up?</h3>${pickUp()}</section>
+      <section>${gaps.length > 0 && html`<h3>Gaps in the plan</h3>${bullets(gaps.map(withNames))}`}
+        <h3>How this room works</h3>${bullets(RULES)}
+        <h3>Who is here</h3><ul>${whoIsHere()}</ul></section>
     </div></div>`;
 }
 
@@ -287,13 +302,13 @@ function face(x) {
 }
 
 function epicFace(x) {
-  return html`<button class="ehead" data-open="${x.id}">${heading(x)}<span class="meta">${tag(x)}<span>${ownerOf(x)}</span></span></button>
+  return html`<button class="ehead" data-open="${x.id}">${heading(x)}<span class="meta">${status(x)}<span>${ownerOf(x)}</span></span></button>
     <div class="steps">${stepsOf(x.id).map(s => html`<button data-open="${s.id}" class="${S.open === s.id && 'open'}">${ref(s.id)}<span>${s.title}</span>${x.next === s.id ? html`<span class="tag go">Next</span>` : list(s.needs).length > 0 && html`<span class="tag">after ${listed(list(s.needs))}</span>`}</button>`)}</div>`;
 }
 
 function nodeOf(x, width) {
   const now = state(x), looks = [];
-  if (now === 'agreed' || now === 'done') looks.push('done');
+  if (now === 'done' || now === 'agreed' && !look(x).length) looks.push('done');
   if (now === 'set aside' || now === 'left out') looks.push('aside');
   if (unsure(x)) looks.push('unsure');
   if (S.open === x.id || x.kind === 'epic' && S.open && parent(S.open) === x.id) looks.push('open');
@@ -318,7 +333,7 @@ const VIEWS = {
     const edges = epics.flatMap(e => epicsBefore(e)
       .filter((id, _, before) => !before.some(other => other !== id && leadsTo(id, other))) // a longer line already leads there
       .map(id => ({ from: id, to: e.id, color: 'var(--epic)' })));
-    return { ...view, legend: ['epic'], graph: columns(levels.filter(Boolean).map((found, i) => column(['First', 'Then', 'After that'][i] || 'Later', 316, found, epicNode)), edges, 64) };
+    return { ...view, graph: columns(levels.filter(Boolean).map((found, i) => column(['First', 'Then', 'After that'][i] || 'Later', 316, found, epicNode)), edges, 64) };
   },
 
   map() {
@@ -332,7 +347,7 @@ const VIEWS = {
       sides[side].push({ node: { id: `branch-${i}`, body: b.label, cls: 'branch', color: b.color, width: 180 }, kids: b.questions.map(q => ({ node: nodeOf(q, 226), kids: S.expanded === q.id ? answersOf(q.id).map(a => ({ node: nodeOf(a, 236) })) : [] })) });
     });
     const root = { ...nodeOf(item('goal'), 240), body: item('goal').title, cls: `root ${S.open === 'goal' ? 'open' : ''}` };
-    return { ...view, legend: ['aim', 'question', 'answer'], graph: tree(root, sides) };
+    return { ...view, graph: tree(root, sides) };
   },
 
   answers() {
@@ -351,14 +366,14 @@ const VIEWS = {
       }
       for (const e of epics) if (restsOn(e, a.id)) edges.push({ from: a.id, to: e.id, color: 'var(--epic)', cls: faint });
     }
-    return { title: `${question.id} ${question.title}`, text: question.text, tag: tag(question), legend: ['axiom', 'fact', 'answer', 'epic'],
+    return { title: `${question.id} ${question.title}`, text: question.text, tag: tag(question),
       graph: columns([column('What we know', 290, known), column('Answers', 262, answers), column('Epics that use it', 220, epics)].filter(c => c.nodes.length), edges) };
   },
 
   facts() {
-    const toFind = all('fact', f => state(f) === 'to find').length;
+    const dashed = [plural(all('fact', unsure).length, 'fact') + ' to find', plural(all('axiom', unsure).length, 'axiom') + ' contested'].filter(text => !text.startsWith('0 '));
     const body = factGroups().map(({ label, color, found }) => group(html`${label} <span class="muted">${found.length}</span>`, color, nodesHtml(found)));
-    return { title: 'What we know', text: `The facts that hold up most answers come first.${toFind ? ` ${toFind} ${toFind === 1 ? 'is' : 'are'} still to find (dashed).` : ''}`, body: body.length ? html`<div class="columns">${body}</div>` : none('No facts yet.') };
+    return { title: 'What we know', text: `The facts that hold up most answers come first.${dashed.length ? ` Dashed: ${listed(dashed)}.` : ''}`, body: body.length ? html`<div class="columns">${body}</div>` : none('No facts yet.') };
   },
 
   words() {
@@ -385,7 +400,7 @@ function curve(a, b) {
 /* A root with trees on both sides. sides: [right, left], each a list of {node, kids}. */
 function tree(root, sides) {
   const nodes = [root], edges = [], GAP_X = 54, GAP_Y = 12, GAP_TREES = 26;
-  const walk = (from, t) => { nodes.push(t.node); edges.push({ from: from.id, to: t.node.id, color: t.node.color }); (t.kids || []).forEach(kid => walk(t.node, kid)); };
+  const walk = (from, t) => { nodes.push(t.node); edges.push({ from: from.id, to: t.node.id, color: t.node.color, cls: t.node.cls.includes('aside') && 'faint' }); (t.kids || []).forEach(kid => walk(t.node, kid)); };
   sides.flat().forEach(t => walk(root, t));
   const place = size => {
     const middle = size[root.id], at = { [root.id]: { x: -middle.w / 2, y: -middle.h / 2, ...middle } };
@@ -456,23 +471,40 @@ let camera = { x: 0, y: 0, k: 1 }, positions = null, shown = null;
 const viewport = () => $('view').querySelector('.viewport');
 const world = () => $('view').querySelector('.world');
 
-const canvas = legend => html`<div class="viewport"><div class="world"><svg class="edges" width="1" height="1"></svg></div>
-  <div class="legend">${legend.map(kind => html`<span>${icon(kind)}${KINDS[kind]}</span>`)}${legend.includes('epic') && html`<span>${icon('epic', true)}Pencilled</span>`}${legend.includes('fact') && html`<span>${icon('fact', true)}To find</span><span><i class="dash"></i>Against</span>`}</div>
+const CANVAS = html`<div class="viewport"><div class="world"><svg class="edges" width="1" height="1"></svg></div><div class="legend"></div>
   <div class="zoom"><button class="button" data-zoom="1.2" aria-label="Zoom in">+</button><button class="button" data-zoom="0.83" aria-label="Zoom out">−</button><button class="button" data-fit>Fit</button></div></div>`;
+
+/* Names only what this drawing holds. */
+function legend({ nodes, edges }) {
+  const found = nodes.map(n => item(n.id)).filter(Boolean), kinds = Object.keys(GLYPH).filter(kind => found.some(x => x.kind === kind));
+  const dashed = [...new Map(found.filter(unsure).map(x => [x.kind + state(x), x])).values()];
+  return html`<b>Drag to move</b>${kinds.map(kind => html`<span>${icon(kind)}${KINDS[kind]}</span>`)}${dashed.map(x => html`<span>${icon(x.kind, true)}${KINDS[x.kind]}, ${state(x)}</span>`)}${edges.some(e => !e.color) && html`<span><i class="dash"></i>Against</span>`}`;
+}
 
 function moveCamera(glide) {
   world().classList.toggle('glide', !!glide);
   world().style.transform = `translate(${camera.x}px,${camera.y}px) scale(${camera.k})`;
 }
 
-function fit(ids, glide) {
-  const most = ids ? .9 : 1.1; // a part keeps some of its surroundings in sight
-  if (!ids?.some(id => positions[id])) ids = Object.keys(positions);
-  const box = viewport().getBoundingClientRect(), at = ids.map(id => positions[id]).filter(Boolean), PAD = 16, FOOT = 58;
+const SMALLEST = .66, PAD = 16, FOOT = 58; // below this scale a node cannot be read; the legend stands in the foot
+
+/* The box round some nodes, and the scale at which it fits the viewport. */
+function frame(ids) {
+  const { clientWidth: width, clientHeight: height } = viewport(), at = ids.map(id => positions[id]).filter(Boolean);
   const left = Math.min(...at.map(p => p.x)), top = Math.min(...at.map(p => p.y)), right = Math.max(...at.map(p => p.x + p.w)), bottom = Math.max(...at.map(p => p.y + p.h));
-  const k = Math.min(most, Math.max(.66, Math.min((box.width - 2 * PAD) / (right - left), (box.height - PAD - FOOT) / (bottom - top))));
-  camera = { k, x: Math.max(PAD - left * k, (box.width - (left + right) * k) / 2), y: Math.max(PAD - top * k, (box.height - FOOT + PAD - (top + bottom) * k) / 2) };
+  return { width, height, left, top, right, bottom, scale: Math.min((width - 2 * PAD) / (right - left), (height - PAD - FOOT) / (bottom - top)) };
+}
+
+function fit(ids = Object.keys(positions), glide = false, most = 1.1) {
+  const { width, height, left, top, right, bottom, scale } = frame(ids), k = Math.min(most, Math.max(SMALLEST, scale));
+  camera = { k, x: Math.max(PAD - left * k, (width - (left + right) * k) / 2), y: Math.max(PAD - top * k, (height - FOOT + PAD - (top + bottom) * k) / 2) };
   moveCamera(glide);
+}
+
+/* One item on the map, with as much round it as can still be read: its answers and the goal. */
+function fitAround(id) {
+  const near = [id, ...answersOf(S.expanded).map(a => a.id)];
+  fit([[...near, 'goal'], [id, 'goal'], near, [id]].find(ids => frame(ids).scale >= SMALLEST), true, .9);
 }
 
 function zoom(factor, x, y) {
@@ -503,6 +535,7 @@ function drawGraph(view, same) {
   const at = view.graph.place(size);
   for (const element of box.querySelectorAll('.node')) element.style.transform = `translate(${at[element.dataset.id].x}px,${at[element.dataset.id].y}px)`;
   put(box.querySelector('.edges'), view.graph.edges.map(e => html`<path data-from="${e.from}" data-to="${e.to}" class="${e.cls}" style="--c:${e.color || 'var(--bad)'}" d="${view.graph.path(e, at)}"/>`));
+  put(viewport().querySelector('.legend'), legend(view.graph));
   positions = at;
   if (!same) fit();
 }
@@ -539,7 +572,7 @@ function draw(focus) {
   put($('rail'), rail());
   put($('panel'), panel());
   const drawable = view.graph?.nodes.length > 0;
-  put($('view'), drawable ? canvas(view.legend) : view.body || none('Nothing here yet.'));
+  put($('view'), drawable ? CANVAS : view.body || none('Nothing here yet.'));
   if (drawable) drawGraph(view, same); else positions = null;
   shown = key;
   scrolled.forEach(([left, top], i) => $('view').children[i]?.scrollTo(left, top));
@@ -569,7 +602,7 @@ function open(id) {
   if (S.tab === 'map') S.expanded = question;
   draw('#panel');
   $('panel').scrollTop = 0;
-  if (positions && S.expanded) fit([question, ...answersOf(S.expanded).map(a => a.id)], true); else reveal(id);
+  if (positions && S.tab === 'map' && positions[id]) fitAround(id); else reveal(id);
 }
 
 /* The one way to any item: a link, the go-to box, or a page address that ends in #Q3a. */
@@ -587,6 +620,7 @@ function goTo(id) {
 function goToTab(tab, more) {
   Object.assign(S, { tab, open: null, expanded: null }, more);
   draw();
+  if (positions) fit();
   scrollTo(0, 0);
 }
 
@@ -594,7 +628,7 @@ function close() {
   const id = S.open;
   S.open = S.expanded = null;
   draw(`#view [data-open="${id}"],#view [data-go="${id}"]`);
-  if (positions) fit(null, true);
+  if (positions) fit(undefined, true);
 }
 
 function followAddress() {
@@ -618,7 +652,7 @@ const ACTIONS = {
   question: id => goToTab('answers', { question: id }),
   reasons: id => goToTab('answers', { question: id, open: small() ? null : S.open }),
   zoom: factor => zoom(+factor, viewport().clientWidth / 2, viewport().clientHeight / 2),
-  fit: () => fit(null, true),
+  fit: () => fit(undefined, true),
 };
 
 let drag = null, dragged = false;

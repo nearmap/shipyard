@@ -127,7 +127,7 @@ blockquote p{margin-top:2px}
 .road li{margin:0;display:flex}
 .road button{display:flex;flex-direction:column;width:100%;border:2px solid var(--line);border-radius:12px;background:var(--card);padding:13px 14px;line-height:1.3}
 .road .meta{margin-top:auto;padding-top:8px}
-.road .pencilled{border:2px dashed var(--edge)}
+.road .pencilled{border:2px dashed var(--muted)}
 .road .building{border-color:var(--epic)}
 .road .done{border-color:var(--ok)}
 .two{display:grid;grid-template-columns:repeat(auto-fit, minmax(min(100%, 380px), 1fr));gap:28px 32px;align-items:start}
@@ -135,9 +135,10 @@ blockquote p{margin-top:2px}
 /* nodes: on a graph, and as cards in a list */
 .node{display:block;width:100%;background:var(--card);border:1px solid var(--line);border-left:4px solid var(--c);border-radius:10px;padding:9px 12px;font-size:14px;line-height:1.35}
 .node b{font-weight:600}
-.node.unsure{border-style:dashed;border-left-style:solid}
+.node.unsure{border:2px dashed var(--muted);border-left:4px solid var(--c)}
 .node.done{border-color:var(--ok)}
-.node.aside{opacity:.6}
+.node.aside{background:var(--bg);color:var(--muted);border-left-color:var(--edge)}
+.node.aside .icon{opacity:.5}
 .node.open{box-shadow:0 0 0 3px var(--accent)}
 .node.big{padding:0;overflow:hidden}
 .node.big:hover{background:var(--card)}
@@ -163,13 +164,14 @@ blockquote p{margin-top:2px}
 .edges{position:absolute;left:0;top:0;overflow:visible;pointer-events:none}
 .edges path{fill:none;stroke:var(--c);stroke-width:2;transition:opacity .15s}
 .edges .against{stroke-dasharray:6 5}
-.edges .faint{opacity:.25}
+.edges .faint{opacity:.35}
 .lighting .edges path, .lighting .node{opacity:.2}
 .lighting .edges .lit{opacity:1;stroke-width:3.5}
 .lighting .node.lit{opacity:1}
 .zoom{position:absolute;right:12px;bottom:12px;display:flex;gap:6px}
 .legend{position:absolute;left:12px;bottom:12px;display:flex;flex-wrap:wrap;gap:4px 14px;max-width:calc(100% - 210px);padding:7px 11px;font-size:13px;color:var(--muted);background:var(--raised);border:1px solid var(--line);border-radius:8px}
 .legend span{display:inline-flex;gap:6px;align-items:center}
+.legend b{color:var(--text)}
 .legend .icon{width:14px;height:14px;margin:0}
 .dash{width:24px;border-top:2px dashed var(--bad)}
 
@@ -180,7 +182,7 @@ blockquote p{margin-top:2px}
   .name, .search{flex:1 1 100%}
   .search input{width:100%;font-size:16px}
   .hits{width:100%}
-  .tabs{max-width:100%;overflow-x:auto}
+  .tabs{flex-wrap:wrap}
   .tabs button, .button{min-height:44px}
   .body, .main, .view{display:block}
   .view > *{overflow:visible}
@@ -190,4 +192,5 @@ blockquote p{margin-top:2px}
   .steps button{padding:12px 14px}
   .panel{position:fixed;inset:12dvh 0 0;z-index:10;width:auto;border:0;border-top:3px solid var(--accent);border-radius:16px 16px 0 0;box-shadow:0 -10px 40px #0006}
 }
+@media (max-width: 600px){.tabs button{flex:auto;padding:7px 5px;font-size:13px;text-align:center} .tabs .muted{display:none} }
 @media (prefers-reduced-motion: reduce){*{transition:none !important} }

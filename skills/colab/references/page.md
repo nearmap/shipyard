@@ -20,6 +20,6 @@ The person does this, on the page, under Share: they give each person **edit** a
 
 Do this when the page says that it cannot draw this room, or the person asks for the newest page. Only the owner of the page can: for anybody else, say who owns it.
 
-Get the live version, then publish the files of `${CLAUDE_PLUGIN_ROOT}/skills/colab/page/` over it. The items and the declaration stay.
+Run `room new <work>/page`, get the live version, and publish the three page files over it, nothing else. The items and the declaration stay.
 
 When `room` or the page says that the room's `form` is newer than it knows, write nothing: ask the person to update the plugin.

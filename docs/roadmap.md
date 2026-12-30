@@ -168,11 +168,11 @@ Status: `/sy:doit` built early as an experiment, before the core split.
 
 ### Phase 8: Work together
 
-Status: started. `/sy:colab`'s shaping mode has shipped, on a Claude Doc. `/sy:plan` and `/sy:spec` read its rooms, a room can create its Epics, and a build's findings come back to it. The rest is planned.
+Status: started. `/sy:colab`'s shaping mode has shipped, on a page with a database, and agrees the goal first. `/sy:plan` and `/sy:spec` read its rooms, a room can create its Epics, and a build's findings come back to it. The rest is planned.
 
 - Goal: two or more people, each working through their own Claude on their own machine, can work a problem, a brief or a spec together, and nobody re-explains context by hand. Serves P1, P4, T1.
 - Build `/sy:colab`'s join mode for specs (see § Planned paths). Start from the smallest protocol that already worked between two people. It builds on the working context from Phase 6a.
-- `/sy:plan` saves a room's settled answers to a tracker attachment at sign-off, until the record store exists. A room that reaches no plan has no ticket to attach them to, so they stay in the doc.
+- `/sy:plan` saves a room's settled answers to a tracker attachment at sign-off, until the record store exists. A room that reaches no plan has no ticket to attach them to, so they stay in the room.
 - Add a spec-store seam; Claude Docs is the first adapter. Pin a doc version at each sign-off; ship builds from a frozen export.
 - Show on each comment whether a person or an agent wrote it, and whose agent. Only a person approves.
 - Pilot the context pack: one writer, used on real work.

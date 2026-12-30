@@ -739,7 +739,8 @@ async def plan_file(issue: IssueId) -> dict[str, Any]:
     *different* versions are the normal steady state (`skills/tracker/CONTRACT.md`), not an error.
     `comments_truncated` says whether the comment page is *known* to have left anything out; an adapter
     that does not report it reads as `false`, so it bounds the risk rather than excluding it.
-    `warnings` is there only when the issue reads as not yet `ready`: its plan may be out of date.
+    `warnings` is there only when the issue reads as not yet `ready`, so its plan may be out of date:
+    ask the person before you build from it.
 
     What lands on disk is the plan half **as the tracker gives it back**, not as it was posted: a
     rich-text tracker escapes un-backticked Markdown punctuation on the way through, so `some_name`

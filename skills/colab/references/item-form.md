@@ -1,157 +1,73 @@
-# Item form
+# Items and the changes file
 
-Every item in a room is a heading with a reference and a title, then its fields, then free text. The title and the `##` group headings are not items. One tab holds every item and the map. Write exactly this form: a later reader finds items by it.
+You write one file, `changes.json`, and `room batch` makes the documents from it. Code sets each reference, date, state, mark and count: leave them out.
 
 ## Kinds
 
-| Kind | Reference | Fields, in this order |
+| Kind | Reference | Its own fields |
 |---|---|---|
-| Question | `Q3` | `State`: open, agreed. `Owner`: one name. `Affects`: names, or none |
-| Answer | `Q3b` | `State`: proposed, agreed, set aside. `For`: facts and axioms. `Against`: facts and axioms, or none. `Yes`: one line per person. `Without`: one line per person who had not agreed when the driver decided. `No`: one line per person who objects to a decided answer, until the driver answers. `Look again`: references, only while marked. `Waits on`: names, only with `Look again` |
-| Fact | `F12` | `State`: checked, to find. `Source`: where it was checked; needed once checked |
-| Axiom | `A4` | `State`: held, contested |
-| Epic | `E2` | `State`: not ready, ready, building, done. `Owner`: one name. `Result`: the one thing a person can check. `Rests on`: answers. `Next step`: a step, or none |
-| Step | `E2b` | none |
-| Word | `W5` | none; the text is its meaning |
-| Later | `L1` | `Rests on`: answers; optional |
+| `aim` | `G2` | `by`: who brought it |
+| `question` | `Q3` | `serves`: aims. `owner`: one person. `affects`: people. `branch`: its group on the map, one or two words |
+| `answer` | `Q3b` | `cost`: what it costs, one sentence. `for`, `against`: facts and axioms |
+| `fact` | `F12` | `status`: checked, to find. `source`: where it was checked; needed once checked |
+| `axiom` | `A4` | `status`: held, contested |
+| `epic` | `E2` | `serves`: aims. `owner`: one person; none while it is pencilled. `result`: the one thing a person can check. `rests_on`: answers. `next`: a step. `status`: none, building, done. `tracker`: its link there |
+| `step` | `E2b` | `order`: a number. `goal`. `done_when`. `needs`: steps, of another epic too: this orders the road. `rests_on`: answers |
+| `word` | `W5` | none; `text` is its meaning |
+| `later` | `L1` | `serves`: aims. `rests_on`: answers |
 
-- An answer's letter follows its question, and a step's follows its epic.
-- Write a person's name the same way everywhere. Two people with one name each get a surname in every field that names them.
-- A reference is never used twice. A new item takes the next number after the highest in the room, removed items included. An item that goes keeps its heading as `### F6 Removed`, with nothing under it and no row in the map.
+- Every item also takes `title`, `text`, `agent` (a list of lines for an agent), `notes` (`who` and `words`: what a person said that is not a yes or a no) and `removed: true`.
+- People are keys in fields (`P2`), and names in everything a person reads.
+- People say yes to the title, the text, and an answer's `cost`. Everything they must know before they agree stands there; the rest goes in `agent`. A changed word there ends every yes, so change an item that has one only when what it says changes.
+- A fact that narrows or contradicts an answer, or a fact under it, goes in the answer's `against`.
 
-## Writing an item
+## The goal
 
-- The heading is `### <reference> <title>`. Change its words in place: replacing the whole heading gives it a new block id and breaks every link to it.
-- One plain sentence comes next, optional for facts, axioms and words. In an answer, its cost follows. What people say yes to stands above the fields: text below them is not saved, and nobody is asked again when it changes. Leave an answer that has a `Yes` as it is until its words change.
-- The fields are one unbroken list of `- <Label>: <value>` lines. Anything after the list is free: longer reasons, tables, and a toggle headed "For agents".
-- A list of references is separated by commas. Link each one to its item's heading where the item exists. The doc server does not check that a link lands, so take the id from a read. A reference to an item added in the same batch stays bare; link it in the next batch.
-- A `Yes` line is `- Yes: <name>, <date>, rev <n>: "<their words>"`. Straight and curly quotes are both right: the doc server turns them curly.
-- A `Without` line is `- Without: <name>, decided by <driver>, <date>, rev <n>: "<the driver's words>"`. On one answer a person it needs has a `Yes` or a `Without`, never both. Why they had not agreed goes below the fields.
-- A `No` line is `- No: <name>, <date>: "<their words>"`.
-- An epic that is in the tracker has `In the tracker as <link>` below its fields.
-- State changes are direct edits.
-- The last two lines of the tab are `Checked to: rev <n>` and `End of room.` New items go above them.
+`goal` in `room` is one sentence that sums up the aims that are not left out. Rewrite it in each batch that adds, changes or leaves out one; nobody says yes to it.
 
-## People
+- An aim's title says who can do what when this is done. Its text says how we will see that it is true, and names who looks after the result later when somebody knows.
+- An aim is for a person or a team who gets something. A piece of work, a way to build, and agreeing with each other are not aims: a way to build is an answer to a question. When an aim says how, take the how out and ask it as a question.
+- Two to five aims, not counting those left out. When there are more, the driver says which to join, leave out or move to another room. Until then they stay.
+- An aim that somebody brought and the room does not want stays, left out, with the reason.
 
-`## People` stands above the map, with the text and list of the example below. A room without it gets it with the first `Here` line, and no `Driver` until one is named.
+## Epics and steps
 
-- `Driver: <name>`. `Acting: <name>, until <date>`, only while the driver is away. Both change only on the present driver's typed words, quoted below the list, or per `room-turns.md` § Who drives. The first session that sees that an acting period has ended moves its line below the list, as a sentence.
-- `Here: <name> (<mention>), <date>, rev <n>: <references>`, one line for each person: their name as in `Owner`, `Affects` and `Yes`; a mention of them, which a read marks as the session's own person; the rev that this turn's read returned; and the items they last changed, or none; a batch that changes no item leaves these as they are. Each session writes its own person's line only, and puts back any line that its own write broke. Somebody who can only view the room has none.
+An epic is an outcome that takes several PRs; when one PR delivers it, it is a step of another epic. A step is about one PR; when its title joins two results with "and", it is two steps.
 
-## Example
+## The changes file
 
-```markdown
-# One place to see when each branch is open
+One good item of each kind that people judge by, in one file; when each comes is in `room-turns.md`. `as` gives a new item a name for use in this file; code replaces it with a reference.
 
-Goal: anyone can see today's opening hours for all six library branches in one place.
-
-Join with `/sy:colab <this doc's link>`.
-
-## People
-
-A question is settled when everyone it affects has said yes in their own typed words. When you cannot agree, or somebody is away, the driver decides, and the answer says who had not agreed. Ask your Claude to change your own line. Only the driver changes who drives.
-
-- Driver: Ana
-- Here: Ana (@Ana), 13 March, rev 43: Q3, Q3a
-- Here: Ben (@Ben), 13 March, rev 44: Q1a
-
-## Questions
-
-### Q1 Where the hours live
-
-Six branches keep six lists today.
-
-- State: agreed
-- Owner: Ana
-- Affects: Ben
-
-### Q1a One shared calendar
-
-Every branch edits the same calendar, and the site reads it. The cost: each branch gives up its own list.
-
-- State: agreed
-- For: [F1](#k7.12), [A1](#k7.30)
-- Against: [F2](#k7.18)
-- Yes: Ana, 12 March, rev 41: "one calendar is fine, we stop keeping our own"
-- Yes: Ben, 13 March, rev 44: "yes, one calendar works for us"
-
-### Q1b A form each branch fills in
-
-- State: set aside
-- For: [F2](#k7.18)
-- Against: [A1](#k7.30)
-
-### Q2 Who fixes a wrong hour
-
-- State: open
-- Owner: Ben
-- Affects: Ana
-
-### Q3 Who keeps the list of holidays
-
-- State: agreed
-- Owner: Ana
-- Affects: Cal
-
-### Q3a The main branch keeps it
-
-One person at the main branch changes it for all six. The cost: an hour a month.
-
-- State: agreed
-- For: [F1](#k7.12)
-- Against: none
-- Yes: Ana, 13 March, rev 43: "I'll decide this one: the main branch keeps it"
-- Without: Cal, decided by Ana, 13 March, rev 43: "I'll decide this one: the main branch keeps it"
-
-Cal was away until 20 March and had not answered.
-
-## What we know
-
-### F1 All six branches already use the calendar tool
-
-- State: checked
-- Source: the tool's account list, 10 March
-
-### F2 Two branches change their hours every week
-
-- State: to find
-
-### F3 Removed
-
-### A1 Hours are typed once
-
-- State: held
-
-## Words
-
-### W1 Branch
-
-A building the public can walk into. The van is not a branch.
-
-## Epics
-
-### E1 The site shows live hours
-
-- State: ready
-- Owner: Ana
-- Result: a change in the calendar shows on the site within five minutes
-- Rests on: [Q1a](#k7.22)
-- Next step: [E1a](#k7.41)
-
-Ana, 13 March: "yes, I will own E1"
-
-### E1a Read one branch's calendar
-
-### E1b Show all six
-
-## Later
-
-### L1 Holiday notices by email
-
-- Rests on: [Q3a](#k7.52)
-
-Checked to: rev 44
-
-End of room.
+```json
+{
+  "did": "First questions and a road for the opening hours",
+  "room": {"goal": "Anyone can see in one place when each library branch is open."},
+  "add": [
+    {"as": "see", "kind": "aim", "by": "P1", "title": "A visitor can see today's hours of every branch in one place",
+     "text": "We see it when a closing time that a branch changes shows on the site within five minutes. The web team looks after it."},
+    {"as": "home", "kind": "question", "title": "Where do the hours live?", "text": "Six branches keep six lists today.",
+     "serves": ["see"], "owner": "P1", "affects": ["P2"], "branch": "Data"},
+    {"as": "home-a", "kind": "answer", "question": "home", "title": "One shared calendar",
+     "text": "Every branch edits the same calendar, and the site reads it.", "cost": "Each branch gives up its own list.", "for": ["F1", "A1"], "against": ["F2"]},
+    {"as": "home-b", "kind": "answer", "question": "home", "title": "A form that each branch fills in",
+     "text": "The site shows what the last form says.", "cost": "Hours are typed twice, and a late form shows a wrong time.", "for": ["F2"], "against": ["A1"]},
+    {"as": "live", "kind": "epic", "title": "Visitors see live hours for all six branches", "text": "The site shows the calendar's hours, and says so when it cannot read them.",
+     "result": "A change in any branch's calendar shows on the site within five minutes.", "serves": ["see"], "rests_on": ["home-a"], "next": "live-1"},
+    {"as": "live-1", "kind": "step", "epic": "live", "order": 1, "title": "Show one branch's hours from its calendar",
+     "goal": "The site reads one calendar.", "done_when": "A change to the main branch's calendar shows on a test page.", "rests_on": ["home-a"]}
+  ]
+}
 ```
+
+The other parts, each only when needed:
+
+| Part | For |
+|---|---|
+| `"from": "r3"` with `"change": {"F2": {"status": "checked", "source": "..."}}` | changing items. `from` is the read that you wrote these changes from |
+| `"say": [{"ref": "Q3b", "say": "yes", "words": "...", "shown": "r3"}]` | this person's yes or no; `none` takes one back |
+| `"decide": [{"ref": "Q3b", "to": "agreed", "words": "...", "shown": "r3"}]` | the driver's decision: `agreed` on an answer or an aim, `left out` on an aim, `open` to reopen a question or an aim |
+| `"keep": [{"ref": "Q3", "words": "...", "shown": "r3"}]` | the driver keeps what is settled, against somebody's no |
+| `"look": [{"ref": "Q3b", "because": "G2"}]` | marking an answer that a changed aim makes wrong or incomplete |
+| `"join": {"as": "P2", "name": "Ben"}` | this person's own entry; `"new"` when nobody invited them |
+| `"names_driver": "P2"` | this person's vote for a new driver |
+| `"room": {...}` | `goal`, `title`, `invite` (names), `left`, `driver`, `acting` (`{"who": "P2", "until": "2027-03-14"}`, or `none`) |

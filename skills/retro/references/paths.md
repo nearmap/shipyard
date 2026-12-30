@@ -6,7 +6,7 @@ These are the paths Shipyard is building toward. Work that fits one of them is n
 
 - **`/sy:colab`**: two or more people and their agents work a problem, a brief or a spec in a shared space. One person drives, and the driver can switch. It writes no production code. It has three modes:
   - *Problem mode* (undecided; `/sy:whiteboard` does this today): work one fuzzy problem out to a decision record.
-  - *Shaping mode* (built, on one Claude Doc): shape a broad objective into one or more epics for `/sy:plan`.
+  - *Shaping mode* (built, on one shared page): shape a broad objective into one or more epics for `/sy:plan`.
   - *Join mode* (planned): a colleague and their agent review one spec. A catch-up brief, built from the working context, comes first, then questions, then gaps backed by code or a rule. Agents settle what evidence can settle; people make the value judgements.
   - Hand-offs: `/sy:plan` from shaping mode. The planned modes add `/sy:spec`, `/sy:doit`, `/sy:spike`, `/sy:mvp`, or a record with no hand-off.
 - **`/sy:spike`** answers a question, a new idea's or a roadmap's, with throwaway work and ends in an evidence record. Research that ends in an evidence record, with or without a spike, fits this path.

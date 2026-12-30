@@ -4,7 +4,7 @@
 
 These are the paths Shipyard is building toward. Work that fits one of them is not a gap: the path is built, or still to be built.
 
-- **`/sy:colab`**: two or more people and their agents work a problem, a brief or a spec in a shared space. Any person can lead, and the lead can switch. It writes no production code. It has three modes:
+- **`/sy:colab`**: two or more people and their agents work a problem, a brief or a spec in a shared space. One person drives, and the driver can switch. It writes no production code. It has three modes:
   - *Problem mode* (undecided; `/sy:whiteboard` does this today): work one fuzzy problem out to a decision record.
   - *Shaping mode* (built, on one Claude Doc): shape a broad objective into one or more epics for `/sy:plan`.
   - *Join mode* (planned): a colleague and their agent review one spec. A catch-up brief, built from the working context, comes first, then questions, then gaps backed by code or a rule. Agents settle what evidence can settle; people make the value judgements.

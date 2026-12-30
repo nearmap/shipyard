@@ -11,6 +11,8 @@ export default () => {
       {"id": "Q1a", "kind": "answer", "state": "agreed", "again": "", "label": "One shared calendar"},
       {"id": "Q1b", "kind": "answer", "state": "set aside", "again": "", "label": "A form each branch fills in"},
       {"id": "Q2", "kind": "question", "state": "open", "again": "", "label": "Who fixes a wrong hour"},
+      {"id": "Q3", "kind": "question", "state": "agreed", "again": "", "label": "Who keeps the holidays"},
+      {"id": "Q3a", "kind": "answer", "state": "decided", "again": "", "label": "The main branch keeps it"},
       {"id": "F1", "kind": "fact", "state": "checked", "again": "", "label": "All six use the calendar"},
       {"id": "F2", "kind": "fact", "state": "to find", "again": "", "label": "Two change hours weekly"},
       {"id": "A1", "kind": "axiom", "state": "held", "again": "", "label": "Hours are typed once"},
@@ -22,6 +24,7 @@ export default () => {
       {"from": "F2", "to": "Q1a", "how": "against"},
       {"from": "F2", "to": "Q1b", "how": "for"},
       {"from": "A1", "to": "Q1b", "how": "against"},
+      {"from": "F1", "to": "Q3a", "how": "for"},
       {"from": "Q1a", "to": "E1", "how": "rests on"}
     ]}
   }}>{({items, links, datum}) => {
@@ -55,7 +58,7 @@ export default () => {
     const height = 84 + 54 * Math.max(rows, right.length);
     return <svg viewBox={`0 0 760 ${height}`} role='img' aria-label='Questions, answers and what rests on them' fontSize='12'>
       <text data-claude-text-id='title' x='12' y='22' fontSize='16' fontWeight='600' fill='var(--cds-text-primary)'>What rests on what</text>
-      <text data-claude-text-id='hint' x='12' y='42' fill='var(--cds-text-secondary)'>Select a box to see what it rests on, and again to go back. Dashed red: against. Blue box: agreed. Red box: look again.</text>
+      <text data-claude-text-id='hint' x='12' y='42' fill='var(--cds-text-secondary)'>Select a box to see what it rests on, and again to go back. Dashed red: against. Blue: agreed or decided. Red: look again.</text>
       <text data-claude-text-id='c1' x='12' y='62' fill='var(--cds-text-secondary)'>Questions</text>
       <text data-claude-text-id='c2' x='246' y='62' fill='var(--cds-text-secondary)'>Answers</text>
       {mine.length ? <text data-claude-text-id='c3-facts' x='556' y='62' fill='var(--cds-text-secondary)'>Facts and axioms behind it</text> : <text data-claude-text-id='c3-epics' x='556' y='62' fill='var(--cds-text-secondary)'>Epics</text>}
@@ -64,7 +67,7 @@ export default () => {
         {lines.map(e => <path key={`${e.l.from}-${e.l.to}-${e.l.how}`} d={`M${X(e.a) + W} ${end(e, true)} L${X(e.b)} ${end(e, false)}`} stroke={e.l.how === 'against' ? 'var(--cds-chart-status-critical)' : 'var(--cds-chart-axis)'} strokeDasharray={e.l.how === 'against' ? '4 3' : '0'} strokeWidth='1.5' strokeOpacity={lit(e.a) && lit(e.b) ? 0.9 : 0.15}><title>{e.l.how === 'rests on' ? `${e.l.to} rests on ${e.l.from}` : `${e.l.from} counts ${e.l.how} ${e.l.to}`}</title></path>)}
       </g>
       {[...questions, ...answers, ...right].map(r => <g key={r.id} data-claude-anchor={`item-${r.id.toLowerCase()}`} opacity={lit(r) ? 1 : 0.3} style={{cursor: picks(r) ? 'pointer' : 'default'}} onClick={() => { if (picks(r)) setOn(on === r.id ? '' : r.id); }}>
-        <rect x={X(r)} y={Y(r)} width={W} height='44' rx='7' fill='var(--cds-surface-1)' stroke={r.again === 'yes' && r.state !== 'set aside' ? 'var(--cds-chart-status-critical)' : r.state === 'agreed' ? 'var(--cds-chart-categorical-1)' : 'var(--cds-chart-axis)'} strokeWidth={on === r.id ? 3 : 1.2} {...datum(r)}><title>{`${r.id}: ${r.label} (${r.state})`}</title></rect>
+        <rect x={X(r)} y={Y(r)} width={W} height='44' rx='7' fill='var(--cds-surface-1)' stroke={r.again === 'yes' && r.state !== 'set aside' ? 'var(--cds-chart-status-critical)' : ['agreed', 'decided'].includes(r.state) ? 'var(--cds-chart-categorical-1)' : 'var(--cds-chart-axis)'} strokeWidth={on === r.id ? 3 : 1.2} {...datum(r)}><title>{`${r.id}: ${r.label} (${r.state})`}</title></rect>
         <text x={X(r) + 10} y={Y(r) + 18} fontWeight='600' fill='var(--cds-text-primary)'>{r.id}</text>
         <text x={X(r) + W - 10} y={Y(r) + 18} textAnchor='end' fontSize='11' fill='var(--cds-text-secondary)'>{r.again === 'yes' && r.state !== 'set aside' ? 'look again' : r.state}</text>
         <text x={X(r) + 10} y={Y(r) + 35} fill='var(--cds-text-primary)'>{cut(r.label)}</text>

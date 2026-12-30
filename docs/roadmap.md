@@ -168,7 +168,7 @@ Status: `/sy:doit` built early as an experiment, before the core split.
 
 ### Phase 8: Work together
 
-Status: started. `/sy:colab`'s shaping mode has shipped, on a Claude Doc. `/sy:plan` and `/sy:spec` read its rooms. The rest is planned.
+Status: started. `/sy:colab`'s shaping mode has shipped, on a Claude Doc. `/sy:plan` and `/sy:spec` read its rooms, a room can create its Epics, and a build's findings come back to it. The rest is planned.
 
 - Goal: two or more people, each working through their own Claude on their own machine, can work a problem, a brief or a spec together, and nobody re-explains context by hand. Serves P1, P4, T1.
 - Build `/sy:colab`'s join mode for specs (see § Planned paths). Start from the smallest protocol that already worked between two people. It builds on the working context from Phase 6a.

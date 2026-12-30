@@ -6,7 +6,7 @@ One drawing inside the doc, above the first question. It shows what depends on w
 
 - It opens on every question, its answers, and the epics that rest on them.
 - Selecting an answer, or a question that has answers, swaps the epics for the facts and axioms behind it. A dashed red line counts against.
-- Each box shows its reference, title and state. A marked answer shows `look again` in place of its state, unless it is set aside; its hover text keeps the state.
+- Each box shows its reference, title and state. An answer the driver settled says `decided`: `agreed`, with a `Without` line. A marked answer shows `look again` in place of its state, unless it is set aside; its hover text keeps the state.
 - Words, steps, later items and removed items are not drawn.
 
 ## Rows
@@ -28,8 +28,8 @@ The node id is the one the room read gives for the drawing. When opening a room,
 
 Repair each error by starting again at step 1 of the turn.
 
-- Repair the form only. Never make up a state, a yes, its rev or its words.
+- Repair the form only. Never make up a state, a yes, a decision or a no, nor its rev or its words.
 - When the text does not show which repair is right, change nothing: ask this person, or list it as waiting on whoever it belongs to. A turn may end with such an error.
-- A yes you cannot read: when it is this person's, ask for it again and replace the line. When it is someone else's, leave it and list it as waiting on them.
+- A yes, a decision or a no you cannot read: when it is this person's, ask for it again and replace the line. When it is someone else's, leave it and list it as waiting on them.
 
 Tell the person each warning on an item this turn changed or that waits on them, and each `room` warning.

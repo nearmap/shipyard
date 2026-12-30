@@ -8,7 +8,7 @@ description: >-
 argument-hint: "[tracker operation or issue key]"
 ---
 
-Own tracker mechanics behind the contract in `${CLAUDE_PLUGIN_ROOT}/skills/tracker/CONTRACT.md`. Workflow skills (`/sy:plan`, `/sy:spec`, `/sy:ship`, `/sy:doit`, `/sy:spike`, `/sy:mvp`, `/sy:report`, `/sy:shutdown`) decide *what* the lifecycle should do in canonical terms; this skill turns that into concrete calls against the selected tracker.
+Own tracker mechanics behind the contract in `${CLAUDE_PLUGIN_ROOT}/skills/tracker/CONTRACT.md`. Workflow skills (`/sy:colab`, `/sy:plan`, `/sy:spec`, `/sy:ship`, `/sy:doit`, `/sy:spike`, `/sy:mvp`, `/sy:report`, `/sy:shutdown`) decide *what* the lifecycle should do in canonical terms; this skill turns that into calls against the selected tracker.
 
 $ARGUMENTS
 
@@ -83,12 +83,13 @@ Every handover heading block carries an `Approach:` line naming the path the wor
 
 ## Loop mapping
 
-- `/sy:plan` ↔ epic roadmap + direct executable children created in `ready-to-spec`, or `backlog` while an open blocker holds them, max the resolved `plan.max_active_tasks` cap active (resolve per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/config-values.md`).
+- `/sy:colab` ↔ an Epic in `backlog` from a room's epic; `done` on its owner's word.
+- `/sy:plan` ↔ epic roadmap + direct executable children created in `ready-to-spec`, or `backlog` while an open blocker holds them, at most `plan.max_active_tasks` active (`${CLAUDE_PLUGIN_ROOT}/skills/shared/references/config-values.md`).
 - `/sy:spec` ↔ task/bug assigned and `ready-to-spec` at start, + a new highest-version plan comment; the approved plan moves the task to `ready`.
 - `/sy:ship` ↔ `in-progress` on build, `in-review` at a reviewable gated PR, `done` after merge;
   retrospective and standalone logs live on the task.
 - `/sy:spike` ↔ task under its own epic, or a selected experiment epic; `in-progress` during, `done` at verdict.
-- `/sy:mvp` ↔ task `in-progress` from KICKOFF; derived tasks created at harvest as `/sy:plan` creates them; `done` as decomposed at `/sy:shutdown`, per the canonical decomposition above, or `done` with a posted reason when abandoned with no manifest. The one exception to its step 6: between harvest and shutdown the MVP task stays `in-progress` only for its environment hold, building nothing.
+- `/sy:mvp` ↔ task `in-progress` from KICKOFF; derived tasks created at harvest as `/sy:plan` creates them; `done` as decomposed at `/sy:shutdown`, per the canonical decomposition above, or `done` with a posted reason when abandoned with no manifest. Until shutdown it stays `in-progress` only for its environment hold: the one exception to step 6.
 - `/sy:report` ↔ task `in-progress` from an approved brief or a new version; at its last release, `in-review` when someone else signs off, or `done` on the user's word.
 - dependencies ↔ `add-dependency` plus the closure semantics above.
 - links ↔ `add-link`.

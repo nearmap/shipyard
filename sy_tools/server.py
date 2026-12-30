@@ -739,6 +739,7 @@ async def plan_file(issue: IssueId) -> dict[str, Any]:
     *different* versions are the normal steady state (`skills/tracker/CONTRACT.md`), not an error.
     `comments_truncated` says whether the comment page is *known* to have left anything out; an adapter
     that does not report it reads as `false`, so it bounds the risk rather than excluding it.
+    `warnings` is there only when the issue reads as not yet `ready`: its plan may be out of date.
 
     What lands on disk is the plan half **as the tracker gives it back**, not as it was posted: a
     rich-text tracker escapes un-backticked Markdown punctuation on the way through, so `some_name`
@@ -840,13 +841,23 @@ async def plan_file(issue: IssueId) -> dict[str, Any]:
         destination.write_text(text, encoding="utf-8")
     except OSError as exc:
         raise ToolError(f"plan file could not be written to {destination}: {exc}") from None
-    return {
+    lifecycle = list(tracker.STATUS_CONFIG_KEYS)
+    before_ready = lifecycle[: lifecycle.index("ready")]
+    status = read.get("status")
+    result = {
         "path": str(destination),
         "comment_id": comment_id,
         "version": version,
         "bytes": len(text.encode("utf-8")),
         "comments_truncated": truncated,
     }
+    # On a shared column `status` is only the earliest candidate, so one at `ready` or later means unknown.
+    if status in before_ready and all(also in before_ready for also in read.get("status_also") or []):
+        result["warnings"] = [
+            f"{issue} is {status}, not ready: its plan may be out of date. "
+            "Run /sy:spec on it first, or go on if the person says so."
+        ]
+    return result
 
 
 # Loose on purpose — markers are interchangeable and the counts need not match: looseness can only ever

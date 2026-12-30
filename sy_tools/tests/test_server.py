@@ -2089,6 +2089,64 @@ async def test_plan_file_writes_the_recovered_agent_half_and_returns_a_pointer_n
     assert "For /sy:ship" not in str(result), f"plan text reached the tool result: {result}"
 
 
+BACKLOG_WARNING = (
+    "PROJ-1 is backlog, not ready: its plan may be out of date. "
+    "Run /sy:spec on it first, or go on if the person says so."
+)
+READY_TO_SPEC_WARNING = (
+    "PROJ-1 is ready-to-spec, not ready: its plan may be out of date. "
+    "Run /sy:spec on it first, or go on if the person says so."
+)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("fields", "expected"),
+    [
+        ({"status": "backlog"}, [BACKLOG_WARNING]),
+        ({"status": "ready-to-spec"}, [READY_TO_SPEC_WARNING]),
+        ({"status": "backlog", "status_also": ["ready-to-spec"]}, [BACKLOG_WARNING]),
+        ({"status": "backlog", "status_also": ["ready-to-spec", "ready"]}, None),
+        ({"status": "ready-to-spec", "status_also": ["in-progress"]}, None),
+        ({"status": "ready"}, None),
+        ({"status": "in-progress", "status_also": ["in-review"]}, None),
+        ({"status": "in-review"}, None),
+        ({"status": "done"}, None),
+        ({"status": "Waiting on vendor"}, None),
+        ({"status": None}, None),
+        ({}, None),
+    ],
+    ids=[
+        "backlog",
+        "ready-to-spec",
+        "a column shared before ready",
+        "a column shared with ready",
+        "a column shared with a later status",
+        "ready",
+        "in-progress",
+        "in-review",
+        "done",
+        "an unmapped column",
+        "a null status",
+        "no status",
+    ],
+)
+async def test_plan_file_warns_only_when_the_issue_is_known_to_come_before_ready(
+    monkeypatch, scratch_root, fields, expected
+):
+    """An issue sent back keeps its old plan, so the build must hear of it; the plan is written either way."""
+    recorder = _Recorder({**_thread(_plan_comment()), **fields})
+    monkeypatch.setattr(server.tracker, "adapter", lambda: recorder)
+    async with mcp.Client(server.mcp) as client:
+        result = await client.call_tool("plan_file", {"issue": "PROJ-1"})
+    assert result.is_error is False, _text(result)
+    payload = _payload(result)
+    wanted = {"path", "comment_id", "version", "bytes", "comments_truncated"} | ({"warnings"} if expected else set())
+    assert set(payload) == wanted, payload
+    assert payload.get("warnings") == expected, payload
+    assert Path(payload["path"]).is_file(), payload
+
+
 @pytest.mark.anyio
 async def test_plan_file_resolves_a_plan_posted_under_the_separator_that_preceded_the_section(
     monkeypatch, scratch_root

@@ -33,7 +33,7 @@ Steps 1-3 come before the Epic draft, 4 with it, 5 and 6 while shaping.
 ## Spec
 
 1. Read the room for the answers in the `Room:` line, also on a resumed draft.
-2. An answer with no doubt is settled: do not ask it again. When a resumed draft quotes one in other words than its `text`, revise the draft and run `sy:spec-gate` again.
+2. An answer with no doubt is settled: do not ask it again. When § Plan 8 would send a resumed draft back, revise the draft and run `sy:spec-gate` again.
 3. On a doubt, stop before any research or further tracker write. In one `AskUserQuestion`, quote the answer and the doubt, and offer: settle it in the room, or get access to it, then run this again (recommended); go on with the answer as it reads now, as an unverified assumption, named with its doubt; and, when the answer is removed or set aside, `/sy:plan <epic>`. Research that goes against an answer is a doubt too.
 
    An unresolved bail that names an answer of the `Room:` line, with an id that no `Source` in the export has, is also a doubt. Before you open any file that it names, print one line to paste, with every answer the bail names: `/sy:colab <link> Q3b: <the bail's reason>. Source: <the bail's id>`. Then ask, once for all doubts; one choice is to go on with what the build found.

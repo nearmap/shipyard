@@ -14,7 +14,7 @@ Start with two to five questions. One that depends on another says so in its fir
 
 1. Read the room. When it does not open, it may be private or gone, and the two look the same: ask the person to get access from whoever sent it, and stop. With view access only, catch the person up and say what needs edit access.
 2. Say the goal in one line. The person is the one whose `Here` line carries the mention that the read marks as their own. When no line does, or two do, ask who they are. A new person is added to `Affects` where they say a question affects them. When their name is already somebody else's, one batch gives both a surname per `item-form.md`, old `Yes` lines included. When they have neither a `Yes` nor a `Here` line in the room, follow § A plan someone already has.
-3. Find where they left off, before you write anything: the rev in their `Here` line, else in their newest `Yes`. Read the changes since it. With neither, treat the whole room as new. When the server no longer has that rev, read the room whole and say that earlier changes cannot be shown.
+3. Find where they left off, before you write anything: the rev in their `Here` line, else in their newest `Yes`. Read the changes since it. With neither, treat the whole room as new. When the server no longer has that rev, do the same, and say that earlier changes cannot be shown. Either way, a yes or a decision on an answer whose words you have not shown them does not count yet: show the words and ask again.
 4. Do step 1 of `SKILL.md` § Every turn, so that changes since `Checked to` are marked. Its step 2 is this catch-up, in this order: what was settled, changed or marked look again since then, and the rev you counted from; who drives, and who else was here when; per `tracker.md`, what is planned, being built, in review and done for each epic the tracker has; what waits on them, for the driver each `No` and each question people cannot agree on, and for somebody in `Without` nothing, but they can type a yes or a no; what waits on others.
 5. Go on with steps 3 to 5 of that section: ask what waits on them. Their own ideas go in as proposed answers, beside the ones there, never over them.
 
@@ -28,7 +28,7 @@ Ask whether they already have a plan or doc for this. Read it once, now: they ma
 
 Write both answers under the question, each with what it rests on. Put each person's reason below the answer's fields, in their own words. Find the fact that would decide it and go and check it. When no fact decides it, say what each choice costs. Then it waits on the driver, who decides per `SKILL.md` § The driver; with no driver, one is named first, per § Who drives. Never merge two answers to make a disagreement go away.
 
-Somebody in `Without` on an agreed answer who says no, or yes to another answer of that question, gets a `No` line. The answer stays agreed. List the `No` as waiting on the driver on every turn until the driver keeps the answer, and the `No` moves below the fields with their reason, or reopens it.
+Somebody in `Without` who says no, sets a condition, or wants another answer to that question, gets a `No` line, whether the question is agreed or open again. A yes to the other answer is also written there. The `No` holds nothing back: the answer stays agreed, or can still become it. List the `No` as waiting on the driver on every turn until its person takes it back, or the driver keeps the answer, and the `No` moves below the fields with their reason, or reopens it.
 
 ## Who drives
 

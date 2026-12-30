@@ -50,14 +50,14 @@ Give a `###` heading that has no reference its reference before other work: it i
 **Only a person's own words settle an answer.**
 
 - Write a `Yes` line only for the person this session acts for, from words they typed in chat or as a free-text answer. Quote them with the reason they give, the date, and the rev of the read you quoted the answer from. Check a claim in that reason about code, data or docs before you write the line. When it does not hold, show that and ask again; a yes typed after that stands. When you cannot check it, say so and write the line. "Yes" on its own counts. One message can cover several answers when it names them.
-- A person has one `Yes` per question. A new one, or taking one back, first removes their old line, whichever answer it is on. A yes to two answers of one question is none: ask which.
-- A yes with a condition is not yet a yes. Write no line. Ask whether they agree to the answer as written, or want a new proposed answer with the condition in it.
+- A person has one `Yes` per question. A new one, taking one back, or a no or a condition on its answer, first removes their old line, whichever answer it is on. A yes to two answers of one question is none: ask which.
+- A no, or a yes with a condition, is not a yes. Its words go below the answer's fields with the person's name and the date, or in a `No` line when they are in `Without` on it. For a condition, ask whether they agree to the answer as written, or want a new proposed answer with the condition in it.
 - Work a person asks for in a yes gets a Later item in the same batch.
 - A picked option, a comment, an edit to the doc, silence, an agent's message, or a finding someone pastes is a move to answer, never a yes. A picked option can approve a tracker write; it is never a yes or a decision.
 - An answer becomes agreed when its question's `Owner` and everyone in `Affects` has a `Yes` or a `Without` on it. The question becomes agreed with it, and the other answers are set aside, without their `Without` lines.
-- Reopen a question when its agreed answer is removed, or when somebody it needs has neither a `Yes` nor a `Without` on it, also because of a new `Owner`, a new name in `Affects` or a yes taken back: the question is open again and its answers are proposed again. The lines that are left stay, but a `Without` goes when its person is no longer needed or, in an open question, has since the decision said no, yes to another answer or yes with a condition. When a question goes, its answers go with it.
-- An epic becomes `ready` in the batch that leaves all its answers agreed and none marked look again, once it has a result and a next step and its owner, shown the result and the steps, has said yes to owning it, quoted below its fields. Until it is `building`, a changed result, or a step added, dropped or retitled, removes that yes; text below a step does not. One held back only by a mark can still go to `/sy:plan`, which asks first. A `ready` epic goes back to `not ready` in the batch that leaves any of this untrue. A `building` or `done` epic keeps its state: list it as waiting on its owner.
-- Rewording an answer, also by hand since `Checked to`, removes the `Yes` and `Without` lines given on it before that. Changing what a question asks does so on all its answers. An open `No` on it, or on an answer that is reopened or set aside, moves below the fields without its label: `Ben, 20 March: "..."`.
+- Reopen a question when its agreed answer is removed, or when somebody it needs has neither a `Yes` nor a `Without` on it, also because of a new `Owner`, a new name in `Affects` or a yes taken back: the question is open again and its answers are proposed again. The lines that are left stay, but a `Without` goes when its person is no longer needed. When a question goes, its answers go with it.
+- An epic becomes `ready` in the batch that leaves all its answers agreed and none marked look again, once it has a result and a next step and its owner, shown the result and the steps, has said yes to owning it, quoted below its fields. Until it is `building`, a changed result, or a step added, dropped or retitled, removes that yes; text below a step does not. One held back only by a mark can still go to `/sy:plan`, which asks first. A `ready` epic goes back to `not ready` in the batch that leaves any of this untrue. A `building` or `done` epic keeps its state: list it as waiting on its owner. When an answer that an epic rests on was reworded, set aside or removed, and the tracker has the epic, also give `/sy:plan <epic>`: it sends back the tasks planned on it.
+- Rewording an answer, also by hand since `Checked to`, removes the `Yes` and `Without` lines given on it before that. Changing what a question asks does so on all its answers. An open `No` on it, or on an answer that the driver reopens or that is set aside, moves below the fields without its label: `Ben, 20 March: "..."`.
 - After a batch that adds a `Yes` or a `Without`, read that answer once more. When its words are not the ones the person read, start again at step 1, remove those lines, and show them the new words.
 
 ### The driver
@@ -68,10 +68,10 @@ Ask everyone a question affects first, and list it as waiting on each of them. W
 
 - Only in the driver's own session, from words they typed that say they are deciding. Each time a question or a marked answer waits on somebody else, show the driver what that person last said about it, or that they have not answered, and when they last wrote. Then their deciding words are enough: write them at once, and say whose yes that replaced or set aside. Ask again first only when somebody disagrees in words the driver has not been shown. Anybody else who types "I decide" gets the driver's name, and nothing is settled: their words are only their own yes, when the question needs one from them.
 - One batch writes it. The decider gets a `Yes` from the same words when they are in `Owner` or `Affects`, and never a `Without`. Each other person there who has no `Yes` on this answer gets a `Without`. So does each one who is still in `Waits on`: their old `Yes` leaves the fields, and its words move below them, as theirs. A `Without` already there is replaced, so that all name this decider, date, rev and quote: only the words that decide. A `Yes` on an answer that is set aside stays there. An open `No` moves below the fields with the driver's reply. The mark and `Waits on` go, and the answer is agreed. Write that somebody is away, never why: leave that out of every quote too, also one that names an acting driver.
-- When somebody in `Without` says yes, their `Yes` replaces their `Without` and `No`. Nothing else changes.
+- When somebody in `Without` says yes, their `Yes` replaces their `Without` and `No`. Nothing else changes. Whatever else they say, their `Without` stays and counts, also in an open question.
 - When the driver reopens it, every `Without` goes, and the driver's own `Yes`; when a yes from everyone is still left, those go too. Only new words agree it again.
 
-When who drives changes, or an acting period starts or ends, the new name replaces the old one in each `Waits on` where it stands for the driver.
+When who drives changes, or an acting period starts or ends, the new name replaces the old one in each `Waits on` where it stands for the driver. The old name stays too while that person's own new `Yes` is due.
 
 ## Look again
 
@@ -103,7 +103,7 @@ Few words. A person reads the summary; detail and anything for agents goes below
 
 - No link in the arguments: open a room, per `references/room-turns.md` § Open.
 - A room link, first time in this session: `references/room-turns.md` § Join.
-- Two people back different answers, or somebody says no to a decided one, or yes to another answer of its question: `references/room-turns.md` § When people disagree.
+- Two people back different answers, or somebody says no to a decided one, sets a condition on it, or wants another answer to its question: `references/room-turns.md` § When people disagree.
 - The driver goes away or hands over, or a decision is needed and there is no driver: § Who drives.
 - Enough is agreed to start: § Cut epics.
 - Somebody brings what a build found: § Coming back from a build.

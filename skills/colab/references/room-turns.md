@@ -13,9 +13,9 @@ Start with two to five questions. One that depends on another says so in its fir
 ## Join
 
 1. Read the room. When it does not open, it may be private or gone, and the two look the same: ask the person to get access from whoever sent it, and stop. With view access only, catch the person up and say what needs edit access.
-2. Say the goal in one line. The person is the one whose `Here` line carries the mention that the read marks as their own. When no line does, or two do, ask who they are. A new person is added to `Affects` where they say a question affects them. When their name is already somebody else's, one batch adds a surname to both, in every field, old `Yes` lines included. When they have no `Yes` in the room, follow § A plan someone already has.
+2. Say the goal in one line. The person is the one whose `Here` line carries the mention that the read marks as their own. When no line does, or two do, ask who they are. A new person is added to `Affects` where they say a question affects them. When their name is already somebody else's, one batch adds a surname to both, in every field, old `Yes` lines included. When they have neither a `Yes` nor a `Here` line in the room, follow § A plan someone already has.
 3. Find where they left off, before you write anything: the rev in their `Here` line, else in their newest `Yes`. Read the changes since it. With neither, treat the whole room as new. When the server no longer has that rev, read the room whole and say that earlier changes cannot be shown.
-4. Do step 1 of `SKILL.md` § Every turn, so that changes since `Checked to` are marked. Its step 2 is this catch-up, in this order: what was settled, changed or marked look again since then, and the rev you counted from; who drives, and who else was here when; per `tracker.md`, what is planned, being built, in review and done for each epic that is `ready` or `building`; what waits on them, for the driver each `No` and each question people cannot agree on; what waits on others.
+4. Do step 1 of `SKILL.md` § Every turn, so that changes since `Checked to` are marked. Its step 2 is this catch-up, in this order: what was settled, changed or marked look again since then, and the rev you counted from; who drives, and who else was here when; per `tracker.md`, what is planned, being built, in review and done for each epic that is `ready` or `building`; what waits on them, for the driver each `No` and each question people cannot agree on, and for somebody in `Without` nothing, but they can type a yes or a no; what waits on others.
 5. Go on with steps 3 to 5 of that section: ask what waits on them. Their own ideas go in as proposed answers, beside the ones there, never over them.
 
 When someone asks about a reference that is not in the room, say so. A `Removed` heading means it once was.
@@ -33,10 +33,10 @@ Somebody in `Without` who says no, or yes to another answer of that question, ge
 ## Who drives
 
 - Before the driver goes away, ask who acts for them and until when.
-- Once that date has passed, the acting driver no longer decides. Say so, and leave it to the driver.
+- That date is the acting driver's last day. Once it has passed, the acting driver no longer decides. Say so, and leave it to the driver.
 - A driver hands over for good in their own typed words.
 - A driver who left without naming anybody keeps what people cannot agree on waiting; the rest goes on.
-- The driver is gone for good, or a decision is needed in a room that has none: each person named in `Owner`, `Affects` or `Here`, but not the one who left, names a new driver in typed words. Their own session quotes them below the `## People` list. The session that adds the last of them, all for the same person, writes `Driver`.
+- The driver is gone for good, or a decision is needed in a room that has none: each person named in `Owner`, `Affects` or `Here`, but not the one who left, names a new driver in typed words. Their own session quotes them below the `## People` list. The session that adds the last of them, all for the same person, writes `Driver`. Until then, what people cannot agree on waits.
 
 ## Cut epics
 
@@ -65,5 +65,5 @@ Then mark per `SKILL.md` § Look again, and say which answers and epics it touch
 Epic states follow the work, on the owner's word only:
 
 - The tracker shows the Epic being worked on and the room says `ready`: ask its owner once in a session to set `building`.
-- The step looks delivered and no task is left in the plan's queue for it: ask the owner whether the next one becomes `Next step`. Never move it yourself.
-- The owner says that the `Result` is true: set `done`, name what is still open in the tracker, and offer to close the Epic per `tracker.md`.
+- The step looks delivered and no task is left in the plan's queue for it: ask the owner whether the next one becomes `Next step`. Never move it yourself. Work in that queue that is not a task yet needs `/sy:plan <epic>`.
+- The owner says that the `Result` is true: set `done` and `Next step` to none, name what is still open in the tracker, and offer to close the Epic per `tracker.md`.

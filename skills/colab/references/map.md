@@ -20,7 +20,7 @@ Edit only the rows that differ; send the whole drawing again only when its code 
 
 ## Check
 
-Export the room tab as markdown and read the drawing's code from the doc, then run:
+Export the room tab as markdown, for this check only, and read the drawing's code from the doc, then run:
 
 `pixi run --manifest-path ${CLAUDE_PLUGIN_ROOT}/pyproject.toml room-check <absolute path of the export> --map <the map's node id>`
 

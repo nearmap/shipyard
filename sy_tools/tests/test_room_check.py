@@ -1669,6 +1669,17 @@ E1: warning: ready, but Q1b is not agreed
     )
 
 
+def test_a_ready_epic_is_not_named_beside_a_later_item_that_rests_on_the_same_answer(run):
+    assert run(change(ROOM, E1_ON_Q1B, L1_ON_Q1B), ROWS + E1_ON_Q1B_ROW) == (
+        0,
+        """\
+Q1b: warning: set aside, but L1 still rests on it
+E1: warning: ready, but Q1b is not agreed
+0 errors, 2 warnings
+""",
+    )
+
+
 def test_a_done_epic_may_rest_on_a_set_aside_answer(run):
     room = change(ROOM, E1_ON_Q1B, ("- State: ready", "- State: done"))
     assert run(room, change(ROWS, ('"ready"', '"done"')) + E1_ON_Q1B_ROW) == (0, CLEAN)

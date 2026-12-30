@@ -11,7 +11,8 @@ Commands:
       The same, with the map's code, its rows or a saved reply in a file.
   pixi run --manifest-path "${CLAUDE_PLUGIN_ROOT}/pyproject.toml" room-check <room.md> --records [REF ...]
       Reads the text only. Prints one JSON object: the items asked for and what they rest on, with their text, or
-      every item without it. An answer's `doubts` is empty when nothing in the text speaks against it.
+      every item without it. An answer's `doubts` is empty when nothing in the text speaks against it; that the
+      driver decided it, and that somebody disagrees, stand in its `without`, `no` and `problems` and are no doubt.
       With one epic and `--save <file> --link <the room's link>`, also writes its settled answers as markdown.
 
 Exit 0 when there is no error (warnings may print), 1 when there is at least one, 2 on bad arguments, a file that
@@ -24,7 +25,7 @@ from __future__ import annotations
 import argparse
 from bisect import bisect_right
 from collections import Counter, defaultdict
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from itertools import takewhile
@@ -40,7 +41,7 @@ from . import stop_guard, usage
 from .atomic import atomic_write
 
 END = "End of room."
-LEFT_OUT = "(A quoted yes is left out here.)"
+LEFT_OUT = "(What a person said is left out here.)"
 STATES = {
     "question": ("open", "agreed"),
     "answer": ("proposed", "agreed", "set aside"),
@@ -50,14 +51,14 @@ STATES = {
 }
 LABELS = {
     "question": ("state", "owner", "affects"),
-    "answer": ("state", "for", "against", "yes", "look again", "waits on"),
+    "answer": ("state", "for", "against", "yes", "without", "no", "look again", "waits on"),
     "fact": ("state", "source"),
     "axiom": ("state",),
     "epic": ("state", "owner", "result", "rests on", "next step"),
     "later item": ("rests on",),
 }
-# `Waits on` never stands without another field, so on its own it starts no list of fields.
-ALL_LABELS = {label for labels in LABELS.values() for label in labels} - {"waits on"}
+# These never stand without another field, so on their own they start no list of fields.
+ALL_LABELS = {label for labels in LABELS.values() for label in labels} - {"waits on", "without", "no"}
 # The kinds of item each reference field may name.
 TAKES = {
     "for": ("fact", "axiom"),
@@ -66,6 +67,8 @@ TAKES = {
     "rests on": ("answer",),
     "next step": ("step",),
 }
+# The rules whose problems say nothing against an answer.
+NO_DOUBT = ("target", "against", "waits on", "decided", "people", "same name")
 MAP_LINKS = ("for", "against", "rests on")
 ITEM_VALUES = ("id", "kind", "state", "again", "label")
 KINDS = {"Q": "question", "F": "fact", "A": "axiom", "E": "epic", "W": "word", "L": "later item"}
@@ -79,6 +82,9 @@ FENCE = re.compile(r"\s*(`{3,}|~{3,})(.*)")
 CHECKED_TO = re.compile(r"Checked to: rev ([0-9]{1,15})\s*")
 ANSWER_REF = re.compile(r"\bQ[1-9][0-9]*[a-z]\b")
 YES_REV = re.compile(r", rev ([0-9]{1,15}): ")
+DECIDED_BY = re.compile(r"\s*decided by\s", re.IGNORECASE)
+UNTIL = re.compile(r"(?:^|[,\s])until\b", re.IGNORECASE)
+QUOTE_MARKS = '"“”'
 LIST_MARK = re.compile(r"^\s*(?:[-*+]|[0-9]+[.)])(?:\s+|$)")
 # A row written as JavaScript: `id` or `from` holds a reference, and `kind` or `to` stands beside it. The drawing's own
 # objects, such as `{id: 'E1', row: 0}`, have neither.
@@ -134,12 +140,40 @@ class Yes:
     rev: int
 
 
+@dataclass(frozen=True)
+class Decision:
+    """One `Without`: the person who had not agreed, and who decided."""
+
+    name: str
+    line: int
+    decided_by: str
+    date: str
+    rev: int
+
+
+@dataclass(frozen=True)
+class Objection:
+    """One `No`."""
+
+    name: str
+    line: int
+    date: str
+
+
+@dataclass(frozen=True)
+class Acting:
+    """The acting driver; `until` is the text as written, or empty."""
+
+    name: str
+    until: str
+
+
 @dataclass
 class Item:
     """One item: `values` holds each field's text by lower-case label, `state` is empty unless its kind has it.
 
     `text` is all that is under its heading, down to the line `last`, and `above` the part above its fields, with a
-    fixed note in place of a quoted yes. `unlisted` means that a line of its fields could not be read or is in the
+    fixed note in place of what a person said. `unlisted` means that a line of its fields could not be read or is in the
     wrong place, so its links cannot be told.
     """
 
@@ -153,6 +187,8 @@ class Item:
     values: dict[str, str] = field(default_factory=dict)
     references: dict[str, list[Reference]] = field(default_factory=lambda: defaultdict(list))
     yeses: list[Yes] = field(default_factory=list)
+    decisions: list[Decision] = field(default_factory=list)
+    objections: list[Objection] = field(default_factory=list)
     unlisted: bool = False
 
     @property
@@ -172,6 +208,11 @@ class Item:
         """The names in `Waits on`, each under its lower-case form."""
         return _names(self.values.get("waits on", ""))
 
+    @property
+    def map_state(self) -> str:
+        """The state its row in the map has: "decided" for an agreed answer that somebody had not agreed to."""
+        return "decided" if self.state == "agreed" and self.decisions else self.state
+
     def may_hide(self, label: str) -> bool:
         """Whether the field is not there, but a line that could not be read may be it."""
         return self.unlisted and label not in self.values
@@ -183,7 +224,10 @@ class Item:
 
 @dataclass
 class Room:
-    """The parsed text. `unread` holds the references shown by headings that could not be read as items."""
+    """The parsed text. `unread` holds the references shown by headings that could not be read as items.
+
+    `driver` and `acting` are empty when the People part names nobody, more than one, or cannot be read.
+    """
 
     items: list[Item] = field(default_factory=list)
     unread: set[str] = field(default_factory=set)
@@ -191,6 +235,12 @@ class Room:
     cut: bool = False
     checked_to: int | None = None
     goal: str = ""
+    driver: str = ""
+    acting: Acting | None = None
+
+    def drivers(self) -> set[str]:
+        """The names of the driver and the acting driver, in lower case."""
+        return {name.casefold() for name in (self.driver, self.acting.name if self.acting else "") if name}
 
     def repeated(self) -> set[str]:
         """The references that are on more than one heading, removed items included."""
@@ -234,7 +284,8 @@ def parse_room(text: str) -> Room:
     footer = _read_end(lines, room)
     fenced = _fenced_lines(lines, room)
     bodies: list[tuple[Item, list[tuple[int, str]]]] = []
-    open_item = False
+    people: list[list[tuple[int, str]]] = []
+    open_item = in_people = False
     for number, line in enumerate(lines, 1):
         if number in fenced:
             continue
@@ -251,10 +302,16 @@ def parse_room(text: str) -> Room:
             if open_item:
                 bodies[-1][0].last = number - 1
             open_item = False
+            in_people = heading[0] == 2 and heading[1].casefold() == "people"
+            if in_people:
+                people.append([])
         elif open_item:
             bodies[-1][1].append((number, line))
         elif line.startswith("Goal:") and not room.goal:
             room.goal = line.partition(" Join with")[0].rstrip()
+        elif in_people:
+            people[-1].append((number, line))
+    _read_people(people, room)
     for item, body in bodies:
         room.items.append(item)
         if item.line < footer:
@@ -265,13 +322,20 @@ def parse_room(text: str) -> Room:
         elif item.kind in LABELS and not item.removed:
             first_field = _read_fields(item, body, room)
             above = lines[item.line : min(item.last, first_field - 1)]
-            item.above = _trimmed([LEFT_OUT if _is_quoted_yes(line) else line for line in above])
+            item.above = _trimmed([LEFT_OUT if _is_quoted(line) else line for line in above])
     return room
 
 
-def _is_quoted_yes(line: str) -> bool:
-    """Whether the line starts `Yes:` and quotes someone; without a quote it may be the answer's own sentence."""
-    return _bare_label(line.strip()) == "yes" and any(mark in line for mark in '"“”')
+def _is_quoted(line: str) -> bool:
+    """Whether the line quotes a person: a `Yes:` with a quote in it, or a `Without` or a `No` that can be read.
+
+    Any other line that starts with these words may be the answer's own sentence.
+    """
+    entry = LIST_MARK.sub("", line.strip()).replace("*", "")
+    label, value = _label(entry), entry.partition(":")[2].strip()
+    if label == "yes":
+        return any(mark in line for mark in QUOTE_MARKS)
+    return label in SAID and SAID[label](value, 0) is not None
 
 
 def _trimmed(lines: list[str]) -> str:
@@ -362,11 +426,33 @@ def _near_reference(text: str) -> str:
     return letter.upper() + digits.lstrip("0") + second.lower()
 
 
+def _read_people(parts: list[list[tuple[int, str]]], room: Room) -> None:
+    """Read who drives from the first list of each People part; its lines with any other label are free."""
+    entries = [entry for part in parts for entry in next(iter(_lists(part)), [])]
+    for label, one in (("driver", "a Driver"), ("acting", "an Acting")):
+        lines = [(number, entry) for number, entry in entries if _bare_label(entry) == label]
+        if len(lines) > 1:
+            what = f"more than one {label.capitalize()}"
+            room.problems.append(Problem(lines[1][0], "room", "warning", what, rule="people"))
+        for number, entry in lines:
+            value = entry.partition(":")[2].strip()
+            before, *until = UNTIL.split(value, maxsplit=1) if label == "acting" else [value]
+            name = _name(before.strip().removesuffix(",") if until else before)
+            if _label(entry) != label or "," in name or name.casefold() in ("", "none"):
+                what = f"{one} that cannot be read"
+                room.problems.append(Problem(number, "room", "warning", what, value, "people"))
+            elif len(lines) == 1 and label == "driver":
+                room.driver = name
+            elif len(lines) == 1:
+                room.acting = Acting(name, "".join(until).strip())
+
+
 def _read_fields(item: Item, body: list[tuple[int, str]], room: Room) -> int:
     """Read the item's fields; the number of their first line, or of its first list when none is one of fields."""
     lists = _lists(body)
     entries = _field_list(lists)
     fields = {line: _label(entry) for line, entry in entries}
+    said: dict[str, list[Any]] = {"yes": item.yeses, "without": item.decisions, "no": item.objections}
     for line, entry in entries:
         label, value = _label(entry), entry.partition(":")[2].strip()
         if label not in LABELS[item.kind]:
@@ -374,7 +460,7 @@ def _read_fields(item: Item, body: list[tuple[int, str]], room: Room) -> int:
             room.problems.append(_error(item, what, line, entry, rule=f"unread {_bare_label(entry)}"))
             item.unlisted = True
             continue
-        if label in item.values and label != "yes":
+        if label in item.values and label not in SAID:
             room.problems.append(_error(item, f"{label.capitalize()} is given more than once", line))
         elif label == "state":
             item.state = value.casefold() if value.casefold() in STATES[item.kind] else ""
@@ -382,11 +468,14 @@ def _read_fields(item: Item, body: list[tuple[int, str]], room: Room) -> int:
                 what = f"{_quote(value)} is not a state of this kind of item"
                 room.problems.append(_error(item, what, line, rule="state"))
         item.values.setdefault(label, value)
-        if label == "yes":
-            if yes := _read_yes(value, line):
-                item.yeses.append(yes)
+        if label in SAID:
+            what = f"a {label.capitalize()} that cannot be read"
+            if one := SAID[label](value, line):
+                said[label].append(one)
+            elif label == "yes":
+                room.problems.append(_error(item, what, line, value))
             else:
-                room.problems.append(_error(item, "a Yes that cannot be read", line, value))
+                room.problems.append(_warning(item, what, line, value, rule="decided"))
         elif label in TAKES:
             references, readable = _read_references(value, line)
             item.references[label] += references
@@ -485,9 +574,10 @@ def _report_misplaced(item: Item, body: list[tuple[int, str]], fields: dict[int,
             item.unlisted = True
             room.problems.append(_error(item, what, number, entry, rule=f"unread {above}"))
         elif (references and readable and label == "look again") or (
-            item.kind == "answer" and label == "yes" and _read_yes(value, number)
+            item.kind == "answer" and label in SAID and SAID[label](value, number)
         ):
-            room.problems.append(_warning(item, "a line outside the fields", number, entry))
+            rule = "decided" if label in ("without", "no") else ""
+            room.problems.append(_warning(item, "a line outside the fields", number, entry, rule))
 
 
 def _read_references(value: str, line: int) -> tuple[list[Reference], bool]:
@@ -521,11 +611,41 @@ def _read_yes(value: str, line: int) -> Yes | None:
     if not rev:
         return None
     name, date = _name(name), rest[: rev.start()].strip()
-    quoted = rest[rev.end() :].strip()
-    words = quoted[1:-1].strip()
-    if not (name and date and words and quoted[0] in '"“”' and quoted[-1] in '"“”'):
+    if not (name and date and _in_quotes(rest[rev.end() :])):
         return None
     return Yes(name, line, date, int(rev[1]))
+
+
+def _read_without(value: str, line: int) -> Decision | None:
+    name, _, rest = value.partition(",")
+    name, by = _name(name), DECIDED_BY.match(rest)
+    # After `decided by`, the rest has the form of a Yes of the person who decided.
+    decided = _read_yes(rest[by.end() :], line) if by else None
+    return Decision(name, line, decided.name, decided.date, decided.rev) if name and decided else None
+
+
+def _read_no(value: str, line: int) -> Objection | None:
+    name, _, rest = value.partition(",")
+    date, colon, words = rest.partition(": ")
+    # A `No` has no rev; read with one, the rev would pass for a part of the date.
+    if YES_REV.search(date + colon):
+        return None
+    name, date = _name(name), date.strip()
+    return Objection(name, line, date) if name and date and _in_quotes(words) else None
+
+
+def _in_quotes(text: str) -> bool:
+    """Whether the text is words between two quote marks."""
+    text = text.strip()
+    return bool(text[1:-1].strip()) and text[0] in QUOTE_MARKS and text[-1] in QUOTE_MARKS
+
+
+# How each field that quotes a person is read; an answer may have any number of each.
+SAID: dict[str, Callable[[str, int], Yes | Decision | Objection | None]] = {
+    "yes": _read_yes,
+    "without": _read_without,
+    "no": _read_no,
+}
 
 
 def read_rows(text: str) -> Rows:
@@ -809,7 +929,7 @@ def _check_gaps(room: Room) -> Iterator[Problem]:
         for label in LABELS[item.kind] if item.kind in STATES and not item.removed else ():
             gap = _gap(item, label)
             allowed = (
-                label in ("yes", "waits on")
+                label in ("yes", "without", "no", "waits on")
                 or (label == "look again" and gap == "missing")
                 or (label in ("for", "against") and gap == "empty")
                 or (label == "source" and item.state != "checked")
@@ -844,8 +964,10 @@ def _check_answers(room: Room) -> Iterator[Problem]:
         if item.kind != "answer":
             continue
         question = unique.get(parent)
+        people = _people(question) if question else {}
+        yield from _check_decided(item, people)
         if item.state != "set aside":
-            yield from _check_waits(item, _people(question) if question else {})
+            yield from _check_waits(item, people, room.drivers())
         if item.state != "agreed":
             continue
         for reference in {reference.ref: reference for reference in item.references["for"]}.values():
@@ -863,18 +985,41 @@ def _people(question: Item) -> dict[str, str]:
     return _names(question.values["owner"]) | _names(question.values["affects"])
 
 
-def _check_waits(answer: Item, people: dict[str, str]) -> Iterator[Problem]:
-    """Whether `Waits on` fits the mark and `people`, which is empty when nobody can tell who they are."""
-    names = answer.waits_on
+def _check_decided(answer: Item, people: dict[str, str]) -> Iterator[Problem]:
+    """What does not fit in the answer's `Without` lines, and each `No`, which stands until the driver answers it."""
+    aside, agreed = answer.state == "set aside", answer.state == "agreed"
     said_yes = {yes.name.casefold() for yes in answer.yeses}
+    decided_by: dict[str, str] = {}
+    for decision in answer.decisions:
+        key, name = decision.name.casefold(), _plain(decision.name)
+        faults = [f"Without names {name}, but it is set aside"] if aside else []
+        if agreed and key in said_yes:
+            faults.append(f"Without names {name}, who has a Yes on it")
+        if agreed and people and key not in people:
+            faults.append(f"Without names {name}, who is not in Owner or Affects of {answer.ref[:-1]}")
+        if agreed and key in decided_by:
+            faults.append(f"a second Without for {name}")
+        yield from (_warning(answer, what, decision.line, rule="decided") for what in faults)
+        decided_by[key] = decision.decided_by
+    for objection in answer.objections:
+        name, decider = _plain(objection.name), decided_by.get(objection.name.casefold())
+        what = f"{name} disagrees" + (f" with what {_plain(decider)} decided" if decider else "")
+        what = f"No from {name}, but it is set aside" if aside else f"{what}, and waits for an answer"
+        yield _warning(answer, what, objection.line, rule="decided")
+
+
+def _check_waits(answer: Item, people: dict[str, str], drivers: set[str]) -> Iterator[Problem]:
+    """Whether `Waits on` fits the mark, `drivers` and `people`, which is empty when nobody can tell who they are."""
+    names = answer.waits_on
+    settled = {said.name.casefold() for said in (*answer.yeses, *answer.decisions)}
     if people:
-        said_yes &= people.keys()
-    if answer.marked and said_yes and not names and not answer.may_hide("waits on"):
+        settled &= people.keys()
+    if answer.marked and settled and not names and not answer.may_hide("waits on"):
         yield _warning(answer, "marked look again, but Waits on names nobody", rule="waits on")
     if names and not answer.marked and not answer.may_hide("look again"):
         yield _warning(answer, f"Waits on names {_joined(names)}, but nothing is marked look again", rule="waits on")
     for key, name in names.items() if people else ():
-        if key not in people:
+        if key not in people and key not in drivers:
             what = f"Waits on names {_plain(name)}, who is not in Owner or Affects of {answer.ref[:-1]}"
             yield _warning(answer, what, rule="waits on")
 
@@ -885,7 +1030,7 @@ def _check_yeses(answer: Item, question: Item) -> Iterator[Problem]:
         what = f"agreed, but cannot tell whose yes is needed: {question.ref} has no {' or '.join(unknown)}"
         yield _warning(answer, what)
         return
-    given = {yes.name.casefold() for yes in answer.yeses}
+    given = {said.name.casefold() for said in (*answer.yeses, *answer.decisions)}
     lacking = [name for key, name in _people(question).items() if key not in given]
     if lacking:
         yield _warning(answer, f"agreed without a Yes from {_plain(', '.join(lacking))}")
@@ -908,6 +1053,11 @@ def _check_questions(room: Room) -> Iterator[Problem]:
             yield _warning(item, what, rule="settled")
         if item.state == "open" and states["agreed"]:
             yield _warning(item, "open, but it has an agreed answer")
+        affects = item.values.get("affects", "")
+        times = Counter(name.casefold() for name in _name_list(affects))
+        for key, name in _names(affects).items():
+            if times[key] > 1:
+                yield _warning(item, f"Affects names {_plain(name)} more than once", rule="same name")
 
 
 def _check_epics(room: Room) -> Iterator[Problem]:
@@ -980,10 +1130,10 @@ def _compare_items(room: Room, rows: Rows, report: Report) -> None:
             continue
         if row is None:
             report.problems.append(_error(item, "the map has no row for it"))
-            values = (ref, item.kind, item.state, again, item.title)
+            values = (ref, item.kind, item.map_state, again, item.title)
             report.add.append(dict(zip(ITEM_VALUES, values, strict=True)))
             continue
-        wanted = {"kind": item.kind, "again": again} | ({"state": item.state} if item.state else {})
+        wanted = {"kind": item.kind, "again": again} | ({"state": item.map_state} if item.state else {})
         if item.may_hide("look again"):
             del wanted["again"]
         wrong = {key: value for key, value in wanted.items() if row[key] != value}
@@ -1065,13 +1215,17 @@ def _kind(ref: str) -> str:
 
 
 def _name(text: str) -> str:
-    return " ".join(text.strip().removeprefix("@").split())
+    """The name in one form, however its quotes and accents were typed."""
+    return unicodedata.normalize("NFC", _straight(" ".join(text.strip().removeprefix("@").split())))
 
 
 def _names(value: str) -> dict[str, str]:
     """The names in a value, each under its lower-case form."""
-    names = [_name(name) for name in value.split(",") if value.casefold() != "none"]
-    return {name.casefold(): name for name in names if name}
+    return {name.casefold(): name for name in _name_list(value)}
+
+
+def _name_list(value: str) -> list[str]:
+    return [name for part in value.split(",") if value.casefold() != "none" and (name := _name(part))]
 
 
 def _joined(names: dict[str, str]) -> str:
@@ -1151,7 +1305,7 @@ class Records:
         items = self._wanted(asked) if asked else self.room.items
         named = [*asked, *(ref for item in items for ref in _names_of(item))]
         absent = [ref for ref in dict.fromkeys(named) if not self.items[ref]]
-        revs = [yes.rev for item in items for yes in item.yeses]
+        revs = [said.rev for item in items for said in (*item.yeses, *item.decisions)]
         checked_to = self.room.checked_to
         return {
             "checked_to": checked_to,
@@ -1185,7 +1339,7 @@ class Records:
         if self.agreed[question] > 1 and not any(problem.rule == "settled" for _, problem in problems):
             doubts.append(f"{question} has more than one agreed answer")
         for ref, problem in dict.fromkeys(problems):
-            if problem.rule in ("target", "against", "waits on") or (problem.rule == "settled" and only_agreed):
+            if problem.rule in NO_DOUBT or (problem.rule == "settled" and only_agreed):
                 continue
             what = "its state cannot be read" if problem.rule == "state" else problem.what
             doubts.append(f"{problem.where}: {problem.text}" if quoting else f"{ref}: {what}")
@@ -1195,7 +1349,7 @@ class Records:
         """The answers the epic rests on, as markdown that can be read without the room.
 
         The epic's state and next step stand above the line `---`, so the part below stays the same when only they
-        move. What a person said in a Yes is left out.
+        move. What a person said in a `Yes`, a `Without` or a `No` is left out.
         """
         steps = [f"- {step.ref} {step.title}" for step in self._steps(epic) if not step.removed]
         checked_to = self.room.checked_to
@@ -1233,6 +1387,12 @@ class Records:
             if answer.yeses:
                 yeses = "\n".join(f"- {yes.name}, {yes.date}, rev {yes.rev}" for yes in answer.yeses)
                 parts += ["#### Yes", yeses]
+            if answer.decisions:
+                without = "\n".join(
+                    f"- Without {one.name}, decided by {one.decided_by}, {one.date}, rev {one.rev}"
+                    for one in answer.decisions
+                )
+                parts += ["#### Decided", without]
         return parts
 
     def _titled(self, mark: str, ref: str) -> list[str]:
@@ -1277,6 +1437,11 @@ class Records:
         if item.kind == "answer":
             record["yes"] = [{"name": yes.name, "date": yes.date, "rev": yes.rev} for yes in item.yeses]
             record["waits_on"] = list(item.waits_on.values())
+            record["without"] = [
+                {"name": one.name, "decided_by": one.decided_by, "date": one.date, "rev": one.rev}
+                for one in item.decisions
+            ]
+            record["no"] = [{"name": one.name, "date": one.date} for one in item.objections]
         if with_text:
             record["text"] = item.text
         record["problems"] = [f"{problem.where}: {problem.text}" for problem in self.problems[item.ref]]

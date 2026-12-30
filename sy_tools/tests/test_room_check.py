@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 import time
 from typing import Any
+import unicodedata
 
 import pytest
 
@@ -1097,6 +1098,370 @@ def test_the_other_lines_of_a_later_item_are_free(run, lines):
     assert run(room) == (0, CLEAN)
 
 
+# The People part as the form has it, above the chart.
+PEOPLE = """\
+## People
+
+A question is settled when everyone it affects has said yes in their own typed words. When you cannot agree, or
+somebody is away, the driver decides, and the answer says who had not agreed.
+
+- Driver: Ana
+- Acting: Ben, until 14 March
+- Here: Ana (@Ana), 12 March, rev 41: Q1, E1
+- Here: Ben (@Ben, Library), 13 March, rev 44: Q1
+
+Ana, 10 March: "Ben acts for me until the 14th"
+
+"""
+CHART = "*Chart: What rests on what"
+
+
+def with_people(*edits: tuple[str, str], room: str = ROOM) -> str:
+    return change(room, (CHART, change(PEOPLE, *edits) + CHART))
+
+
+def test_a_room_with_its_people_passes(run):
+    assert run(with_people()) == (0, CLEAN)
+
+
+@pytest.mark.parametrize(
+    ("room", "driver", "acting"),
+    [
+        pytest.param(with_people(), "Ana", ("Ben", "14 March"), id="the form"),
+        pytest.param(ROOM, "", None, id="no People part"),
+        pytest.param(with_people(("Driver: Ana", "driver:  @Ana  Lee")), "Ana Lee", ("Ben", "14 March"), id="spacing"),
+        pytest.param(with_people((", until 14 March", "")), "Ana", ("Ben", ""), id="no period"),
+        pytest.param(with_people((", until 14 March", ", until")), "Ana", ("Ben", ""), id="an empty period"),
+        pytest.param(
+            with_people(("until 14 March", "until Mar 14, 2026")), "Ana", ("Ben", "Mar 14, 2026"), id="a comma in it"
+        ),
+        pytest.param(with_people(("- Driver: Ana\n", "- Driver: Ana\n\nSo:\n\n")), "Ana", None, id="a second list"),
+        pytest.param(with_people(("- Driver", "* Tea: at ten\n\n- Driver")), "", None, id="another list first"),
+        pytest.param(with_people(("## People", "## Rooms")), "", None, id="another part"),
+        pytest.param(with_people(("## People", "### People")), "", None, id="a heading at another level"),
+        pytest.param(with_people(("## People", "## people")), "Ana", ("Ben", "14 March"), id="letter case"),
+        pytest.param(with_people(("- Driver", "## Rooms\n\n- Driver")), "", None, id="below the next heading"),
+        pytest.param(with_people(("- Driver", "### Q3 Vans\n\n- Driver")), "", None, id="below an item"),
+        pytest.param(with_people(("- Driver", "#### Who\n\n- Driver")), "Ana", ("Ben", "14 March"), id="level 4"),
+    ],
+)
+def test_who_drives_is_read_from_the_first_list_under_people(room, driver, acting):
+    read = room_check.parse_room(room)
+    assert read.driver == driver
+    assert read.acting == (acting and room_check.Acting(*acting))
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "expected"),
+    [
+        pytest.param("- Driver: Ana\n", "- Driver: Ana\n- Driver: Cal\n", "more than one Driver", id="two drivers"),
+        pytest.param("- Here: Ana", "- Acting: Cal\n- Here: Ana", "more than one Acting", id="two acting drivers"),
+        pytest.param(
+            "Driver: Ana", "Driver: Ana, Cal", 'a Driver that cannot be read: "Ana, Cal"', id="two names for one driver"
+        ),
+        pytest.param(
+            "Driver: Ana",
+            "Driver: Ana, until 9 March",
+            'a Driver that cannot be read: "Ana, until 9 March"',
+            id="a period for the driver",
+        ),
+        pytest.param("Driver: Ana", "Driver:", 'a Driver that cannot be read: ""', id="no name"),
+        pytest.param("Driver: Ana", "Driver: none", 'a Driver that cannot be read: "none"', id="none"),
+        pytest.param("Driver: Ana", "**Driver:** Ana", 'a Driver that cannot be read: "** Ana"', id="a bold label"),
+        pytest.param(
+            "Acting: Ben, until",
+            "Acting: Ben, Cal, until",
+            'an Acting that cannot be read: "Ben, Cal, until 14 March"',
+            id="two names for one acting driver",
+        ),
+        pytest.param(
+            "Acting: Ben, until",
+            "Acting: until",
+            'an Acting that cannot be read: "until 14 March"',
+            id="a period and no name",
+        ),
+    ],
+)
+def test_a_fault_in_who_drives_is_a_warning_and_names_nobody(run, old, new, expected):
+    room = with_people((old, new))
+    assert run(room) == (0, f"room: warning: {expected}\n0 errors, 1 warning\n")
+    read = room_check.parse_room(room)
+    assert (read.driver, read.acting) == (
+        ("", room_check.Acting("Ben", "14 March")) if "Driver" in expected else ("Ana", None)
+    )
+
+
+def test_a_driver_in_each_of_two_people_parts_is_more_than_one(run):
+    room = change(with_people(), ("## Later\n", "## Later\n\n## People\n\n- Driver: Cal\n"))
+    assert run(room) == (0, "room: warning: more than one Driver\n0 errors, 1 warning\n")
+
+
+# Q1a decided by Ana, with Ben still against it or away; the map says so.
+WITHOUT_BEN = "- Without: Ben, decided by Ana, 14 March, rev 51: “I\u2019ll decide this one: one diary”\n"
+DECIDED = change(ROOM, (LAST_YES, WITHOUT_BEN))
+DECIDED_ROWS = change(ROWS, ('"answer", "state": "agreed"', '"answer", "state": "decided"'))
+
+
+def test_an_answer_the_driver_decided_passes_and_the_map_says_decided(run):
+    assert run(DECIDED, DECIDED_ROWS) == (0, CLEAN)
+    row = '{"id": "Q1a", "kind": "answer", "state": "decided", "again": "", "label": "One shared diary"}'
+    assert run(DECIDED) == (
+        1,
+        f"""\
+Q1a: error: the map has state "agreed", the text has "decided"
+change: {row}
+1 error, 0 warnings
+""",
+    )
+    assert run(DECIDED, change(DECIDED_ROWS, (f"      {row},\n", ""))) == (
+        1,
+        f"""\
+Q1a: error: the map has no row for it
+add: {row}
+1 error, 0 warnings
+""",
+    )
+
+
+@pytest.mark.parametrize("state", ["proposed", "set aside"])
+def test_the_map_says_decided_only_of_an_agreed_answer(run, state):
+    room = change(DECIDED, ("- State: agreed\n- For", f"- State: {state}\n- For"))
+    _, printed = run(room, DECIDED_ROWS)
+    assert f'Q1a: error: the map has state "decided", the text has "{state}"' in printed.splitlines()
+
+
+@pytest.mark.parametrize(
+    ("lines", "expected"),
+    [
+        pytest.param(
+            f'- Yes: Ben, 15 March, rev 52: "fine"\n{WITHOUT_BEN}',
+            ["Q1a: warning: Without names Ben, who has a Yes on it"],
+            id="somebody who said yes",
+        ),
+        pytest.param(
+            WITHOUT_BEN + '- Without: Dan, decided by Ana, 14 March, rev 51: "one diary"\n',
+            ["Q1a: warning: Without names Dan, who is not in Owner or Affects of Q1"],
+            id="somebody it does not affect",
+        ),
+        pytest.param(
+            WITHOUT_BEN + '- Without: @BEN, decided by Ana, 16 March, rev 53: "one diary"\n',
+            ["Q1a: warning: a second Without for BEN"],
+            id="one person twice",
+        ),
+        pytest.param(
+            WITHOUT_BEN + '- No: ben, 20 March: "it breaks our rota"\n',
+            ["Q1a: warning: ben disagrees with what Ana decided, and waits for an answer"],
+            id="a no from the person it names",
+        ),
+        pytest.param(
+            WITHOUT_BEN + "- No: Cal, Mar 20, 2026: “as in the plan, rev 9: it breaks our rota”\n",
+            ["Q1a: warning: Cal disagrees, and waits for an answer"],
+            id="a no from somebody else",
+        ),
+        pytest.param(
+            WITHOUT_BEN
+            + '- No: Cal, 20 March: "no"\n- Without: Dan, decided by Ana\n'
+            + '- Without: Cara, Decided By Ana, 14 March, rev 51: "x"\n- No: Ben\n- No: Dan, 21 March: "no"\n',
+            [
+                "Q1a: warning: Cal disagrees, and waits for an answer",
+                'Q1a: warning: a Without that cannot be read: "Dan, decided by Ana"',
+                "Q1a: warning: Without names Cara, who is not in Owner or Affects of Q1",
+                'Q1a: warning: a No that cannot be read: "Ben"',
+                "Q1a: warning: Dan disagrees, and waits for an answer",
+            ],
+            id="each in the order of the lines",
+        ),
+    ],
+)
+def test_a_warning_on_a_decided_answer(run, lines, expected):
+    count = {1: "0 errors, 1 warning", 5: "0 errors, 5 warnings"}[len(expected)]
+    code, printed = run(change(ROOM, (LAST_YES, lines)), DECIDED_ROWS)
+    assert (code, printed.splitlines()) == (0, [*expected, count])
+
+
+def test_a_without_is_not_judged_by_name_when_nobody_can_tell_who_the_question_is_for(run):
+    code, printed = run(change(DECIDED, ("- Affects: @Ben\n", "")), DECIDED_ROWS)
+    assert (code, printed.splitlines()) == (
+        0,
+        [
+            "Q1: warning: Affects is missing",
+            "Q1a: warning: agreed, but cannot tell whose yes is needed: Q1 has no Affects",
+            "0 errors, 2 warnings",
+        ],
+    )
+
+
+@pytest.mark.parametrize(
+    ("line", "expected"),
+    [
+        ('Without: Ben, 14 March, rev 51: "mine"', 'a Without that cannot be read: "Ben, 14 March, rev 51: "mine""'),
+        (
+            'Without: Ben, Ana, 14 March, rev 51: "x"',
+            'a Without that cannot be read: "Ben, Ana, 14 March, rev 51: "x""',
+        ),
+        (
+            'Without: Ben, decided by Ana, 14 March: "x"',
+            'a Without that cannot be read: "Ben, decided by Ana, 14 March: "x""',
+        ),
+        (
+            "Without: Ben, decided by Ana, 14 March, rev 51: x",
+            'a Without that cannot be read: "Ben, decided by Ana, 14 March, rev 51: x"',
+        ),
+        (
+            'Without: Ben, decided by , 14 March, rev 51: "x"',
+            'a Without that cannot be read: "Ben, decided by , 14 March, rev 51: "x""',
+        ),
+        (
+            'Without: , decided by Ana, 14 March, rev 51: "x"',
+            'a Without that cannot be read: ", decided by Ana, 14 March, rev 51: "x""',
+        ),
+        ("Without:", 'a Without that cannot be read: ""'),
+        ("No: Cal", 'a No that cannot be read: "Cal"'),
+        ('No: "it breaks our rota"', 'a No that cannot be read: ""it breaks our rota""'),
+        ("No: Cal, 20 March: it breaks", 'a No that cannot be read: "Cal, 20 March: it breaks"'),
+        ('No: Cal, 20 March: "it breaks" he said', 'a No that cannot be read: "Cal, 20 March: "it breaks" he said"'),
+        ('No: Cal, : "it breaks"', 'a No that cannot be read: "Cal, : "it breaks""'),
+        ('No: , 20 March: "it breaks"', 'a No that cannot be read: ", 20 March: "it breaks""'),
+        ('No: Cal, 20 March: ""', 'a No that cannot be read: "Cal, 20 March: """'),
+        ('No: Cal, 20 March, rev 60: "no"', 'a No that cannot be read: "Cal, 20 March, rev 60: "no""'),
+    ],
+)
+def test_a_without_or_a_no_that_cannot_be_read_is_a_warning(run, line, expected):
+    room = change(ROOM, ("- Against: none", f"- Against: none\n- {line}"))
+    assert run(room) == (0, f"Q2a: warning: {expected}\n0 errors, 1 warning\n")
+
+
+# Every fault that a Without can have on an agreed answer.
+FAULTY = """\
+- Without: Ben, decided by Dan, 14 March, rev 51: "one diary"
+- Without: Cal, decided by Dan, 14 March, rev 51: "one diary"
+- Without: Cal, decided by Dan, 14 March, rev 51: "one diary"
+- No: Ben, 20 March: "it breaks our rota"
+"""
+
+
+def test_only_the_no_is_named_on_a_proposed_answer(run):
+    lines = f'- Against: none\n- Yes: Ben, 9 March, rev 30: "mine"\n{FAULTY}'
+    assert run(change(ROOM, ("- Against: none\n", lines))) == (
+        0,
+        """\
+Q2a: warning: Ben disagrees with what Dan decided, and waits for an answer
+0 errors, 1 warning
+""",
+    )
+
+
+def test_each_without_and_no_on_a_set_aside_answer_is_named_once(run):
+    assert run(change(ROOM, ("- Against: [A1](#p4.12)\n", f"- Against: [A1](#p4.12)\n{FAULTY}"))) == (
+        0,
+        """\
+Q1b: warning: Without names Ben, but it is set aside
+Q1b: warning: Without names Cal, but it is set aside
+Q1b: warning: Without names Cal, but it is set aside
+Q1b: warning: No from Ben, but it is set aside
+0 errors, 4 warnings
+""",
+    )
+
+
+@pytest.mark.parametrize(
+    "line",
+    ['Without: Ben, decided by Ana, 14 March, rev 51: "one diary"', 'No: Ben, 20 March: "it breaks our rota"'],
+)
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        pytest.param("- Against: none\n", "- Against: none\n\nLater:\n\n- {}\n", id="below the fields"),
+        pytest.param("- State: proposed\n", "- {}\n\nSo:\n\n- State: proposed\n", id="in a list above them"),
+    ],
+)
+def test_a_without_or_a_no_outside_the_fields_is_a_warning(run, line, old, new):
+    assert run(change(ROOM, (old, new.format(line)))) == (
+        0,
+        f'Q2a: warning: a line outside the fields: "{line}"\n0 errors, 1 warning\n',
+    )
+
+
+@pytest.mark.parametrize(
+    ("lines", "expected"),
+    [
+        pytest.param("- Look again: F1\n", ["Q1a: warning: marked look again, but Waits on names nobody"], id="nobody"),
+        pytest.param("- Look again: F1\n- Waits on: Dan\n", [], id="the driver"),
+        pytest.param("- Look again: F1\n- Waits on: cal, Dan\n", [], id="the acting driver too"),
+        pytest.param(
+            "- Look again: F1\n- Waits on: Dan, Cara\n",
+            ["Q1a: warning: Waits on names Cara, who is not in Owner or Affects of Q1"],
+            id="somebody else",
+        ),
+    ],
+)
+def test_a_marked_answer_with_only_a_without_waits_on_who_drives(run, lines, expected):
+    ana = "- Yes: Ana, Mar 12, 2026, rev 41: “one diary is fine, we\u2019ll stop keeping ours”\n"
+    both = """\
+- Without: Ana, decided by Dan, 14 March, rev 51: "one diary"
+- Without: Ben, decided by Dan, 14 March, rev 51: "one diary"
+"""
+    room = with_people(
+        ("Driver: Ana", "Driver: Dan"),
+        ("Acting: Ben", "Acting: Cal"),
+        room=change(ROOM, UNDER_WAY, (ana, ""), (LAST_YES, both + lines)),
+    )
+    marked = ('"state": "decided", "again": ""', '"state": "decided", "again": "yes"')
+    code, printed = run(room, change(DECIDED_ROWS, ('"ready"', '"building"'), marked))
+    count = {0: "0 errors, 0 warnings", 1: "0 errors, 1 warning"}[len(expected)]
+    assert (code, printed.splitlines()) == (0, [*expected, count])
+
+
+@pytest.mark.parametrize(
+    ("affects", "expected"),
+    [
+        pytest.param("Ben, Cal, @ben", ["Q2: warning: Affects names ben more than once"], id="one name twice"),
+        pytest.param("Ben, Cal", [], id="the owner's name too"),
+    ],
+)
+def test_a_name_that_stands_twice_in_affects(run, affects, expected):
+    code, printed = run(change(ROOM, ("- Affects: none", f"- Affects: {affects}")))
+    count = {0: "0 errors, 0 warnings", 1: "0 errors, 1 warning"}[len(expected)]
+    assert (code, printed.splitlines()) == (0, [*expected, count])
+
+
+@pytest.mark.parametrize(
+    ("one", "other"),
+    [
+        pytest.param("Ben O'Hara", "Ben O\u2019Hara", id="a quote"),
+        pytest.param("Bén", unicodedata.normalize("NFD", "Bén"), id="an accent"),
+    ],
+)
+def test_a_name_in_two_spellings_is_one_name(run, one, other):
+    room = with_people(
+        ("Driver: Ana", f"Driver: {one}"),
+        ("Acting: Ben", f"Acting: {one}"),
+        room=change(
+            ROOM,
+            UNDER_WAY,
+            ("- Affects: @Ben", f"- Affects: {one}"),
+            (LAST_YES, f"{LAST_YES.replace('Ben', other)}- Look again: F1\n- Waits on: {other}\n"),
+        ),
+    )
+    assert run(room, change(UNDER_WAY_ROWS, Q1A_MARKED)) == (0, CLEAN)
+    lines = f"""\
+- Without: {other}, decided by Ana, 14 March, rev 51: "one diary"
+- No: {one}, 20 March: "it breaks our rota"
+"""
+    decided = change(ROOM, ("- Affects: @Ben", f"- Affects: {one}"), (LAST_YES, lines))
+    assert run(decided, DECIDED_ROWS) == (
+        0,
+        f"""\
+Q1a: warning: {one} disagrees with what Ana decided, and waits for an answer
+0 errors, 1 warning
+""",
+    )
+    # Neither is in Owner or Affects of Q2, but both are the driver.
+    waits = ("- Against: none\n", f"- Against: none\n- Look again: F2\n- Waits on: {other}\n")
+    drives = with_people(("Driver: Ana", f"Driver: {one}"), room=change(ROOM, waits))
+    assert run(drives, change(ROWS, Q2A_MARKED)) == (0, CLEAN)
+
+
 # E1 rests on nothing here, so nothing carries Q1a.
 LOOSE = change(ROOM, ("- Rests on: [Q1a](#p4.14)", "- Rests on: none"))
 LOOSE_ROWS = change(ROWS, (',\n      {"from": "Q1a", "to": "E1", "how": "rests on"}', ""))
@@ -1208,6 +1573,18 @@ Q7: error: the map has a row that the text does not call for
 room: warning: agreed, but no epic or Later item rests on: Q1a, Q2a
 remove: {extra}
 1 error, 1 warning
+""",
+    )
+
+
+def test_a_fault_in_who_drives_comes_before_the_answers_nothing_carries(run):
+    room = with_people(("Driver: Ana", "Driver: Ana, Cal"), room=LOOSE)
+    assert run(room, LOOSE_ROWS) == (
+        0,
+        """\
+room: warning: a Driver that cannot be read: "Ana, Cal"
+room: warning: agreed, but no epic or Later item rests on: Q1a
+0 errors, 2 warnings
 """,
     )
 
@@ -1601,6 +1978,23 @@ Q1a: warning: Waits on names Bem, who is not in Owner or Affects of Q1
     assert "it is marked look again, and waits on Ben\n" in saved
 
 
+def test_a_name_in_a_decision_is_printed_with_no_control_characters(run):
+    lines = """\
+- Without: Da\x1bn, decided by An\x1ba, 14 March, rev 51: "one diary"
+- No: Da\x1bn, 20 March: "it breaks our rota"
+"""
+    room = change(ROOM, (LAST_YES, LAST_YES + lines), ("- Affects: none", "- Affects: B\x1ben, B\x1ben"))
+    assert run(room, DECIDED_ROWS) == (
+        0,
+        """\
+Q1a: warning: Without names Dan, who is not in Owner or Affects of Q1
+Q1a: warning: Dan disagrees with what Ana decided, and waits for an answer
+Q2: warning: Affects names Ben more than once
+0 errors, 3 warnings
+""",
+    )
+
+
 def test_a_map_row_is_printed_with_its_control_characters_escaped(run):
     row = '{"id": "F\\u001b1", "kind": "fact", "state": "held", "again": "", "label": "Caf\\u00e9\\u202e"}'
     assert run(rows=ROWS + row) == (
@@ -1939,6 +2333,8 @@ Q1A: dict[str, Any] = {
     "references": {"for": ["F1", "A1"], "against": ["F2"], "look again": []},
     "yes": [{"name": "Ana", "date": "12 March", "rev": 41}, {"name": "Ben", "date": "13 March", "rev": 44}],
     "waits_on": [],
+    "without": [],
+    "no": [],
     "text": """\
 Every branch writes in the same list. It replaces [Q1b](#t2.16).
 
@@ -2052,6 +2448,8 @@ def test_the_example_in_the_form_gives_the_record_of_an_agreed_answer(records):
         "references": {"for": ["F1", "A1"], "against": ["F2"], "look again": []},
         "yes": [{"name": "Ana", "date": "12 March", "rev": 41}, {"name": "Ben", "date": "13 March", "rev": 44}],
         "waits_on": [],
+        "without": [],
+        "no": [],
         "text": """\
 Every branch edits the same calendar, and the site reads it. The cost: each branch gives up its own list.
 
@@ -2110,6 +2508,8 @@ def test_with_no_reference_every_item_is_there_without_its_text(records):
                 "references": {"for": ["F1", "A1"], "against": ["F2"], "look again": []},
                 "yes": [{"name": "Ana", "date": "12 March", "rev": 41}, {"name": "Ben", "date": "13 March", "rev": 44}],
                 "waits_on": [],
+                "without": [],
+                "no": [],
                 "problems": [],
                 "doubts": [],
             },
@@ -2122,6 +2522,8 @@ def test_with_no_reference_every_item_is_there_without_its_text(records):
                 "references": {"for": ["F2"], "against": ["A1"], "look again": []},
                 "yes": [],
                 "waits_on": [],
+                "without": [],
+                "no": [],
                 "problems": [],
                 "doubts": ["its state is set aside, not agreed"],
             },
@@ -2629,6 +3031,118 @@ def test_what_is_no_doubt(records, edit, items):
     assert records("Q1a", room=change(ANSWERS, edit)) == {"checked_to": 46, "since": 41, "items": items}
 
 
+BEN_SAID_YES = "- Yes: Ben, 13 March, rev 44: “yes, we stop keeping ours”\n"
+ANA_DECIDED = '- Without: Ben, decided by Ana, 14 March, rev 40: "I decide: one list"\n'
+IN_WITHOUT = {"name": "Ben", "decided_by": "Ana", "date": "14 March", "rev": 40}
+ANA_YES = {"name": "Ana", "date": "12 March", "rev": 41}
+
+
+@pytest.mark.parametrize(
+    ("new", "since", "fields"),
+    [
+        pytest.param(ANA_DECIDED, 40, {"without": [IN_WITHOUT]}, id="decided"),
+        pytest.param(
+            f'{ANA_DECIDED}- No: Ben, 20 March: "it breaks our rota"\n',
+            40,
+            {
+                "without": [IN_WITHOUT],
+                "no": [{"name": "Ben", "date": "20 March"}],
+                "problems": ["Q1a: Ben disagrees with what Ana decided, and waits for an answer"],
+            },
+            id="with a no",
+        ),
+        pytest.param(
+            '- Yes: Ben, 22 March, rev 45: "fine, one list"\n',
+            41,
+            {"yes": [ANA_YES, {"name": "Ben", "date": "22 March", "rev": 45}]},
+            id="a yes in its place",
+        ),
+        pytest.param(
+            '- Without: Ben, decided by Ana, 14 March: "I decide"\n',
+            41,
+            {
+                "problems": [
+                    "Q1a: agreed without a Yes from Ben",
+                    'Q1a: a Without that cannot be read: "Ben, decided by Ana, 14 March: "I decide""',
+                ],
+                "doubts": ["Q1a: agreed without a Yes from Ben"],
+            },
+            id="one that cannot be read",
+        ),
+    ],
+)
+def test_the_record_of_a_decided_answer(records, new, since, fields):
+    edit, answer = in_answer(BEN_SAID_YES, new, **{"yes": [ANA_YES]} | fields)
+    assert records("Q1a", room=change(ANSWERS, edit)) == {
+        "checked_to": 46,
+        "since": since,
+        "items": [Q1, answer, F1, F2, A1],
+    }
+
+
+ANA_SAID_YES = '- Yes: Ana, 12 March, rev 41: "one list is fine"\n'
+DAN_DECIDED = """\
+- Without: Ana, decided by Dan, 14 March, rev 45: "I decide: one list"
+- Without: Ben, decided by Dan, 14 March, rev 45: "I decide: one list"
+"""
+
+
+def test_an_answer_with_nobody_s_yes_that_a_driver_decided_is_in_no_doubt(records, save):
+    edit, answer = in_answer(
+        ANA_SAID_YES + BEN_SAID_YES,
+        DAN_DECIDED,
+        yes=[],
+        without=[
+            {"name": "Ana", "decided_by": "Dan", "date": "14 March", "rev": 45},
+            {"name": "Ben", "decided_by": "Dan", "date": "14 March", "rev": 45},
+        ],
+    )
+    room = change(ANSWERS, edit)
+    assert records("Q1a", room=room) == {"checked_to": 46, "since": 45, "items": [Q1, answer, F1, F2, A1]}
+    decided = """\
+#### Decided
+
+- Without Ana, decided by Dan, 14 March, rev 45
+- Without Ben, decided by Dan, 14 March, rev 45
+"""
+    assert save(room)[3] == SAVED.split("#### Yes", 1)[0] + decided
+
+
+def test_the_saved_file_says_who_decided_and_who_had_not_agreed_and_quotes_nobody(save):
+    lines = f'{ANA_DECIDED}- No: Ben, 20 March: "it breaks our rota"\n'
+    room = change(ANSWERS, (BEN_SAID_YES, lines), ("## Questions", f"{PEOPLE}## Questions"))
+    decided = "\n#### Decided\n\n- Without Ben, decided by Ana, 14 March, rev 40\n"
+    assert save(room)[3] == change(SAVED, ("- Ben, 13 March, rev 44\n", decided))
+
+
+@pytest.mark.parametrize(
+    ("edit", "problem"),
+    [
+        pytest.param(
+            (BEN_SAID_YES, f"{BEN_SAID_YES}{ANA_DECIDED}"),
+            "Q1a: Without names Ben, who has a Yes on it",
+            id="a Without",
+        ),
+        pytest.param(
+            ("One list means", 'No: Ben, 20 March: "it breaks"\n\nOne list means'),
+            'Q1a: a line outside the fields: "No: Ben, 20 March: "it breaks""',
+            id="a No outside the fields",
+        ),
+        pytest.param(("- Affects: Ben", "- Affects: Ben, Ben"), "Q1: Affects names Ben more than once", id="one name"),
+    ],
+)
+def test_a_warning_that_is_no_doubt(records, edit, problem):
+    items = records("Q1a", room=change(ANSWERS, edit))["items"]
+    assert [found for item in items for found in item["problems"]] == [problem]
+    assert items[1]["doubts"] == []
+
+
+def test_a_fault_in_who_drives_is_no_doubt_and_no_problem_of_an_item(records):
+    people = change(PEOPLE, ("Driver: Ana", "Driver: Ana, Cal"))
+    room = change(ANSWERS, ("## Questions", f"{people}## Questions"))
+    assert records("Q1a", room=room) == {"checked_to": 46, "since": 41, "items": [Q1, Q1A, F1, F2, A1]}
+
+
 def test_an_answer_nothing_carries_is_no_doubt_and_no_problem_of_an_item(records):
     room = change(ANSWERS, ("- Rests on: [Q1a](#t2.14)", "- Rests on: none"))
     assert records("Q1a", room=room) == {"checked_to": 46, "since": 41, "items": [Q1, Q1A, F1, F2, A1]}
@@ -2675,6 +3189,8 @@ def test_the_question_s_problem_is_a_doubt_on_an_answer_that_is_not_the_agreed_o
                 "references": {"for": ["F2"], "against": ["A1"], "look again": []},
                 "yes": [],
                 "waits_on": [],
+                "without": [],
+                "no": [],
                 "text": "- State: proposed\n- For: [F2](#t2.13)\n- Against: [A1](#t2.12)",
                 "problems": [],
                 "doubts": ["its state is proposed, not agreed", UNSETTLED],
@@ -2759,12 +3275,34 @@ def test_a_yes_that_cannot_be_read_is_a_doubt_and_its_words_are_not_saved(save, 
 @pytest.mark.parametrize("line", ['Yes: Ana, 9 March: "yes, a list"', "**Yes:** Ana, 9 March: “yes, a list”"])
 def test_a_quoted_yes_above_the_fields_is_left_out_of_the_saved_file_with_a_note(save, line):
     room = change(ANSWERS, ("- State: agreed\n- For", f"{line}\n\n- State: agreed\n- For"))
-    note = "(A quoted yes is left out here.)"
+    note = "(What a person said is left out here.)"
     assert save(room)[3] == change(SAVED, ("State: agreed\n", f"{note}\n\nState: agreed\n"))
 
 
-@pytest.mark.parametrize("sentence", ["Yes: every branch writes in it.", "**Yes:** the van counts as a branch."])
-def test_an_answer_whose_own_words_start_with_yes_is_saved_whole(save, sentence):
+@pytest.mark.parametrize(
+    "line",
+    [
+        'Without: Ben, decided by Ana, 14 March, rev 40: "I decide"',
+        "**No:** Ben, 20 March: “it breaks our rota”",
+        '- No: Ben, 20 March: "it breaks our rota"',
+    ],
+)
+def test_a_without_or_a_no_above_the_fields_is_left_out_of_the_saved_file_with_a_note(save, line):
+    room = change(ANSWERS, ("- State: agreed\n- For", f"{line}\n\nSo:\n\n- State: agreed\n- For"))
+    note = "(What a person said is left out here.)\n\nSo:"
+    assert save(room)[3] == change(SAVED, ("State: agreed\n", f"{note}\n\nState: agreed\n"))
+
+
+@pytest.mark.parametrize(
+    "sentence",
+    [
+        "Yes: every branch writes in it.",
+        "**Yes:** the van counts as a branch.",
+        'No: the "van" is no branch.',
+        "Without: a branch, it has no list.",
+    ],
+)
+def test_an_answer_whose_own_words_start_with_a_label_is_saved_whole(save, sentence):
     edit = ("Every branch writes in the same list.", sentence)
     assert save(change(ANSWERS, edit))[3] == change(SAVED, edit)
 

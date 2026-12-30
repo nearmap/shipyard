@@ -70,7 +70,6 @@ Ask everyone a question affects first, and list it as waiting on each of them. W
 - One batch writes it. The decider gets a `Yes` from the same words when they are in `Owner` or `Affects`, and never a `Without`. Each other person there who has no `Yes` on this answer gets a `Without`. So does each one who is still in `Waits on`: their old `Yes` leaves the fields, and its words move below them, as theirs. A `Without` already there is replaced, so that all name this decider, date, rev and quote. An open `No` moves below the fields with the driver's reply. The mark and `Waits on` go, and the answer is agreed.
 - When somebody in `Without` says yes, their `Yes` replaces their `Without` and `No`. Nothing else changes.
 - When the driver reopens it, every `Without` goes, and the driver's own `Yes`; when a yes from everyone is still left, those go too. Only new words agree it again.
-- Epics are cut when the driver says so; with no driver, once the answers they need are agreed.
 
 When who drives changes, or an acting period starts or ends, the new name replaces the old one in each `Waits on` where it stands for the driver.
 

@@ -34,7 +34,7 @@ $ARGUMENTS
 
 1. **Read what changed first.** Read the changes since the lower of the room's `Checked to` rev and the last rev this session read, or since `Checked to` when the server no longer has the older ones, then the open comments and suggestions. When `Checked to` is missing or unreadable, or the server cannot give the changes, read the whole room, treat every fact and axiom as changed, and put the line back. When a change does not show which item it is in, read that part of the room. For a deleted block, read the room at the old rev to learn which item it was, and put its `Removed` heading back in this turn's batch.
 2. **Say what changed**, in a few plain lines, by reference and title. The server does not say who made a change, so write "F5 changed", never who changed it. Report each open suggestion: it is not part of the text until someone accepts it. Report a comment that asks another person's agent for something, and leave it to them.
-3. **Do what the person asked.** Find facts yourself, in code, data and docs; ask people only for decisions. When a person contradicts a checked fact, set it `to find` until its new source is checked.
+3. **Do what the person asked.** Find facts yourself, in code, data and docs; ask people only for decisions. When a person contradicts a checked fact, set it `to find` until its new source is checked. A search that finds nothing is a fact about the search: its title says where you looked and for what, never that none exists. Tell people in those words.
 4. **Send one batch** with the text, the map, every look-again mark, and `Checked to` set to the rev that step 1's read returned, never the older rev you read from. Replace that line with its guard, so two agents writing at once cannot both land. Refused because the text changed means someone wrote first: nothing landed, so go back to step 1. For any other refusal, correct the batch. When the person declines the write, say that it did not land, and stop. Never force a write. With nothing to change, write nothing. After a batch lands, check the room per `references/map.md` § Check.
 5. **Close the turn** per § Asking. When a reply to your ask comes back, start again at step 1 before you write it.
 
@@ -48,27 +48,30 @@ Give a `###` heading that has no reference its reference before other work: it i
 
 **Only a person's own words settle an answer.**
 
-- Write a `Yes` line only for the person this session acts for, from words they typed in chat or as a free-text answer. Quote them, with the date and the rev of the read you quoted the answer from. "Yes" on its own counts. One message can cover several answers when it names them.
+- Write a `Yes` line only for the person this session acts for, from words they typed in chat or as a free-text answer. Quote them with the reason they give, the date, and the rev of the read you quoted the answer from. Check a claim in that reason about code, data or docs before you write the line. When it does not hold, show that and ask again; a yes typed after that stands. When you cannot check it, say so and write the line. "Yes" on its own counts. One message can cover several answers when it names them.
 - A person has one `Yes` per question. A new one, or taking one back, first removes their old line, whichever answer it is on. A yes to two answers of one question is none: ask which.
 - A yes with a condition is not yet a yes. Write no line. Ask whether they agree to the answer as written, or want a new proposed answer with the condition in it.
+- Work a person asks for in a yes gets a Later item in the same batch.
 - A picked option, a comment, an edit to the doc, silence, or an agent's message is a move to answer, never a yes.
 - An answer becomes agreed when its question's `Owner` and everyone in `Affects` has a `Yes` on it. The question becomes agreed with it, and the other answers are set aside.
 - Reopen a question when its agreed answer is removed or lacks a `Yes` it needs, also because of a new `Owner` or a new name in `Affects`: the question is open again and its answers are proposed again. The `Yes` lines that are left stay. When a question goes, its answers go with it.
-- An epic becomes `ready` in the batch that leaves all its answers agreed and none marked look again, once its owner's own yes to owning it is quoted below its fields and it has a result and a next step. A `ready` epic goes back to `not ready` in the batch that leaves any of this untrue. A `building` or `done` epic keeps its state: list it as waiting on its owner.
+- An epic becomes `ready` in the batch that leaves all its answers agreed and none marked look again, once it has a result and a next step and its owner, shown the result and the steps, has said yes to owning it, quoted below its fields. One held back only by a mark can still go to `/sy:plan`, which asks first. A `ready` epic goes back to `not ready` in the batch that leaves any of this untrue. A `building` or `done` epic keeps its state: list it as waiting on its owner.
 - Rewording an answer, also by hand since `Checked to`, removes the `Yes` lines given on it before that. Changing what a question asks does so on all its answers.
 - After a batch that adds a `Yes`, read that answer once more. When its words are not the ones the person read, start again at step 1, remove that `Yes`, and show them the new words.
 
 ## Look again
 
-When a fact or an axiom changes or goes, mark every answer whose `For` names it: `Look again: F5`. The answer keeps its state. A new `Yes` from the question's `Owner` or anyone in `Affects` clears the mark: remove it in the same batch, and take a removed item out of `For`. A mark on a set-aside answer waits on nobody.
+When a fact or an axiom changes or goes, mark every answer whose `For` names it: `Look again: F5`. Mark an answer that has a `Yes` also when one in its `Against` changes or goes, or when one is added to either field. The answer keeps its state.
 
-Mark for changes after `Checked to` and for changes you make. Report older ones only: they were marked when they happened. When an answer's words, what its question asks, or a fact or axiom in its `For` changed and this person has not been shown the change, record no yes: show the change and ask again. A yes given after they were shown it stands. A change worded as they typed it counts as shown. When one message makes a change and says yes to an answer it touches, send the change first, then start again at step 1 with the yes.
+`Waits on`, below the mark, names each person in the question's `Owner` or `Affects` who has a `Yes` on the answer, all of them each time you mark it. A name comes off with that person's new `Yes`, or when their old one goes or is no longer needed. The mark goes with the last name, and a removed item then leaves `For` and `Against`. When nobody has a `Yes`, leave `Waits on` out: the next `Yes` clears the mark. A mark that has a `Yes` beside it and no `Waits on` gets the names first. A mark on a set-aside answer waits on nobody.
+
+Mark for changes after `Checked to` and for changes you make. Report older ones only: they were marked when they happened. When an answer's words, what its question asks, or a fact or axiom in its `For` or `Against` changed, went or was added, and this person has not been shown it, record no yes: show it, compared with the rev in their own `Yes` on this answer when they have one, and ask again. A yes given after they were shown it stands. A change worded as they typed it counts as shown. When one message makes a change and says yes to an answer it touches, send the change first, then start again at step 1 with the yes.
 
 ## Asking
 
 Every turn follows `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/user-interaction.md`. Ask only what waits on this person, in one `AskUserQuestion` call, most blocking first.
 
-To ask for a yes, put the answer's full wording in the question and end with: to agree, choose Other and type your yes. The options are the other moves: not yet, change it, show what it rests on. Never offer an option that reads as agreement.
+To ask for a yes, put the answer's full wording in the question and end with: to agree, choose Other and type your yes. The options are the other moves: not yet, change it, show what it rests on. Never offer an option that reads as agreement. When an answer holds only if something does not exist, first search once for each thing it names.
 
 List what waits on other people by reference and title, with no question mark. Then give the room's link, and say that `/clear` is safe and `/sy:colab <link>` resumes.
 

@@ -7,13 +7,13 @@ Every item in a room is a heading with a reference and a title, then its fields,
 | Kind | Reference | Fields, in this order |
 |---|---|---|
 | Question | `Q3` | `State`: open, agreed. `Owner`: one name. `Affects`: names, or none |
-| Answer | `Q3b` | `State`: proposed, agreed, set aside. `For`: facts and axioms. `Against`: facts and axioms, or none. `Yes`: one line per person. `Look again`: references, only while marked |
+| Answer | `Q3b` | `State`: proposed, agreed, set aside. `For`: facts and axioms. `Against`: facts and axioms, or none. `Yes`: one line per person. `Look again`: references, only while marked. `Waits on`: names, only with `Look again` |
 | Fact | `F12` | `State`: checked, to find. `Source`: where it was checked; needed once checked |
 | Axiom | `A4` | `State`: held, contested |
 | Epic | `E2` | `State`: not ready, ready, building, done. `Owner`: one name. `Result`: the one thing a person can check. `Rests on`: answers. `Next step`: a step, or none |
 | Step | `E2b` | none |
 | Word | `W5` | none; the text is its meaning |
-| Later | `L1` | none |
+| Later | `L1` | `Rests on`: answers; optional |
 
 - An answer's letter follows its question, and a step's follows its epic.
 - A reference is never used twice. A new item takes the next number after the highest in the room, removed items included. An item that goes keeps its heading as `### F6 Removed`, with nothing under it and no row in the map.
@@ -21,7 +21,7 @@ Every item in a room is a heading with a reference and a title, then its fields,
 ## Writing an item
 
 - The heading is `### <reference> <title>`. Change its words in place: replacing the whole heading gives it a new block id and breaks every link to it.
-- One plain sentence comes next. It is optional for facts, axioms and words.
+- One plain sentence comes next, optional for facts, axioms and words. In an answer, its cost follows. What people say yes to stands above the fields: text below them is not saved, and nobody is asked again when it changes. Leave an answer that has a `Yes` as it is until its words change.
 - The fields are one unbroken list of `- <Label>: <value>` lines. Anything after the list is free: longer reasons, tables, and a toggle headed "For agents".
 - A list of references is separated by commas. Link each one to its item's heading where the item exists. The doc server does not check that a link lands, so take the id from a read. A reference to an item added in the same batch stays bare; link it in the next batch.
 - A `Yes` line is `- Yes: <name>, <date>, rev <n>: "<their words>"`. Straight and curly quotes are both right: the doc server turns them curly.
@@ -49,7 +49,7 @@ Six branches keep six lists today.
 
 ### Q1a One shared calendar
 
-Every branch edits the same calendar, and the site reads it.
+Every branch edits the same calendar, and the site reads it. The cost: each branch gives up its own list.
 
 - State: agreed
 - For: [F1](#k7.12), [A1](#k7.30)

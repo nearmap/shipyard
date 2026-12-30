@@ -22,7 +22,7 @@ When someone asks about a reference that is not in the room, say so. A `Removed`
 
 ## A plan someone already has
 
-Ask whether they already have a plan or doc for this. Read it once, now: they may be away when it matters. Tell them where it gives a question here an answer that is not there yet, and each part of it that no question covers, one line each. Ask once which go in, and say which stay out. What they choose goes in as proposed answers, questions and Later items. The plan's link, name and other text stay out of the room, `Source` lines too.
+Ask whether they already have a plan or doc for this. Read it once, now: they may be away when it matters. Tell them where it gives a question here an answer that is not there yet, and each other part of it that the room does not have, one line each. Ask once which go in, and say which stay out. What they choose goes in as proposed answers, questions and Later items. The plan's link, name and other text stay out of the room, `Source` lines too.
 
 ## When people disagree
 

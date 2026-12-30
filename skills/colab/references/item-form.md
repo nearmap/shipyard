@@ -63,7 +63,7 @@ The other parts, each only when needed:
 
 | Part | For |
 |---|---|
-| `"from": "r3"` with `"change": {"F2": {"status": "checked", "source": "..."}}` | changing items. `from` is the read that you wrote these changes from |
+| `"from": "r3"` with `"change": {"F2": {"status": "checked", "source": "..."}}` | changing items, or a goal sentence or title that is there. `from` is the read that you wrote these changes from |
 | `"say": [{"ref": "Q3b", "say": "yes", "words": "...", "shown": "r3"}]` | this person's yes or no; `none` takes one back |
 | `"decide": [{"ref": "Q3b", "to": "agreed", "words": "...", "shown": "r3"}]` | the driver's decision: `agreed` on an answer or an aim, `left out` on an aim, `open` to reopen a question or an aim |
 | `"keep": [{"ref": "Q3", "words": "...", "shown": "r3"}]` | the driver keeps what is settled, against somebody's no |

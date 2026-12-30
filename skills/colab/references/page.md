@@ -6,10 +6,10 @@ The page draws the map, the road and every item from the database. Never draw on
 
 Only for a new room. Tools are named as in `SKILL.md` § Bounds; here also `publish_files`, `read_declaration` and `declare_capabilities`.
 
-1. Run `room new <work>/new`. It writes the page's files, the declaration, and the first store with this person as `P1` and driver.
+1. Run `room new <work>/new`. It writes the page's files and the declaration.
 2. Read the server's guide on pages, once. Publish the page's files in one `publish_files` call, titled with the goal. Change nothing in them for one room.
 3. Send the saved declaration as it is with `declare_capabilities`. No write works before that: it holds the database's rules.
-4. Save the reply of `db_whoami`, and write the first store as `room new` says.
+4. Save the reply of `db_whoami`, and make the first store with the second command that `room new` printed: this person is `P1` and the driver.
 5. Read the room per `SKILL.md` § Every turn 1. `room check` finds no problem: go on with § Open.
 
 ## Share it

@@ -256,11 +256,7 @@ def _session_id_from_path(main: Path) -> str:
     return main.stem
 
 
-def discover_transcripts(main: Path, warnings: list[str]) -> list[Path]:
-    """The main transcript, then every subagent transcript of its session.
-
-    A folder that cannot be read is named in `warnings`, so the list may then be incomplete.
-    """
+def _discover_transcripts(main: Path, warnings: list[str]) -> list[Path]:
     main = main.resolve()
     paths = [main]
     session_dir = main.with_suffix("")
@@ -520,7 +516,7 @@ def summarize(
     """
     session_id = _session_id_from_path(main)
     warnings: list[str] = []
-    transcripts = discover_transcripts(main, warnings)
+    transcripts = _discover_transcripts(main, warnings)
     by_path, by_id = _load_agent_map(session_id) if agent_ledger else ({}, {})
     requests: dict[str, _Request] = {}
     agent_of: dict[Path, str] = {}
@@ -645,7 +641,7 @@ def handbacks(main: Path) -> dict[str, Any]:
     """
     session_id = _session_id_from_path(main)
     warnings: list[str] = []
-    transcripts = discover_transcripts(main, warnings)
+    transcripts = _discover_transcripts(main, warnings)
     by_path, by_id = _load_agent_map(session_id)
     grouped: dict[tuple[str, str, str], int] = defaultdict(int)
     transcript_of: dict[tuple[str, str, str], str] = {}

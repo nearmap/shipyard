@@ -49,5 +49,5 @@ Source: the branch list, 10 March
 
 #### Yes
 
-- Ana, 12 March, rev 41
-- Ben, 13 March, rev 44
+- Ana, 2026-03-12, rev 41
+- Ben, 2026-03-13, rev 44

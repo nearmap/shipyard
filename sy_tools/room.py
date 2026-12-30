@@ -1,0 +1,1614 @@
+#!/usr/bin/env python3
+"""The planning room's store: reads it whole, works out what is agreed, and makes the documents of one write.
+
+The room is an artifact page with a database. This tool never calls the server: it reads replies saved to files and
+writes files for one atomic write. Kinds and fields are in `skills/colab/references/item-form.md`.
+
+Commands (`pixi run --manifest-path "${CLAUDE_PLUGIN_ROOT}/pyproject.toml" room ...`, all paths absolute):
+  room new <out>
+      The page's files and its declaration.
+  room new <out> --title TITLE --name NAME --whoami FILE
+      An empty first store in which NAME is P1 and drives. FILE is the saved reply that gives the person's id, which
+      the server has only once the page is declared.
+  room read --out <work>/r<n> --room FILE... [--items FILE...] [--yes FILE...] [--log FILE...]
+      Copies the saved lists of one read into a new folder, once they are whole.
+  room check <read>
+      Problems, states, what waits on whom, marks and gaps.
+  room since <read> --for P2
+      What others changed since this person's last batch, and what waits on them. Needs a read with --log.
+  room batch <read> <changes.json> --whoami FILE --out <dir>
+      The documents of one batch and `manifest.json`, whose `files` and `idempotencyKey` go into one write.
+  room records <read> REF ... [--save FILE --link URL]
+      The items and what they rest on, as JSON; an answer that nothing speaks against has no `doubts`. With one epic,
+      --save also writes its answers as markdown.
+
+Exit 0 when done, 1 when something is refused (nothing is written) or `check` finds a problem, 2 on bad arguments or a
+file that cannot be read. Gaps are only reported.
+"""
+
+from __future__ import annotations
+
+import argparse
+from collections.abc import Callable, Iterable, Iterator, Mapping
+from copy import deepcopy
+from dataclasses import dataclass, field
+from datetime import UTC, date, datetime
+import json
+from pathlib import Path
+import re
+import sys
+from typing import Any
+import uuid
+
+from .atomic import atomic_write
+
+FORM = 1
+MAX_DOCUMENTS = 50
+BY_HAND = "Somebody wrote this by hand: show it to the person, and say that the page's owner can repair it"
+PAGE = Path(__file__).resolve().parents[1] / "skills" / "colab" / "page"
+PAGE_FILES = ("index.html", "app.css", "app.js")
+COLLECTIONS = ("room", "items", "yes", "log")
+DECLARATION = {
+    "user": {"scopes": ["profile"]},
+    "db": {
+        "rules": [
+            *({"path": path, "read": "view", "write": "admin"} for path in ("room", "items", "log")),
+            {"path": "yes", "read": "view", "write": "self"},
+            {"path": "yes/{self}", "read": "view", "write": "interact"},
+        ]
+    },
+}
+
+KINDS = {"G": "aim", "Q": "question", "F": "fact", "A": "axiom", "E": "epic", "W": "word", "L": "later"}
+PARTS = {"Q": "answer", "E": "step"}
+PARENT = {"answer": "question", "step": "epic"}
+LOG_ID = re.compile(r"[0-9]{6}")
+REF = re.compile(r"([GQFAEWL])([1-9][0-9]{0,4})([a-z]?)")
+READ = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,59}")
+NAME_IN_FILE = re.compile(r"[a-z][a-z0-9-]{0,39}")
+
+Json = dict[str, Any]
+
+
+def kind_of(ref: object) -> str | None:
+    """The kind a reference names, or None when it does not have the form of one."""
+    match = REF.fullmatch(ref) if isinstance(ref, str) else None
+    if not match:
+        return None
+    return PARTS.get(match[1]) if match[3] else KINDS[match[1]]
+
+
+def home(ref: str) -> str:
+    """An answer's question and a step's epic; any other item is its own home."""
+    return re.sub("[a-z]$", "", ref)
+
+
+def quoted(value: object) -> str:
+    """The value as JSON on one line, with every character that a terminal could act on escaped."""
+    return "".join(c if c.isprintable() else json.dumps(c)[1:-1] for c in json.dumps(value, ensure_ascii=False))
+
+
+def _order(ref: str) -> tuple[int, int, str]:
+    match = REF.fullmatch(ref)
+    return ("GQFAWEL".index(match[1]), int(match[2]), match[3]) if match else (9, 0, ref)
+
+
+@dataclass(frozen=True)
+class Type:
+    """What a field holds: whether a value fits, given `room/main`, how to say so, and what stands for no value."""
+
+    fits: Callable[[Any, Json], bool]
+    wanted: str = ""
+    empty: Any = None
+    refs: tuple[str, ...] = ()
+
+
+Form = dict[str, Type]
+
+
+def _is_date(value: object) -> bool:
+    try:
+        return isinstance(value, str) and date.fromisoformat(value).isoformat() == value
+    except ValueError:
+        return False
+
+
+def _is_words(value: object) -> bool:
+    return isinstance(value, str) and bool(value.strip())
+
+
+def one_of(*choices: str) -> Type:
+    """One of these words; the first stands for no value."""
+    return Type(lambda value, _: value in choices, f"one of {', '.join(choices)}", choices[0])
+
+
+def list_of(one: Type, wanted: str = "", once: bool = False) -> Type:
+    def fits(value: Any, main: Json) -> bool:
+        doubled = once and isinstance(value, list) and any(value.count(v) > 1 for v in value)
+        return isinstance(value, list) and not doubled and all(one.fits(v, main) for v in value)
+
+    return Type(fits, wanted, [], one.refs)
+
+
+def ref_to(*kinds: str) -> Type:
+    return Type(lambda value, _: kind_of(value) in kinds, f"one reference to {', '.join(kinds)}", refs=kinds)
+
+
+def refs_to(*kinds: str) -> Type:
+    return list_of(ref_to(*kinds), f"a list of references to {', '.join(kinds)}, each once", once=True)
+
+
+def maybe(one: Type) -> Type:
+    return Type(lambda value, main: value is None or one.fits(value, main))
+
+
+def map_of(one: Type, key: Callable[[str], object]) -> Type:
+    return Type(
+        lambda value, main: isinstance(value, dict) and all(key(k) and one.fits(v, main) for k, v in value.items())
+    )
+
+
+def entry_of(form: Form) -> Type:
+    return Type(lambda value, main: not wrong("", value, form, main))
+
+
+def wrong(where: str, data: object, form: Form, main: Json) -> list[str]:
+    """Each field of one stored document that is missing or does not fit."""
+    if not isinstance(data, dict):
+        return [f"{where} is not one object"]
+    return [f"{where}: {name} is missing or wrong" for name, one in form.items() if not one.fits(data.get(name), main)]
+
+
+TEXT = Type(lambda value, _: isinstance(value, str), "text", "")
+LINES = list_of(TEXT, "a list of texts")
+NUMBER = Type(lambda value, _: type(value) is int, "a whole number")
+PERSON = Type(
+    lambda value, main: isinstance(value, str) and value in main["people"],
+    'one person by their key, such as "P2"',
+    refs=("person",),
+)
+PEOPLE = list_of(PERSON, 'a list of people by their keys, such as ["P2"], each once', once=True)
+FIELDS: dict[str, Form] = {
+    "aim": {"by": PERSON},
+    "question": {"serves": refs_to("aim"), "owner": PERSON, "affects": PEOPLE, "branch": TEXT},
+    "answer": {"cost": TEXT, "for": refs_to("fact", "axiom"), "against": refs_to("fact", "axiom")},
+    "fact": {"status": one_of("to find", "checked"), "source": TEXT},
+    "axiom": {"status": one_of("held", "contested")},
+    "epic": {
+        "owner": PERSON,
+        "result": TEXT,
+        "serves": refs_to("aim"),
+        "rests_on": refs_to("answer"),
+        "next": ref_to("step"),
+        "status": one_of("none", "building", "done"),
+        "tracker": TEXT,
+    },
+    "step": {
+        "order": NUMBER,
+        "goal": TEXT,
+        "done_when": TEXT,
+        "needs": refs_to("step"),
+        "rests_on": refs_to("answer"),
+    },
+    "word": {},
+    "later": {"serves": refs_to("aim"), "rests_on": refs_to("answer")},
+}
+COMMON: Form = {"title": TEXT, "text": TEXT, "agent": LINES}
+BY_CODE = ("at", "words", "agreed", "decided", "look")
+UNDER_WAY = ("building", "done")
+
+REV = Type(lambda value, main: type(value) is int and 0 <= value <= main["rev"])
+COUNT = Type(lambda value, _: type(value) is int and value >= 0)
+DATE = Type(lambda value, _: _is_date(value))
+ANY_REF = Type(lambda value, _: kind_of(value) is not None)
+UID = Type(lambda value, _: isinstance(value, str) and bool(re.fullmatch("[A-Za-z0-9_-]{1,128}", value)))
+WORDS: Form = {"words": TEXT, "on": DATE, "rev": REV, "seen": REV}
+MAIN: Form = {
+    "title": TEXT,
+    "goal": TEXT,
+    "goal_agreed": maybe(REV),
+    "last": entry_of({"items": REV, "yes": REV}),
+    "counts": entry_of({"items": COUNT, "yes": COUNT, "log": COUNT}),
+    "people": map_of(
+        entry_of(
+            {"name": TEXT, "uid": maybe(UID), "joined": maybe(REV), "left": maybe(REV), "seen": REV, "on": maybe(DATE)}
+        ),
+        re.compile("P[1-9][0-9]{0,4}").fullmatch,
+    ),
+    "drove": list_of(entry_of({"who": PERSON, "from": REV, "to": maybe(REV), "until": maybe(DATE)})),
+}
+ITEM: Form = {
+    "title": TEXT,
+    "text": TEXT,
+    "at": REV,
+    "words": REV,
+    "agreed": maybe(REV),
+    "decided": maybe(REV),
+    "look": maybe(map_of(REV, kind_of)),
+    "notes": maybe(list_of(entry_of({"who": PERSON, "on": DATE, "words": TEXT}))),
+}
+YES: Form = {
+    "at": REV,
+    "said": map_of(entry_of({**WORDS, "say": one_of("yes", "no")}), kind_of),
+    "decided": map_of(entry_of({**WORDS, "to": one_of("agreed", "left out", "open"), "for": PEOPLE}), kind_of),
+    "kept": list_of(entry_of({**WORDS, "ref": ANY_REF})),
+    "names_driver": maybe(entry_of({"who": PERSON, "rev": REV})),
+}
+LOG: Form = {"who": PERSON, "on": DATE, "did": TEXT, "changed": list_of(ANY_REF), "was": map_of(entry_of({}), kind_of)}
+
+
+class Refused(Exception):
+    """Input that cannot be read or written truthfully; each line says what is wrong and what to do."""
+
+    def __init__(self, *lines: str) -> None:
+        super().__init__("\n".join(lines))
+        self.lines = lines
+
+
+@dataclass
+class Store:
+    """One read of the room. `yes` holds every document found there; `own` gives only those that are their person's."""
+
+    main: Json
+    derived: Json | None = None
+    items: dict[str, Json] = field(default_factory=dict)
+    yes: dict[str, Json] = field(default_factory=dict)
+    log: dict[str, Json] | None = None
+    versions: dict[str, int] = field(default_factory=dict)
+
+    @property
+    def rev(self) -> int:
+        return self.main["rev"]
+
+    @property
+    def people(self) -> dict[str, Json]:
+        return self.main["people"]
+
+    def own(self) -> dict[str, Json]:
+        """Each person's words, by their key; a document that claims another person is left out."""
+        found = {key: self.yes.get(person["uid"]) for key, person in self.people.items() if person["uid"]}
+        return {key: doc for key, doc in found.items() if doc is not None and doc.get("who") == key}
+
+    def refs(self, *kinds: str) -> list[str]:
+        """The items of these kinds that are not removed, in the order of their numbers."""
+        found = [ref for ref, item in self.items.items() if item["kind"] in kinds and not item.get("removed")]
+        return sorted(found, key=_order)
+
+    def parts(self, ref: str) -> list[str]:
+        """The answers of a question, or the steps of an epic."""
+        return [part for part in self.refs(*PARENT) if home(part) == ref]
+
+    def name(self, key: str) -> str:
+        """The person's name in quotes; `driver` stays a role."""
+        return "the driver" if key == "driver" else quoted(self.people[key]["name"])
+
+    def names(self, keys: Iterable[str]) -> str:
+        return ", ".join(map(self.name, keys))
+
+    def told(self, text: str) -> str:
+        """Text that code wrote, with names in place of the people's keys."""
+        return re.sub(r"\bP[0-9]+\b", lambda key: self.name(key[0]) if key[0] in self.people else key[0], text)
+
+
+# ---- the rules: states from one read ----
+
+
+def drives(store: Store, person: str, rev: int, on: str) -> bool:
+    """Whether this person could decide at `rev`: the driver, or somebody acting for them through their last day."""
+    return any(
+        turn["who"] == person
+        and turn["from"] <= rev
+        and (turn["to"] is None or rev <= turn["to"])
+        and (turn["until"] is None or on <= turn["until"])
+        for turn in store.main["drove"]
+    )
+
+
+def driver(store: Store) -> str | None:
+    """The present driver, not somebody who acts for them."""
+    turns = [turn["who"] for turn in store.main["drove"] if turn["to"] is None and turn["until"] is None]
+    return turns[-1] if turns else None
+
+
+def counts(store: Store, ref: str, entry: Json) -> bool:
+    """Rule 1: words count while their person saw the item, and an answer's question, as they read now."""
+    item, whole = store.items.get(ref), store.items.get(home(ref))
+    if item is None or whole is None or item.get("removed"):
+        return False
+    return entry["seen"] >= max(item["words"], whole["words"])
+
+
+def said(store: Store, ref: str, say: str) -> dict[str, Json]:
+    """Who has a yes, or a no, on the item that counts."""
+    words = {person: doc["said"].get(ref) for person, doc in store.own().items()}
+    return {who: entry for who, entry in words.items() if entry and entry["say"] == say and counts(store, ref, entry)}
+
+
+def needed(store: Store, ref: str) -> list[str]:
+    """Rule 2: whose word an aim, or a question and each of its answers, needs."""
+    item, present = store.items[home(ref)], [key for key, one in store.people.items() if one["left"] is None]
+    if item["kind"] == "question":
+        asked = dict.fromkeys([item.get("owner"), *item.get("affects", [])])
+        return [key for key in asked if key in present]
+    if item.get("agreed") is None:
+        return present
+    joined = {key: store.people[key]["joined"] for key in present}
+    return [key for key, at in joined.items() if at is not None and at <= item["agreed"]]
+
+
+def decision(store: Store, ref: str) -> tuple[str, str, Json] | None:
+    """Rule 3: the one decision that counts on an aim or a question: its author, the item it is on, and the entry."""
+    whole = home(ref)
+    for author, doc in store.own().items():
+        for on, entry in doc["decided"].items():
+            newest = home(on) == whole and entry["rev"] == store.items[whole].get("decided") and entry["to"] != "open"
+            if newest and counts(store, on, entry) and drives(store, author, entry["rev"], entry["on"]):
+                return author, on, entry
+    return None
+
+
+def agrees(store: Store, ref: str) -> tuple[str, Json] | None:
+    """The decision that counts and agrees to exactly this item, with its author."""
+    made = decision(store, ref)
+    return (made[0], made[2]) if made and made[1] == ref and made[2]["to"] == "agreed" else None
+
+
+def yeses(store: Store, ref: str) -> dict[str, int]:
+    """Who said yes, or agreed to it by their own decision, with the rev of the newest words they saw."""
+    found = {who: entry["seen"] for who, entry in said(store, ref, "yes").items()}
+    if made := agrees(store, ref):
+        found[made[0]] = max(made[1]["seen"], found.get(made[0], 0))
+    return found
+
+
+def covered(store: Store, ref: str) -> dict[str, int]:
+    """Whom a decision agrees for, with the rev of the words its author saw."""
+    made = agrees(store, ref)
+    return dict.fromkeys(made[1]["for"], made[1]["seen"]) if made else {}
+
+
+def holds(store: Store, ref: str) -> bool:
+    """Rule 3: everybody needed said yes or is covered, and no decision on another answer stands in the way."""
+    made = decision(store, ref)
+    if (made and made[1] != ref) or (kind_of(ref) == "aim" and left_out(store, ref)):
+        return False
+    who, have = needed(store, ref), yeses(store, ref) | covered(store, ref)
+    return bool(who) and all(person in have for person in who)
+
+
+def goal_holds_back(store: Store, ref: str) -> str:
+    """Rule 4: why an answer cannot newly become agreed while the goal is open, or an empty string."""
+    first, serves = store.main["goal_agreed"] is None, store.items[home(ref)].get("serves", [])
+    waiting = [aim for aim in store.refs("aim") if (first or aim in serves) and state(store, aim) == "proposed"]
+    if waiting:
+        return f"Waits on the goal: {', '.join(waiting)} still proposed"
+    return "Waits on the goal: no aim is agreed yet" if first else ""
+
+
+def left_out(store: Store, ref: str) -> bool:
+    """Rule 5: by a decision; else by a no from who brought it while nobody else says yes, or from everyone needed."""
+    if made := decision(store, ref):
+        return made[2]["to"] == "left out"
+    no, yes, by, who = said(store, ref, "no"), yeses(store, ref), store.items[ref].get("by"), needed(store, ref)
+    return (by in no and not set(yes) - {by}) or (bool(who) and all(person in no for person in who))
+
+
+def _is_agreed(store: Store, ref: str) -> bool:
+    return store.items[ref].get("agreed") is not None and holds(store, ref)
+
+
+def state(store: Store, ref: str) -> str:
+    """The state of an aim, a question, an answer or an epic."""
+    item = store.items[ref]
+    if item["kind"] == "epic":
+        if item.get("status") in UNDER_WAY:
+            return item["status"]
+        return "pencilled" if not item.get("owner") else "not ready" if not_ready(store, ref) else "ready"
+    if item["kind"] == "question":
+        return "agreed" if any(_is_agreed(store, answer) for answer in store.parts(ref)) else "open"
+    if _is_agreed(store, ref):
+        return "agreed"
+    if item["kind"] == "aim":
+        return "left out" if left_out(store, ref) else "proposed"
+    # Rule 6: another answer won, for as long as it is agreed.
+    return "set aside" if state(store, home(ref)) == "agreed" else "proposed"
+
+
+def marks(store: Store, ref: str) -> dict[str, list[str]]:
+    """Rule 7: who has to look at the answer again, each with the changes that came after what they saw."""
+    yes, by_decision, found = yeses(store, ref), covered(store, ref), {}
+    for person in needed(store, ref):
+        seen = max(yes.get(person, -1), by_decision.get(person, -1))
+        if causes := [cause for cause, rev in store.items[ref].get("look", {}).items() if 0 <= seen < rev]:
+            found[person] = sorted(causes, key=_order)
+    return found
+
+
+def causes_of(marked: dict[str, list[str]]) -> list[str]:
+    """Every change behind the marks of one answer."""
+    return sorted({cause for causes in marked.values() for cause in causes}, key=_order)
+
+
+def waits_on(store: Store, ref: str) -> list[str]:
+    """Rule 8: whose turn it is; `driver` stands for whoever drives on the day it is read."""
+    item, now = store.items[ref], state(store, ref)
+    if item["kind"] == "epic":
+        return [item["owner"]] if now == "not ready" and item["owner"] not in said(store, ref, "yes") else []
+    if now in ("proposed", "open") and item["kind"] != "answer":
+        parts = store.parts(ref) if item["kind"] == "question" else [ref]
+        if any(holds(store, part) for part in parts):
+            return []
+        spoke = {who for part in parts for who in (*yeses(store, part), *said(store, part, "no"))}
+        return [person for person in needed(store, ref) if person not in spoke] or ["driver"]
+    waiting = ["driver"] if now == "agreed" and item["kind"] != "question" and objections(store, ref) else []
+    if item["kind"] == "answer":
+        waiting += ["driver" if person in covered(store, ref) else person for person in marks(store, ref)]
+    return list(dict.fromkeys(waiting))
+
+
+def objections(store: Store, ref: str) -> list[str]:
+    """Rule 8: who speaks against what is agreed, in words that nobody who drove has answered since."""
+    against = list(said(store, ref, "no").items())
+    for other in store.parts(home(ref)):
+        against += said(store, other, "yes").items() if other != ref else []
+    answered = [
+        entry["seen"]
+        for person, doc in store.own().items()
+        for entry in doc["kept"]
+        if entry["ref"] == home(ref) and drives(store, person, entry["rev"], entry["on"])
+    ]
+    answered += [made[2]["seen"]] if (made := decision(store, ref)) else []
+    return [who for who, entry in against if entry["rev"] > max(answered, default=-1)]
+
+
+def not_ready(store: Store, ref: str) -> list[str]:
+    """Rule 9: what an epic still lacks before work on it can start."""
+    epic, lacks = store.items[ref], []
+    for answer in epic.get("rests_on", []):
+        now = state(store, answer) if answer in store.refs("answer") else "removed"
+        if now != "agreed":
+            lacks.append(f"{answer} is {now}")
+            continue
+        # A mark that only an aim of somebody else's epic causes does not hold this one.
+        other = {cause for cause in store.refs("aim") if cause not in epic.get("serves", [])}
+        if causes := [cause for cause in causes_of(marks(store, answer)) if cause not in other]:
+            lacks.append(f"{answer} is marked look again because of {', '.join(causes)}")
+    lacks += [] if epic.get("rests_on") else ["it rests on no answer"]
+    lacks += [] if epic.get("result") else ["it has no result"]
+    lacks += [] if epic.get("next") in store.refs("step") else ["it has no next step"]
+    if epic["owner"] not in said(store, ref, "yes"):
+        lacks.append(f"{epic['owner']} has not said yes to it as it reads now")
+    return lacks
+
+
+def gaps(store: Store) -> list[str]:
+    """Rule 10: where the road does not reach the goal."""
+    work = {ref: store.items[ref] for ref in store.refs("epic", "step", "later")}
+    served = {aim for item in work.values() for aim in item.get("serves", [])}
+    carried = {answer for item in work.values() for answer in item.get("rests_on", [])}
+    alive = {aim for aim in store.refs("aim") if state(store, aim) != "left out"}
+    agreed = {kind: [ref for ref in store.refs(kind) if _is_agreed(store, ref)] for kind in ("aim", "answer")}
+    found = [f"{ref}: no epic or Later item serves this aim" for ref in agreed["aim"] if ref not in served]
+    for ref in store.refs("epic"):
+        if not alive & set(work[ref].get("serves", [])):
+            found.append(f"{ref}: it serves no aim that is still in the goal")
+    found += [f"{ref}: nothing rests on this answer" for ref in agreed["answer"] if ref not in carried]
+    for ref in store.refs("epic"):
+        lost = [answer for answer in work[ref].get("rests_on", []) if answer not in agreed["answer"]]
+        if work[ref].get("tracker") and lost:
+            found.append(f"{ref}: it is in the tracker and rests on {', '.join(lost)}, not agreed now: /sy:plan {ref}")
+    return found
+
+
+def why(store: Store, ref: str) -> str:
+    """One sentence on the state, where a reader needs it, with people by their keys."""
+    kind, now, made = store.items[ref]["kind"], state(store, ref), decision(store, ref)
+    if kind == "epic":
+        return "; ".join(not_ready(store, ref)) if now == "not ready" else ""
+    if made and made[1] == ref:
+        return f"{made[0]} decided: {made[2]['to']}"
+    if now == "left out":
+        return "Everybody needed said no to it, or who brought it did and nobody else said yes"
+    ready = [part for part in ([ref] if kind == "answer" else store.parts(ref)) if holds(store, part)]
+    return goal_holds_back(store, ready[0]) if now in ("open", "proposed") and ready else ""
+
+
+def derive(store: Store) -> Json:
+    """The document `room/derived`: states, turns, the words that count, and the gaps, from one read alone."""
+    items = {}
+    for ref in store.refs("aim", "question", "answer", "epic"):
+        yes = yeses(store, ref)
+        items[ref] = {
+            "state": state(store, ref),
+            "waits_on": waits_on(store, ref),
+            "yes": [*yes],
+            "no": [*said(store, ref, "no")],
+            "without": [who for who in covered(store, ref) if who not in yes],
+            "look": causes_of(marks(store, ref)) if kind_of(ref) == "answer" else [],
+            "why": why(store, ref),
+        }
+    return {"rev": store.rev, "items": items, "gaps": gaps(store)}
+
+
+def settle(store: Store) -> None:
+    """Set and clear every `agreed`, and `goal_agreed` once, as rules 2 to 5 stand at the store's rev."""
+
+    def renew(ref: str, free: bool) -> None:
+        item = store.items[ref]
+        if item.get("agreed") is not None and not holds(store, ref):
+            item["agreed"] = None
+        if item.get("agreed") is None and free and holds(store, ref):
+            item["agreed"] = store.rev
+
+    kinds = {kind: [ref for ref, item in store.items.items() if item["kind"] == kind] for kind in ("aim", "answer")}
+    for ref in kinds["aim"]:
+        renew(ref, free=True)
+    aims = [state(store, ref) for ref in store.refs("aim")]
+    if store.main["goal_agreed"] is None and "agreed" in aims and "proposed" not in aims:
+        store.main["goal_agreed"] = store.rev
+    for ref in kinds["answer"]:
+        renew(ref, free=not goal_holds_back(store, ref))
+
+
+# ---- reading the store ----
+
+
+def parse(texts: dict[str, str | None]) -> Store:
+    """The store in the saved lists of one read, or `Refused` when they are not whole or not of this form."""
+    found = {name: _documents(name, text or "") for name, text in texts.items()}
+    main = _main_of(found["room"])
+    data = {name: {key: doc for key, (doc, _) in docs.items()} for name, docs in found.items()}
+    log = data["log"] if texts.get("log") is not None or not main["counts"]["log"] else None
+    versions = {f"{name}/{key}": version for name, docs in found.items() for key, (_, version) in docs.items()}
+    store = Store(main, data["room"].get("derived"), data["items"], data["yes"], log, versions)
+    if faults := list(_not_whole(store)):
+        advice = "The read is not whole: a page is missing, or a batch landed in between. List all collections again"
+        raise Refused(*faults, f"{advice}, every page, and read them into a new folder")
+    if faults := list(_malformed(store)):
+        raise Refused(*faults, BY_HAND)
+    return store
+
+
+def load(folder: Path) -> Store:
+    """The store that `room read` kept in this folder."""
+    if not (folder / "room.txt").is_file():
+        raise Refused(f"{folder} holds no read: make one with `room read --out {folder}`")
+    files = {name: folder / f"{name}.txt" for name in COLLECTIONS}
+    return parse({name: _text(path) if path.is_file() else None for name, path in files.items()})
+
+
+def _main_of(room: dict[str, tuple[Json, int]]) -> Json:
+    main = room.get("main", ({}, 0))[0]
+    if not main:
+        raise Refused("the read has no room/main: list the collection `room` again and pass that file as --room")
+    form = main.get("form")
+    if type(form) is not int or form > FORM:
+        raise Refused(f"this room has form {quoted(form)} and this tool knows form {FORM}: update Shipyard first")
+    if not COUNT.fits(main.get("rev"), main) or not isinstance(main.get("people"), dict):
+        raise Refused("room/main has no rev or no people", BY_HAND)
+    if faults := wrong("room/main", main, MAIN, main):
+        raise Refused(*faults, BY_HAND)
+    return main
+
+
+def _documents(name: str, text: str) -> dict[str, tuple[Json, int]]:
+    """Each document of a saved list with its version; a line may open with a notice, and one without JSON is one."""
+    found: dict[str, tuple[Json, int]] = {}
+    for number, line in enumerate(text.split("\n"), start=1):
+        start = line.find('{"')
+        if start < 0:
+            continue
+        try:
+            reply = json.loads(line[start:])
+        except json.JSONDecodeError:
+            raise Refused(f"{name}, line {number} is cut or is not JSON: save that list again") from None
+        for doc in [reply] if "id" in reply else reply.get("docs", []):
+            key, data, version = doc.get("id"), doc.get("data"), doc.get("version")
+            if not isinstance(data, dict) or type(version) is not int:
+                raise Refused(f"{name}, line {number}: {quoted(key)} has no data or no version: save that list again")
+            if key in found:
+                raise Refused(f"{name} has {quoted(key)} twice, so two reads are mixed: save that list again")
+            found[key] = (data, version)
+    return found
+
+
+def _malformed(store: Store) -> Iterator[str]:
+    """Each stored document that does not have the form, so that no rule works on a value it cannot trust."""
+    main = store.main
+    for ref, item in store.items.items():
+        kind = kind_of(ref)
+        if kind is None or item.get("kind") != kind or home(ref) not in store.items:
+            yield f"items: {quoted(ref)} is not a reference of its kind, or its question or epic is missing"
+        else:
+            yield from wrong(
+                f"items/{ref}", item, ITEM | {name: maybe(one) for name, one in FIELDS[kind].items()}, main
+            )
+    for key in store.own():
+        yield from wrong(f"yes of {key}", store.yes[store.people[key]["uid"]], YES, main)
+    for key, entry in (store.log or {}).items():
+        if not LOG_ID.fullmatch(key) or entry.get("rev") != int(key):
+            yield f"log: {quoted(key)} is not the id of its rev"
+        yield from wrong(f"log/{quoted(key)}", entry, LOG, main)
+
+
+def _totals(store: Store) -> tuple[dict[str, int], dict[str, int]]:
+    """How many documents there are, and the rev of the newest; a stranger's yes document is not counted."""
+    uids = {person["uid"] for person in store.people.values()}
+    docs = {"items": [*store.items.values()], "yes": [doc for uid, doc in store.yes.items() if uid in uids]}
+    revs = {name: [doc["at"] for doc in found if type(doc.get("at")) is int] for name, found in docs.items()}
+    return {name: len(found) for name, found in docs.items()}, {name: max(at, default=0) for name, at in revs.items()}
+
+
+def _not_whole(store: Store) -> Iterator[str]:
+    count, newest = _totals(store)
+    last = {**store.main["last"], "log": store.rev}
+    if store.log is not None:
+        count["log"], newest["log"] = (
+            len(store.log),
+            max((int(key) for key in store.log if LOG_ID.fullmatch(key)), default=0),
+        )
+    for name in count:
+        due = store.main["counts"].get(name)
+        if count[name] != due:
+            yield f"{name}: the room has {quoted(due)} documents and this read has {count[name]}"
+        elif newest[name] != last.get(name):
+            yield f"{name}: the newest change is at rev {quoted(last.get(name))}, in this read at {newest[name]}"
+
+
+def _text(path: Path) -> str:
+    return path.read_bytes().decode("utf-8-sig")
+
+
+# ---- one batch ----
+
+
+class Batch:
+    """One person's changes on one read. `run` gives the new store and its log entry, or `Refused` with the faults."""
+
+    def __init__(self, old: Store, changes: Json, uid: str, work: Path, on: str) -> None:
+        self.old, self.new, self.changes = old, deepcopy(old), changes
+        self.uid, self.work, self.on = uid, work, on
+        self.rev = self.new.main["rev"] = old.rev + 1
+        self.me = next((key for key, person in old.people.items() if person["uid"] == uid), "")
+        self.faults: list[str] = []
+        self.refs: dict[str, str] = {}
+        self.spoken: set[str] = set()
+        self.touched: set[str] = set()
+        self.said_was: Json = {}
+
+    def run(self) -> tuple[Store, Json]:
+        stages = (self._read_top, self._join, self._room, self._add, self._change, self._reword, self._mark)
+        for stage in (*stages, self._look, self._words):
+            stage()
+            if self.faults:
+                raise Refused(*dict.fromkeys(self.faults))
+        settle(self.new)
+        return self.new, self._close()
+
+    def _fault(self, line: str) -> None:
+        self.faults.append(line)
+
+    def _read_top(self) -> None:
+        lists, objects = ("add", "say", "decide", "keep", "look"), ("join", "change", "room")
+        known = ("did", "from", "names_driver", *lists, *objects)
+        if extra := sorted(set(self.changes) - set(known)):
+            self._fault(f"changes.json has no part {quoted(extra)}: it takes {', '.join(known)}")
+        if not _is_words(self.changes.get("did")):
+            self._fault("`did` is missing: say in one line what this batch does")
+        for kind, keys, what in ((list, lists, "a list of objects"), (dict, objects, "one object")):
+            for key in keys:
+                if not isinstance(self.changes.get(key, kind()), kind):
+                    self._fault(f"`{key}` is {what}")
+
+    def _entries(self, key: str, *need: str, may: tuple[str, ...] = ()) -> Iterator[Json]:
+        """The entries of one part that have the keys they need and no other; the rest are faults."""
+        for number, entry in enumerate(self.changes.get(key, []), start=1):
+            if isinstance(entry, dict) and set(need) <= set(entry) <= {*need, *may}:
+                yield entry
+            else:
+                self._fault(f"`{key}` entry {number} takes exactly {', '.join([*need, *may])}")
+
+    # -- people and who drives --
+
+    def _join(self) -> None:
+        join, people = self.changes.get("join"), self.new.people
+        here = bool(self.me) and people[self.me]["left"] is None
+        if join is None:
+            if self.me and not here:
+                self._fault(f'{self.new.name(self.me)} left the room: add `"join": {{"as": "{self.me}"}}` to come back')
+            elif not self.me:
+                self._fault('this account is not in the room: add `"join": {"as": "new", "name": ...}`, or their key')
+            return
+        key, name = join.get("as"), join.get("name")
+        if here or (self.me and key != self.me):
+            self._fault(f"this account is {self.me} already: " + ("leave `join` out" if here else "join as that key"))
+        elif key != "new" and not (isinstance(key, str) and key in people):
+            self._fault('`join` takes `as`: "new", or the key of the entry that is theirs')
+        elif key != "new" and people[key]["uid"] not in (None, self.uid):
+            self._fault(f"{key} is another account: join as an entry that nobody has joined yet, or as new")
+        elif (key != "new" and name is None) or self._is_free_name(name, key):
+            self.me = key if key != "new" else self._new_person(name)
+            people[self.me] |= {"uid": self.uid, "joined": self.rev, "left": None}
+            people[self.me]["name"] = name or people[self.me]["name"]
+
+    def _is_free_name(self, name: object, own: str | None = None) -> bool:
+        if not isinstance(name, str) or not name.strip() or not name.isprintable() or len(name) > 60:
+            self._fault("a name is one line of at most 60 characters")
+            return False
+        for key, person in self.new.people.items():
+            if key != own and person["left"] is None and person["name"].casefold() == name.casefold():
+                same = f'join as "{key}" when that is this person, else ' if person["uid"] is None else ""
+                self._fault(f"{key} is called {quoted(name)} too: {same}add a surname")
+                return False
+        return True
+
+    def _new_person(self, name: str) -> str:
+        key = f"P{1 + max(int(key[1:]) for key in self.new.people)}"
+        self.new.people[key] = {"name": name, "uid": None, "joined": None, "left": None, "seen": 0, "on": None}
+        return key
+
+    def _must_drive(self, what: str) -> bool:
+        if drives(self.new, self.me, self.rev, self.on):
+            return True
+        now = [key for key in self.new.people if drives(self.new, key, self.rev, self.on)]
+        self._fault(f"only who drives can {what}: that is {self.new.names(now) or 'nobody now'}")
+        return False
+
+    def _room(self) -> None:
+        room, known = self.changes.get("room", {}), ("goal", "title", "invite", "left", "driver", "acting")
+        if extra := sorted(set(room) - set(known)):
+            self._fault(f"`room` has no field {quoted(extra)}: it takes {', '.join(known)}")
+        vote = self.changes.get("names_driver")
+        if vote is not None and self._is_here(vote, "names_driver"):
+            self._doc()["names_driver"] = {"who": vote, "rev": self.rev}
+        if "driver" in room and self._is_here(room["driver"], "driver"):
+            self._hand_over(room["driver"])
+        if "acting" in room:
+            self._act(room["acting"])
+        for key in ("goal", "title"):
+            if key in room and self._may_reword(key, room[key]):
+                self.new.main[key] = room[key]
+        if "invite" in room and self._must_drive("invite people"):
+            for name in room["invite"] if isinstance(room["invite"], list) else [""]:
+                if self._is_free_name(name):
+                    self._new_person(name)
+        if "left" in room and self._must_drive("say that somebody left"):
+            self._leave(room["left"])
+
+    def _is_here(self, key: object, part: str) -> bool:
+        person = self.new.people.get(key) if isinstance(key, str) else None
+        if person and person["uid"] and person["left"] is None:
+            return True
+        self._fault(f'`{part}` takes the key, such as "P2", of somebody who has joined the room and not left')
+        return False
+
+    def _hand_over(self, key: str) -> None:
+        now, drove = driver(self.old), self.new.main["drove"]
+        missing = self._no_vote_for(key, now) if self.me != now else []
+        if key == now:
+            self._fault(f"{self.new.name(key)} drives already: leave `driver` out")
+        elif missing:
+            self._fault(
+                "only the driver hands over. When the driver is gone, each other person first names the same new one in"
+                f" their own session, with `names_driver`. No such vote yet from {self.new.names(missing)}"
+            )
+        else:
+            for turn in drove:
+                turn["to"] = self.rev if turn["to"] is None else turn["to"]
+            drove.append({"who": key, "from": self.rev, "to": None, "until": None})
+
+    def _no_vote_for(self, key: str, now: str | None) -> list[str]:
+        """Everybody here but the present driver whose newest vote since the last handover does not name this person."""
+        last = max((turn["from"] for turn in self.old.main["drove"]), default=-1)
+        votes = {who: doc["names_driver"] for who, doc in self.new.own().items()}
+        named = {who for who, vote in votes.items() if vote and vote["who"] == key and vote["rev"] > last}
+        here = [who for who, one in self.new.people.items() if one["uid"] and one["left"] is None]
+        return [who for who in here if who not in named and who != now]
+
+    def _act(self, acting: object) -> None:
+        now = driver(self.old)
+        if self.me != now:
+            self._fault(f"only the driver, {self.new.name(now or 'driver')}, says who acts for them")
+        elif isinstance(acting, dict) and set(acting) == {"who", "until"} and _is_date(acting["until"]):
+            if acting["until"] < self.on or acting["who"] == self.me:
+                self._fault(f"`acting` takes somebody else, until {self.on} or later")
+            elif self._is_here(acting["who"], "acting"):
+                self._end_acting()
+                self.new.main["drove"].append({**acting, "from": self.rev, "to": None})
+        elif acting in (None, "none"):
+            self._end_acting()
+        else:
+            self._fault('`acting` is an object such as {"who": "P2", "until": "2027-03-14"}, or "none" to end it')
+
+    def _end_acting(self, who: str | None = None) -> None:
+        for turn in self.new.main["drove"]:
+            if turn["to"] is None and turn["until"] is not None and who in (None, turn["who"]):
+                turn["to"] = self.rev
+
+    def _leave(self, key: object) -> None:
+        if not isinstance(key, str) or key not in self.new.people or self.new.people[key]["left"] is not None:
+            self._fault('`left` takes the key, such as "P2", of one person who is in the room')
+        elif key == driver(self.new):
+            self._fault(f"{self.new.name(key)} drives: name a new `driver` first")
+        else:
+            self.new.people[key]["left"] = self.rev
+            self._end_acting(key)
+
+    def _may_reword(self, key: str, words: object) -> bool:
+        """Whether this person may change the goal's sentence or the title, and saw the words they replace."""
+        now, before = self.old.main[key], len(self.faults)
+        if not _is_words(words):
+            self._fault(f"`{key}` is text, and not empty")
+        elif key == "title":
+            self._must_drive("change the title")
+        elif not self._touches_an_aim():
+            self._fault("`goal` sums up the aims: change it in a batch that adds, changes or settles one")
+        if len(self.faults) == before and now not in ("", words):
+            seen = self._read_main("from", self.changes.get("from"))
+            if seen and seen.get(key) != now:
+                self._fault(f"the {key} was changed after {self.changes['from']}: read again, it is now {quoted(now)}")
+        return len(self.faults) == before
+
+    def _touches_an_aim(self) -> bool:
+        entries = [entry for part in ("add", "say", "decide") for entry in self.changes.get(part, [])]
+        entries = [entry for entry in entries if isinstance(entry, dict)]
+        refs = [*self.changes.get("change", {}), *(entry.get("ref") for entry in entries)]
+        return "aim" in [*map(kind_of, refs), *(entry.get("kind") for entry in entries)]
+
+    # -- items --
+
+    def _add(self) -> None:
+        entries = [entry if isinstance(entry, dict) else {} for entry in self.changes.get("add", [])]
+        given = {}
+        # Answers and steps come last, so that each finds its question or epic wherever that stands in the list.
+        for entry in sorted(entries, key=lambda entry: entry.get("kind") in ("answer", "step")):
+            name, kind = entry.get("as"), entry.get("kind")
+            if not isinstance(name, str) or not NAME_IN_FILE.fullmatch(name) or name in self.refs:
+                self._fault(f"`add`: {quoted(name)} is no `as` name: small letters, digits, hyphens, each name once")
+            elif not isinstance(kind, str) or kind not in FIELDS:
+                self._fault(f"{name}: `kind` is one of {', '.join(FIELDS)}")
+            elif ref := self._next_ref(name, kind, entry):
+                self.refs[name] = ref
+                given[name] = {key: v for key, v in entry.items() if key not in ("as", "kind", PARENT.get(kind))}
+                item: Json = {"kind": kind, "title": "", "text": "", "at": self.rev, "words": self.rev}
+                item |= {key: deepcopy(one.empty) for key, one in FIELDS[kind].items()}
+                item |= {"by": self.me} if kind == "aim" else {}
+                item |= {"decided": None} if kind in ("aim", "question") else {}
+                self.new.items[ref] = item | ({"agreed": None} if kind in ("aim", "answer") else {})
+        for name, fields in given.items():
+            self._set_fields(name, self.refs[name], {"title": None, **fields})
+
+    def _next_ref(self, name: str, kind: str, entry: Json) -> str | None:
+        """The next free number, or the next letter in its question or epic; none is ever used twice."""
+        if kind not in PARENT:
+            letter = next(letter for letter, one in KINDS.items() if one == kind)
+            return f"{letter}{1 + max((int(ref[1:]) for ref in self.new.items if kind_of(ref) == kind), default=0)}"
+        parent = entry.get(PARENT[kind])
+        whole = self.refs.get(parent, parent) if isinstance(parent, str) else ""
+        if whole not in self.new.refs(PARENT[kind]):
+            self._fault(f"{name}: `{PARENT[kind]}` names the {PARENT[kind]} it belongs to: a reference or `as` name")
+            return None
+        letters = [ref[-1] for ref in self.new.items if home(ref) == whole and ref != whole]
+        if "z" in letters:
+            self._fault(f"{name}: {whole} has no letter left, so put it under another {PARENT[kind]}")
+            return None
+        return whole + chr(1 + ord(max(letters, default="`")))
+
+    def _change(self) -> None:
+        changes = self.changes.get("change", {})
+        made_from = self._read_main("from", self.changes.get("from")) if changes else None
+        for ref, given in changes.items():
+            if not self._in_room(ref) or made_from is None:
+                continue
+            if not isinstance(given, dict) or not given:
+                self._fault(f"{ref}: `change` gives it an object of fields")
+                continue
+            for part in [ref, *self.old.parts(ref)] if "removed" in given else [ref]:
+                if (at := self.old.items[part]["at"]) > made_from["rev"]:
+                    since = f"{part} was changed at rev {at}{self._by(at)}, after {self.changes['from']}"
+                    self._fault(f"{since}. Read again, and write this change from how it reads now")
+            self._set_fields(ref, ref, given)
+
+    def _in_room(self, ref: object) -> bool:
+        item = self.old.items.get(ref) if isinstance(ref, str) else None
+        if item is not None and not item.get("removed"):
+            return True
+        if item is not None:
+            self._fault(f"{ref} was removed: leave it out")
+        elif isinstance(ref, str) and ref in self.refs:
+            self._fault(f"{ref} is new in this batch: send it first, read again, then write this with that read")
+        else:
+            self._fault(f"{quoted(ref)} is no item of this room: use a reference from the read, such as Q3b")
+        return False
+
+    def _set_fields(self, name: str, ref: str, given: Json) -> None:
+        item, is_new = self.new.items[ref], ref not in self.old.items
+        fields, before = COMMON | FIELDS[item["kind"]], dict(item)
+        for key, value in given.items():
+            if key in BY_CODE or key == "kind":
+                self._fault(f"{name}: only code sets `{key}`, so leave it out")
+            elif key in ("note", "notes"):
+                self._add_notes(name, item, [{"who": self.me, "words": value}] if key == "note" else value)
+            elif key == "removed" and value is True and not is_new:
+                for part in [ref, *self.new.parts(ref)]:
+                    self.new.items[part]["removed"] = True
+            elif key == "by" and not is_new:
+                self._fault(f"{name}: who brought an aim never changes, so leave `by` out")
+            elif key in fields:
+                self._set_field(name, item, key, fields[key], value)
+            else:
+                known = ", ".join([*fields, "note", "notes", "removed (true, on an item in the room)"])
+                self._fault(f"{name}: {item['kind']} does not take {quoted(key)}: {quoted(value)}. It takes {known}")
+        if item.get("next") and home(item["next"]) != ref:
+            self._fault(f"{name}: `next` takes a step of this epic")
+        if item.get("status") in UNDER_WAY and item["status"] != before.get("status") and item.get("owner") != self.me:
+            self._fault(f"{name}: `{item['status']}` is its owner's word: write it in their session")
+
+    def _set_field(self, name: str, item: Json, key: str, kind: Type, value: Any) -> None:
+        if value is None:
+            value = deepcopy(kind.empty)
+        if kind.refs and isinstance(value, list):
+            value = [self.refs.get(one, one) if isinstance(one, str) else one for one in value]
+        elif kind.refs and isinstance(value, str):
+            value = self.refs.get(value, value)
+        if (value is not None and not kind.fits(value, self.new.main)) or (key == "title" and not _is_words(value)):
+            self._fault(f"{name}: `{key}` is {kind.wanted}, and not {quoted(value)}")
+            return
+        given, before = (one if isinstance(one, list) else [one] for one in (value, item.get(key)))
+        for one in [one for one in given if one is not None and one not in before]:
+            if one in self.new.people and kind.refs == PERSON.refs:
+                if self.new.people[one]["left"] is not None:
+                    self._fault(f"{name}: `{key}` names {self.new.name(one)}, who left the room")
+            elif kind.refs and one not in self.new.refs(*kind.refs):
+                self._fault(f"{name}: `{key}` names {one}, which is not in the room")
+        item[key] = value
+
+    def _add_notes(self, name: str, item: Json, notes: object) -> None:
+        form = {"who": PERSON, "words": Type(lambda value, _: _is_words(value))}
+        if not isinstance(notes, list) or any(wrong("", one, form, self.new.main) or len(one) > 2 for one in notes):
+            self._fault(f'{name}: `note` is text; `notes` is a list such as [{{"who": "P2", "words": "It rains"}}]')
+            return
+        added = [{"who": note["who"], "on": self.on, "words": note["words"]} for note in notes]
+        item["notes"] = [*(item.get("notes") or []), *added]
+
+    def _reword(self) -> None:
+        """Move `words` on each item where what people say yes to is not what it was."""
+
+        def says(store: Store, ref: str, under_way: bool) -> list[Any]:
+            item = store.items[ref]
+            if item["kind"] != "epic" or under_way:
+                return [item.get(key) for key in ("title", "text", "cost")]
+            steps = [(step, store.items[step]["title"]) for step in store.parts(ref)]
+            return [item.get(key) for key in ("title", "text", "result", "owner")] + steps
+
+        for ref in self.old.items:
+            under_way = self.new.items[ref].get("status") in UNDER_WAY
+            if says(self.old, ref, under_way) != says(self.new, ref, under_way):
+                self.new.items[ref]["words"] = self.rev
+
+    def _mark(self) -> None:
+        """Rule 7: note each change under an answer in its `look`, also when nobody has said yes to it yet."""
+        old, new = self.old.items, self.new.items
+
+        def changed(ref: str) -> bool:
+            fields = ("words", "status", "source", "removed")
+            return ref in old and any(old[ref].get(key) != new[ref].get(key) for key in fields)
+
+        for ref in [ref for ref in self.new.refs("answer") if ref in old]:
+            was, now = ({key: {*item.get(key, [])} for key in ("for", "against")} for item in (old[ref], new[ref]))
+            causes = {one for one in set().union(*was.values(), *now.values()) if one in new and changed(one)}
+            causes |= was["for"] - now["for"] | was["against"] ^ now["against"]
+            causes |= {one for one in now["for"] - was["for"] if new[one].get("status") != "checked"}
+            if causes:
+                self._look_again(ref, sorted(causes, key=_order))
+
+    def _look_again(self, ref: str, causes: list[str]) -> None:
+        item = self.new.items[ref]
+        item["look"] = (item.get("look") or {}) | dict.fromkeys(causes, self.rev)
+
+    def _look(self) -> None:
+        for entry in self._entries("look", "ref", "because"):
+            ref, cause = entry["ref"], entry["because"]
+            cause = self.refs.get(cause, cause) if isinstance(cause, str) else ""
+            if not self._in_room(ref):
+                continue
+            if kind_of(ref) == "answer" and cause in self.new.items:
+                self._look_again(ref, [cause])
+            else:
+                self._fault("`look` takes an answer as `ref`, and as `because` the item in the room that changed")
+
+    # -- words --
+
+    def _doc(self) -> Json:
+        """This person's own words. What a document under their id says as somebody else is not taken over."""
+        doc = self.new.yes.get(self.uid)
+        if doc is None or doc.get("who") != self.me:
+            doc = {"who": self.me, "said": {}, "decided": {}, "kept": [], "names_driver": None}
+            self.new.yes[self.uid] = doc
+        doc["at"] = self.rev
+        return doc
+
+    def _read_main(self, part: str, name: object) -> Json | None:
+        """`room/main` in the read folder that a person's words or changes come from."""
+        if not isinstance(name, str) or not READ.fullmatch(name):
+            self._fault(f'`{part}` is missing: it names the read folder that this was written or shown from, as "r3"')
+            return None
+        if not (self.work / name / "room.txt").is_file():
+            self._fault(f"`{part}`: there is no read {name} beside this one, so name the one that was used")
+            return None
+        main = _main_of(_documents("room", _text(self.work / name / "room.txt")))
+        if type(main.get("rev")) is int and main["rev"] <= self.old.rev:
+            return main
+        self._fault(f"{name} is newer than the read you gave: run this on the newest read")
+        return None
+
+    def _by(self, rev: int) -> str:
+        entry = (self.old.log or {}).get(f"{rev:06}")
+        return f" by {self.old.name(entry['who'])}" if entry else ""
+
+    def _entry(self, ref: str, given: Json) -> Json | None:
+        """What this person typed, with the rev they were shown; a fault when the item was reworded since."""
+        if not _is_words(given.get("words")):
+            self._fault(f"{ref}: `words` holds what {self.new.name(self.me)} typed: quote it")
+            return None
+        shown = self._read_main("shown", given.get("shown"))
+        if shown is None:
+            return None
+        for one in dict.fromkeys([ref, home(ref)]):
+            words = self.new.items[one]["words"]
+            if words == self.rev:
+                self._fault(f"{one} is reworded or opened in this same batch: send that and read again first")
+                return None
+            if words > shown["rev"]:
+                since = f"{one} was changed at rev {words}{self._by(words)}, after {given['shown']}"
+                self._fault(f"{since}. Read again, show {self.new.name(self.me)} the new words, ask again")
+                return None
+        return {"words": given["words"], "on": self.on, "rev": self.rev, "seen": shown["rev"]}
+
+    def _words(self) -> None:
+        """Decisions come before a yes or a no, so that a word on a question opened here is refused."""
+        self._decide()
+        self._say()
+        self._keep()
+
+    def _speaks_once(self, ref: str, on_question: bool) -> bool:
+        """Whether this is the batch's first word on the item, and its first yes or decision on the question."""
+        keys = {ref, home(ref)} if on_question else {ref}
+        doubled = sorted(keys & self.spoken)
+        if doubled:
+            what = f"{', '.join(doubled)} gets two words of one person in this batch"
+            self._fault(f"{what}: ask which one they mean. A decision is its author's own yes too")
+        self.spoken |= keys
+        self.touched.add(ref)
+        return not doubled
+
+    def _take(self, part: str, ref: str) -> None:
+        """Move this person's older entry on the item out of their document and into the log."""
+        old = self._doc()[part].pop(ref, None)
+        if old is not None:
+            self.said_was[ref] = {**self.said_was[ref], part: old} if ref in self.said_was else old
+
+    def _take_other_answers(self, ref: str) -> None:
+        """A person has one word on a question: a new one ends their yes and their decision on its other answers."""
+        for other in [one for one in self.new.items if home(one) == home(ref) and one not in (ref, home(ref))]:
+            self._take("decided", other)
+            if self._doc()["said"].get(other, {}).get("say") == "yes":
+                self._take("said", other)
+
+    def _decide(self) -> None:
+        takes = {"agreed": ("aim", "answer"), "left out": ("aim",), "open": ("aim", "question")}
+        for given in self._entries("decide", "ref", "to", "words", "shown"):
+            ref, to = given["ref"], given["to"]
+            if not self._must_drive("decide") or not self._in_room(ref):
+                continue
+            if not isinstance(to, str) or kind_of(ref) not in takes.get(to, ()):
+                self._fault(f"{ref}: `to` is agreed (aim, answer), left out (aim) or open (aim, question)")
+                continue
+            entry = self._entry(ref, given)
+            if not self._speaks_once(ref, on_question=True) or entry is None:
+                continue
+            doc, whole = self._doc(), self.new.items[home(ref)]
+            self._take("decided", ref)
+            if to != "open":
+                self._take_other_answers(ref)
+            if doc["said"].get(ref, {}).get("say") == {"agreed": "no", "left out": "yes"}.get(to):
+                self._take("said", ref)
+            whole |= {"decided": self.rev} | ({"words": self.rev} if to == "open" else {})
+            doc["decided"][ref] = {"to": to, "for": self._decides_for(ref) if to != "open" else [], **entry}
+
+    def _decides_for(self, ref: str) -> list[str]:
+        """Each needed person but the author who has no yes there that counts, or for whom a mark is active."""
+        yes, marked = said(self.new, ref, "yes"), marks(self.new, ref)
+        return [who for who in needed(self.new, ref) if who != self.me and (who not in yes or who in marked)]
+
+    def _say(self) -> None:
+        for given in self._entries("say", "ref", "say", may=("words", "shown")):
+            ref, say = given["ref"], given["say"]
+            if not self._in_room(ref):
+                continue
+            if say not in ("yes", "no", "none") or kind_of(ref) not in ("aim", "answer", "epic"):
+                self._fault(f"{ref}: `say` is yes, no or none, on an aim, an answer or an epic")
+                continue
+            entry = self._entry(ref, given) if say != "none" else {}
+            if not self._speaks_once(ref, on_question=say == "yes") or entry is None:
+                continue
+            doc = self._doc()
+            decided = doc["decided"].get(ref, {}).get("to")
+            if say == "none" and ref not in doc["said"] and decided not in ("agreed", "left out"):
+                self._fault(f"{self.new.name(self.me)} has no word on {ref} to take back: leave it out")
+            self._take("said", ref)
+            if decided != "open" and (say == "none" or (decided, say) in (("agreed", "no"), ("left out", "yes"))):
+                self._take("decided", ref)
+            if say == "yes":
+                self._take_other_answers(ref)
+            if entry:
+                doc["said"][ref] = {"say": say, **entry}
+
+    def _keep(self) -> None:
+        for given in self._entries("keep", "ref", "words", "shown"):
+            ref = given["ref"]
+            if not self._must_drive("keep what is settled") or not self._in_room(ref):
+                continue
+            if kind_of(ref) not in ("aim", "question"):
+                self._fault(f"`keep` takes the aim or the question, not {ref}")
+            elif entry := self._entry(ref, given):
+                self.touched.add(ref)
+                self._doc()["kept"].append({"ref": ref, **entry})
+
+    # -- the end --
+
+    def _close(self) -> Json:
+        """Stamp what changed, bring `room/main` and `room/derived` up to date, and give the log entry."""
+        old, new, was = self.old, self.new, {}
+        for ref, item in new.items.items():
+            before = old.items.get(ref)
+            if before != item:
+                item["at"] = self.rev
+                self.touched.add(ref)
+                if before and any(before.get(key) != item.get(key) for key in {*before, *item} - {*BY_CODE}):
+                    was[ref] = before
+        # A join comes before the catch-up, so it does not move what the person has seen.
+        new.people[self.me] |= {"on": self.on} if "join" in self.changes else {"on": self.on, "seen": self.rev}
+        count, newest = _totals(new)
+        new.main["last"] = new.main["last"] | newest
+        new.main["counts"] = new.main["counts"] | count | {"log": old.main["counts"]["log"] + 1}
+        new.derived = derive(new)
+        entry = {"rev": self.rev, "who": self.me, "on": self.on, "did": self.changes["did"], "id": uuid.uuid4().hex}
+        return entry | {"changed": sorted(self.touched, key=_order), "was": was, "said_was": self.said_was}
+
+
+def documents(old: Store, new: Store, entry: Json) -> dict[str, Json | None]:
+    """Every document that a batch writes, by its path in the database."""
+    found: dict[str, Json | None] = {
+        "room/main": new.main,
+        "room/derived": new.derived,
+        f"log/{entry['rev']:06}": entry,
+    }
+    found |= {f"items/{ref}": item for ref, item in new.items.items() if old.items.get(ref) != item}
+    found |= {f"yes/{uid}": doc for uid, doc in new.yes.items() if old.yes.get(uid) != doc}
+    if len(found) > MAX_DOCUMENTS:
+        raise Refused(f"this batch writes {len(found)} documents, and one write takes {MAX_DOCUMENTS}: split it")
+    return found
+
+
+def write_files(out: Path, found: Mapping[str, Json | None], versions: dict[str, int], key: str) -> Path:
+    """One file for each document, and the manifest of the write. No name in a file's path comes from the store."""
+    if out.exists():
+        raise Refused(f"{out} is there already: give --out a new folder")
+    out.mkdir(parents=True)
+    files = []
+    for number, (path, data) in enumerate(found.items(), start=1):
+        file = out.resolve() / f"{number:02}.json"
+        atomic_write(file, json.dumps(data, indent=1) + "\n")
+        version = {"ifVersion": versions[path]} if path in versions else {}
+        files.append({"op": "set", "path": path, "file_path": str(file)} | version)
+    atomic_write(out / "manifest.json", json.dumps({"files": files, "idempotencyKey": key}, indent=1) + "\n")
+    return out.resolve() / "manifest.json"
+
+
+# ---- what the commands print ----
+
+
+def today() -> str:
+    """The UTC date, which is the date of every write."""
+    return datetime.now(UTC).date().isoformat()
+
+
+def line(store: Store, ref: str, found: Json) -> str:
+    """One item with its state, whose turn it is and why."""
+    waits, look, without = store.names(found["waits_on"]), ", ".join(found["look"]), store.names(found["without"])
+    parts = [
+        found["state"],
+        waits and f"waits on {waits}",
+        look and f"look again because of {look}",
+        without and f"without a yes from {without}",
+        store.told(found["why"]),
+    ]
+    return f"{ref} {quoted(store.items[ref]['title'])}: {'; '.join(filter(None, parts))}"
+
+
+def problems(store: Store) -> Iterator[str]:
+    """What in the store does not follow from people's own words."""
+    owners = {person["uid"]: key for key, person in store.people.items() if person["uid"]}
+    for uid, doc in store.yes.items():
+        if uid not in owners or doc.get("who") != owners[uid]:
+            yield f"yes/{quoted(uid)[1:-1]} says it is by {quoted(doc.get('who'))} and is not theirs: it is ignored"
+    if len(owners) < sum(person["uid"] is not None for person in store.people.values()):
+        yield "two people in room/main have one account: tell the page's owner"
+    again = deepcopy(store)
+    settle(again)
+    loose = [ref for ref in store.items if store.items[ref].get("agreed") != again.items[ref].get("agreed")]
+    if loose or again.main["goal_agreed"] != store.main["goal_agreed"]:
+        yield f"{', '.join(loose) or 'the goal'}: `agreed` is not what people said, and the next batch repairs it"
+    if store.derived != derive(store):
+        yield "room/derived is not what the rules give, so the page may show a wrong state: the next batch repairs it"
+
+
+def sizes(store: Store) -> Iterator[str]:
+    """Facts without a source, and what is over the starting values for a room; nothing is refused for these."""
+    for ref in store.refs("fact"):
+        if store.items[ref].get("status") == "checked" and not store.items[ref].get("source"):
+            yield f"{ref}: it is checked and has no source"
+    if (aims := sum(state(store, ref) != "left out" for ref in store.refs("aim"))) > 5:
+        yield f"the goal has {aims} aims, and two to five is the usual size"
+    for ref in store.refs("epic"):
+        if (steps := len(store.parts(ref))) > 7:
+            yield f"{ref}: it has {steps} steps, and two to seven is the usual size"
+    open_epics = [ref for ref in store.refs("epic") if state(store, ref) != "done"]
+    for key, person in store.people.items():
+        epics = [ref for ref in open_epics if store.items[ref].get("owner") == key]
+        if len(epics) > 2:
+            yield f"{quoted(person['name'])} owns {', '.join(epics)}, and one or two at a time is usual"
+
+
+def show_gaps(store: Store) -> list[str]:
+    """The gaps, one to a line, or that there are none."""
+    found = [*gaps(store), *sizes(store)]
+    return ["Gaps:", *(f"- {gap}" for gap in found)] if found else ["No gaps."]
+
+
+def check(store: Store, on: str) -> tuple[list[str], bool]:
+    """The report on one read, and whether it has a problem."""
+    items, wrong, goal = derive(store)["items"], list(problems(store)), store.main["goal_agreed"]
+    now = [key for key in store.people if drives(store, key, store.rev, on)]
+    lines = [
+        f"{quoted(store.main['title'])}, rev {store.rev}. Drives now: {store.names(now) or 'nobody'}.",
+        f"Goal: {quoted(store.main['goal'])}, {'not agreed yet' if goal is None else f'first agreed at rev {goal}'}.",
+        *(["Problems:", *(f"- {problem}" for problem in wrong)] if wrong else []),
+        *(line(store, ref, entry) for ref, entry in items.items()),
+    ]
+    for key in dict.fromkeys(key for entry in items.values() for key in entry["waits_on"]):
+        waiting = [ref for ref, entry in items.items() if key in entry["waits_on"]]
+        lines.append(f"Waits on {store.name(key)}: {', '.join(waiting)}")
+    return [*lines, *show_gaps(store)], bool(wrong)
+
+
+def since(store: Store, person: str, on: str) -> list[str]:
+    """What others changed since this person's last batch, old words beside new, and what waits on them."""
+    if person not in store.people:
+        raise Refused(f"{quoted(person)} is not in the room, so all of it is new to them: use `room check`")
+    if store.log is None:
+        raise Refused("this read has no log: list `log` too, every page, and read again with --log")
+    seen, items = store.people[person]["seen"], derive(store)["items"]
+    entries = [entry for _, entry in sorted(store.log.items()) if entry["rev"] > seen and entry["who"] != person]
+    lines = [f"Since rev {seen}, others sent {len(entries)} batches. The room is at rev {store.rev}."]
+    first: dict[str, Json] = {}
+    for entry in entries:
+        lines.append(f"rev {entry['rev']}, {entry['on']}, {store.name(entry['who'])}: {quoted(entry['did'])}")
+        for ref in entry["changed"]:
+            first[ref] = first.get(ref) or entry["was"].get(ref, {})
+    for ref in sorted(first.keys() & store.items.keys(), key=_order):
+        item, was = store.items[ref], first[ref]
+        now = "removed" if item.get("removed") else items[ref]["state"] if ref in items else item.get("status", "")
+        lines.append(f"{ref} {quoted(item['title'])}{now and ': '}{now}")
+        for key in (*COMMON, *FIELDS[item["kind"]]) if was else ():
+            if was.get(key) != item.get(key):
+                lines.append(f"  {key}: was {quoted(was.get(key))}, now {quoted(item.get(key))}")
+    keys = {person, "driver"} if drives(store, person, store.rev, on) else {person}
+    mine = [line(store, ref, entry) for ref, entry in items.items() if keys & {*entry["waits_on"]}]
+    return [*lines, f"Waits on {store.name(person)}:" if mine else f"Nothing waits on {store.name(person)}.", *mine]
+
+
+def changed_states(old: Store, new: Store) -> list[str]:
+    """What a batch does to the states: each item whose state, turn or mark is not what it was."""
+    before, after = derive(old)["items"], derive(new)["items"]
+    lines = ["The goal is agreed."] if new.main["goal_agreed"] != old.main["goal_agreed"] else []
+    for ref, entry in after.items():
+        was = before.get(ref, {})
+        if any(was.get(key) != entry[key] for key in ("state", "waits_on", "without", "look")):
+            moved = f" (it was {was['state']})" if was and was["state"] != entry["state"] else ""
+            lines.append(line(new, ref, entry) + moved)
+    return lines or ["No state changed."]
+
+
+# ---- records, for a plan ----
+
+
+def doubts(store: Store, ref: str) -> list[str]:
+    """What in the room speaks against building on this answer."""
+    item = store.items.get(ref)
+    if item is None or item.get("removed"):
+        return ["the room has no such item" if item is None else "it is removed"]
+    now, marked = state(store, ref), marks(store, ref)
+    found = [] if now == "agreed" else [f"its state is {now}, not agreed"]
+    if marked:
+        names = ", ".join(store.people[key]["name"] for key in marked)
+        found.append(f"it is marked look again because of {', '.join(causes_of(marked))}, for {names}")
+    return found
+
+
+def records(store: Store, asked: list[str]) -> Json:
+    """The items asked for and what they rest on, with people by their names."""
+    wanted = dict.fromkeys(asked)
+    waiting = list(asked)
+    while waiting:
+        ref = waiting.pop()
+        item = store.items.get(ref, {})
+        brings = [home(ref), *item.get("for", []), *item.get("against", []), *item.get("rests_on", [])]
+        if kind_of(ref) == "epic":
+            brings += [*store.parts(ref), *item.get("serves", [])]
+        waiting += [one for one in brings if one not in wanted]
+        wanted |= dict.fromkeys(brings)
+    derived = derive(store)["items"]
+    items = [_record(store, ref, derived.get(ref)) for ref in sorted(wanted, key=_order)]
+    return {"checked_to": store.rev, "items": items}
+
+
+def _record(store: Store, ref: str, found: Json | None) -> Json:
+    item = store.items.get(ref)
+    if item is None:
+        return {"ref": ref, "kind": kind_of(ref), "doubts": doubts(store, ref)}
+    names = {key: person["name"] for key, person in store.people.items()} | {"driver": "the driver"}
+    record: Json = {"ref": ref} | {key: value for key, value in item.items() if key not in BY_CODE}
+    record["state"] = "removed" if item.get("removed") else item.get("status")
+    if found:
+        record |= found | {"why": re.sub(r"\bP[0-9]+\b", lambda key: names[key[0]], found["why"])}
+        for say in ("yes", "no"):
+            words = said(store, ref, say).items()
+            record[say] = [{"name": names[who], "date": entry["on"], "rev": entry["seen"]} for who, entry in words]
+    for key in ("owner", "by", "affects", "waits_on", "without"):
+        if record.get(key):
+            people = record[key]
+            record[key] = [names[one] for one in people] if isinstance(people, list) else names[people]
+    if record.get("notes"):
+        record["notes"] = [note | {"who": names[note["who"]]} for note in record["notes"]]
+    return record | ({"doubts": doubts(store, ref)} if item["kind"] == "answer" else {})
+
+
+def settled(store: Store, epic: str, link: str, day: str) -> str:
+    """The answers an epic rests on, as markdown that can be read without the room; nobody is quoted.
+
+    The epic's state and next step stand above the line `---`, so the part below stays the same when only they move.
+    """
+    store = _unmarked(store)
+    item = store.items[epic]
+    steps = [f"- {ref} {store.items[ref]['title']}" for ref in store.parts(epic)]
+    parts = [
+        f"# Settled answers for {epic}",
+        f"Room: {link}",
+        f"Saved: {day}",
+        f"Checked to: rev {store.rev}",
+        f"Epic state: {state(store, epic)}",
+        f"Next step: {item.get('next') or 'missing'}",
+        "---",
+        f"## {epic} {item['title']}",
+        f"Owner: {store.people[item['owner']]['name'] if item.get('owner') else 'missing'}",
+        f"Result: {item.get('result') or 'missing'}",
+        "\n".join(["Steps:", "", *steps]) if steps else "Steps: none",
+        f"Goal: {store.main['goal']}",
+        "What each person said is in the room, at the rev beside their name.",
+    ]
+    for ref in item["rests_on"]:
+        parts += _titled(store, "##", home(ref)) + _settled_answer(store, ref)
+    return "\n\n".join(part for part in parts if part) + "\n"
+
+
+def _unmarked(store: Store) -> Store:
+    """The store with text that cannot pass for a heading or a labelled line of the saved file."""
+    plain = deepcopy(store)
+    for data in (*plain.items.values(), *plain.people.values(), plain.main):
+        for key in ("title", "name", "goal", "cost", "result", "source"):
+            data |= {key: " ".join(data[key].split())} if data.get(key) else {}
+        if data.get("text"):
+            data["text"] = re.sub(
+                r"(?m)^(\s*)(#|[-=]+[ \t]*$|State:|Doubt:|Source:|The cost:)", r"\1\\\2", data["text"]
+            )
+    return plain
+
+
+def _settled_answer(store: Store, ref: str) -> list[str]:
+    item = store.items.get(ref)
+    doubt = [f"Doubt: {one}" for one in doubts(store, ref)]
+    if item is None or item.get("removed"):
+        return [f"### {ref}", *doubt]
+    cost = f"The cost: {item['cost']}" if item.get("cost") else ""
+    parts = [f"### {ref} {item['title']}", item["text"], cost, f"State: {state(store, ref)}", *doubt]
+    for key in ("for", "against"):
+        for named in item.get(key, []):
+            parts += _titled(store, f"#### {key.capitalize()}:", named)
+
+    def when(who: str, entry: Json) -> str:
+        return f"{store.people[who]['name']}, {entry['on']}, rev {entry['seen']}"
+
+    if yes := said(store, ref, "yes"):
+        parts += ["#### Yes", "\n".join(f"- {when(who, entry)}" for who, entry in yes.items())]
+    if made := agrees(store, ref):
+        without = [f"- Without {store.people[key]['name']}, decided by {when(*made)}" for key in made[1]["for"]]
+        parts += ["#### Decided", "\n".join(without or [f"- Decided by {when(*made)}"])]
+    return parts
+
+
+def _titled(store: Store, mark: str, ref: str) -> list[str]:
+    item = store.items.get(ref)
+    if item is None or item.get("removed"):
+        return [f"{mark} {ref}", f"Not given: {'it is removed' if item else 'the room has no such item'}"]
+    return [f"{mark} {ref} {item['title']}", item["text"], f"Source: {item['source']}" if item.get("source") else ""]
+
+
+# ---- the commands ----
+
+
+def _new(args: argparse.Namespace) -> int:
+    if args.whoami:
+        return _first(args)
+    (args.out / "page").mkdir(parents=True)
+    for name in PAGE_FILES:
+        atomic_write(args.out / "page" / name, _text(PAGE / name))
+    atomic_write(args.out / "declaration.json", json.dumps(DECLARATION, indent=1) + "\n")
+    print(f"page: {args.out.resolve() / 'page'}: publish its {len(PAGE_FILES)} files")
+    print(f"declaration: {args.out.resolve() / 'declaration.json'}: declare it next, whole")
+    print("Then, for a new room only, save the reply that gives the person's id, and make the first store:")
+    print("room new <another folder> --title TITLE --name NAME --whoami <that file>")
+    return 0
+
+
+def _first(args: argparse.Namespace) -> int:
+    person = {"name": args.name, "uid": _whoami(args.whoami), "joined": 0, "left": None, "seen": 0, "on": today()}
+    main: Json = {"form": FORM, "rev": 0, "title": args.title, "goal": "", "goal_agreed": None}
+    main |= {"last": {"items": 0, "yes": 0}, "counts": {"items": 0, "yes": 0, "log": 0}, "people": {"P1": person}}
+    main["drove"] = [{"who": "P1", "from": 0, "to": None, "until": None}]
+    manifest = write_files(args.out, {"room/main": main, "room/derived": derive(Store(main))}, {}, uuid.uuid4().hex)
+    print(f"manifest: {manifest}: 2 documents, one write. Then read the room: {quoted(args.name)} is P1 and drives")
+    return 0
+
+
+def _read(args: argparse.Namespace) -> int:
+    if not READ.fullmatch(args.out.name):
+        raise Refused(
+            f"{quoted(args.out.name)} is no name for a read, which `shown` has to give: call it r1, r2 and on"
+        )
+    if args.out.exists():
+        raise Refused(f"{args.out} is there already, and `shown` may name it: give this read the next number")
+    files = {name: getattr(args, name) for name in COLLECTIONS}
+    texts = {name: None if paths is None else "\n".join(map(_text, paths)) for name, paths in files.items()}
+    store = parse(texts)
+    args.out.mkdir(parents=True)
+    # `room.txt` is written last: a folder that has it is a whole read.
+    for name in reversed(COLLECTIONS):
+        if (text := texts[name]) is not None:
+            atomic_write(args.out / f"{name}.txt", text)
+    no_log = " It has no log, which `room since` needs." if store.log is None else ""
+    print(f"{args.out} is whole: rev {store.rev}, {len(store.items)} items, {len(store.people)} people.{no_log}")
+    return 0
+
+
+def _check(args: argparse.Namespace) -> int:
+    lines, wrong = check(load(args.read), today())
+    print("\n".join(lines))
+    return 1 if wrong else 0
+
+
+def _since(args: argparse.Namespace) -> int:
+    print("\n".join(since(load(args.read), args.person, today())))
+    return 0
+
+
+def _batch(args: argparse.Namespace) -> int:
+    old = load(args.read)
+    try:
+        changes = json.loads(_text(args.changes), object_pairs_hook=_no_key_twice)
+    except json.JSONDecodeError as error:
+        raise Refused(f"{args.changes} is not JSON: {error}") from None
+    if not isinstance(changes, dict):
+        raise Refused(f"{args.changes} holds no JSON object")
+    new, entry = Batch(old, changes, _whoami(args.whoami), args.read.resolve().parent, today()).run()
+    found = documents(old, new, entry)
+    manifest = write_files(args.out, found, old.versions, entry["id"])
+    print(f"manifest: {manifest}: {len(found)} documents, one write. Nothing is in the room until it lands")
+    print(f"rev {entry['rev']} by {new.name(entry['who'])}: {', '.join(entry['changed']) or 'no item changed'}")
+    print("\n".join([*changed_states(old, new), *show_gaps(new)]))
+    return 0
+
+
+def _records(args: argparse.Namespace) -> int:
+    store, asked = load(args.read), list(dict.fromkeys(args.refs))
+    if args.save:
+        epic = store.items.get(asked[0], {})
+        if epic.get("removed") or not epic.get("rests_on"):
+            raise Refused(f"{asked[0]} is no epic of this room that rests on an answer, so there is nothing to save")
+        atomic_write(args.save, settled(store, asked[0], args.link, today()))
+    print(quoted(records(store, asked)))
+    return 0
+
+
+def _no_key_twice(pairs: list[tuple[str, Any]]) -> Json:
+    keys = [key for key, _ in pairs]
+    if doubled := sorted({key for key in keys if keys.count(key) > 1}):
+        raise Refused(f"changes.json has {quoted(doubled)} twice in one object: join the two")
+    return dict(pairs)
+
+
+def _whoami(path: Path) -> str:
+    text = _text(path)
+    try:
+        uid = json.loads(text[text.index("{") : text.rindex("}") + 1]).get("id")
+    except ValueError:
+        uid = None
+    if not isinstance(uid, str) or not UID.fits(uid, {}):
+        raise Refused(f"{path} does not give the person's id: save the server's who-am-I reply there, whole")
+    return uid
+
+
+def _reference(text: str) -> str:
+    if kind_of(text) is None:
+        raise argparse.ArgumentTypeError(f"not a reference: {quoted(text)}")
+    return text
+
+
+def _parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="python -m sy_tools.room")
+    commands = parser.add_subparsers(required=True)
+
+    def command(name: str, run: Callable[[argparse.Namespace], int], about: str) -> argparse.ArgumentParser:
+        made = commands.add_parser(name, help=about)
+        made.set_defaults(run=run)
+        if name not in ("new", "read"):
+            made.add_argument("read", type=Path, help="the folder of a read")
+        return made
+
+    new = command("new", _new, "make the page's files, or with --whoami an empty first store")
+    new.add_argument("out", type=Path)
+    new.add_argument("--title")
+    new.add_argument("--name", help="the person who opens the room, and drives it")
+    new.add_argument("--whoami", type=Path, metavar="FILE")
+    read = command("read", _read, "copy one read into a new folder, once it is whole")
+    read.add_argument("--out", type=Path, required=True, metavar="WORK/rN")
+    read.add_argument("--room", type=Path, nargs="+", required=True, metavar="FILE")
+    read.add_argument("--items", type=Path, nargs="*", default=[], metavar="FILE")
+    read.add_argument("--yes", type=Path, nargs="*", default=[], metavar="FILE")
+    read.add_argument("--log", type=Path, nargs="*", metavar="FILE")
+    command("check", _check, "states, turns, problems and gaps")
+    news = command("since", _since, "what changed since a person's last batch")
+    news.add_argument("--for", dest="person", required=True, metavar="P2")
+    batch = command("batch", _batch, "make the documents of one write")
+    batch.add_argument("changes", type=Path)
+    batch.add_argument("--whoami", type=Path, required=True, metavar="FILE")
+    batch.add_argument("--out", type=Path, required=True)
+    items = command("records", _records, "print items for a plan, and save an epic's answers")
+    items.add_argument("refs", nargs="+", type=_reference, metavar="REF")
+    items.add_argument("--save", type=Path, metavar="FILE")
+    items.add_argument("--link", metavar="URL")
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    """CLI entry point; see the module docstring for the commands and exit codes."""
+    parser = _parser()
+    args = parser.parse_args(argv)
+    if args.run is _new and len({bool(args.title), bool(args.name), bool(args.whoami)}) > 1:
+        parser.error("--title, --name and --whoami go together: they make the first store")
+    one_epic = args.run is _records and [kind_of(ref) for ref in args.refs] == ["epic"]
+    if args.run is _records and (args.save or args.link) and not (args.save and args.link and one_epic):
+        parser.error("--save and --link go together, with one epic")
+    try:
+        return args.run(args)
+    except Refused as error:
+        print("\n".join(["Refused, and nothing was written:", *(f"- {one}" for one in error.lines)]), file=sys.stderr)
+        return 1
+    except (OSError, UnicodeError) as error:
+        print(f"a file cannot be read or written: {error}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

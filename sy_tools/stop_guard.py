@@ -146,7 +146,7 @@ def running_agents(rows: list[dict[str, Any]]) -> list[Launch]:
     for row in rows:
         for agent_id in _ended_by(row):
             launches.pop(agent_id, None)
-        for use, result in results(row, uses):
+        for use, result in _results(row, uses):
             data = _structured(row, result)
             if agent_id := _launched_id(use, data, result):
                 given = use.get("input") or {}
@@ -165,7 +165,7 @@ def denials(rows: list[dict[str, Any]]) -> int:
     return _count_since_launch(
         rows,
         lambda use, result: (
-            use.get("name") == HANDBACK and result.get("is_error") is True and MARKER in text_of(result.get("content"))
+            use.get("name") == HANDBACK and result.get("is_error") is True and MARKER in _text(result.get("content"))
         ),
     )
 
@@ -184,7 +184,7 @@ def stop_blocks(rows: list[dict[str, Any]]) -> int:
     count = 0
     for row in rows:
         text = _content(row)
-        if any(_launched_id(use, _structured(row, result), result) for use, result in results(row, uses)):
+        if any(_launched_id(use, _structured(row, result), result) for use, result in _results(row, uses)):
             count = 0
         elif row.get("type") == "user" and isinstance(text, str) and text.startswith(STOP_FEEDBACK):
             count += MARKER in text
@@ -196,7 +196,7 @@ def _count_since_launch(rows: list[dict[str, Any]], counts: Callable[[dict[str, 
     uses: dict[str, dict[str, Any]] = {}
     count = 0
     for row in rows:
-        for use, result in results(row, uses):
+        for use, result in _results(row, uses):
             if _launched_id(use, _structured(row, result), result):
                 count = 0
             else:
@@ -237,7 +237,7 @@ def _open_commands(rows: list[dict[str, Any]]) -> set[str]:
     live: set[str] = set()
     for row in rows:
         live.difference_update(_ended_by(row))
-        for use, result in results(row, uses):
+        for use, result in _results(row, uses):
             name, data = use.get("name"), _structured(row, result)
             if name == "TaskStop":
                 live.discard(str(data.get("task_id")))
@@ -246,11 +246,11 @@ def _open_commands(rows: list[dict[str, Any]]) -> set[str]:
             elif opened := data.get("backgroundTaskId") or (name == "Monitor" and data.get("taskId")):
                 live.add(str(opened))
             elif name in ("Bash", "Monitor") and not data:
-                live.update(OPENED_TEXT.findall(text_of(result.get("content")))[-1:])
+                live.update(OPENED_TEXT.findall(_text(result.get("content")))[-1:])
     return live
 
 
-def results(row: dict[str, Any], uses: dict[str, dict[str, Any]]) -> list[tuple[dict[str, Any], dict[str, Any]]]:
+def _results(row: dict[str, Any], uses: dict[str, dict[str, Any]]) -> list[tuple[dict[str, Any], dict[str, Any]]]:
     """Each `tool_result` in `row` with the `tool_use` it answers; an assistant row's calls are added to `uses`."""
     content = _content(row)
     blocks = [b for b in content if isinstance(b, dict)] if isinstance(content, list) else []
@@ -268,7 +268,7 @@ def _structured(row: dict[str, Any], result: dict[str, Any]) -> dict[str, Any]:
     data = row.get("toolUseResult")
     if data is None:
         try:
-            data = json.loads(text_of(result.get("content")))
+            data = json.loads(_text(result.get("content")))
         except json.JSONDecodeError:
             return {}
     return data if isinstance(data, dict) else {}
@@ -280,7 +280,7 @@ def _launched_id(use: dict[str, Any], data: dict[str, Any], result: dict[str, An
         return None
     if data:
         return str(data["agentId"]) if data.get("status") == "async_launched" and data.get("agentId") else None
-    launched = LAUNCHED_TEXT.match(text_of(result.get("content")))
+    launched = LAUNCHED_TEXT.match(_text(result.get("content")))
     return launched.group(1) if launched else None
 
 
@@ -299,7 +299,7 @@ def _ended_by(row: dict[str, Any]) -> list[str]:
     if origin.get("kind") == "peer" and origin.get("handback"):
         return [str(origin.get("from"))]
     if origin.get("kind") == "task-notification":
-        notices = NOTIFIED.findall(text_of(attachment.get("prompt") or _content(row)))
+        notices = NOTIFIED.findall(_text(attachment.get("prompt") or _content(row)))
         return [task_id for task_id, notice in notices if _is_end(notice)]
     return []
 
@@ -319,8 +319,7 @@ def _content(row: dict[str, Any]) -> Any:
     return message.get("content") if isinstance(message, dict) else None
 
 
-def text_of(content: Any) -> str:
-    """The text of a message's or a result's content, its parts joined by line breaks; empty when it has none."""
+def _text(content: Any) -> str:
     if isinstance(content, list):
         return "\n".join(str(b.get("text") or "") for b in content if isinstance(b, dict))
     return content if isinstance(content, str) else ""

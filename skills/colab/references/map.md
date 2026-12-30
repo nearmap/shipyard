@@ -26,8 +26,6 @@ Export the room tab as markdown and read the drawing's code from the doc, then r
 
 The node id is the one the room read gives for the drawing. When opening a room, run it after the second batch.
 
-Exit code 2 means it could not read something, and it says what. When it is the map, read the drawing's code in full, with no later call on the map, and run it again. When that fails too, save the code to a file and pass `--rows <file>`. This is yours to fix, not the person's.
-
 Repair each error by starting again at step 1 of the turn.
 
 - Repair the form only. Never make up a state, a yes, its rev or its words.

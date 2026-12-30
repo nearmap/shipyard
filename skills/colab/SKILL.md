@@ -85,6 +85,6 @@ Few words. A person reads the summary; detail and anything for agents goes below
 ## Where next
 
 - No link in the arguments: open a room, per `references/room-turns.md` § Open.
-- A room link, first time in this session: `references/room-turns.md` § Join. This also resumes a room after `/clear`.
+- A room link, first time in this session: `references/room-turns.md` § Join.
 - Two people back different answers: `references/room-turns.md` § When people disagree.
 - Enough is agreed to start: `references/room-turns.md` § Cut epics.

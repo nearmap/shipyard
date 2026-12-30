@@ -86,7 +86,10 @@ REPLY = re.compile(r'^\{"(?:verdict|notesForClaude)"', re.MULTILINE)
 MAX_UNREADABLE = 1000
 # Sorts after every line of the text.
 AFTER_TEXT = sys.maxsize
-READ_AGAIN = "read the map again; if a fresh read fails too, save the map's code to a file and pass --rows"
+READ_AGAIN = (
+    "read the map's code again in full, with no later call on the map; "
+    "if that fails too, save the code to a file and pass --rows"
+)
 NEVER = datetime.max.replace(tzinfo=UTC)
 
 
@@ -98,7 +101,7 @@ class NoMapError(Exception):
 class Problem:
     """One problem: `quote` is the line of the room that `what` is about, when it shows one.
 
-    `rule` names the check, for the ones that `Records.doubts` treats apart.
+    `rule` names the check, for the ones that `Records` treats apart.
     """
 
     line: int
@@ -351,7 +354,8 @@ def _read_fields(item: Item, body: list[tuple[int, str]], room: Room) -> int:
     for line, entry in entries:
         label, value = _label(entry), entry.partition(":")[2].strip()
         if label not in LABELS[item.kind]:
-            room.problems.append(_error(item, "a line in the fields that cannot be read", line, entry))
+            what = "a line in the fields that cannot be read"
+            room.problems.append(_error(item, what, line, entry, rule=f"unread {_bare_label(entry)}"))
             item.unlisted = True
             continue
         if label in item.values and label != "yes":
@@ -373,7 +377,7 @@ def _read_fields(item: Item, body: list[tuple[int, str]], room: Room) -> int:
             if not readable:
                 item.unlisted = True
                 what = f"{label.capitalize()} is not a list of references"
-                room.problems.append(_error(item, what, line, value))
+                room.problems.append(_error(item, what, line, value, rule=f"unread {label}"))
     _report_misplaced(item, body, fields, room)
     first = entries or next(iter(lists), [])
     return first[0][0] if first else AFTER_TEXT
@@ -437,7 +441,7 @@ def _report_misplaced(item: Item, body: list[tuple[int, str]], fields: dict[int,
             what = "a line outside the fields"
         if what:
             item.unlisted = True
-            room.problems.append(_error(item, what, number, entry))
+            room.problems.append(_error(item, what, number, entry, rule=f"unread {above}"))
         elif (references and readable and label == "look again") or (
             item.kind == "answer" and label == "yes" and _read_yes(value, number)
         ):
@@ -1097,7 +1101,7 @@ class Records:
         """
         steps = [f"- {step.ref} {step.title}" for step in self._steps(epic) if not step.removed]
         checked_to = self.room.checked_to
-        _, whole = _read_references(epic.values["rests on"], epic.line)
+        unread = any(problem.rule == "unread rests on" for problem in self.problems[epic.ref])
         parts = [
             f"# Settled answers for {epic.ref}",
             f"Room: {link}",
@@ -1109,7 +1113,7 @@ class Records:
             f"## {epic.ref} {epic.title}",
             f"Owner: {epic.values.get('owner') or 'missing'}",
             f"Result: {epic.values.get('result') or 'missing'}",
-            "" if whole else "Rests on: a part of it cannot be read, so an answer may be missing here.",
+            "Rests on: a part of it cannot be read, so an answer may be missing here." if unread else "",
             "\n".join(["Steps:", "", *steps]) if steps else "Steps: none",
             self.room.goal,
             "What each person said is in the room, at the rev beside their name.",

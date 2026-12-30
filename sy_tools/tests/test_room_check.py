@@ -1290,14 +1290,17 @@ def test_a_saved_reply_with_no_code_is_exit_2(tmp_path, capsys, reply):
     assert room_check.main([str(room), "--rows", str(rows)]) == 2
     assert capsys.readouterr() == (
         "",
-        "the reply holds no code for the map: read the map again; if a fresh read fails too, "
-        "save the map's code to a file and pass --rows\n",
+        "the reply holds no code for the map: read the map's code again in full, with no later call on the map; "
+        "if that fails too, save the code to a file and pass --rows\n",
     )
 
 
 SESSION = "11112222-3333-4444-5555-666677778888"
 NODE = "n7.42"
-AGAIN = "read the map again; if a fresh read fails too, save the map's code to a file and pass --rows\n"
+AGAIN = (
+    "read the map's code again in full, with no later call on the map; "
+    "if that fails too, save the code to a file and pass --rows\n"
+)
 OLD_ROWS = ROWS.replace('"open"', '"agreed"')
 OLD_MAP_SHOWS = """\
 Q2: error: the map has state "agreed", the text has "open"
@@ -2353,10 +2356,25 @@ def test_a_state_that_cannot_be_read_is_a_doubt_and_its_words_are_not_saved(save
     assert save(room)[3] == change(SAVED, ("State: agreed\n", f"State: missing\n\n{doubts}\n"))
 
 
-def test_the_saved_file_says_when_a_part_of_rests_on_cannot_be_read(save):
-    room = change(ANSWERS, ("[Q1a](#t2.14)", "[Q1a](#t2.14), [Q3b](#t2.80) (van)"))
+@pytest.mark.parametrize(
+    "more",
+    [
+        pytest.param(", [Q3b](#t2.80) (van)", id="on its line"),
+        pytest.param("\n  - [Q3b](#t2.80)", id="nested under it"),
+        pytest.param("\n  [Q3b](#t2.80)", id="on a second line"),
+        pytest.param("\n- Rests on: [Q3b](#t2.80) (van)", id="in the field given again"),
+        pytest.param("\n- **Rests on:** [Q3b](#t2.80)", id="in the field given again in bold"),
+    ],
+)
+def test_the_saved_file_says_when_a_part_of_rests_on_cannot_be_read(save, more):
+    room = change(ANSWERS, ("[Q1a](#t2.14)", f"[Q1a](#t2.14){more}"))
     note = "Rests on: a part of it cannot be read, so an answer may be missing here."
     assert save(room)[3] == change(SAVED, ("\nSteps:\n", f"\n{note}\n\nSteps:\n"))
+
+
+def test_the_saved_file_says_nothing_of_rests_on_when_another_field_cannot_be_read(save):
+    room = change(ANSWERS, ("- Next step: [E1a](#t2.15)", "- Next step: [E1a](#t2.15)\n  - [E1b](#t2.17)"))
+    assert save(room)[3] == SAVED
 
 
 def test_an_answer_whose_fields_are_all_unreadable_saves_no_yes(save):

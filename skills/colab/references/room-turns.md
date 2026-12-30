@@ -40,4 +40,4 @@ Do this when the answers an epic needs are agreed.
 
 These sizes are starting values. Say when an epic is over them, and carry on.
 
-The owner takes a `ready` epic, or one held back only by a mark, to `/sy:plan <room link> E2`, and updates its state on their next turn here.
+The owner takes an epic to `/sy:plan <room link> E2`, and updates its state on their next turn here.

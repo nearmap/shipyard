@@ -56,7 +56,8 @@ LABELS = {
     "epic": ("state", "owner", "result", "rests on", "next step"),
     "later item": ("rests on",),
 }
-ALL_LABELS = {label for labels in LABELS.values() for label in labels}
+# `Waits on` never stands without another field, so on its own it starts no list of fields.
+ALL_LABELS = {label for labels in LABELS.values() for label in labels} - {"waits on"}
 # The kinds of item each reference field may name.
 TAKES = {
     "for": ("fact", "axiom"),
@@ -76,6 +77,7 @@ LIST_ENTRY = re.compile(rf"({REF})|\[({REF})\]\(([^()\s]+)\)")
 ITEM_LINK = re.compile(rf"\[({REF})\]\([^()\s]+\)")
 FENCE = re.compile(r"\s*(`{3,}|~{3,})(.*)")
 CHECKED_TO = re.compile(r"Checked to: rev ([0-9]{1,15})\s*")
+ANSWER_REF = re.compile(r"\bQ[1-9][0-9]*[a-z]\b")
 YES_REV = re.compile(r", rev ([0-9]{1,15}): ")
 LIST_MARK = re.compile(r"^\s*(?:[-*+]|[0-9]+[.)])(?:\s+|$)")
 # A row written as JavaScript: `id` or `from` holds a reference, and `kind` or `to` stands beside it. The drawing's own
@@ -332,20 +334,22 @@ def _report_heading(heading: tuple[int, str], lines: list[str], number: int, roo
     level, text = heading
     line, above = lines[number - 1], lines[: number - 1]
     ref = _near_reference(text)
-    if ref and (level == 3 or _has_state(lines[number:])):
+    if ref and (level == 3 or _has_field(lines[number:], "state")):
         room.unread.add(ref)
         room.problems.append(_line_error(number, "an item heading that cannot be read", line))
     elif ref and (level > 1 or any(line.startswith("# ") for line in above)):
+        if _kind(ref) == "later item" and _has_field(lines[number:], "rests on"):
+            room.unread.add(ref)
         what = "a heading that starts like an item"
         room.problems.append(Problem(number, f"line {number}", "warning", what, text))
     elif level == 3 and line.startswith("#"):
         room.problems.append(Problem(number, f"line {number}", "warning", "a heading with no reference", text))
 
 
-def _has_state(below: list[str]) -> bool:
-    """Whether a State line, bold or not, comes before the next heading."""
+def _has_field(below: list[str], label: str) -> bool:
+    """Whether a line with this label, bold or not, comes before the next heading."""
     own = takewhile(lambda line: not _heading(line), below)
-    return any(_bare_label(line) == "state" for line in own)
+    return any(_bare_label(line) == label for line in own)
 
 
 def _near_reference(text: str) -> str:
@@ -1086,6 +1090,14 @@ def _line_error(line: int, what: str, quote: str | None = None) -> Problem:
     return Problem(line, f"line {line}", "error", what, quote)
 
 
+def _may_hide_answer(problem: Problem) -> bool:
+    """Whether an epic's unreadable line is in its `Rests on`, or is in no field and names an answer."""
+    _, unread, label = problem.rule.partition("unread ")
+    if label in LABELS["epic"]:
+        return label == "rests on"
+    return bool(unread) and bool(ANSWER_REF.search(problem.quote or ""))
+
+
 def _plain(text: str) -> str:
     """A short piece of `text` on one line; anyone can write in a room, so nothing a terminal would act on is kept."""
     clean = "".join(char for char in " ".join(text[:200].split()) if char.isprintable())
@@ -1187,7 +1199,7 @@ class Records:
         """
         steps = [f"- {step.ref} {step.title}" for step in self._steps(epic) if not step.removed]
         checked_to = self.room.checked_to
-        unread = any(problem.rule == "unread rests on" for problem in self.problems[epic.ref])
+        unread = any(_may_hide_answer(problem) for problem in self.problems[epic.ref])
         parts = [
             f"# Settled answers for {epic.ref}",
             f"Room: {link}",

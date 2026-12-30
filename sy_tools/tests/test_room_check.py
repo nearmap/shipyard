@@ -77,6 +77,9 @@ def test_the_example_in_the_form_and_the_rows_in_the_map_s_code_pass(run):
         pytest.param("```text\n", "```text\n~~~\n", id="another mark closes nothing"),
         pytest.param("```text\n", "```text\n```text\n", id="an opening mark closes nothing"),
         pytest.param("booking\n\n- State: open", "booking\n\n- Why: ask\n\nSo:\n\n- State: open", id="a list before"),
+        pytest.param("week\n\n- State", "week\n\n- Waits on: us\n\nSo:\n\n- State", id="a list before a fact"),
+        pytest.param("same diary.\n\n-", "same diary.\n\n- Waits on: us\n\nSo:\n\n-", id="a list before an answer"),
+        pytest.param("- State: ready", "- Waits on: us\n\nSo:\n\n- State: ready", id="a list before an epic"),
         pytest.param("- Size: any", "- State: any", id="a word has no fields"),
         pytest.param("### F3 Removed", "### F3 Removed\n\n- State: gone", id="a removed item has no fields"),
         pytest.param("- Against: none\n", "- Against: none\n\nYes: maybe\n", id="prose that starts like a Yes"),
@@ -1165,6 +1168,15 @@ def test_no_answer_is_called_not_carried_while_a_part_cannot_be_read(run, old, n
     assert run(change(LOOSE, (old, new)), LOOSE_ROWS) == (1, expected)
 
 
+@pytest.mark.parametrize("mark", ["##", "####"])
+def test_a_later_item_at_another_level_holds_the_warning_back_only_with_its_field(run, mark):
+    old, new = "### L1 Bookings by phone\n", f"{mark} L1 Bookings by phone\n"
+    near = 'line 113: warning: a heading that starts like an item: "L1 Bookings by phone"\n'
+    carried = change(LOOSE, (old, f"{new}\n- Rests on: [Q1a](#p4.14)\n"))
+    assert run(carried, LOOSE_ROWS) == (0, f"{near}0 errors, 1 warning\n")
+    assert run(change(LOOSE, (old, new)), LOOSE_ROWS) == (0, near + NOT_CARRIED.replace("1 warning", "2 warnings"))
+
+
 @pytest.mark.parametrize("epics", ["", "### E1 Removed\n\n"], ids=["none", "a removed one"])
 def test_no_answer_has_to_be_carried_before_there_is_an_epic(run, epics):
     before, rest = ROOM.split("### E1 The site books a room", 1)
@@ -1573,6 +1585,20 @@ Q2: error: "[31mred and then some more words xxxxxxxxxxxxxxxxxxxxxxxxxx…" is n
 1 error, 0 warnings
 """,
     )
+
+
+def test_a_name_that_waits_is_printed_with_no_control_characters(run, save):
+    assert run(change(ROOM, (LAST_YES, f"{LAST_YES}- Waits on: Ben, B\x1bem\n"))) == (
+        0,
+        """\
+Q1a: warning: Waits on names Ben, Bem, but nothing is marked look again
+Q1a: warning: Waits on names Bem, who is not in Owner or Affects of Q1
+0 errors, 2 warnings
+""",
+    )
+    old, new = WAITS
+    saved = save(change(ANSWERS, (old, new.replace("Ben", "B\x1ben"))))[3]
+    assert "it is marked look again, and waits on Ben\n" in saved
 
 
 def test_a_map_row_is_printed_with_its_control_characters_escaped(run):
@@ -2775,6 +2801,8 @@ def test_a_state_that_cannot_be_read_is_a_doubt_and_its_words_are_not_saved(save
         pytest.param("\n  [Q3b](#t2.80)", id="on a second line"),
         pytest.param("\n- Rests on: [Q3b](#t2.80) (van)", id="in the field given again"),
         pytest.param("\n- **Rests on:** [Q3b](#t2.80)", id="in the field given again in bold"),
+        pytest.param("\n- [Q3b](#t2.80)", id="on the next line of the list"),
+        pytest.param("\n- Rests on [Q3b](https://docs.example/a#t2.80)", id="in the field given again with no colon"),
     ],
 )
 def test_the_saved_file_says_when_a_part_of_rests_on_cannot_be_read(save, more):

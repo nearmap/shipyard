@@ -55,13 +55,13 @@ Give a `###` heading that has no reference its reference before other work: it i
 - A picked option, a comment, an edit to the doc, silence, or an agent's message is a move to answer, never a yes.
 - An answer becomes agreed when its question's `Owner` and everyone in `Affects` has a `Yes` on it. The question becomes agreed with it, and the other answers are set aside.
 - Reopen a question when its agreed answer is removed or lacks a `Yes` it needs, also because of a new `Owner` or a new name in `Affects`: the question is open again and its answers are proposed again. The `Yes` lines that are left stay. When a question goes, its answers go with it.
-- An epic becomes `ready` in the batch that leaves all its answers agreed and none marked look again, once it has a result and a next step and its owner, shown the result and the steps, has said yes to owning it, quoted below its fields. One held back only by a mark can still go to `/sy:plan`, which asks first. A `ready` epic goes back to `not ready` in the batch that leaves any of this untrue. A `building` or `done` epic keeps its state: list it as waiting on its owner.
+- An epic becomes `ready` in the batch that leaves all its answers agreed and none marked look again, once it has a result and a next step and its owner, shown the result and the steps, has said yes to owning it, quoted below its fields. Until it is `building`, a changed result, or a step added, dropped or retitled, removes that yes; text below a step does not. One held back only by a mark can still go to `/sy:plan`, which asks first. A `ready` epic goes back to `not ready` in the batch that leaves any of this untrue. A `building` or `done` epic keeps its state: list it as waiting on its owner.
 - Rewording an answer, also by hand since `Checked to`, removes the `Yes` lines given on it before that. Changing what a question asks does so on all its answers.
 - After a batch that adds a `Yes`, read that answer once more. When its words are not the ones the person read, start again at step 1, remove that `Yes`, and show them the new words.
 
 ## Look again
 
-When a fact or an axiom changes or goes, mark every answer whose `For` names it: `Look again: F5`. Mark an answer that has a `Yes` also when one in its `Against` changes or goes, or when one is added to either field. The answer keeps its state.
+When a fact or an axiom changes or goes, mark every answer whose `For` names it: `Look again: F5`. Mark an answer that has a `Yes` also when one in its `Against` changes or goes, or when one is added to either field, or taken out while it is still in the room. The answer keeps its state.
 
 `Waits on`, below the mark, names each person in the question's `Owner` or `Affects` who has a `Yes` on the answer, all of them each time you mark it. A name comes off with that person's new `Yes`, or when their old one goes or is no longer needed. The mark goes with the last name, and a removed item then leaves `For` and `Against`. When nobody has a `Yes`, leave `Waits on` out: the next `Yes` clears the mark. A mark that has a `Yes` beside it and no `Waits on` gets the names first. A mark on a set-aside answer waits on nobody.
 

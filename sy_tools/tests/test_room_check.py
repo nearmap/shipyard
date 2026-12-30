@@ -2811,8 +2811,15 @@ def test_the_saved_file_says_when_a_part_of_rests_on_cannot_be_read(save, more):
     assert save(room)[3] == change(SAVED, ("\nSteps:\n", f"\n{note}\n\nSteps:\n"))
 
 
-def test_the_saved_file_says_nothing_of_rests_on_when_another_field_cannot_be_read(save):
-    room = change(ANSWERS, ("- Next step: [E1a](#t2.15)", "- Next step: [E1a](#t2.15)\n  - [E1b](#t2.17)"))
+@pytest.mark.parametrize(
+    "more",
+    [
+        pytest.param("\n  - [E1b](#t2.17)", id="in another field"),
+        pytest.param("\n- a note", id="that names no answer"),
+    ],
+)
+def test_the_saved_file_says_nothing_of_rests_on_for_a_line_that_hides_no_answer(save, more):
+    room = change(ANSWERS, ("- Next step: [E1a](#t2.15)", f"- Next step: [E1a](#t2.15){more}"))
     assert save(room)[3] == SAVED
 
 

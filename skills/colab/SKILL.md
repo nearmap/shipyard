@@ -61,7 +61,7 @@ Give a `###` heading that has no reference its reference before other work: it i
 
 ## Look again
 
-When a fact or an axiom changes or goes, mark every answer whose `For` names it: `Look again: F5`. Mark an answer that has a `Yes` also when one in its `Against` changes or goes, or when one is added to either field, or taken out while it is still in the room. The answer keeps its state.
+When a fact or an axiom changes or goes, mark every answer whose `For` names it, or did at `Checked to`: `Look again: F5`. Mark an answer that has a `Yes` also when one in its `Against`, now or then, changes or goes, or when one is added to either field, or taken out while it is still in the room. The answer keeps its state.
 
 `Waits on`, below the mark, names each person in the question's `Owner` or `Affects` who has a `Yes` on the answer, all of them each time you mark it. A name comes off with that person's new `Yes`, or when their old one goes or is no longer needed. The mark goes with the last name, and a removed item then leaves `For` and `Against`. When nobody has a `Yes`, leave `Waits on` out: the next `Yes` clears the mark. A mark that has a `Yes` beside it and no `Waits on` gets the names first. A mark on a set-aside answer waits on nobody.
 

@@ -55,7 +55,7 @@ export default () => {
     const height = 84 + 54 * Math.max(rows, right.length);
     return <svg viewBox={`0 0 760 ${height}`} role='img' aria-label='Questions, answers and what rests on them' fontSize='12'>
       <text data-claude-text-id='title' x='12' y='22' fontSize='16' fontWeight='600' fill='var(--cds-text-primary)'>What rests on what</text>
-      <text data-claude-text-id='hint' x='12' y='42' fill='var(--cds-text-secondary)'>Select a box to see what it rests on; select it again to go back. Dashed red counts against. Blue border: agreed. Red border: look again.</text>
+      <text data-claude-text-id='hint' x='12' y='42' fill='var(--cds-text-secondary)'>Select a box to see what it rests on, and again to go back. Dashed red: against. Blue box: agreed. Red box: look again.</text>
       <text data-claude-text-id='c1' x='12' y='62' fill='var(--cds-text-secondary)'>Questions</text>
       <text data-claude-text-id='c2' x='246' y='62' fill='var(--cds-text-secondary)'>Answers</text>
       {mine.length ? <text data-claude-text-id='c3-facts' x='556' y='62' fill='var(--cds-text-secondary)'>Facts and axioms behind it</text> : <text data-claude-text-id='c3-epics' x='556' y='62' fill='var(--cds-text-secondary)'>Epics</text>}

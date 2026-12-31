@@ -653,7 +653,7 @@ def test_the_form_names_every_field_with_its_type_and_whether_it_is_required():
     assert "`approved_by`" not in bail and "`base_version`" not in bail, "a bail has neither"
     assert "`sources`" in bail
     with pytest.raises(ValueError, match="kind: must be one of spec, bail"):
-        records.form_text("plan")
+        records.form_text("roadmap")
 
 
 def test_the_form_says_once_what_holds_for_every_field_and_writes_a_plain_object_on_its_own_line():

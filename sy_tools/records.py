@@ -35,6 +35,8 @@ from pydantic import (
 from pydantic_core import CoreSchema, PydanticCustomError, core_schema
 import yaml
 
+from . import plan_page
+
 SCHEMA_ID = "shipyard.record.v1"
 """The `schema` value that makes a fenced JSON block a record of this shape."""
 
@@ -844,6 +846,94 @@ def _manifest_printed(body: MvpManifestBody) -> str:
     )
 
 
+# --- An epic's plan -------------------------------------------------------------------------------------------------
+
+FileName = Annotated[
+    Line,
+    _Shape(re.compile(r"[^\s/\\]+").fullmatch, "a file's name without its folder and without a space", "file name"),
+]
+
+
+class PlanDecision(Strict):
+    decision: Line
+    why: Line
+    by: Literal["person", "agent"] | None
+    ref: Url | None
+
+
+class RoomAnswers(Strict):
+    file: FileName
+    state: Literal["saved", "missing", "out of date"]
+
+
+class _PlanParts(Strict):
+    """What a plan's comment holds beside the plan file."""
+
+    decisions: list[PlanDecision] = Field(
+        description="Each one still in force; `by` is null when not recorded, and `ref` links to where it was settled"
+    )
+    not_in_room: list[Line] = Field(default=[], description="`<id>: <what is true>` for each finding the room lacks")
+    answers: RoomAnswers | None = Field(default=None, description="The room's saved answers; null only without a room")
+
+
+class PlanFields(_PlanParts):
+    """What a caller gives for a plan. `plan_record.with_plan` reads the file."""
+
+    plan_file: Line = Field(description="The plan file's whole path; `plan-page --help` names what it holds")
+
+
+class _ReadTask(BaseModel):
+    title: str
+    state: str
+    url: str | None = None
+
+
+class _ReadPlan(BaseModel):
+    """The part of a stored plan that a reader needs. The rest may be of a newer form of the plan file."""
+
+    checkpoint: Version
+    tasks: list[_ReadTask]
+
+
+def _readable(plan: dict[str, Any], info: ValidationInfo) -> dict[str, Any]:
+    # A writer has a context, and `plan_record.checked` holds it to all of the plan page's own rules.
+    if not info.context:
+        _, faults = _validated(_ReadPlan, plan, reading=True)
+        if faults:
+            raise PydanticCustomError("plan", "{says}", {"says": "; ".join(faults)})
+    return plan
+
+
+class PlanBody(_PlanParts):
+    """An epic's whole current plan: the plan file as it was when it was posted, and what stands beside it."""
+
+    plan: Annotated[dict[str, Any], AfterValidator(_readable)]
+
+
+def _checkpoint_number(fields: Mapping[str, Any]) -> int | None:
+    """The number that a plan gives itself, from fields that may be wrong in any way."""
+    plan = fields.get("plan")
+    number = plan.get("checkpoint") if isinstance(plan, Mapping) else None
+    return number if type(number) is int and number > 0 else None
+
+
+def _plan_printed(body: PlanBody) -> str:
+    def settled(one: PlanDecision) -> str:
+        return f"{_SETTLED[one.by]}, see {_inline(one.ref)}" if one.ref else _SETTLED[one.by]
+
+    done = [_inline(task["id"]) for task in body.plan["tasks"] if task["state"] == plan_page.DONE]
+    decisions = [f"- {_inline(one.decision)}: {_inline(one.why)} ({settled(one)})" for one in body.decisions]
+    # The last release looks for these words. Each its own paragraph, as a rich-text tracker joins plain lines.
+    parts = [
+        f"Plan checkpoint: {body.plan['checkpoint']}",
+        f"Done and read: {', '.join(done) or 'none'}",
+        _titled("Decisions in force", decisions),
+        "\n".join(f"- Not in the room yet: {_inline(one)}" for one in body.not_in_room),
+        f"Room answers: {_code(body.answers.file)}, {body.answers.state}" if body.answers else "",
+    ]
+    return "\n\n".join(part for part in parts if part)
+
+
 # --- The kinds ------------------------------------------------------------------------------------------------------
 
 
@@ -904,6 +994,14 @@ class Kind:
     """Whether its state stands in a block of its own, so that an entry counts without a record."""
     carries: str | None = None
     """For a ledger, whose entry says in `follows` which one it was built on: what that one hands to the next."""
+    asked: type[BaseModel] | None = None
+    """The fields as a caller gives them, where code makes the body from those."""
+    numbered: Callable[[Mapping[str, Any]], int | None] | None = None
+    """For a kind whose body says its version: that version, from the raw body."""
+    speaks: Callable[[Any], str] | None = None
+    """For a kind whose open part code prints from the body, its heading first. Then `human` may be empty."""
+    large: str | None = None
+    """For a kind whose data can fill a comment: how to shorten it. The data has no indent, and may stay out at need."""
 
     @property
     def single(self) -> bool:
@@ -1040,6 +1138,23 @@ KINDS: dict[str, Kind] = {
             by_hand=None,
             tool="pr_comment",
         ),
+        Kind(
+            name="plan",
+            model=PlanBody,
+            title="# Current plan (checkpoint {version}, <date>)",
+            strict=re.compile(r"#[ \t]+Current plan \(checkpoint (?P<version>\d+)(?:, [^()]*)?\)[ \t]*"),
+            loose=re.compile(r"#{1,6}[ \t]+Current plan \(checkpoint (?P<version>\d+)"),
+            printed=_plan_printed,
+            by_hand="`Plan checkpoint: <n>`, `Done and read: <every done child so far>`, each decision in force with "
+            "its reason, `Not in the room yet: <id>: <what is true>`, and the answers file's name or that it is "
+            "missing or out of date, each on a line of its own; `human` is `checkpoint.md`, unchanged",
+            versioned=True,
+            approvable=True,
+            asked=PlanFields,
+            numbered=_checkpoint_number,
+            speaks=lambda body: plan_page.checkpoint(body.plan),
+            large="Shorten the texts in the plan file, and never split the plan.",
+        ),
     )
 }
 
@@ -1127,6 +1242,9 @@ class Draft(Strict):
     @property
     def version(self) -> int | None:
         """The version this save makes, or None for a kind without one."""
+        numbered = KINDS[self.kind].numbered
+        if numbered and self.base_version is None:
+            return numbered(self.fields.model_dump())
         return (self.base_version or 0) + 1 if KINDS[self.kind].versioned else None
 
     @property
@@ -1199,7 +1317,9 @@ def mark_of(given: object) -> Mark | None:
     if kind is None or not isinstance(given, Mapping):
         return None
     if kind.versioned:
-        base = given.get("base_version")
+        base, body = given.get("base_version"), given.get("fields")
+        if kind.numbered and base is None:
+            return Mark(version=kind.numbered(body) if isinstance(body, Mapping) else None)
         return Mark(version=(base or 0) + 1) if base is None or type(base) is int else None
     if kind.single:
         return Mark()
@@ -1212,7 +1332,21 @@ def advice(checked: Draft) -> list[str]:
     """What fits the form and is likely to be missed later, for the one who saves it."""
     if checked.kind == "run" and all(source.what != "spec" for source in checked.sources):
         return ["`sources` names no `spec`, so nobody gets from this run to the plan it built."]
-    return []
+    return _plan_advice(checked) if checked.kind == "plan" else []
+
+
+def _plan_advice(checked: Draft) -> list[str]:
+    body, said = cast(PlanBody, checked.fields), []
+    if checked.base_version is None and checked.version != 1:
+        said.append(
+            f"No `base_version`: the Epic's record starts at the plan's own number, {checked.version}. Nothing to do."
+        )
+    if body.plan.get("room") and body.answers is None:
+        said.append(
+            "The plan has a `room` and `answers` is null, so a spec cannot tell whether the saved answers are good: "
+            "name their file and its state."
+        )
+    return said
 
 
 def new_record(
@@ -1279,15 +1413,16 @@ class Halves(NamedTuple):
 def compose(record: Record, human: str, agent_detail: str) -> Halves:
     """The whole comment's text around the caller's own: the heading and its lines, the printed fields, the data block.
 
-    `agent_detail` may be empty. The data block ends the second half. Raises `ValueError` when `human` is empty or
-    opens with another heading of the kind.
+    `agent_detail` may be empty, and `human` where the kind `speaks`. The data block ends the second half. Raises
+    `ValueError` when another kind's `human` is empty, and when it opens with another heading of the kind.
     """
     kind = KINDS[record.kind]
     text = without_heading(human, record.kind, record.version, record.name)
-    if not text:
+    heading, _, said = kind.speaks(record.body).partition("\n") if kind.speaks else ("", "", "")
+    if not text and not said:
         raise ValueError("human: is empty, and a person reads this part")
     # Each its own paragraph: a rich-text tracker joins plain lines that follow each other.
-    top = [kind.heading(record.version, record.name)]
+    top = [heading or kind.heading(record.version, record.name)]
     replaced = sorted({entry.version for entry in record.replaces})
     if replaced:
         top.append(f"Supersedes: {', '.join(f'v{version}' for version in replaced)}")
@@ -1295,12 +1430,15 @@ def compose(record: Record, human: str, agent_detail: str) -> Halves:
     if record.approved:
         top.append(f"Approved by {record.approved.by}, as the agent reports.")
     half = [kind.printed(record.body), agent_detail.strip(), *kind.closing(record), block(record)]
-    return Halves("\n\n".join([*top, text]), "\n\n".join(part for part in half if part))
+    # What code prints comes last: it ends in lists under headings of their own, which the caller's text is no part of.
+    open_part = [*top, text, said.strip()]
+    return Halves(*("\n\n".join(part for part in parts if part) for parts in (open_part, half)))
 
 
 def block(record: Record) -> str:
     """`record` as the fenced JSON block that a comment ends with."""
-    data = json.dumps(record.model_dump(by_alias=True), ensure_ascii=False, indent=2)
+    shape: dict[str, Any] = {"separators": (",", ":")} if KINDS[record.kind].large else {"indent": 2}
+    data = json.dumps(record.model_dump(by_alias=True), ensure_ascii=False, **shape)
     # In JSON a `<` stands only inside a string, and there no tag of the comment may be opened or closed.
     return f"```json\n{data.replace('<', r'\u003c')}\n```"
 
@@ -1318,10 +1456,11 @@ def form_text(kind: str) -> str:
     if not owner.approvable:
         unused.add("approved_by")
     around["properties"] = {name: prop for name, prop in around["properties"].items() if name not in unused}
-    fields = owner.model.model_json_schema()
+    fields = (owner.asked or owner.model).model_json_schema()
+    spoken = ", and the text for a person below it: `human` may be empty" if owner.speaks else ""
     return "\n".join(
         [
-            f"Heading, which code writes: {owner.title.format(version='<N>', name='<id>')}",
+            f"Heading, which code writes: {owner.title.format(version='<N>', name='<id>')}{spoken}",
             "`fields`, all required but those with a default; one line for each text; [] or null for none:"
             if owner.model.model_fields
             else "`fields`: none",
@@ -1471,6 +1610,8 @@ def _fitting(kind: Kind, data: Mapping[str, Any]) -> tuple[Record | None, list[s
             faults.append(f"version: a {kind.name} has {'a' if kind.versioned else 'no'} version")
         if record.name != kind.named(body):
             faults.append("name: is not the one in the body")
+        if kind.numbered and record.version != kind.numbered(body.model_dump()):
+            faults.append("version: is not the one in the body")
         if record.approved and not kind.approvable:
             faults.append(f"approved: a {kind.name} is not approved by anybody")
     return (None if faults else record), faults

@@ -191,6 +191,20 @@ class _Recorder:
         self.calls.append(("get_issue", (issue,), kwargs))
         return self.issue if self.issue is not None else {"verb": "get_issue"}
 
+    async def read_comments(self, issue: str) -> dict:
+        """The wired issue's own thread, in the shape both adapters answer. Without one it fails."""
+        self.calls.append(("read_comments", (issue,), {}))
+        assert self.issue is not None, "this test reads a comment thread, so give the recorder an issue"
+        return {
+            "issue": self.issue.get("ref") or self.issue["id"],
+            "comments": [{"url": "", "edited": None, **comment} for comment in self.issue["comments"]],
+            "comments_truncated": self.issue.get("comments_truncated", False),
+        }
+
+    def as_read(self, body: str) -> str:
+        """The body itself, as on a tracker that keeps Markdown; not `async`, which `__getattr__` would give."""
+        return body
+
     def __getattr__(self, verb: str):
         async def record(*args: Any, **kwargs: Any) -> dict:
             self.calls.append((verb, args, kwargs))

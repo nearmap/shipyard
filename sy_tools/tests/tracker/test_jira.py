@@ -609,6 +609,7 @@ async def test_get_issue_reads_canonical_fields_markdown_and_only_the_blockers(c
     assert calls[1]["url"].startswith(f"{BASE}/issue/PROJ-7/comment?maxResults="), calls[1]["url"]
     assert set(full) == {
         "id",
+        "ref",
         "title",
         "body",
         "status",
@@ -644,6 +645,187 @@ async def test_get_issue_reads_canonical_fields_markdown_and_only_the_blockers(c
         "created": "2026-07-30T00:00:00.000+0000",
     }, f"the comment shape is part of the frozen contract: {full['comments']}"
     assert comment["body"].strip() == "Body line.", "comment bodies cross this seam as Markdown"
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("asked", ["proj-7", "OLD-3"], ids=["lower-case", "the-key-before-a-move"])
+async def test_every_name_of_an_issue_reads_as_the_key_jira_gives_it(credentials, monkeypatch, asked):
+    _transport(monkeypatch, ISSUE, THREAD, ISSUE, THREAD)
+
+    full = await adapter.JiraAdapter().get_issue(asked)
+    read = await adapter.JiraAdapter().read_comments(asked)
+
+    assert (full["id"], full["ref"], read["issue"]) == (asked, "PROJ-7", "PROJ-7")
+
+
+def _said(*numbers: int, **page: Any) -> dict:
+    """A page of comments numbered in the order they were posted, plus the counters Jira sends with it."""
+    comments = [{"id": str(n), "created": "2026-07-30T00:00:00.000+0000", "body": None} for n in numbers]
+    return {"comments": comments, **page}
+
+
+def _starts(calls: list[dict]) -> list[str]:
+    """The `startAt` of each comment read, after the one read of the issue."""
+    return [call["url"].partition("startAt=")[2].partition("&")[0] for call in calls[1:]]
+
+
+@pytest.mark.anyio
+async def test_read_comments_gives_the_whole_shape(credentials, monkeypatch):
+    stored = {**THREAD["comments"][0], "updated": "2026-07-31T00:00:00.000+0000"}
+    bare = {"id": "20002", "author": None, "created": "2026-08-01T00:00:00.000+0000", "body": None}
+    calls = _transport(monkeypatch, ISSUE, {"comments": [stored, bare], "startAt": 0, "total": 2})
+
+    read = await adapter.JiraAdapter().read_comments("PROJ-7")
+
+    assert [c["url"] for c in calls] == [
+        "https://example.atlassian.net/rest/api/3/issue/PROJ-7?fields=summary",
+        "https://example.atlassian.net/rest/api/3/issue/PROJ-7/comment?startAt=0&maxResults=100&orderBy=created",
+    ]
+    read["comments"][0]["body"] = read["comments"][0]["body"].strip()
+    assert read == {
+        "issue": "PROJ-7",
+        "comments": [
+            {
+                "id": "20001",
+                "url": "https://example.atlassian.net/browse/PROJ-7?focusedCommentId=20001",
+                "author": "Ship Bot",
+                "created": "2026-07-30T00:00:00.000+0000",
+                "edited": True,
+                "body": "Body line.",
+            },
+            {
+                "id": "20002",
+                "url": "https://example.atlassian.net/browse/PROJ-7?focusedCommentId=20002",
+                "author": "",
+                "created": "2026-08-01T00:00:00.000+0000",
+                "edited": None,
+                "body": "",
+            },
+        ],
+        "comments_truncated": False,
+    }
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("pages", "count", "starts", "truncated"),
+    [
+        ([_said(*range(100), total=100), _said(total=100)], 100, ["0", "100"], False),
+        # one comment is posted while the first page is on its way
+        ([_said(*range(100), total=130), _said(*range(100, 131), total=131)], 131, ["0", "100"], False),
+        ([_said(*range(100), total=130), _said(*range(99, 130), total=130)], 130, ["0", "100"], False),
+        # one is deleted, so the second page starts one comment too late
+        ([_said(*range(100), total=130), _said(*range(101, 130), total=129)], 129, ["0", "100"], True),
+        # the server gives 50 at most, with and without a total
+        ([_said(*range(50), total=70), _said(*range(50, 70), total=70)], 70, ["0", "50"], False),
+        ([_said(*range(50)), _said(*range(50, 70)), _said()], 70, ["0", "50", "70"], False),
+        ([_said(*range(230), total=230), _said(total=230)], 230, ["0", "230"], False),
+        ([_said(1, 2, total=5), _said(total=5)], 2, ["0", "2"], True),
+        ([_said(total=0)], 0, ["0"], False),
+        # the server ignores `startAt`: the same page again
+        ([_said(*range(100), total=250)], 100, ["0", "100"], True),
+        ([_said(*range(100))], 100, ["0", "100"], True),
+    ],
+    ids=[
+        "exactly-one-full-page",
+        "one-arrives",
+        "one-repeats",
+        "one-is-deleted",
+        "smaller-pages",
+        "smaller-pages-no-total",
+        "all-at-once",
+        "fewer-than-counted",
+        "none",
+        "no-paging",
+        "no-paging-no-total",
+    ],
+)
+async def test_read_comments_reads_every_page_and_says_when_one_may_be_missing(
+    credentials, monkeypatch, pages, count, starts, truncated
+):
+    calls = _transport(monkeypatch, ISSUE, *pages)
+
+    read = await adapter.JiraAdapter().read_comments("PROJ-7")
+
+    ids = [int(c["id"]) for c in read["comments"]]
+    assert len(ids) == count and ids == sorted(set(ids)), "each comment once, oldest first"
+    assert (_starts(calls), read["comments_truncated"]) == (starts, truncated)
+
+
+@pytest.mark.anyio
+async def test_read_comments_stops_after_fifty_pages(credentials, monkeypatch):
+    pages = [_said(*range(n * 100, n * 100 + 100), total=9000) for n in range(60)]
+    calls = _transport(monkeypatch, ISSUE, *pages)
+
+    read = await adapter.JiraAdapter().read_comments("PROJ-7")
+
+    assert (len(calls), len(read["comments"]), read["comments_truncated"]) == (51, 5000, True)
+
+
+@pytest.mark.anyio
+async def test_comments_without_an_id_are_not_taken_for_repeats(credentials, monkeypatch):
+    _transport(monkeypatch, ISSUE, {"comments": [{"body": None}, {"body": None}], "total": 2})
+    read = await adapter.JiraAdapter().read_comments("PROJ-7")
+    assert [(c["id"], c["url"]) for c in read["comments"]] == [("", ""), ("", "")]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "answers",
+    [
+        [{"fields": {}}, THREAD],
+        [ISSUE, {"comments": {"nodes": []}}],
+        [ISSUE, []],
+        [ISSUE, _said(*range(100), total=130), {"total": 130}],
+    ],
+    ids=["no-key", "comments-not-a-list", "page-not-an-object", "second-page-without-comments"],
+)
+async def test_read_comments_fails_on_an_answer_it_cannot_read(credentials, monkeypatch, answers):
+    _transport(monkeypatch, *answers)
+    with pytest.raises(TrackerError):
+        await adapter.JiraAdapter().read_comments("PROJ-7")
+
+
+def test_as_read_is_the_text_after_both_conversions():
+    """A bare underscore comes back escaped, a link target in `<>`, joined lines as one; code stays as it is."""
+    body = '# Plan for some_name\n\nsee [it](https://example.com/a)\nand `some_name`\n\n```json\n{"a_b": 1}\n```\n'
+    assert adapter.JiraAdapter().as_read(body).strip() == (
+        '# Plan for some\\_name\n\nsee [it](<https://example.com/a>) and `some_name`\n\n```json\n{"a_b": 1}\n```'
+    )
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("status", "refused"),
+    [
+        (400, True),
+        (401, True),
+        (403, True),
+        (404, True),
+        (413, True),
+        (408, False),
+        (425, False),
+        (429, False),
+        (302, False),
+        (500, False),
+        (503, False),
+    ],
+)
+async def test_only_a_definite_4xx_is_a_refusal(status, refused):
+    transport = httpx2.MockTransport(lambda request: httpx2.Response(status, json={}))
+    with pytest.raises(TrackerError) as failure:
+        await adapter.request("POST", MYSELF, "Basic x", b"{}", transport=transport)
+    assert failure.value.refused is refused
+
+
+@pytest.mark.anyio
+async def test_a_lost_answer_is_not_a_refusal():
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        raise httpx2.ReadTimeout("timed out reading the response")
+
+    with pytest.raises(TrackerError) as failure:
+        await adapter.request("POST", MYSELF, "Basic x", b"{}", transport=httpx2.MockTransport(handler))
+    assert failure.value.refused is False
 
 
 @pytest.mark.anyio
@@ -702,6 +884,7 @@ async def test_get_issue_survives_an_issue_with_no_body_no_children_and_no_comme
     assert full["body"] == "", f"a missing description must read as empty text: {full['body']!r}"
     assert (full["parent"], full["children"], full["dependencies"], full["labels"]) == (None, [], [], [])
     assert full["comments"] == []
+    assert full["ref"] is None, "an answer without a key must not pass the asked one off as Jira's"
     assert full["status"] == "Backlog", "a column this repo does not map must pass through, not vanish"
     assert full["type"] == "bug"
 
@@ -1859,6 +2042,7 @@ async def test_a_binary_fetch_follows_the_redirect_and_drops_the_credential_cros
 VERB_CALLS = [
     ("create_issue", lambda a: a.create_issue("task", "T", "body"), [(201, {"key": "PROJ-7"})]),
     ("get_issue", lambda a: a.get_issue("PROJ-7"), [ISSUE, THREAD]),
+    ("read_comments", lambda a: a.read_comments("PROJ-7"), [ISSUE, THREAD]),
     ("update_issue", lambda a: a.update_issue("PROJ-7", "body"), [(204, None)]),
     ("find_issues", lambda a: a.find_issues(status="done"), [SEARCH_PAGE]),
     ("set_status", lambda a: a.set_status("PROJ-7", "in-progress"), [TRANSITIONS, (204, None), STATUS_READ]),
@@ -1869,7 +2053,7 @@ VERB_CALLS = [
     ("post_comment", lambda a: a.post_comment("PROJ-7", "log"), [(201, {"id": "20001"})]),
     ("type_convert", lambda a: a.type_convert("PROJ-7", "epic"), [(204, None), TYPE_READ]),
 ]
-"""Every canonical verb that needs no path on disk, with just enough canned responses to complete.
+"""Every method that needs no path on disk, with just enough canned responses to complete.
 
 The two attachment verbs taking a `Path` are covered by their own tests above instead: this sweep is
 about the credential and stdout, and both of those verbs reach the transport through the same upload and

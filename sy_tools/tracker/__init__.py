@@ -66,10 +66,19 @@ class TrackerError(ToolError):
 
     An MCP `ToolError`, so the caller reads its message; the SDK hides any other exception's text."""
 
+    refused: bool = False
+    """Whether the tracker's own answer proves that the call that failed wrote nothing. False means not known.
+
+    It speaks for that one call only: a verb that makes several may have written in an earlier one.
+    """
+
 
 @runtime_checkable
 class TrackerAdapter(Protocol):
-    """Every canonical verb of `skills/tracker/CONTRACT.md`, and the only surface core may speak.
+    """Every canonical verb of `skills/tracker/CONTRACT.md`, plus two reads that are no verb: core's only surface.
+
+    The two, `read_comments` and `as_read`, have no tool of their own: core uses them to check a comment
+    before and after it posts one.
 
     The per-method docstrings are what a verb *means*, independently of any tracker. Issue ids are
     opaque strings that round-trip untouched; only an adapter may interpret one.
@@ -97,7 +106,26 @@ class TrackerAdapter(Protocol):
         """Read one issue: title, Markdown body, canonical status and type, relations, labels, comments.
 
         With `latest_comment_heading`, `comments` holds only the newest comment whose body starts with it,
-        and with `with_newer` those posted after it, plus the counts `latest_comment` adds.
+        and with `with_newer` those posted after it, plus the counts `latest_comment` adds. `ref` is the
+        tracker's own reference for the issue, the `issue` of `read_comments`, or None where the answer had
+        none. Each comment's `edited` is as in `read_comments`.
+        """
+        ...
+
+    async def read_comments(self, issue: str) -> dict:
+        """The whole comment thread of one issue, oldest first. Not a contract verb.
+
+        Returns `{"issue", "comments", "comments_truncated"}`. `issue` is the tracker's own reference, the
+        same for every way to name the issue. Each comment has `id` as `get_issue` gives it, `url`, `author`,
+        `created`, `edited` and `body`; `edited` is None where the tracker does not say. A true
+        `comments_truncated` means that a comment may be missing.
+        """
+        ...
+
+    def as_read(self, body: str) -> str:
+        """The text a later read is expected to give back for a comment posted as `body`. Not a contract verb.
+
+        It calls no tracker, so it is not `async`.
         """
         ...
 
@@ -160,8 +188,8 @@ class TrackerAdapter(Protocol):
     """The largest body this tracker is believed to take, in characters of the Markdown body Shipyard
     sends. Best-effort, not a guarantee.
 
-    Annotation only, with no value: a default here would put a non-verb into `vars()`, which is where
-    `sy_tools/tests/tracker/test_canonical.py` pins the canonical verb set.
+    Annotation only, with no value: a default here would put a non-method into `vars()`, which is where
+    `sy_tools/tests/tracker/test_canonical.py` pins the method set.
 
     It guards issue descriptions as well as comments, which is why it is not `comment_body_limit`.
     No figure here is firm. Each adapter declares its own, and records that figure's provenance —

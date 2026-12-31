@@ -54,7 +54,8 @@ def test_a_missing_source_is_an_error(own: Path, name: str) -> None:
 
 def test_the_source_folders_hold_nothing_that_is_not_published() -> None:
     assert sorted(file.name for file in (SKILLS / "shared" / "page").iterdir()) == ["draw.css", "draw.js"]
-    assert sorted(file.name for file in (SKILLS / "colab" / "page").iterdir()) == ["app.css", "app.js", "index.html"]
+    for skill in ("colab", "plan"):
+        assert sorted(file.name for file in (SKILLS / skill / "page").iterdir()) == ["app.css", "app.js", "index.html"]
 
 
 @pytest.mark.parametrize("name", ["draw.css", "draw.js"])

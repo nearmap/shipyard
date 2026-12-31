@@ -1,7 +1,7 @@
 /* The colours and styles that only the page of a plan has. The stripe of a task says its state, its icon the kind. */
 :root{
   --task:light-dark(#56606c,#a3adb8);--bug:var(--bad);--spike:light-dark(#b8357f,#f08abf);--report:light-dark(#7a55d8,#b29bf5);--outside:light-dark(#0b7285,#5cc8de);
-  --held:light-dark(#8f5400,#e8a94c);--join:light-dark(#6f7b8b,#8a98aa);--stack:light-dark(#86a9ea,#41659f);
+  --held:light-dark(#8f5400,#e8a94c);--join:light-dark(#6f7b8b,#8a98aa);--stack:light-dark(#6389d2,#41659f);
 }
 
 /* small parts */
@@ -42,6 +42,9 @@ ol{padding-left:24px}
 .edges .stack{stroke-width:12}
 .edges .critical{stroke-width:4}
 .edges .waits{stroke-dasharray:7 5}
+/* the text of a task stays readable while others are lit */
+.lighting .node{opacity:1}
+.lighting .node.lit:not(.open){box-shadow:0 0 0 2px var(--join)}
 .lighting .edges .stack.lit{stroke-width:12}
 .lighting .edges .critical.lit{stroke-width:5}
 .key{width:24px;border-top:2px solid var(--join)}

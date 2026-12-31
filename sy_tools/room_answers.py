@@ -10,6 +10,7 @@ Commands (`pixi run --manifest-path "${CLAUDE_PLUGIN_ROOT}/pyproject.toml" room-
 the folder the command is run from):
   room-answers save <read> <epic> <file> --link URL
       Adds the data to the file that `room records` made from this read with this link. Again: writes nothing new.
+      Refuses an item that holds the value of a credential in this environment.
   room-answers same <old> <new>
       Whether the new file says what the old one does, from its line `---` on and in its data. What moves with the
       epic's state and next step alone does not count.
@@ -24,9 +25,10 @@ is refused, 2 on bad arguments or a file that cannot be read.
 from __future__ import annotations
 
 import argparse
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import sys
@@ -34,7 +36,7 @@ from typing import Any, Literal, NamedTuple
 
 from pydantic import Field, SerializerFunctionWrapHandler, StrictInt, ValidationError, model_serializer
 
-from . import config, room, session_versions
+from . import config, room, secrets, session_versions
 from .atomic import atomic_write
 from .command_input import Refused, given_path, is_date, quoted, read_json
 from .records import SCHEMA_ID, Record, Strict, Url, block, shown
@@ -167,6 +169,9 @@ def save(read: Path, epic: str, file: Path, link: str) -> str:
         )
     except ValidationError as error:
         raise Refused(*_faults(error)) from None
+    if held := _credentials(body):
+        again = "Take it out in the room, read the room and make the file again, then run `save`"
+        raise Refused(*held, f"{again}. Whoever can read the room can have seen it, so get a new credential")
     old = parse(content)
     if (old.on, old.body) == (epic, body):
         return f"{shown(file, 300)} has this data already: nothing was written"
@@ -259,6 +264,36 @@ def _faults(error: ValidationError) -> list[str]:
         f"{shown('.'.join(map(str, one['loc'])))}: {shown(one['msg'], 200)}"
         for one in error.errors(include_url=False, include_input=False)
     ]
+
+
+def _credentials(body: AnswersBody) -> list[str]:
+    """Each item that holds the value of a credential of this environment, with the name of the variable alone."""
+    # An upload is searched for a value as it is written, and JSON writes a quote, a backslash or a `<` another way.
+    try:
+        known = secrets.redactable_vars(extra_words=config.extra_secret_words())
+        declared = [str(name) for name in config.adapter_map().get("secret_env", [])]
+    except config.ConfigError as error:
+        raise Refused(f"which variables hold a credential is not known: {shown(error, 300)}") from None
+    known |= {name: value for name in declared if len(value := os.environ.get(name, "")) >= secrets.DEFAULT_MIN_LENGTH}
+    places: list[tuple[str, object]] = [("the link", body.room), ("the driver's name", body.driver)]
+    places += [(shown(item.ref), item.model_dump()) for item in body.items]
+    return [
+        f"{place} holds the value of {name}"
+        for place, held in places
+        for name in sorted(known)
+        if any(known[name] in text for text in _texts(held))
+    ]
+
+
+def _texts(held: object) -> Iterator[str]:
+    if isinstance(held, str):
+        yield held
+    elif isinstance(held, Mapping):
+        for one in held.values():
+            yield from _texts(one)
+    elif isinstance(held, list):
+        for one in held:
+            yield from _texts(one)
 
 
 def _below(text: str) -> str:

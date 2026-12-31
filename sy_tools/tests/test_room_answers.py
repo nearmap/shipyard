@@ -397,6 +397,56 @@ def test_save_refuses_a_link_that_is_none_and_names_the_fault(kept: Path, run: C
     assert "```" not in file.read_text(encoding="utf-8")
 
 
+@pytest.mark.parametrize("name", ["SHED_TOKEN", "SHED_DECLARED", "SHED_PIN"])
+@pytest.mark.parametrize(
+    ("planted", "place"),
+    [
+        ("KEEP Q1a.title.", "Q1a"),
+        ("KEEP F1.text.", "F1"),
+        ("KEEP Q1a.cost.", "Q1a"),
+        ("KEEP Ana.", "the driver's name"),
+    ],
+)
+def test_save_refuses_a_credential_of_this_environment_and_names_the_item_and_not_the_value(
+    kept: Path, run: Command, monkeypatch: pytest.MonkeyPatch, name: str, planted: str, place: str
+) -> None:
+    """The data writes a quote, a backslash and a `<` another way, so that a search of the file misses it."""
+    value = 'p"4\\7<k9'
+    monkeypatch.setenv(name, value)
+    monkeypatch.setattr(room_answers.config, "adapter_map", lambda: {"secret_env": ["SHED_DECLARED", "NOT_SET"]})
+    monkeypatch.setattr(room_answers.config, "extra_secret_words", lambda: frozenset({"PIN"}))
+    plant(kept)
+    for part in ("room", "items"):
+        old = (kept / f"{part}.txt").read_text(encoding="utf-8")
+        (kept / f"{part}.txt").write_text(old.replace(planted, json.dumps(value)[1:-1]), encoding="utf-8")
+    file = kept.parent / "answers.md"
+    assert room.main(["records", str(kept), "E1", "--save", str(file), "--link", LINK]) == 0
+    before = file.read_bytes()
+
+    code, printed = run("save", kept, "E1", file, "--link", LINK)
+    assert (code, file.read_bytes() == before) == (1, True), printed
+    assert f"- {place} holds the value of {name}\n" in printed
+    assert value not in printed and json.dumps(value)[1:-1] not in printed
+
+    monkeypatch.setenv(name, "of another place")
+    assert run("save", kept, "E1", file, "--link", LINK)[0] == 0
+    assert value.encode() not in file.read_bytes().split(b"```json")[1], "why a search of the file does not see it"
+
+
+def test_save_writes_nothing_while_it_is_not_known_what_a_credential_is(
+    kept: Path, run: Command, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken() -> frozenset[str]:
+        raise room_answers.config.ConfigError("config.json: it is no JSON")
+
+    monkeypatch.setattr(room_answers.config, "extra_secret_words", broken)
+    file = kept.parent / "answers.md"
+    file.write_text(TODAYS, encoding="utf-8")
+    code, printed = run("save", kept, "E1", file, "--link", LINK)
+    assert (code, "config.json: it is no JSON" in printed) == (1, True)
+    assert file.read_text(encoding="utf-8") == TODAYS
+
+
 def test_save_twice_writes_once_and_a_damaged_block_is_made_again(
     saved: Path, kept: Path, run: Command, monkeypatch: pytest.MonkeyPatch
 ) -> None:

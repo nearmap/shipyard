@@ -6,8 +6,8 @@
      hollow(x)      whether the icon of an item is drawn hollow
      tabs()         a list of [id, label] or [id, label, count]; the first is `start`, and what is chosen there opens in
                     the tab of its kind
-     VIEWS          for each tab, what it shows: { title, tag, text }, then a `graph`, or a `body` for a list. A tab that
-                    can show more than one thing says which in `part`
+     VIEWS          for each tab, a function that gives what it shows: { title, tag, text }, then a `graph`, or a `body`
+                    for a list. A tab that can show more than one thing says which in `part`
      rail(), panel(), top()   the list on the left, the open item (S.open), and { title, sub } of the header
      legend(graph)  what the colours and lines of a graph mean
      opening(id)    sets S.expanded, and what the page itself keeps in S, before an item is drawn open
@@ -15,8 +15,12 @@
      ACTIONS        what a click on data-<name> does, besides the names in ACTIONS below
      missing        what is said after an address that names no item
      quiet()        whether a notice stands that no smaller message may replace
+   A node of a graph is { id, body, width, cls, color, button, expanded }: `cls` is always a text, and `button` the name of
+   the action of a click, left out for a node that is no button.
+   An edge is { from, to, color, cls }, and has no visible line without `color`.
    index.html has the ids news, message, app, title, sub, search, find, hits, tabs, rail, head, view and panel, and the
-   classes top and main, the latter on its one <main>. In a graph the ids column-0, column-1 and so on belong to `columns`. */
+   classes top and main, the latter on its one <main>. #panel stands outside <main>, which is inert under an
+   open panel on a narrow window. In a graph the ids column-0, column-1 and so on belong to `columns`. */
 function Drawing(page) {
 'use strict';
 

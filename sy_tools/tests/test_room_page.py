@@ -269,6 +269,13 @@ def test_a_saved_copy_that_nothing_confirms_is_marked_after_ten_seconds():
     assert [one["news"] if one["notice"] else "" for one in seen] == ["", "", old, old, ""]
 
 
+def test_what_a_search_finds_is_told_but_never_in_the_place_of_a_lasting_notice() -> None:
+    room = store({"G1": {"kind": "aim", "title": "Within a day"}}, {"G1": {"state": "agreed"}})
+    seen = run(room, ("type", "day"), ("wait", 10000), ("type", "with"), cached=True)[1:]
+    old = "This page may be out of date: it could not check for newer changes."
+    assert [(one["news"], one["notice"]) for one in seen] == [("1 item found", False), (old, True), (old, True)]
+
+
 def test_a_saved_copy_that_is_drawn_late_is_marked_at_once():
     room = store({"G1": {"kind": "aim", "title": "Within a day"}}, {"G1": {"state": "agreed"}})
     assert [one["notice"] for one in run(NOTHING, ("wait", 10000), ("store", room, True), cached=True)] == [
@@ -549,6 +556,11 @@ def test_each_part_of_the_page_has_a_name_for_a_screen_reader() -> None:
         ("aside", "panel", "Detail"),
     ]
     assert page.count("<h1 id=") == page.count("<main ") == 1
+
+
+def test_only_what_an_open_panel_covers_on_a_phone_is_inert() -> None:
+    """By its tag: a button in the panel can have the class `main` too."""
+    assert re.findall(r"querySelectorAll\('([^']*)'\)\) part\.inert", text("app.js")) == [".top,#rail,main"]
 
 
 def test_the_page_has_the_width_of_a_phone() -> None:

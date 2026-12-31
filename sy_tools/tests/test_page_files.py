@@ -7,7 +7,7 @@ import re
 
 import pytest
 
-from sy_tools import page_files
+from sy_tools import page_files, room
 
 SKILLS = Path(__file__).resolve().parents[2] / "skills"
 
@@ -37,9 +37,12 @@ def test_the_shared_part_comes_first_with_nothing_between(own: Path) -> None:
     }
 
 
-def test_the_same_sources_give_the_same_files() -> None:
-    page = SKILLS / "colab" / "page"
-    assert page_files.joined(page) == page_files.joined(page)
+def test_the_same_sources_give_the_same_files(tmp_path: Path) -> None:
+    written = []
+    for out in (tmp_path / "first", tmp_path / "second"):
+        assert room.main(["new", str(out)]) == 0
+        written.append({str(file.relative_to(out)): file.read_bytes() for file in out.rglob("*") if file.is_file()})
+    assert written[0] and written[0] == written[1]
 
 
 @pytest.mark.parametrize("name", ["own/index.html", "own/app.css", "own/app.js", "shared/draw.css", "shared/draw.js"])

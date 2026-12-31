@@ -619,21 +619,24 @@ function rail() {
   return branches().map(b => html`<h3>${b.label}</h3>${b.questions.map(q => html`<button data-question="${q.id}" aria-current="${q.id === S.question}"><span>${ref(q.id)} ${q.title}</span>${tag(q)}</button>`)}`);
 }
 
-/* How to find the same control again after its part of the page was drawn anew. */
-function selectorOf(element) {
+/* How to find the same control again after its part of the page was drawn anew. One item can have several. */
+function placeOf(element) {
   const target = element.matches('summary') ? element.parentElement : element, data = Object.entries(target.dataset);
   const region = target.parentElement?.closest('[id]');
-  return region && data.length ? `#${region.id} ${data.map(([key, value]) => `[data-${key}="${CSS.escape(value)}"]`).join('')}${target === element ? '' : '>summary'}` : null;
+  if (!region || !data.length) return null;
+  const selector = `#${region.id} ${data.map(([key, value]) => `[data-${key}="${CSS.escape(value)}"]`).join('')}${target === element ? '' : '>summary'}`;
+  return { selector, nth: [...document.querySelectorAll(selector)].indexOf(element) };
 }
+const controlAt = ({ selector, nth }) => { const found = document.querySelectorAll(selector); return found[nth] || found[0]; };
 
 function draw(focus) {
   const view = VIEWS[S.tab](), key = [S.tab, S.tab === 'answers' && S.question, small()].join();
-  const same = key === shown, active = document.activeElement, again = [focus || selectorOf(active)].flat().filter(Boolean);
+  const same = key === shown, active = document.activeElement, again = [focus || placeOf(active)].flat().filter(Boolean);
   const scrolled = same ? [...$('view').children].map(e => [e.scrollLeft, e.scrollTop]) : [];
   const { driver, acting } = driving();
   document.title = store.main.title || 'Planning room';
   put($('title'), document.title);
-  put($('sub'), [driver ? `${nameOf(driver)} drives.` : 'Nobody drives yet.', acting && ` ${nameOf(acting.who)} drives until ${day(acting.until)}.`, store.log[0] && ` Last change ${day(store.log[0].on)}.`, stopped && html` <b class="bad">This page no longer follows the room. Open it again.</b>`]);
+  put($('sub'), [driver ? `${nameOf(driver)} drives.` : 'Nobody drives yet.', acting && ` ${nameOf(acting.who)} drives until ${day(acting.until)}.`, store.log[0] && ` Last change ${day(store.log[0].on)}.`, stopped && html` <b class="bad">${STOPPED}</b>`]);
   put($('tabs'), TABS.map(([id, label, kind]) => html`<button data-tab="${id}" aria-current="${S.tab === id}">${label}${kind && html` <span class="muted">${all(kind).length}</span>`}</button>`));
   put($('head'), S.missing ? html`<p class="notice">${S.missing} is not in this room.</p>` : view.title && html`<h2>${view.title}</h2>${view.tag}${view.text && html`<p>${rich(view.text)}</p>`}`);
   put($('rail'), rail());
@@ -645,7 +648,7 @@ function draw(focus) {
   drawnOn = today();
   scrolled.forEach(([left, top], i) => $('view').children[i]?.scrollTo(left, top));
   for (const part of document.querySelectorAll('.top,#rail,.main')) part.inert = small() && !!S.open; // there the panel covers them
-  if (focus || !active.isConnected) again.map(selector => document.querySelector(selector)).some(element => { element?.focus({ preventScroll: true }); return element && element === document.activeElement; });
+  if (focus || !active.isConnected) again.map(place => place.selector ? controlAt(place) : document.querySelector(place)).some(element => { element?.focus({ preventScroll: true }); return element && element === document.activeElement; });
   if (location.hash !== `#${address()}`) location.hash = address();
 }
 
@@ -669,7 +672,7 @@ function reveal(id) {
 function open(id) {
   const x = item(id), question = x.kind === 'question' ? id : x.kind === 'answer' ? parent(id) : null;
   const active = document.activeElement;
-  if (!$('panel').contains(active)) S.opener = $('search').contains(active) ? '#find' : selectorOf(active);
+  if (!$('panel').contains(active)) S.opener = $('search').contains(active) ? '#find' : placeOf(active);
   S.open = id;
   S.missing = null;
   if (question) S.question = question;
@@ -800,11 +803,17 @@ addEventListener('resize', () => {
 /* ---- following the database ---- */
 
 const LATE = 4000, TOO_LATE = 40000; // a listener of the database can fall back to a refresh each 30 seconds
-let stopped = false, pending, apartSince = 0;
+const UNSURE = 10000; // the time that the database's own guide gives a copy from an earlier visit
+const unconfirmed = new Set(['main', 'derived', 'items', 'yes', 'log']);
+let stopped = false, outdated = false, aging, pending, apartSince = 0;
+
+const STOPPED = 'This page no longer follows the room. Open it again.';
+/* Why the room that is drawn cannot be trusted to be the newest. */
+const doubt = () => $('app').hidden ? '' : stopped ? STOPPED : outdated ? 'This page may be out of date: it could not check for newer changes.' : '';
 
 /* The one live region. Only a notice is also seen. */
 function tell(text, notice = false) {
-  if (apartSince && !notice || $('news').textContent === text) return;
+  if ((apartSince || doubt()) && !notice || $('news').textContent === text) return;
   $('news').className = notice ? 'notice' : 'unseen';
   $('news').textContent = text;
 }
@@ -837,7 +846,7 @@ function update() {
   if (whole(arrived)) apartSince = 0;
   else {
     const waited = Date.now() - (apartSince ||= Date.now());
-    if (waited >= LATE) tell('This page is catching up: a change is still arriving.', true);
+    if (waited >= LATE) tell(doubt() || 'This page is catching up: a change is still arriving.', true);
     if (waited < TOO_LATE) return changed((waited < LATE ? LATE : TOO_LATE) - waited);
     if (!main || !derived || !found) return notLoaded();
   }
@@ -851,7 +860,8 @@ function update() {
     $('app').hidden = false;
     if (!shown) followAddress(); else if (named(S.missing)) goTo(named(S.missing));
     draw();
-    if (before !== main.rev || $('news').className === 'notice') tell(before ? `Updated to change ${main.rev}.` : '');
+    if (doubt()) tell(doubt(), true);
+    else if (before !== main.rev || $('news').className === 'notice') tell(before ? `Updated to change ${main.rev}.` : '');
   } catch (error) {
     console.error(error);
     say('This room could not be drawn', 'Something in its database has a wrong form. Ask your Claude to run a check of the room.');
@@ -866,20 +876,37 @@ const newDay = () => { if (shown && drawnOn !== today()) draw(); };
 setInterval(newDay, 60000);
 document.addEventListener('visibilitychange', newDay);
 
+/* The database can go on with a saved copy, and gives no error when it cannot be reached. */
+const age = () => { aging = setTimeout(() => { outdated = true; if (doubt()) tell(doubt(), true); }, UNSURE); };
+function heard(name, snap) {
+  if (snap.metadata?.fromCache) {
+    if (!unconfirmed.size) age();
+    unconfirmed.add(name);
+  } else unconfirmed.delete(name);
+  if (unconfirmed.size) return;
+  clearTimeout(aging);
+  outdated = false;
+}
+
 async function follow() {
   const db = await window.claude?.use('db');
   if (!db) return say('This page has no database', 'This view cannot open the room. Sign in to Claude and open the room from its link.');
   const failed = () => {
     stopped = true;
-    if (shown) draw(); else notLoaded();
+    if (!shown) return notLoaded();
+    draw();
+    if (doubt()) tell(doubt(), true);
   };
+  age();
   for (const name of ['main', 'derived']) db.doc(`room/${name}`).onSnapshot(snap => {
+    heard(name, snap);
     if (!snap.exists && snap.metadata?.fromCache) return;
     arrived[name] = snap.exists ? snap.data() : null;
     changed();
   }, failed);
   const queries = { items: db.collection('items'), yes: db.collection('yes'), log: db.collection('log').orderBy('rev', 'desc') };
   for (const [name, query] of Object.entries(queries)) query.limit(QUERY_LIMIT).onSnapshot(snap => {
+    heard(name, snap);
     if (!snap.docs.length && snap.metadata?.fromCache) return;
     arrived[name] = snap.docs.map(doc => name === 'log' ? doc.data() : { id: doc.id, data: doc.data() });
     changed();

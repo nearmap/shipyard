@@ -234,6 +234,58 @@ def test_a_done_epic_has_no_next_step_and_holds_nobody(state, first, second):
     assert ("<h3>First finish</h3>" in step["panel"]) == (state == "building")
 
 
+def test_a_live_update_leaves_the_focus_on_the_same_one_of_two_controls():
+    items = {
+        "G1": {"kind": "aim", "title": "Within a day"},
+        "E1": {"kind": "epic", "title": "The shed", "serves": ["G1"]},
+    }
+    derived = {"G1": {"state": "agreed"}, "E1": {"state": "done"}}
+    newer = store({**items, "G1": {"kind": "aim", "title": "Within two days"}}, derived)
+    before, focused, updated = run(store(items, derived), ("focus", "view", "go", "E1", 1), ("store", newer))
+    assert before["view"].count('data-go="E1"') == 2
+    assert "Within two days" in updated["view"]
+    assert [focused["focus"], updated["focus"]] == [1, 1]
+
+
+def test_a_saved_copy_that_nothing_confirms_is_marked_after_ten_seconds():
+    room = store({"G1": {"kind": "aim", "title": "Within a day"}}, {"G1": {"state": "agreed"}})
+    steps = ("wait", 9000), ("wait", 1000), ("store", room, True), ("store", room, False)
+    seen = run(room, *steps, cached=True)
+    assert "Within a day" in seen[0]["view"]
+    old = "This page may be out of date: it could not check for newer changes."
+    assert [one["news"] if one["notice"] else "" for one in seen] == ["", "", old, old, ""]
+
+
+def test_a_saved_copy_that_is_drawn_late_is_marked_at_once():
+    room = store({"G1": {"kind": "aim", "title": "Within a day"}}, {"G1": {"state": "agreed"}})
+    nothing = {"room": {}, "items": {}, "yes": {}, "log": {}}
+    assert [one["notice"] for one in run(nothing, ("wait", 10000), ("store", room, True), cached=True)] == [
+        False,
+        False,
+        True,
+    ]
+
+
+def test_a_confirmed_copy_is_marked_only_when_the_database_falls_silent_again():
+    room = store({"G1": {"kind": "aim", "title": "Within a day"}}, {"G1": {"state": "agreed"}})
+    seen = run(room, ("wait", 60000), ("store", room, True), ("wait", 10000))
+    assert [one["notice"] for one in seen] == [False, False, False, True]
+
+
+def test_a_page_that_lost_the_room_says_so_in_its_live_region():
+    room = store({"G1": {"kind": "aim", "title": "Within a day"}}, {"G1": {"state": "agreed"}})
+    for seen in run(room, ("fail",), ("store", room), ("wait", 60000))[1:]:
+        assert (seen["news"], seen["notice"]) == ("This page no longer follows the room. Open it again.", True)
+        assert "This page no longer follows the room. Open it again." in words(seen["sub"])
+
+
+def test_the_colours_follow_the_theme_that_the_viewer_sets():
+    assert re.findall(r':root\[data-theme="(\w+)"\]\{color-scheme:(\w+)\}', text("app.css")) == [
+        ("light", "light"),
+        ("dark", "dark"),
+    ]
+
+
 def test_the_page_draws_form_one_and_nothing_newer():
     script = text("app.js")
     assert re.findall(r"const FORM = (\d+);", script) == ["1"]

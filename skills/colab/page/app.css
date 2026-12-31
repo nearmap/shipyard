@@ -8,6 +8,8 @@
   --agent:light-dark(#e8ecf8,#1d2340);--agent-text:light-dark(#28336b,#c9d2ff);
   --b0:var(--fact);--b1:var(--word);--b2:var(--answer);--b3:var(--epic);--b4:var(--axiom);--b5:light-dark(#5f6b2d,#bccb6a);
 }
+:root[data-theme="light"]{color-scheme:light}
+:root[data-theme="dark"]{color-scheme:dark}
 *{box-sizing:border-box}
 [hidden]{display:none !important}
 html,body{margin:0;height:100%}

@@ -1985,21 +1985,16 @@ def ship_state_update(
         raise ToolError("'fields' is required and must name at least one field to write")
     state = _state_path("ship_state_update", path, task)
     with locked(state):
-        loaded = _load_state(state)
+        now = _settled(state, fields)
+        if now and fields == {"repo": None}:
+            return {"path": str(state), "set_aside": now.set_aside, **_told(now)}
+        loaded = _loaded(state, now)
         try:
-            if "repo" in fields:
-                here = config.repository()
-                if fields == {"repo": None}:
-                    return {"path": str(state), "set_aside": run_states.disown(state.parent, state.name, loaded)}
-                fields = {**run_states.checked_repo(fields, here), **run_states.stamp(here)}
             written = ship_events.generic_write(loaded, fields)
-        except (ValueError, config.ConfigError) as exc:
+        except ValueError as exc:
             raise ToolError(str(exc)) from None
-        after = {**loaded, **written}
-        if after.get("worktree") != loaded.get("worktree") and "repo" not in fields:
-            after |= _stamped(after)
-        atomic_write(state, yaml.safe_dump(after, sort_keys=False))
-    return {"path": str(state), "fields": list(written)}
+        _write_ship(state, {**loaded, **written}, now)
+    return {"path": str(state), "fields": list(written), **_told(now)}
 
 
 @tool("run_state", writes=True)
@@ -2034,31 +2029,26 @@ def run_state(
         path = directory / run_states.FILENAME
         with locked(path):
             here = config.repository()
-            back = run_states.restore(directory, here)
-            before = run_states.load(path) if path.is_file() else None
-            owner, name = run_states.whose(before, here) if before else "ours", (before or {}).get("repo")
-            told = {"note": back} if back else {}
+            now = run_states.settle(directory, path.name, here, fields or {})
+            before, owner = now.found.state if now.found else None, now.owner
+            name = (before or {}).get("repo")
+            told = _told(now)
             if owner != "ours":
-                told = {"note": run_states.way_out(owner, path.name, ticket, here, name)}
+                told = {"note": " ".join([run_states.way_out(owner, path.name, ticket, here, name), *told.values()])}
             if not fields:
-                state = None if owner == "other" else before
-                if (state is None or owner == "doubt") and (left := run_states.left_aside(directory, here)):
-                    more = f"Set aside there before, and perhaps of this repository: {', '.join(left)}. Ask the person."
-                    told = {"note": " ".join([*told.values(), more])}
-                return {"path": str(path), "state": state, **told}
-            if before and fields == {"repo": None}:
-                return {"path": str(path), "set_aside": run_states.disown(directory, path.name, before)}
-            moved: list[str] = []
-            written = run_states.write(directory, ticket, fields, set_aside=moved)
+                return {"path": str(path), "state": None if owner == "other" else before, **told}
+            if fields == {"repo": None}:
+                return {"path": str(path), "set_aside": now.set_aside, **told}
+            written = run_states.write(directory, ticket, fields, now)
             ack: dict[str, Any] = {"path": str(path), "updated_at": written["updated_at"]}
-            if moved:
-                ack["set_aside"] = moved
+            if now.set_aside:
+                ack["set_aside"] = now.set_aside
                 ack["note"] = (
                     f"They are of another repository, {name}, or of this one before it was renamed or moved: only when "
                     "the person says so, go on from them. Rename a `plan-draft.md` of your own back."
                 )
-            elif "repo" not in fields:
-                ack |= told
+            else:
+                ack |= _told(now) if "repo" in fields else told
             kept = "pending_question" in {*fields, *written} or owner == "other"
             dropped = None if kept else (before or {}).get("pending_question")
             return {**ack, "cleared_question": dropped} if dropped else ack
@@ -2147,7 +2137,8 @@ def ship_gate_round(
         raise ToolError("'standards_reviewed_sha' needs 'entry'; nothing was written")
     state = _state_path("ship_gate_round", path, task)
     with locked(state):
-        loaded = _load_state(state)
+        now = _settled(state)
+        loaded = _loaded(state, now)
         try:
             elapsed = run_states.elapsed_seconds(loaded.get("ship_session_started_at"))
         except ValueError as exc:
@@ -2165,13 +2156,14 @@ def ship_gate_round(
             raise ToolError(str(exc)) from None
         after = {**loaded, **fields}
         if fields:
-            atomic_write(state, yaml.safe_dump(after, sort_keys=False))
+            _write_ship(state, after, now)
     cap = int(str(config.get("ship.escalation.max_gate_rounds")))
     return {
         "path": str(state),
         **ship_events.derive(after, cap),
         "elapsed_seconds": elapsed,
         "illegal": _new_illegal(loaded, after),
+        **_told(now),
     }
 
 
@@ -2200,20 +2192,53 @@ def ship_phase(
         raise ToolError("'outcome' goes with 'return'; nothing was written")
     state = _state_path("ship_phase", path, task)
     with locked(state):
-        loaded = _load_state(state)
+        now = _settled(state)
+        loaded = _loaded(state, now)
         after = {**loaded, **ship_events.phase(loaded, action, phase.strip().upper(), outcome)}
-        after |= {} if loaded.get("repo_id") else _stamped(loaded)
-        atomic_write(state, yaml.safe_dump(after, sort_keys=False))
+        _write_ship(state, after, now)
     result = {"path": str(state), "phase_active": after["phase_active"], "illegal": _new_illegal(loaded, after)}
+    result |= _told(now)
     return result if action == "dispatch" else {**result, "outcome": outcome}
 
 
-def _stamped(state: dict[str, Any]) -> dict[str, str]:
-    """Whose a ship state is, by its worktree: that goes when the run ends, and then only the stamp says it."""
+def _told(now: run_states.Settled | None) -> dict[str, str]:
+    return {"note": now.note} if now and now.note else {}
+
+
+def _loaded(state: Path, now: run_states.Settled | None) -> dict[str, Any]:
+    return now.found.state if now and now.found else _load_state(state)
+
+
+def _settled(state: Path, fields: dict[str, Any] | None = None) -> run_states.Settled | None:
+    """`run_state.settle` for a ship state, called under its lock; None when git cannot say which repository this is.
+
+    That costs a ship no step: the state then stays unstamped, and a later call can still stamp it. Outside the scratch
+    folder, or under any other name, no run finds it by its ticket, so nobody has to know whose it is.
+    """
+    root = Path(str(config.get("scratch.dir"))).resolve()
+    if state.name != run_states.SHIP_FILENAME or not state.resolve().is_relative_to(root):
+        return None
+
+    def read(path: Path) -> dict[str, Any]:
+        try:
+            return _load_state(path)
+        except ToolError as exc:
+            raise ValueError(str(exc)) from None
+
     try:
-        return run_states.ship_stamp(state)
-    except config.ConfigError:  # git hangs or is gone; a later call can still stamp it
-        return {}
+        return run_states.settle(state.parent, run_states.SHIP_FILENAME, config.repository(), fields or {}, read)
+    except config.ConfigError as exc:
+        if "repo" in (fields or {}):
+            raise ToolError(str(exc)) from None
+        return None
+    except ValueError as exc:
+        raise ToolError(str(exc)) from None
+
+
+def _write_ship(state: Path, after: dict[str, Any], now: run_states.Settled | None) -> None:
+    if now:
+        now.make_room()
+    atomic_write(state, yaml.safe_dump({**after, **(now.stamp if now else {})}, sort_keys=False))
 
 
 def _new_illegal(before: dict[str, Any], after: dict[str, Any]) -> list[str]:
@@ -2231,9 +2256,14 @@ def _state_path(tool: str, path: str, task: str) -> Path:
     state = Path(path) if path.strip() else config.scratch_dir(task) / "ship-state.yaml"
     if not state.is_absolute():
         raise ToolError(f"{str(state)!r} is not absolute; a relative path resolves against an unpredictable cwd")
+    aside = [] if state.is_file() else sorted(kept.name for kept in state.parent.glob(f"of-*-{state.name}"))
+    if aside:
+        with locked(state):
+            _settled(state)  # its own can be among those
     if not state.is_file():
         raise ToolError(
             f"no ship state file at {str(state)!r}; the ship START phase seeds it and this tool never creates one"
+            + (f". Set aside there, and not known to be this repository's: {', '.join(aside)}" if aside else "")
         )
     return state
 
@@ -2242,6 +2272,8 @@ def _load_state(state: Path) -> dict[str, Any]:
     """The state file's mapping, read under the caller's lock so it is never a stale copy."""
     try:
         loaded = yaml.safe_load(state.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        raise ToolError(f"no ship state file at {str(state)!r}: another call set it aside just now") from None
     except yaml.YAMLError as exc:
         raise ToolError(
             f"ship state at {str(state)!r} is not parseable YAML, so there is nothing to merge into: {exc}"

@@ -62,6 +62,8 @@ class Source:
     """For a ship run, the state that an earlier workflow left on the ticket."""
     settled: Mapping[tuple[str, str], str] = field(default_factory=dict)
     """Who settled each decision, by its `(decision, why)`."""
+    draft: Path | None = None
+    """Where the draft of the run state is, if it has one: a draft says nothing of its repository, only that does."""
     beside: Mapping[str, Any] | None = None
     """For another workflow, the ship state beside it: its branch and pull request go on."""
     passed: tuple[str, ...] = ()
@@ -69,7 +71,7 @@ class Source:
 
     @property
     def is_ship(self) -> bool:
-        return self.path.name == run_state.SHIP_FILENAME
+        return run_state.is_ship(self.path)
 
     @property
     def ship(self) -> Mapping[str, Any] | None:
@@ -81,41 +83,52 @@ def choose(directory: Path, workflow: str, here: config.Repository) -> Source:
     """The state in the ticket's scratch `directory` of the run that this session drives.
 
     `run-state.json` stays behind when a ship starts, so both files are normal: `workflow` says which one counts, and
-    without it the newer one does. A file that is not known to be of `here`, this repository, does not count.
+    without it the newer one does. `run_state.look` says which file that is and whether it counts for `here`.
 
     Raises `NoState` when that file is not there, and `ValueError` when it cannot be read.
     """
-    run, ship = directory / run_state.FILENAME, directory / run_state.SHIP_FILENAME
+    run, ship = run_state.FILENAME, run_state.SHIP_FILENAME
     driven = workflow.strip().removeprefix("/").removeprefix("sy:")
-    if driven:
-        files = [ship if driven == "ship" else run]
-    else:
-        files = sorted((path for path in (ship, run) if path.is_file()), key=_written, reverse=True)
+    names = (
+        [ship if driven == "ship" else run]
+        if driven
+        else sorted((ship, run), key=lambda name: -run_state.written(directory / name))
+    )
+    raw: dict[Path, bytes] = {}
+    at: dict[Path, float] = {}
+
+    def read(path: Path) -> dict[str, Any]:
+        raw[path], at[path] = _bytes(path)
+        return _parsed(raw[path], path)
+
     passed: dict[str, tuple[str, object]] = {}
-    for path in files:
-        if not path.is_file():
+    for name in names:
+        found = run_state.look(directory, name, here, read)
+        if found is None:
             continue
-        text = _bytes(path)
-        state = _parsed(text, path)
-        if (owner := _owner(path, state, here)) != "ours":
-            passed[path.name] = owner, state.get("repo")
+        if found.owner != "ours":
+            passed[name] = found.owner, found.state.get("repo")
             continue
-        read, other, beside = [text], run if path == ship else ship, None
+        other = None
         with contextlib.suppress(ValueError):  # it adds to a share, and is no reason against one
-            if other.is_file():
-                left = _bytes(other)
-                beside = _parsed(left, other)
-                if (owner := _owner(other, beside, here)) != "ours":
-                    passed[other.name], beside = (owner, beside.get("repo")), None
-                else:
-                    read.append(left)
-        settled = run_state.decided_by(directory)
-        read.append(repr(sorted(settled.items())).encode())
-        named = "ship" if path == ship else _known_workflow(state.get("workflow"))
-        stamp = None if path == ship else state.get("updated_at")
-        earlier, shipped = (beside, None) if path == ship else (None, beside)
-        moment = _moment(stamp, path)
-        return Source(path, named, moment, _digest(read), state, earlier, settled, shipped, tuple(passed))
+            other = run_state.look(directory, run if name == ship else ship, here, read)
+        if other and other.owner != "ours":
+            passed[ship if name == run else run], other = (other.owner, other.state.get("repo")), None
+        driving = found if name == run else other
+        settled = run_state.decided_by(directory, driving.beside(run_state.DECIDED_BY).name) if driving else {}
+        parts = [raw[found.path], *([raw[other.path]] if other else []), repr(sorted(settled.items())).encode()]
+        return Source(
+            path=found.path,
+            workflow="ship" if name == ship else _known_workflow(found.state.get("workflow")),
+            at=_moment(None if name == ship else found.state.get("updated_at"), at[found.path]),
+            digest=_digest(parts),
+            state=found.state,
+            earlier=other.state if other and name == ship else None,
+            settled=settled,
+            draft=driving.beside(run_state.DRAFT) if driving else None,
+            beside=other.state if other and name == run else None,
+            passed=tuple(passed),
+        )
     wanted = f"a {driven} run" if driven else "a run"
     why = [f"there is no state file of {wanted} on this ticket in this repository"]
     says = {"other": "is of another repository", "doubt": "can be of another repository"}
@@ -123,9 +136,10 @@ def choose(directory: Path, workflow: str, here: config.Repository) -> Source:
     raise NoState("; ".join(why), passed)
 
 
-def _bytes(path: Path) -> bytes:
+def _bytes(path: Path) -> tuple[bytes, float]:
+    """What a file holds and when it was written."""
     try:
-        return path.read_bytes()
+        return path.read_bytes(), path.stat().st_mtime
     except OSError as exc:
         raise ValueError(f"{path.name} cannot be read: {exc.strerror}") from None
 
@@ -133,7 +147,7 @@ def _bytes(path: Path) -> bytes:
 def _parsed(raw: bytes, path: Path) -> dict[str, Any]:
     try:
         text = raw.decode("utf-8")
-        if path.name != run_state.SHIP_FILENAME:
+        if not run_state.is_ship(path):
             return run_state.parsed(text, path)
         loaded = yaml.safe_load(text)
     except (ValueError, RecursionError, yaml.YAMLError) as exc:
@@ -143,20 +157,12 @@ def _parsed(raw: bytes, path: Path) -> dict[str, Any]:
     return loaded
 
 
-def _written(path: Path) -> int:
-    return path.stat().st_mtime_ns
-
-
-def _owner(path: Path, state: Mapping[str, Any], here: config.Repository) -> str:
-    return (run_state.whose if path.name == run_state.FILENAME else run_state.ship_owner)(state, here)
-
-
-def _moment(stamp: object, path: Path) -> str:
+def _moment(stamp: object, written: float) -> str:
     try:
         when = datetime.fromisoformat(str(stamp))
         when = when if when.tzinfo else when.replace(tzinfo=UTC)
     except ValueError:
-        when = datetime.fromtimestamp(path.stat().st_mtime, UTC)
+        when = datetime.fromtimestamp(written, UTC)
     return when.astimezone(UTC).isoformat(timespec="seconds")
 
 
@@ -196,7 +202,7 @@ def places(source: Source) -> Places:
     for name in (run_state.FILENAME, run_state.SHIP_FILENAME):
         with contextlib.suppress(ValueError):  # a ticket may have none
             other = source.path.parent / name
-            _collect(_parsed(_bytes(other), other), found)
+            _collect(_parsed(_bytes(other)[0], other), found)
     with contextlib.suppress(OSError, ValueError, RecursionError):
         _collect(json.loads((source.path.parent / ticket_session.FILENAME).read_text(encoding="utf-8")), found)
     return Places(

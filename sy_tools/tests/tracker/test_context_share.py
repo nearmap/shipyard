@@ -105,7 +105,7 @@ def saved_ship(issue: str, **fields: Any) -> Path:
 
 def draft(issue: str, text: str = "# The plan so far\n") -> None:
     """A draft of the plan that is newer than everything on the ticket."""
-    path = folder(issue) / context_share.DRAFT
+    path = folder(issue) / run_state.DRAFT
     path.write_text(text, encoding="utf-8")
     os.utime(path, (4_000_000_000, 4_000_000_000))
 
@@ -887,7 +887,7 @@ async def test_a_run_of_another_repository_is_moved_aside_with_its_draft(people)
     done = server.run_state(issue, {"workflow": "spec", "resume_command": f"/sy:spec {issue}", "next": "go"})
 
     names = [name.rpartition("Z-")[2] for name in done["set_aside"]]
-    assert names == [run_state.DECIDED_BY, context_share.DRAFT, run_state.FILENAME]
+    assert names == [run_state.DECIDED_BY, run_state.DRAFT, run_state.FILENAME]
     assert [(here / name).read_bytes() for name in done["set_aside"]] == [before[name] for name in names]
     assert all(name.startswith("of-other-repo-") for name in done["set_aside"]) and "cleared_question" not in done
     assert sorted(run_state.load(here / run_state.FILENAME)) == [
@@ -1013,10 +1013,10 @@ async def test_the_draft_goes_with_it_when_it_is_newer_than_the_plan(people, fla
     assert Path(opened["draft"]["path"]).read_text(encoding="utf-8").strip() == (
         "Evidence, not settled and not your draft: a colleague's.\n\n# The plan so far\n\nUse a queue."
     )
-    assert not (folder(issue) / context_share.DRAFT).exists(), "Ben's own draft is not made from hers"
+    assert not (folder(issue) / run_state.DRAFT).exists(), "Ben's own draft is not made from hers"
 
     people.now("Ana")
-    os.utime(folder(issue) / context_share.DRAFT, (1_000, 1_000))
+    os.utime(folder(issue) / run_state.DRAFT, (1_000, 1_000))
     saved_run(issue, next="more")
     await share(issue)
     people.now("Ben")

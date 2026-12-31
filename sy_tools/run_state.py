@@ -14,8 +14,9 @@ Commands:
 from __future__ import annotations
 
 # A hook on bare `python`: stdlib only, hence JSON state and `ship_scalars` over a YAML library.
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 import contextlib
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 import json
 import os
@@ -83,8 +84,9 @@ _SHIP_QUESTION = re.compile(r"^pending_question:\n(?:- | +\S)", re.MULTILINE)
 _TOP_KEY = re.compile(r"([A-Za-z_][\w-]*):(?:\s+(.*))?$")
 
 
-_MIXED = ":"
-"""The `repo_id` of a state in doubt that was written to: it is nobody's until a person says whose it is."""
+_ASKED = "?"
+"""Leads the `repo_id` of a state in doubt that a run went on with, before that run's own stamp. It is nobody's until a
+person says whose it is, but each repository gets back the one it wrote. Alone it stands in what a person denied."""
 
 
 def stamp(here: config.Repository) -> dict[str, str]:
@@ -99,8 +101,10 @@ def whose(state: Mapping[str, Any], here: config.Repository) -> str:
     In doubt a run goes on as in 1.64.0, but nothing of it is shared before a person has said whose it is, as a posted
     text cannot be taken back.
     """
-    name, ticket = state.get("repo"), str(state.get("ticket") or state.get("task") or "").strip()
-    address, _, place = str(state.get("repo_id") or "").partition(":")
+    name, given = state.get("repo"), str(state.get("repo_id") or "")
+    if given.startswith(_ASKED):
+        return "doubt" if _names(state, here) or name in (None, here.name) else "other"
+    address, _, place = given.partition(":")
     if address and here.address:
         if address == here.address:
             return "ours"
@@ -110,14 +114,21 @@ def whose(state: Mapping[str, Any], here: config.Repository) -> str:
     if name is not None and str(name) != here.name:
         return "other"
     # Only the name, as 1.64.0 wrote it. It is enough where the ticket's own name says which tracker it is of.
-    return "ours" if name and not state.get("repo_id") and not re.fullmatch(r"#?\d+", ticket) else "doubt"
+    ticket = str(state.get("ticket") or state.get("task") or "").strip()
+    return "ours" if name and not given and not re.fullmatch(r"#?\d+", ticket) else "doubt"
+
+
+def _names(state: Mapping[str, Any], here: config.Repository) -> bool:
+    """Whether the stamp of a state has the address or the place of `here`: a run of this repository wrote it last."""
+    address, _, place = str(state.get("repo_id") or "").removeprefix(_ASKED).partition(":")
+    return (bool(address) and address == here.address) or (bool(place) and place == here.place)
 
 
 def ship_owner(state: Mapping[str, Any], here: config.Repository) -> str:
     """As `whose`, for a ship state, where a worktree that is still there says more than a name."""
     stamped, given = whose(state, here), str(state.get("repo_id") or "")
-    if given and stamped == "ours":  # also when a person has said it, whatever the worktree says
-        return stamped
+    if given and (stamped == "ours" or given.startswith(_ASKED)):
+        return stamped  # a person has said it, or still has to, whatever the worktree says
     if not (live := ship_stamp(state)):
         return stamped
     found = whose({**state, **live}, here)
@@ -148,57 +159,252 @@ def way_out(owner: str, filename: str, ticket: str, here: config.Repository, nam
     )
 
 
-def restore(directory: Path, here: config.Repository) -> str:
-    """Bring this repository's own run state back where another one's run has written; what to tell of it, else empty.
+@dataclass(frozen=True)
+class Found:
+    """A state file, whether it stands under its own name or was set aside, and whose it is."""
 
-    The other one's is set aside in turn, so of two repositories with a ticket of one name each goes on from its own.
+    path: Path
+    state: dict[str, Any]
+    owner: str
+    """What `whose` says of it."""
+
+    def beside(self, name: str) -> Path:
+        """Where `name`, a file that goes with this state, is: it was set aside under the same lead."""
+        own = SHIP_FILENAME if is_ship(self.path) else FILENAME
+        return self.path.with_name(f"{self.path.name.removesuffix(own)}{name}")
+
+
+def is_ship(path: Path) -> bool:
+    return path.name.endswith(SHIP_FILENAME)
+
+
+def look(
+    directory: Path, filename: str, here: config.Repository, read: Callable[[Path], dict[str, Any]] | None = None
+) -> Found | None:
+    """The state `filename` in `directory` that counts for `here`; it moves nothing.
+
+    It is what stands there, unless a run of another repository wrote that last and one of this repository was set
+    aside. So nobody is ever asked about another one's state while the own one is there.
     """
-    path = directory / FILENAME
-    there = load(path) if path.is_file() else {}
-    if (there and whose(there, here) == "ours") or (own := _own_aside(directory, here)) is None:
-        return ""
-    moved = _set_aside(directory, there.get("repo"))
-    for name in _BESIDE:
-        kept = own[0].with_name(f"{own[0].name.removesuffix(FILENAME)}{name}")
-        if kept.is_file():
-            kept.rename(directory / name)
-    return (
-        f"This repository's own state is back. What a run of another one wrote since is in {moved[-1]}."
-        if moved
-        else ""
-    )
+    there = None
+    for _ in range(2):  # without the lock, a file can go to its other name between the two looks
+        there = _standing(directory / filename, here, read or load)
+        if there and _stays(there, here):
+            return there
+        if own := next(
+            (aside for aside in _asides(directory, filename, here, read or load) if _returns(aside, here)), None
+        ):
+            return own
+    return there
 
 
-def left_aside(directory: Path, here: config.Repository) -> list[str]:
-    """The states set aside in `directory` that can be this repository's, as their stamp does not say another's."""
-    return [aside.name for aside, state in _asides(directory) if whose(state, here) != "other"]
+@dataclass
+class Settled:
+    """What `settle` left standing, and how a write goes on from it."""
+
+    found: Found | None
+    owner: str
+    stamp: dict[str, str]
+    """The fields that say whose the state is after a write: only a person's word makes one ours that was not."""
+    keep: str = ""
+    """What a write does first with what stands there: `move` it aside and start anew, `copy` it aside, or nothing."""
+    set_aside: list[str] = field(default_factory=list)
+    note: str = ""
+    """What the caller has to tell: an own state that came back, a question for the person, and what is set aside."""
+
+    def make_room(self) -> None:
+        """Carry out `keep`, right before the write, so that one that is refused moves nothing."""
+        if self.found and self.keep:
+            names = _set_aside(self.found, copy=self.keep == "copy")
+            self.set_aside += names if self.keep == "move" else []
 
 
-def _own_aside(directory: Path, here: config.Repository) -> tuple[Path, dict[str, Any]] | None:
-    """The newest state set aside in `directory` that is of `here` by its full stamp, as nobody is asked about it."""
-    own = [found for found in _asides(directory) if found[1].get("repo_id") and whose(found[1], here) == "ours"]
-    return own[0] if own else None
+def settle(
+    directory: Path,
+    filename: str,
+    here: config.Repository,
+    fields: Mapping[str, Any],
+    read: Callable[[Path], dict[str, Any]] | None = None,
+) -> Settled:
+    """Make what stands at `filename` what `look` says, and carry out what a person said in the `repo` of `fields`.
+
+    `run_state` and the three ship tools call it first, under the file's lock; nothing else moves, copies or claims a
+    state. `accounts` and `gate_stop` only add to one that a step of the same run has settled.
+
+    Null is about what stands there now, also after an earlier yes: it is set aside, without a stamp that names this
+    repository. Then an own state that was set aside comes back, and what stood there makes room. This repository's name
+    is about what stands there after that: it is ours from this write on, and a copy of what it was stays.
+    """
+    said, denied = fields.get("repo"), dict(fields) == {"repo": None}
+    if "repo" in fields and said != here.name and not denied:
+        raise ValueError(
+            f"'repo' is only ever {here.name!r} here, or null alone: it says whether the state is this one's"
+        )
+    path, read = directory / filename, read or load
+    there = _standing(path, here, read)
+    moved: list[str] = []
+    if there and denied:
+        if _surely(there, here):
+            _deny(path)  # before the move: cut off in between, it is asked about again and claimed by nobody
+        moved, there = _set_aside(there), None
+    said_of: list[str] = []
+    aside = [each for each in _asides(directory, filename, here, read) if each.path.name not in moved]
+    if there is None or not _stays(there, here):
+        for at, own in enumerate(aside):
+            if _returns(own, here):
+                there, aside = _bring_back(own, there, path, said_of), aside[:at]
+                break
+    left = [each.path.name for each in aside if each.owner != "other"]  # beside an own one only what is newer
+    if there is None:
+        return Settled(None, "ours", stamp(here), set_aside=moved, note=" ".join([*said_of, *_perhaps_ours(left)]))
+    was, mine = str(there.state.get("repo_id") or ""), stamp(here)
+    keep = "" if was.startswith(_ASKED) and _names(there.state, here) else "copy"
+    if there.owner == "ours" and (was or _surely(there, here)):  # more than a name says it
+        keep = ""
+        if was and not here.address:
+            mine["repo_id"] = was  # its remote was removed, and a second clone still has that address
+    elif there.owner == "other" and not said and not is_ship(path):
+        keep = "move"
+    elif there.owner != "ours" and not said:
+        mine["repo_id"] = f"{_ASKED}{mine['repo_id']}"
+    if keep and not said and is_ship(path) and there.owner != "ours":  # its steps go on, so it is said at the first one
+        task = str(there.state.get("task") or directory.name)
+        said_of.append(way_out(there.owner, filename, task, here, there.state.get("repo")))
+    if said_of or keep or (there.owner != "ours" and not fields):
+        said_of += _perhaps_ours(left)
+    return Settled(there, there.owner, mine, keep, moved, " ".join(said_of))
 
 
-def _asides(directory: Path) -> list[tuple[Path, dict[str, Any]]]:
-    """Every readable run state that was set aside in `directory`, the newest first."""
+def _bring_back(own: Found, there: Found | None, path: Path, said_of: list[str]) -> Found:
+    """Give the state `own` its name back, after `there` made room; what that did goes to `said_of`."""
+    # Without a state there can still be a draft, when an earlier move was cut off.
+    gone = _set_aside(there or Found(path, {}, "doubt"))
+    parts = [name for name in _with(path.name)[:-1] if own.beside(name).is_file()]
+    for name in parts:  # cut off before the state itself is back, all of it is still together under its lead
+        shutil.copy2(own.beside(name), path.with_name(name))
+    own.path.rename(path)
+    for name in parts:
+        own.beside(name).unlink()
+    said_of.append(f"This repository's own {path.name} is back.")
+    if gone:
+        said_of.append(f"What stood there is now in {gone[-1]}.")
+    return replace(own, path=path)
+
+
+def _perhaps_ours(names: list[str]) -> list[str]:
+    return [f"Set aside there, and perhaps of this repository: {', '.join(names)}. Ask the person."] if names else []
+
+
+def _standing(path: Path, here: config.Repository, read: Callable[[Path], dict[str, Any]]) -> Found | None:
+    """The state at `path` itself; None when there is none."""
+    for more in (True, True, False):
+        try:
+            state = read(path)
+            return Found(path, state, (ship_owner if is_ship(path) else whose)(state, here))
+        except (OSError, ValueError):
+            if not path.is_file():
+                break
+            if not more:  # else it can have been at its other name for a moment, as a reader takes no lock
+                raise
+    return None
+
+
+def _asides(
+    directory: Path, filename: str, here: config.Repository, read: Callable[[Path], dict[str, Any]]
+) -> list[Found]:
+    """Every readable state `filename` that was set aside in `directory`, the last written first."""
     found = []
-    for aside in sorted(directory.glob(f"of-*-{FILENAME}"), key=lambda path: path.stat().st_mtime_ns, reverse=True):
+    for aside in directory.glob(f"of-*-{filename}"):
         with contextlib.suppress(OSError, ValueError):
-            found.append((aside, load(aside)))
-    return found
+            if held := _standing(aside, here, read):
+                found.append((written(aside), aside.name, held))
+    return [held for _, _, held in sorted(found, key=lambda each: each[:2], reverse=True)]
 
 
-def write(
-    directory: Path, ticket: str, fields: dict[str, Any], *, set_aside: list[str] | None = None
-) -> dict[str, Any]:
+def _stays(there: Found, here: config.Repository) -> bool:
+    """Whether no state that was set aside counts before the one that stands there."""
+    return there.owner == "ours" or _surely(there, here)
+
+
+def _returns(aside: Found, here: config.Repository) -> bool:
+    """Whether a state that was set aside comes back by itself. One with this place's earlier address is only named."""
+    asked = str(aside.state.get("repo_id") or "").startswith(_ASKED)
+    return _surely(aside, here) and (aside.owner == "ours" or asked)
+
+
+def _surely(found: Found, here: config.Repository) -> bool:
+    """Whether a run of `here` wrote it, by its stamp or, for a ship state of 1.64.0, by its worktree, not by a name."""
+    if found.state.get("repo_id") or not is_ship(found.path):
+        return _names(found.state, here)
+    return _names(ship_stamp(found.state), here)
+
+
+def written(path: Path) -> int:
+    """When a file was last written, and 0 when it is not there."""
+    try:
+        return path.stat().st_mtime_ns
+    except OSError:
+        return 0
+
+
+def _with(filename: str) -> tuple[str, ...]:
+    """A state and what goes with it. The state is last: until it is gone, the next write goes on from here."""
+    return (DECIDED_BY, DRAFT, FILENAME) if filename == FILENAME else (filename,)
+
+
+def _set_aside(found: Found, *, copy: bool = False) -> list[str]:
+    """Rename what a run left, so that nothing of it reads as this one's; the new names. A copy is made only once."""
+    directory, names = found.path.parent, _with(found.path.name)
+    there = [name for name in names if (directory / name).is_file()]
+    if copy and any(_same(aside, directory, names) for aside in directory.glob(f"of-*-{names[-1]}")):
+        return []
+    repo = re.sub(r"[^A-Za-z0-9_-]+", "-", str(found.state.get("repo") or "unknown"))[:60]
+    lead = f"of-{repo}-{datetime.now(UTC):%Y%m%dT%H%M%S%fZ}-"
+    if not copy:
+        lead = _cut_off(directory, repo, names, there) or lead
+    for name in there:
+        if copy:
+            shutil.copy2(directory / name, directory / f"{lead}{name}")
+        else:
+            (directory / name).rename(directory / f"{lead}{name}")
+    return [f"{lead}{name}" for name in there]
+
+
+def _same(aside: Path, directory: Path, names: tuple[str, ...]) -> bool:
+    """Whether the state `aside` and what goes with it are, byte for byte, what stands there."""
+    lead = aside.name.removesuffix(names[-1])
+
+    def held(path: Path) -> bytes | None:
+        return path.read_bytes() if path.is_file() else None
+
+    return all(held(directory / f"{lead}{name}") == held(directory / name) for name in names)
+
+
+def _cut_off(directory: Path, repo: str, names: tuple[str, ...], there: list[str]) -> str | None:
+    """The lead of a move that ended before the state itself went, so that its parts stay together."""
+    for name in names[:-1]:
+        for part in directory.glob(f"of-{repo}-*-{name}"):
+            lead = part.name.removesuffix(name)
+            if not any((directory / f"{lead}{each}").exists() for each in (names[-1], *there)):
+                return lead
+    return None
+
+
+def _deny(path: Path) -> None:
+    """Take this repository's stamp off a state that a person said is not its own, so that it does not come back."""
+    text = path.read_text(encoding="utf-8")
+    if is_ship(path):
+        bare = re.sub(r"^repo(?:_id)?:.*\n?", "", text, flags=re.MULTILINE)
+        atomic_write(path, f"{bare.rstrip()}\nrepo_id: '{_ASKED}'\n")
+        return
+    state = {name: value for name, value in json.loads(text).items() if name != "repo"}
+    atomic_write(path, json.dumps({**state, "repo_id": _ASKED}, indent=2, ensure_ascii=False) + "\n")
+
+
+def write(directory: Path, ticket: str, fields: dict[str, Any], now: Settled) -> dict[str, Any]:
     """Merge `fields` into the run-state in `directory`, creating it, and return the whole state written.
 
-    A state of another repository is no base: it is renamed with the files that go with it, and `set_aside` gets the new
-    names. A copy of one whose stamp does not say that it is this one's is set aside before the first write to it.
-
-    `repo` is what a person said: this repository's name makes the state its own. One in `doubt` stays so until then,
-    for the other repository too, so that neither takes the other's words for its own.
+    `now` is what `settle` said of what stands there: whether it is a base, and what is set aside first.
 
     `decisions` only appends: an entry already recorded is skipped, and a write never drops one. Every other
     field a write names, a list included, replaces the stored value whole. A write that does not name
@@ -206,30 +412,19 @@ def write(
     `/sy:<workflow> <ticket>` resume command, the one form that asks it again. A decision's optional `by` goes to
     `DECIDED_BY`, never into the state: the newest `by` for a decision counts.
     """
-    here = config.repository()
-    said = "repo" in checked_repo(fields, here)
-    fields = {name: value for name, value in fields.items() if name != "repo"}
-    alone = said and not fields
+    given, fields = fields, {name: value for name, value in fields.items() if name != "repo"}
+    alone = "repo" in given and not fields
     unknown = sorted(set(fields) - set(CALLER_FIELDS))
     if unknown:
         raise ValueError(f"unknown run-state fields {unknown}; the schema is {list(CALLER_FIELDS)}")
     fields, settled = _settled(fields)
     _check(fields)
     path = directory / FILENAME
-    loaded = load(path) if path.is_file() else {}
-    owner, name, was = whose(loaded, here) if loaded else "ours", loaded.get("repo"), loaded.get("repo_id")
-    foreign = owner == "other" and not said
-    copied = not loaded or was == _MIXED or (owner == "ours" and was)
-    loaded = {} if foreign else loaded
-    named = stamp(here)
-    if owner == "doubt" and not said:
-        named["repo_id"] = _MIXED
-    elif owner == "ours" and was and not here.address:
-        named["repo_id"] = was  # its remote was removed, and a second clone still has that address
+    loaded = now.found.state if now.found and now.keep != "move" else {}
     at = datetime.now(UTC).isoformat(timespec="seconds")
     decisions = list(loaded.get("decisions") or [])
     decisions += [d for d in fields.get("decisions", []) if d not in decisions]
-    merged = {**loaded, **fields, "ticket": ticket, **named, "updated_at": at}
+    merged = {**loaded, **fields, "ticket": ticket, **now.stamp, "updated_at": at}
     missing = [name for name in REQUIRED if not merged.get(name)]
     if missing:
         raise ValueError(f"a run-state needs {missing} before it can be written")
@@ -246,12 +441,7 @@ def write(
     if fields.get("pending_question") is None and not alone:
         merged.pop("pending_question", None)
     state = {key: merged[key] for key in ORDER if key in merged}
-    if foreign:
-        moved = _set_aside(directory, name)
-        if set_aside is not None:
-            set_aside += moved
-    elif not copied:
-        _set_aside(directory, name, copy=True)
+    now.make_room()
     if settled:
         # First: a row for a decision that is not in the state does no harm, and the other way round loses who.
         known = {**decided_by(directory), **settled}
@@ -261,56 +451,15 @@ def write(
     return state
 
 
-def checked_repo(fields: dict[str, Any], here: config.Repository) -> dict[str, Any]:
-    """`fields`, refused when they name another repository than `here`: a state is only ever claimed for this one."""
-    if fields.get("repo", here.name) != here.name:
-        raise ValueError(
-            f"'repo' is only ever {here.name!r} here, or null alone: it says whether the state is this one's"
-        )
-    return fields
-
-
-def disown(directory: Path, filename: str, state: dict[str, Any]) -> list[str]:
-    """Set aside a state that a person said is not this repository's, also after an earlier yes; the new names.
-
-    It keeps no stamp, as this repository's own could stand in it by now and nobody could tell the two apart.
-    """
-    ship = filename == SHIP_FILENAME
-    moved = _set_aside(directory, state.get("repo"), names=(SHIP_FILENAME,) if ship else _BESIDE)
-    if not ship:
-        bare = {name: value for name, value in state.items() if name not in ("repo", "repo_id")}
-        atomic_write(directory / moved[-1], json.dumps(bare, indent=2, ensure_ascii=False) + "\n")
-    return moved
-
-
-_BESIDE = (DECIDED_BY, DRAFT, FILENAME)
-"""A run state and what goes with it. The state is last: until it is gone, the next write goes on from here."""
-
-
-def _set_aside(directory: Path, repo: object, *, copy: bool = False, names: tuple[str, ...] = _BESIDE) -> list[str]:
-    """Rename what a run of `repo` left in `directory`, so that nothing of it reads as this run's; the new names."""
-    lead = f"of-{re.sub(r'[^A-Za-z0-9_-]+', '-', str(repo or 'unknown'))[:60]}-{datetime.now(UTC):%Y%m%dT%H%M%S%fZ}"
-    moved = []
-    for name in names:
-        if (directory / name).is_file():
-            aside = directory / f"{lead}-{name}"
-            if copy:
-                shutil.copy2(directory / name, aside)
-            else:
-                (directory / name).rename(aside)
-            moved.append(aside.name)
-    return moved
-
-
 def load(path: Path) -> dict[str, Any]:
     """The mapping in one state file, refusing anything that is not one."""
     return parsed(path.read_text(encoding="utf-8"), path)
 
 
-def decided_by(directory: Path) -> dict[tuple[str, str], str]:
+def decided_by(directory: Path, name: str = DECIDED_BY) -> dict[tuple[str, str], str]:
     """Who settled each decision, `person` or `agent`, by its `(decision, why)`; {} when no file says it."""
     try:
-        rows = json.loads((directory / DECIDED_BY).read_text(encoding="utf-8"))
+        rows = json.loads((directory / name).read_text(encoding="utf-8"))
     except (OSError, ValueError, RecursionError):
         return {}
     return {
@@ -325,7 +474,7 @@ def decided_by(directory: Path) -> dict[tuple[str, str], str]:
 
 def parsed(text: str, path: Path) -> dict[str, Any]:
     """The mapping that `text`, what the state file `path` holds, stands for, as `load` gives it."""
-    if path.name == SHIP_FILENAME:
+    if is_ship(path):
         return ship_scalars(text, path)
     try:
         loaded = json.loads(text)
@@ -371,7 +520,7 @@ def check_questions(value: object) -> None:
 
 
 def ship_scalars(text: str, path: Path) -> dict[str, Any]:
-    """The top-level scalars in `SHIP_KEYS` of one `ship-state.yaml`, read without a YAML library.
+    """The top-level scalars in `SHIP_KEYS`, and whose it is, of one `ship-state.yaml`, read without a YAML library.
 
     Covers the block-style mapping `yaml.safe_dump` writes and a hand-seeded file: plain, quoted and folded
     scalars. It is for display only: a nested value under one of these keys comes back as its lines joined.
@@ -388,7 +537,7 @@ def ship_scalars(text: str, path: Path) -> dict[str, Any]:
         match = _TOP_KEY.match(line)
         if not match:
             raise ValueError(f"{path} is not a mapping: line {line[:60]!r} is no top-level key")
-        if key in SHIP_KEYS and parts:
+        if key in (*SHIP_KEYS, "repo", "repo_id") and parts:
             found[key] = _scalar(_joined(parts))
         saw_key |= match.group(1) != "__end__"
         key, value = match.group(1), (match.group(2) or "").strip()
@@ -398,8 +547,8 @@ def ship_scalars(text: str, path: Path) -> dict[str, Any]:
     return found
 
 
-def active(cwd: Path) -> tuple[Path, dict[str, Any], str] | None:
-    """The newest state file of the run this checkout's branch ticket drives and what `whose` says of it, else none.
+def active(cwd: Path) -> Found | None:
+    """The newest state of the run this checkout's branch ticket drives, else none.
 
     The hook's fallback when the session's transcript names no run. Off a ticket branch nothing is active: the
     branch alone cannot tell this session's run from another's.
@@ -407,32 +556,26 @@ def active(cwd: Path) -> tuple[Path, dict[str, Any], str] | None:
     ticket = _branch_ticket(cwd)
     if not ticket:
         return None
-    root = Path(str(config.get("scratch.dir")))
+    directory = Path(str(config.get("scratch.dir"))) / ticket
+    owned = [directory / FILENAME, directory / SHIP_FILENAME]
+    owned.sort(key=written, reverse=True)
     here = config.repository(cwd)
-    owned = [p for p in (root / ticket / FILENAME, root / ticket / SHIP_FILENAME) if p.is_file()]
-    for path in sorted(owned, key=lambda p: p.stat().st_mtime, reverse=True):
-        state = load(path)
-        if owner := _runs_here(path, state, here):
-            return path, state, owner
-    return None
+    return next((found for path in owned if (found := _runs_here(path, here))), None)
 
 
-def resumed(prompt: str, cwd: Path) -> tuple[Path, dict[str, Any], str] | None:
+def resumed(prompt: str, cwd: Path) -> Found | None:
     """As `active`, for the state with a saved question whose own resume command `prompt` is; it creates nothing."""
     typed = RUN_COMMAND.match(prompt)
     directory = config.scratch_path(typed.group(2)) if typed else None
-    if typed is None or directory is None:
+    if typed is None or directory is None or not directory.is_dir():
         return None
     for path in (directory / FILENAME, directory / SHIP_FILENAME):
-        if not path.is_file():
+        if (found := _runs_here(path, config.repository(cwd))) is None:
             continue
-        state = load(path)
-        command = f"/sy:ship {typed.group(2)}" if path.name == SHIP_FILENAME else state.get("resume_command")
+        command = f"/sy:ship {typed.group(2)}" if is_ship(path) else found.state.get("resume_command")
         own = RUN_COMMAND.match(str(command))
-        if own is None or own.groups() != typed.groups() or not _question_lines(path, state):
-            continue
-        if owner := _runs_here(path, state, config.repository(cwd)):
-            return path, state, owner
+        if own and own.groups() == typed.groups() and _question_lines(found.path, found.state):
+            return found
     return None
 
 
@@ -500,7 +643,7 @@ def elapsed_seconds(started_at: object) -> int:
 
 def block(path: Path, state: dict[str, Any]) -> str:
     """The short resume block for one state file."""
-    if path.name == SHIP_FILENAME:
+    if is_ship(path):
         task = state.get("task") or path.parent.name
         lines = [
             f"sy: active run /sy:ship {task}; resume with `/sy:ship {task}`. State: {path} (read-only here).",
@@ -559,13 +702,13 @@ def main() -> int:
         if command is not None:
             found = resumed(command, cwd)
         elif own is not None:
-            found = _own_run(own)
+            found = _runs_here(own, config.repository(), wrote=True)
         else:
             found = active(cwd)
-        text = block(found[0], found[1]) if found else ""
-        if found and found[2] == "doubt":
-            ticket = str(found[1].get("ticket") or found[1].get("task") or found[0].parent.name)
-            text = f"sy: {way_out('doubt', found[0].name, ticket, config.repository(cwd))}\n{text}"
+        text = block(found.path, found.state) if found else ""
+        if found and found.owner == "doubt":
+            ticket = str(found.state.get("ticket") or found.state.get("task") or found.path.parent.name)
+            text = f"sy: {way_out('doubt', found.path.name, ticket, config.repository(cwd))}\n{text}"
     except (ValueError, OSError, config.ConfigError) as exc:
         # Exit 1 blocks neither a session start nor a prompt; stderr reaches the user, who can fix the file.
         print(f"sy run_state: cannot read the active run's state: {exc}", file=sys.stderr)
@@ -596,7 +739,7 @@ def _max_threads(every: int) -> tuple[int, list[str]]:
 
 def _question_lines(path: Path, state: dict[str, Any]) -> list[str]:
     """The instruction to ask a saved question again and where it is, or nothing when none is saved."""
-    if path.name == SHIP_FILENAME:
+    if is_ship(path):
         # `ship_scalars` drops nested values, so the file's text says whether a question is there.
         if not _SHIP_QUESTION.search(path.read_text(encoding="utf-8")):
             return []
@@ -691,19 +834,6 @@ def _branch_ticket(cwd: Path) -> str | None:
     return head if TICKET.fullmatch(head) else None
 
 
-def _own_run(path: Path) -> tuple[Path, dict[str, Any], str] | None:
-    if not path.is_file():
-        return None
-    state = load(path)
-    if path.name == SHIP_FILENAME:
-        return (path, state, "ours") if _worktree(state) else None
-    if state.get("repo_id") and whose(state, here := config.repository()) == "other":
-        # Another repository's run has written there since.
-        aside = _own_aside(path.parent, here)
-        return (*aside, "ours") if aside else None
-    return path, state, "ours"
-
-
 def _paired(record: dict[str, Any], pending: dict[str, str]) -> Path | None:
     """Record a main-thread state-tool call in `pending`, or return the state path its paired result names."""
     message = record.get("message")
@@ -740,16 +870,22 @@ def _result_path(result: dict[str, Any]) -> Path | None:
     return path if path and path.name in (FILENAME, SHIP_FILENAME) else None
 
 
-def _runs_here(path: Path, state: dict[str, Any], here: config.Repository) -> str | None:
-    """What `whose` says of a run that this checkout can resume; None for any other."""
-    if path.name == FILENAME:
-        if not state.get("repo"):
-            raise ValueError(f"{path} names no repo; it was not written by the run_state tool")
-        owner = whose(state, here)
-    else:
+def _runs_here(path: Path, here: config.Repository, *, wrote: bool = False) -> Found | None:
+    """The state that counts for `here` at `path`, when it is of a run that this checkout can resume.
+
+    One without a stamp that this very session `wrote`, through release 1.64.0, is its own whatever the name in it.
+    """
+    found = look(path.parent, path.name, here)
+    if found and wrote and not found.state.get("repo_id"):
+        found = replace(found, owner="ours")
+    if found is None or found.owner == "other":
+        return None
+    if is_ship(path):
         # A finished ship removes its worktree, and a ship state with none is no run this checkout can resume.
-        owner = ship_owner(state, here) if _worktree(state) else "other"
-    return None if owner == "other" else owner
+        return found if _worktree(found.state) else None
+    if not (found.state.get("repo") or found.state.get("repo_id") or wrote):
+        raise ValueError(f"{path} names no repo; it was not written by the run_state tool")
+    return found
 
 
 def _worktree(state: Mapping[str, Any]) -> Path | None:

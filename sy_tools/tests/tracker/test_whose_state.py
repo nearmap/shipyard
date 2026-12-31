@@ -35,6 +35,7 @@ pytestmark = pytest.mark.anyio
 github = pytest.mark.parametrize("flavour", ["markdown"])
 ACME = "https://git.example.com/acme/api.git"
 GLOBEX = "https://git.example.com/globex/api.git"
+NEW_ADDRESS = "https://code.example.com/acme/api.git"
 TOKEN = "Zk3x9Qab"
 
 
@@ -311,6 +312,226 @@ async def test_the_hook_says_when_it_is_not_known_whose_a_run_is(people, checkou
     server.run_state("#1")
     unstamped(state_file("#1"))
     assert "is not known" in hook(**typed)
+
+
+@pytest.fixture
+def hook(monkeypatch, capsys):
+    """What the hook gives the session for a typed command."""
+
+    def typed(prompt: str) -> str:
+        event = {"hook_event_name": "UserPromptSubmit", "prompt": prompt, "cwd": str(config.repo_root())}
+        monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(event)))
+        monkeypatch.setattr(sys, "argv", ["run_state", "hook"])
+        capsys.readouterr()
+        assert run_state.main() == 0
+        return capsys.readouterr().out
+
+    return typed
+
+
+@github
+@pytest.mark.parametrize("remotes", [(ACME, GLOBEX), (None, None), (ACME, None), (None, GLOBEX)])
+@pytest.mark.parametrize("name", ["globex/api", "globex/web"])
+async def test_what_was_set_aside_still_counts_for_its_own_repository(people, checkout, at, hook, remotes, name):  # noqa: F811
+    held = people.now("Ana")
+    await new_ticket(held)
+    one, two = checkout("acme/api", remotes[0]), checkout(name, remotes[1])
+    at(one)
+    saved_run("#1", goal="OWN", next="OWN")
+    draft("#1", "# OWN\n")
+    at(two)
+    saved_run("#1", goal="FOREIGN", next="FOREIGN")
+    before = sorted(path.name for path in folder("#1").iterdir())
+
+    at(one)
+    asked = hook("/sy:spec #1")
+    assert "OWN" in asked and run_state.ASK_AGAIN in asked and "is not known" not in asked
+    said = await share("#1")
+    posted = json.dumps(await contexts(held, "#1"))
+    assert said["shared"] is True and "OWN" in posted and "FOREIGN" not in posted
+    assert "- draft: none" not in said["text"], "its draft goes with it"
+    kept = sorted(path.name for path in folder("#1").iterdir())
+    assert [path for path in kept if "of-" in path] == [path for path in before if "of-" in path], (
+        "a read moves nothing"
+    )
+    assert server.run_state("#1", {"repo": None})["note"], "a no is about what stood there, not about its own"
+    assert server.run_state("#1")["state"]["goal"] == "OWN"
+
+
+@github
+@pytest.mark.parametrize("remotes", [(ACME, GLOBEX), (None, None)])
+@pytest.mark.parametrize("said", [True, False])
+async def test_going_on_with_another_ones_ship_claims_nothing(people, checkout, at, remotes, said):  # noqa: F811
+    held = people.now("Ana")
+    await new_ticket(held)
+    one, two = checkout("acme/api", remotes[0]), checkout("globex/api", remotes[1])
+    at(one)
+    path = saved_ship("#1", worktree=str(one), pr=5, repo=None)
+    server.ship_phase("dispatch", "BUILD", task="#1")
+
+    at(two)
+    if said:
+        server.ship_state_update(task="#1", fields={"repo": "api"})
+    server.ship_state_update(task="#1", fields={"worktree": str(two), "pr": 99})
+    assert (await share("#1", "ship"))["shared"] is said, "a new worktree claims nothing, and a person does"
+    if said:
+        denied = server.ship_state_update(task="#1", fields={"repo": None})["set_aside"]
+        assert not path.exists()
+        with pytest.raises(server.ToolError, match=denied[0]):
+            server.ship_phase("return", "BUILD", outcome="done", task="#1")
+        assert (await share("#1", "ship"))["shared"] is False, "what was denied does not come back by itself"
+
+    at(one)
+    server.ship_phase("return", "BUILD", outcome="done", task="#1")
+    kept = yaml.safe_load(path.read_text(encoding="utf-8"))
+    assert (kept["pr"], kept["worktree"]) == (5, str(one)), "the first one goes on from its own"
+
+
+@github
+async def test_a_ship_state_of_the_release_is_not_claimed_by_a_new_worktree(people, checkout, at):  # noqa: F811
+    held = people.now("Ana")
+    await new_ticket(held)
+    two = checkout("globex/api", GLOBEX)
+    at(two)
+    saved_ship("#1", worktree="/gone", repo=None)
+    server.ship_state_update(task="#1", fields={"worktree": str(two)})
+    assert (await share("#1", "ship"))["shared"] is False
+    server.ship_state_update(task="#1", fields={"repo": "api"})
+    assert (await share("#1", "ship"))["shared"] is True
+
+
+def asides(name: str = run_state.FILENAME) -> list[Path]:
+    return sorted(folder("#1").glob(f"of-*-{name}"))
+
+
+@github
+async def test_two_repositories_that_take_turns_each_go_on_from_their_own_state(people, checkout, at):  # noqa: F811
+    await new_ticket(people.now("Ana"))
+    one, two = checkout("acme/api"), checkout("globex/api")
+    at(one)
+    saved_run("#1", goal="LEFT")
+    unstamped(state_file("#1"))
+    for turn in range(5):
+        for where, name in ((one, "ONE"), (two, "TWO")):
+            at(where)
+            before = server.run_state("#1")
+            assert turn == 0 or before["state"]["next"] == f"{name}-{turn - 1}"
+            assert "is not known" in before["note"], "no answer was given, so it still asks"
+            saved_run("#1", next=f"{name}-{turn}")
+            assert (await share("#1"))["shared"] is False
+    assert len(asides()) == 2, "what the release left, and the state of the one whose turn it is not"
+
+
+@github
+async def test_a_write_that_is_cut_off_after_its_copy_makes_no_second_one(people, checkout, at, monkeypatch):  # noqa: F811
+    await new_ticket(people.now("Ana"))
+    at(checkout("acme/api"))
+    saved_run("#1", goal="LEFT")
+    unstamped(state_file("#1"))
+
+    def killed(*_: object) -> None:
+        raise KeyboardInterrupt
+
+    with monkeypatch.context() as cut:
+        cut.setattr(run_state, "atomic_write", killed)
+        with pytest.raises(KeyboardInterrupt):
+            saved_run("#1", next="NEW")
+    saved_run("#1", next="NEW")
+    assert len(asides()) == 1 and json.loads(asides()[0].read_text(encoding="utf-8"))["goal"] == "LEFT"
+
+
+@github
+async def test_a_draft_follows_its_state_when_the_move_was_cut_off(people, checkout, at, monkeypatch):  # noqa: F811
+    await new_ticket(people.now("Ana"))
+    one, two = checkout("acme/api", ACME), checkout("globex/api", GLOBEX)
+    at(one)
+    saved_run("#1", goal="OWN", next="OWN")
+    draft("#1", "# OWN\n")
+    rename = Path.rename
+
+    def cut_off(path: Path, target: Path) -> Path:
+        if (path.name if config.repo_root() == two else target.name) == run_state.FILENAME:
+            raise KeyboardInterrupt
+        return rename(path, target)
+
+    at(two)
+    with monkeypatch.context() as cut:
+        cut.setattr(Path, "rename", cut_off)
+        with pytest.raises(KeyboardInterrupt):
+            saved_run("#1", next="FOREIGN")
+    saved_run("#1", next="FOREIGN")
+    at(one)
+    with monkeypatch.context() as cut:
+        cut.setattr(Path, "rename", cut_off)
+        with pytest.raises(KeyboardInterrupt):
+            server.run_state("#1")
+    assert server.run_state("#1")["state"]["next"] == "OWN"
+    assert (folder("#1") / run_state.DRAFT).read_text(encoding="utf-8") == "# OWN\n"
+
+
+@github
+async def test_a_ship_state_of_the_release_is_copied_before_another_repository_goes_on_with_it(people, checkout, at):  # noqa: F811
+    await new_ticket(people.now("Ana"))
+    one, two = checkout("acme/api", ACME), checkout("globex/api", GLOBEX)
+    at(two)
+    path = saved_ship("#1", worktree=str(one), pr=5, repo=None)
+    asked = server.ship_state_update(task="#1", fields={"pr": 99})
+    assert "is of another repository" in asked["note"], "a step goes on, and says it once"
+    assert "note" not in server.ship_phase("dispatch", "BUILD", task="#1")
+    assert [yaml.safe_load(kept.read_text(encoding="utf-8"))["pr"] for kept in asides(path.name)] == [5]
+    at(one)
+    back = server.ship_phase("dispatch", "BUILD", task="#1")
+    assert "is back" in back["note"] and yaml.safe_load(path.read_text(encoding="utf-8"))["pr"] == 5
+
+
+@github
+async def test_a_new_address_does_not_bring_an_older_copy_back(people, checkout, at):  # noqa: F811
+    await new_ticket(people.now("Ana"))
+    one = checkout("acme/api", ACME)
+    at(one)
+    saved_run("#1", next="OLDER")
+    git(one, "remote", "set-url", "origin", NEW_ADDRESS)
+    at(one)
+    saved_run("#1", next="NEWER")
+    said = server.run_state("#1")
+    assert said["state"]["next"] == "NEWER" and "is not known" in said["note"]
+    assert json.loads(asides()[0].read_text(encoding="utf-8"))["next"] == "OLDER"
+
+
+@github
+async def test_a_no_after_a_yes_is_final_when_the_address_of_the_place_was_changed(people, checkout, at):  # noqa: F811
+    await new_ticket(people.now("Ana"))
+    one = checkout("acme/api", ACME)
+    at(one)
+    saved_run("#1", next="OLDER")
+    git(one, "remote", "set-url", "origin", NEW_ADDRESS)
+    at(one)
+    server.run_state("#1", {"repo": "api"})
+    copy = asides()[0].name
+    said = server.run_state("#1", {"repo": None})
+    assert copy in said["note"] and copy not in said["set_aside"], "what the yes kept is named"
+    assert server.run_state("#1")["state"] is None, "and it does not ask the same question again"
+
+
+@github
+async def test_a_read_finds_a_state_that_moves_between_its_two_looks(people, checkout, at, monkeypatch):  # noqa: F811
+    await new_ticket(people.now("Ana"))
+    one, two = checkout("acme/api", ACME), checkout("globex/api", GLOBEX)
+    at(one)
+    saved_run("#1", next="OWN")
+    at(two)
+    saved_run("#1", next="FOREIGN")
+    at(one)
+    here, load, moved = config.repository(), run_state.load, []
+
+    def moving(path: Path) -> dict[str, Any]:
+        state = load(path)
+        if not moved:  # its own run takes a step at this moment
+            moved.append(server.run_state("#1"))
+        return state
+
+    found = run_state.look(folder("#1"), run_state.FILENAME, here, moving)
+    assert found and found.owner == "ours" and found.state["next"] == "OWN"
 
 
 # ---- a branch below the newest context -------------------------------------------------------------------------------

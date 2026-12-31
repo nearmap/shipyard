@@ -542,6 +542,25 @@ async def test_an_equal_share_says_what_became_of_the_comment_and_sends_no_secon
 
 
 @both_flavours
+async def test_text_that_no_record_takes_from_an_author_is_mended_in_a_share(people):
+    held = people.now("Ana")
+    issue = await new_ticket(held)
+    decision = {"decision": "<!--`x` hides the reason", "why": "<pre>\n<script>`y`"}
+    saved_run(issue, goal="a\0b <!-- c", decisions=[decision], next="<!--\n\n```\nopen")
+
+    answer = await share(issue, findings=[{"text": "<textarea>`z`\0", "link": None}])
+
+    assert (answer["shared"], "warnings" in answer) == (True, False), answer
+    (posted,) = await contexts(held, issue)
+    found = records.parse(posted)
+    assert found and found.state == "checked" and found.record
+    body = found.record.body.model_dump(by_alias=True)
+    assert (body["goal"], body["decisions"][0]["decision"]) == ("a\ufffdb <!-- c", decision["decision"])
+    assert "- `<!--` `x` hides the reason\n" in answer["text"], "a page would show nothing of its item below that"
+    assert not re.search(r"^[ >*-]*<(?!/?details|summary)", posted.replace("\\", ""), re.MULTILINE), posted
+
+
+@both_flavours
 async def test_a_comment_that_no_read_shows_is_shared_and_never_sent_again(people):
     held = people.now("Ana")
     issue = await new_ticket(held)

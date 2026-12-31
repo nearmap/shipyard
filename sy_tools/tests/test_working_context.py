@@ -539,6 +539,13 @@ def test_a_tracker_record_that_is_no_id_or_address_is_left_out():
         assert ("tracker_record" in made.left_out) is (ref is None)
 
 
+def test_a_tracker_record_that_a_record_cannot_name_as_its_source_stops_no_share():
+    made = project(source({**full_run_state("x"), "tracker_record": "v3"}))
+    assert (made.sources, "tracker_record" in made.left_out) == ([], True)
+    given = {"kind": "context", "fields": made.fields, "sources": made.sources}
+    assert records.draft(given, str).sources == []
+
+
 @pytest.mark.parametrize(
     "odd", [None, "", [], {}, 0, 3, "text", ["a"], [1], [None], {"a": 1}, [[]], True, [{"question": []}]]
 )

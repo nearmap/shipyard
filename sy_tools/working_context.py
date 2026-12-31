@@ -520,12 +520,17 @@ def project(
         "ship": _ship(make, state, measured or {}) if ship else None,
         "draft": {"id": draft["id"], "filename": draft["filename"]} if draft else None,
     }
-    record = make.line(state.get("tracker_record")) or ""
-    named = re.fullmatch(r"https?://\S+|(?=\S*\d)#?[\w-]+", record)
-    if record and not named:
-        make.left.add("tracker_record")
-    sources = [{"what": "tracker record", "ref": record}] if named else []
-    return Projection(fields, sources, make.changed, sorted(make.left))
+    return Projection(fields, _sources(make, state.get("tracker_record")), make.changed, sorted(make.left))
+
+
+def _sources(make: _Make, given: object) -> list[dict[str, str]]:
+    """The `tracker_record` of a run state, when it is an id or a web address and a record can name it as its source."""
+    record = make.line(given) or ""
+    if re.fullmatch(r"https?://\S+|(?=\S*\d)#?[\w-]+", record):
+        with contextlib.suppress(ValueError):  # such as `v3`, which says no comment
+            return [records.GivenSource(what="tracker record", ref=record).model_dump()]
+    make.left |= {"tracker_record"} if record else set()
+    return []
 
 
 class _Make:

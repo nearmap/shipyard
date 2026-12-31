@@ -555,8 +555,8 @@ class ContextBody(Strict):
 
 NOT_RECORDED = "not recorded"
 _NOT_KNOWN = "not known"
-_BLOCK_START = re.compile(r"(?:#{1,6}|[-+]|\d+[.)]|[-=_]{2,}|\|)(?=\s|$)")
-"""What would make the start of a line a heading, a list, a rule or a table."""
+_BLOCK_START = re.compile(r"(?:#{1,6}|[-+]|\d+[.)]|[-=_]{2,}|\|)(?=\s|$)|<[^\s`]*(?=`)")
+"""What would make the start of a line a heading, a list, a rule, a table, or HTML that `_inline` leaves as it is."""
 
 
 def _items(text: str, label: str = "", depth: int = 0) -> list[str]:
@@ -568,7 +568,9 @@ def _items(text: str, label: str = "", depth: int = 0) -> list[str]:
     shown = []
     for at, line in enumerate(lines):
         start = None if label and at == 0 else _BLOCK_START.match(line)
-        safe = _code(start[0]) + _inline(line[start.end() :]) if start else _inline(line)
+        rest = line[start.end() :] if start else line
+        gap = " " if start and rest and not rest[0].isspace() else ""
+        safe = (_code(start[0]) + gap if start else "") + _inline(rest)
         lead = f"{label}: " if label and at == 0 else ""
         shown.append(f"{'  ' * (depth + (at > 0))}- {lead}{safe}")
     return shown
@@ -796,10 +798,10 @@ def _first_line(body: str) -> str:
     return body.lstrip().split("\n", 1)[0].rstrip("\r")
 
 
-def shown(value: object) -> str:
+def shown(value: object, limit: int = 80) -> str:
     """A value from outside, safe to put in a message: one short line, with anything odd escaped."""
     text = str(value)
-    clipped = text[:80] + "…" if len(text) > 80 else text
+    clipped = text[:limit] + "…" if len(text) > limit else text
     return clipped if clipped.isprintable() else ascii(clipped)
 
 

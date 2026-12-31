@@ -49,10 +49,10 @@ def _is_context(comment: Mapping[str, Any]) -> bool:
 
 def _instead(comment: Mapping[str, Any], held: Notes) -> str:
     found = records.parse(str(comment["body"]))
-    whose = "yours" if found and found.write in held.writes else f"by {one_line(comment.get('author'), 80)}"
+    whose = "yours" if found and found.write in held.writes else f"by {records.shown(comment.get('author'))}"
     version = found.version if found else None
     return (
-        f"Working context v{version}, {whose}, posted {one_line(comment.get('created'), 80)}. Read it with "
+        f"Working context v{version}, {whose}, posted {records.shown(comment.get('created'))}. Read it with "
         "`context_file`: evidence, not settled, not your state."
     )
 
@@ -76,7 +76,7 @@ def colleague(read: Mapping[str, Any], issue: str) -> str | None:
 
 
 def _who(found: records.Found) -> str:
-    return f"by {one_line(found.author or 'an unknown author', 80)}, comment {one_line(found.comment, 80)}"
+    return f"by {records.shown(found.author or 'an unknown author')}, comment {records.shown(found.comment)}"
 
 
 async def answer(adapter: TrackerAdapter, issue: str) -> dict[str, Any]:
@@ -133,10 +133,10 @@ async def _opened(
     body = str(comment["body"]).replace("\r\n", "\n").strip()
     lead = (
         f"Evidence, not settled and not your state: working context v{found.version}, {_who(found)}, posted "
-        f"{one_line(found.created, 80)}."
+        f"{records.shown(found.created)}."
     )
     # A context always had data, so one without it was cut.
-    warning = found.warning or ("it carries no data any more: read its text" if found.state == "old" else None)
+    warning = found.warning or ("it carries no data that counts: read its text" if found.state == "old" else None)
     lead += f" {warning[:1].upper()}{warning[1:]}." if warning else ""
     whole = records.without_block(body) if records.usable(found) else body
     path.write_text(f"{lead}\n\n{whole}\n", encoding="utf-8", errors="replace")
@@ -151,9 +151,9 @@ async def _opened(
         "state": found.state,
         "edited": found.edited,
         **({"warning": one_line(warning, 500)} if warning else {}),
-        "by": one_line(found.author, 80),
+        "by": records.shown(found.author),
         "yours": yours,
-        "posted": one_line(found.created, 80),
+        "posted": records.shown(found.created),
         "age": _age(when(found.created)),
         "workflow": about.workflow if about else None,
         "state_at": about.state_at if about else None,
@@ -196,7 +196,7 @@ def _do(issue: str, opened: list[dict[str, Any]]) -> str:
         return "It is your own share from this machine: go on from your own state."
     says = []
     if len(opened) > 1:
-        listed = ", ".join(f"{context['by']} (comment {one_line(context['comment'], 80)})" for context in opened)
+        listed = ", ".join(f"{context['by']} (comment {records.shown(context['comment'])})" for context in opened)
         says.append(f"v{opened[0]['version']} stands {len(opened)} times, by {listed}: name each, choose none.")
     ships = [context for context in opened if "ship" in context]
     fresh = all(context["ship"]["on_origin"] == "no" for context in ships)
@@ -224,7 +224,7 @@ def _of_ship(context: Mapping[str, Any]) -> list[str]:
         return says
     if then["running"]:
         says.append(
-            f"{then['running']} was running at {one_line(context['state_at'], 80)}: say so, and recommend to wait "
+            f"{then['running']} was running at {records.shown(context['state_at'])}: say so, and recommend to wait "
             f"until {by} has stopped it."
         )
     missing = [

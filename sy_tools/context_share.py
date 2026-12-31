@@ -112,10 +112,8 @@ def noting(on: str) -> Generator[Notes]:
 
 
 def one_line(value: object, limit: int = 300) -> str:
-    """Text from outside, safe in a message: one line, shortened, with anything odd escaped."""
-    text = " ".join(str(value).split())
-    text = f"{text[:limit]}…" if len(text) > limit else text
-    return text if text.isprintable() else ascii(text)[1:-1]
+    """As `records.shown`, for a text whose line ends mean nothing."""
+    return records.shown(" ".join(str(value).split()), limit)
 
 
 def said(exc: Exception) -> str:
@@ -506,7 +504,7 @@ class _Share:
         for replaced in record.replaces if record else []:
             comment = written.get(replaced.comment)
             if comment and replaced.comment not in held.opened and _write(comment) not in held.writes:
-                who = f"{one_line(comment['author'], 80)} (comment {one_line(comment['id'], 80)})"
+                who = f"{records.shown(comment['author'])} (comment {records.shown(comment['id'])})"
                 warned.append(f"It replaces v{replaced.version} by {who}, which was never opened here.")
         if record and (draft := _body(record).draft):
             cleaned += made.draft.cleaned if made.draft else 0

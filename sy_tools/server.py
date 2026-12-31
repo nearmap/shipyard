@@ -2303,7 +2303,10 @@ def ship_gate_round(
     if entry is not None or files is not None or findings is not None:
         # The whole round for an entry, also on a repeat, and what a late call added.
         held = 0 if entry is not None else len(ship_events.recorded(loaded))
-        recorded = {"recorded": ship_events.recorded(after)[held:]}
+        recorded = {
+            "reviewed_sha": ship_events.last_reviewed_sha(after),
+            "recorded": ship_events.recorded(after)[held:],
+        }
     return {
         "path": str(state),
         **ship_events.derive(after, cap),

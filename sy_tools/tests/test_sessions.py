@@ -196,12 +196,16 @@ def test_retro_counts_a_round_once_when_a_second_worker_sends_its_entry_again(tm
     """And keeps what a second worker only adds, and a first round of another task or of another commit."""
     entry = {"entry": {"reviewed_sha": "abc", "verdict": "CHANGES", "findings": RULED}}
     late = {"findings": [{**THREAD, "finding": "T1"}]}
-    said, other = {"rounds_total": 1, "path": "/a.yaml"}, {"rounds_total": 1, "path": "/b.yaml"}
+    said = {"rounds_total": 1, "path": "/a.yaml", "reviewed_sha": "abc"}
+    other, later = {**said, "path": "/b.yaml"}, {**said, "reviewed_sha": "def"}
     first = [(entry, {**said, "recorded": RULED}), (late, {**said, "recorded": [THREAD]})]
     again = [(entry, {**said, "recorded": [*RULED, THREAD]})]
     more = [({"findings": [{**THREAD, "finding": "T2"}]}, {**said, "recorded": [THREAD]})]
     task = [(entry, {**other, "recorded": RULED})]
-    anew = [({"entry": {**entry["entry"], "reviewed_sha": "def"}}, {**said, "recorded": RULED})]
+    anew = [({"entry": {**entry["entry"], "reviewed_sha": "def"}}, {**later, "recorded": RULED})]
+    late_anew = [(late, {**later, "recorded": [THREAD]})]
+    whole_anew = [(anew[0][0], {**later, "recorded": [*RULED, THREAD]})]
+    second = [(entry, {**said, "rounds_total": 2, "recorded": RULED})]
 
     def counted(*workers: list[Any]) -> tuple[dict[str, int], dict[str, int], int, int]:
         rows = [_worked(tmp_path / f"{len(workers)}-{n}", *calls) for n, calls in enumerate(workers)]
@@ -216,6 +220,10 @@ def test_retro_counts_a_round_once_when_a_second_worker_sends_its_entry_again(tm
     assert counted(first, more, more)[0] == {"gate": 1, "human": 3}
     assert counted(first, again, more, task)[0] == {"gate": 2, "human": 2}
     assert counted(first, again, anew)[0] == {"gate": 2, "human": 1}
+    assert counted(more, again)[0] == {"gate": 1, "human": 1}, "what came before the entry stands in its answer"
+    assert counted(first, more, anew)[0] == {"gate": 2, "human": 2}, "a worker that only added, then a new start"
+    assert counted(first, late_anew, whole_anew)[0] == {"gate": 2, "human": 2}, "it only added after the new start"
+    assert counted(first, second)[0] == {"gate": 2, "human": 1}, "two rounds over one commit"
 
 
 def test_retro_counts_a_round_from_files_as_the_answers_name_it(tmp_path, monkeypatch):

@@ -1372,18 +1372,17 @@ def _versions(rows: list[dict[str, Any]]) -> str:
 def _each_round_once(dispatches: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """`dispatches` with a round's findings taken out where a later one's answer lists that whole round again.
 
-    A round is the same by state file, number and commit: one session can ship two tasks, or one task from the start
-    again. A dispatch that only added to a round names no commit.
+    A round is the same by state file, number and commit: one session can ship two tasks, or one task twice.
     """
     whole: set[tuple[Any, Any, Any]] = set()
     kept = []
     for d in reversed(dispatches):
         rounds = []
         for e in d["rounds"]:
-            again = (e.get("state"), e.get("round"), e.get("whole")) in whole
+            again = (e.get("state"), e.get("round"), e.get("commit")) in whole
             rounds.append({**e, "findings": []} if again else e)
         kept.append({**d, "rounds": rounds})
-        whole |= {(e["state"], e["round"], sha) for e in rounds if e.get("whole") for sha in (e["whole"], None)}
+        whole |= {(e.get("state"), e.get("round"), e.get("commit")) for e in rounds if e.get("whole")}
     return kept[::-1]
 
 

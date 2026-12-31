@@ -1058,7 +1058,8 @@ def test_the_answer_lists_what_the_round_holds_and_of_a_late_call_what_it_added(
         },
     ]
     assert _words(server.ship_gate_round(p, rulings=[late])["recorded"]) == [("T1", "accepted")]
-    assert server.ship_gate_round(p, rulings=[late])["recorded"] == []
+    again = server.ship_gate_round(p, rulings=[late])
+    assert again["recorded"] == [] and first["reviewed_sha"] == again["reviewed_sha"] == SHA, "retro reads the commit"
     thread = {**_finding("human"), "source": "human", "finding": "T2"}
     assert _words(server.ship_gate_round(p, findings=[thread])["recorded"]) == [("T2", "accepted")]
     assert server.ship_gate_round(p, findings=[thread])["recorded"] == []
@@ -1235,6 +1236,9 @@ def test_a_file_of_another_round_is_refused_with_that_rounds_number(state, ruled
         server.ship_gate_round(p, rulings=sent, **given)
     assert str(refused.value).startswith(f"`rulings`: {one} is in round 1, so its findings are recorded: do not")
     assert new not in str(refused.value) and state.read_text() == before
+    Path(one).unlink()
+    with pytest.raises(server.ToolError, match="is in round 1, so its findings are recorded: do not"):
+        server.ship_gate_round(p, rulings=sent, **given)
 
 
 def _hooked(state: Path) -> None:

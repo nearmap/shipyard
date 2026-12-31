@@ -117,6 +117,8 @@ blockquote p{margin-top:2px}
 .goal h2{font-size:min(var(--size),max(22px,3.4vw));line-height:1.1;margin:4px 0 18px}
 .notice{background:var(--agent);color:var(--agent-text);padding:10px 14px;border-radius:8px}
 #news.notice{position:fixed;left:50%;bottom:62px;z-index:20;width:max-content;max-width:92vw;transform:translateX(-50%);box-shadow:0 4px 20px #0004}
+/* The notice can stay for good: leave room to scroll the last lines out from under it. */
+#news.notice ~ #app :is(.panel,.rail,.start,.sheet,.columns,.words){padding-bottom:160px}
 .next{margin:0 0 8px;font-size:16px}
 .next .link{display:inline;padding:4px 0}
 .aims{margin-top:16px;display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,290px),1fr));gap:12px}

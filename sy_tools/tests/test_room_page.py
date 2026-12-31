@@ -272,6 +272,124 @@ def test_a_confirmed_copy_is_marked_only_when_the_database_falls_silent_again():
     assert [one["notice"] for one in seen] == [False, False, False, True]
 
 
+@pytest.mark.parametrize(
+    ("ref", "kind", "state", "line"),
+    [
+        ("Q1", "question", "open", "The question is open. Do not choose an answer yourself."),
+        ("Q1a", "answer", "agreed", "You can build on it. Build to this text."),
+        ("Q1a", "answer", "proposed", "Do not build on it yet."),
+        ("Q1a", "answer", "set aside", "Do not build on it. Read it for the reasons only."),
+        ("F1", "fact", "to find", "Do not rely on it: nobody has checked it yet."),
+        ("A1", "axiom", "contested", "Do not rely on it: somebody disagrees with it."),
+        ("E1", "epic", "pencilled", "Do not start: nobody owns it yet."),
+        ("E1", "epic", "not ready", "Do not start yet."),
+        ("E1", "epic", "ready", "It can start. Ask its owner first."),
+        ("E1", "epic", "building", "It is under way. Talk to its owner first."),
+    ],
+)
+def test_an_agent_reads_what_it_may_do_with_an_item(ref, kind, state, line):
+    room = store({ref: {"kind": kind, "title": "A thing"}}, {ref: {"state": state}})
+    assert for_agent(panel(room, ref)) == ([line], [])
+    room["items"][ref]["removed"] = True
+    assert for_agent(panel(room, ref)) == (["It was removed. Do not use it."], [])
+
+
+def test_each_state_that_the_page_advises_on_is_tested():
+    """A new line of advice needs its case above."""
+    advice = re.search(r"const ADVICE = \{(.*?)\n\};", text("app.js"), re.DOTALL)
+    assert advice and len(re.findall(r": '", advice[1])) == 10
+
+
+def test_words_that_another_account_wrote_for_a_person_are_not_shown():
+    items = {"Q1": {"kind": "question", "title": "Where?"}, "Q1a": {"kind": "answer", "title": "The shed"}}
+    said = {"who": "P2", "said": {"Q1a": {"say": "yes", "words": "Fine", "rev": 3}}}
+    derived = {"Q1a": {"state": "proposed", "yes": ["P2"]}}
+    assert "Ben said yes." in panel(store(items, derived, {"u-Ben": said}), "Q1a")
+    assert "Ben said" not in panel(store(items, derived, {"u-Cal": said}), "Q1a")
+
+
+def test_words_to_an_earlier_text_do_not_read_as_a_yes_that_counts():
+    items = {"Q1": {"kind": "question", "title": "Where?"}, "Q1a": {"kind": "answer", "title": "The shed"}}
+    yes = {"u-Ben": {"who": "P2", "said": {"Q1a": {"say": "yes", "words": "Fine", "rev": 3}}}}
+    markup = panel(store(items, {"Q1a": {"state": "proposed", "yes": []}}, yes), "Q1a")
+    assert "Ben said yes to earlier words." in markup
+
+
+def test_an_answer_that_the_driver_decided_says_so_in_its_tag():
+    items = {"Q1": {"kind": "question", "title": "Where?"}, "Q1a": {"kind": "answer", "title": "The shed"}}
+    room = store(items, {"Q1": {"state": "agreed"}, "Q1a": {"state": "agreed", "without": ["P2"]}})
+    assert [tags(panel(room, ref)) for ref in ("Q1", "Q1a")] == [["✓ Driver decided"]] * 2
+
+
+def test_only_a_web_address_and_a_reference_become_a_link():
+    """The one place that makes a link from text of the room."""
+    typed = "javascript:run() data:text/html,x http://a.example ftp://a.example https://a.example/x Q1"
+    items = {"Q1": {"kind": "question", "title": "Where?"}, "F1": {"kind": "fact", "title": "Dry", "source": typed}}
+    markup = panel(store(items, {}), "F1")
+    assert re.findall(r'href="([^"]*)"', markup) == ["https://a.example/x", "#Q1"]
+    assert typed in words(markup)
+
+
+def test_a_room_of_a_newer_form_is_not_drawn():
+    room = store({"G1": {"kind": "aim", "title": "Within a day"}}, {"G1": {"state": "agreed"}})
+    room["room"]["main"]["form"] = 2
+    [seen] = run(room)
+    assert "This room needs a newer page" in seen["message"] and "Within a day" not in seen["view"]
+
+
+NEEDS = 'its next step E2b needs E1a "Dig" of E1, which is not done'
+
+
+def road_of_two(why: str = NEEDS) -> dict[str, Any]:
+    """E2 is ready, and its next step comes after one of E1 and after one of its own."""
+    items = {
+        "G1": {"kind": "aim", "title": "Within a day"},
+        "E1": {"kind": "epic", "title": "The shed", "serves": ["G1"]},
+        "E1a": {"kind": "step", "title": "Dig"},
+        "E2": {"kind": "epic", "title": "The list", "serves": ["G1"]},
+        "E2a": {"kind": "step", "title": "Read", "order": 1},
+        "E2b": {"kind": "step", "title": "Lend", "order": 2, "needs": ["E2a", "E1a"]},
+        "E2c": {"kind": "step", "title": "Print", "order": 3, "needs": ["E2b"]},
+    }
+    ready = {"state": "ready", "next": "E2b", "owner": "P1", "why": why}
+    return store(items, {"G1": {"state": "agreed"}, "E1": {"state": "building", "owner": "P2"}, "E2": ready})
+
+
+def test_a_ready_epic_whose_next_step_needs_other_work_says_so_wherever_it_is_offered():
+    start, road, opened = run(road_of_two(), ("go", "road"), ("go", "E2"))
+    offered = words(start["view"].partition("What can I pick up?")[2])
+    assert f"E2 The list ✓ Ready {NEEDS} Ana. Next: E2b Lend" in offered
+    assert f"E2 The list ✓ Ready {NEEDS} Ana" in words(start["view"].partition("The road, roughly in order")[2])
+    assert f"E2 The list ✓ Ready {NEEDS} Ana" in words(road["view"])
+    steps = [words(part) for part in re.findall(r'<div class="steps">(.*?)</div>', road["view"])]
+    assert steps[1] == "E2a Read E2b Lend Next, after E1a E2c Print after E2b"
+    assert [words(line) for line in for_agent(opened["panel"])[0]] == [
+        'Ask its owner before you start: its next step E2b needs E1a "Dig" of E1 , which is not done.'
+    ]
+
+
+def test_a_ready_epic_that_nothing_holds_gives_no_reason():
+    start, opened = run(road_of_two(why=""), ("go", "E2"))
+    assert "E2 The list ✓ Ready Ana. Next: E2b Lend" in words(start["view"])
+    assert for_agent(opened["panel"])[0] == ["It can start. Ask its owner first."]
+
+
+@pytest.mark.parametrize(("state", "shown"), [("building", "Under way"), ("not ready", "Not ready")])
+def test_an_epic_that_its_owner_gave_up_gives_that_reason_once_to_who_drives(state, shown):
+    derived = {"state": state, "waits_on": ["driver"], "owner": "P2", "no": ["P2"], "why": "P2 says no to owning it"}
+    [seen] = run(store({"E1": {"kind": "epic", "title": "The shed"}}, {"E1": derived}))
+    waits = words(seen["view"].partition("What waits on whom")[2].partition("What can I pick up?")[0])
+    assert waits == f"Ana: 1 E1 The shed {shown} Ben says no to owning it"
+
+
+def test_a_lasting_notice_leaves_room_below_every_list_that_scrolls():
+    """The notice is fixed over the page, so the last lines need room to scroll out from under it."""
+    [parts] = re.findall(r"#news\.notice ~ #app :is\(([^)]*)\)\{padding-bottom:160px\}", text("app.css"))
+    assert set(parts.split(",")) == {".panel", ".rail", ".start", ".sheet", ".columns", ".words"}
+    page = text("index.html")
+    assert page.index('id="news"') < page.index('id="app"')
+
+
 def test_a_page_that_lost_the_room_says_so_in_its_live_region():
     room = store({"G1": {"kind": "aim", "title": "Within a day"}}, {"G1": {"state": "agreed"}})
     for seen in run(room, ("fail",), ("store", room), ("wait", 60000))[1:]:

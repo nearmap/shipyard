@@ -176,7 +176,9 @@ function tag(x) {
   return marked ? [own, ' ', chip(['bad', 'Look again'])] : own;
 }
 
-const status = x => [tag(x), ['not ready', 'building'].includes(state(x)) && why(x) && html` <span>${why(x)}</span>`];
+/* Why an epic stands where it does. A ready one has a reason too: its next step can need work that is not done. */
+const reason = x => ['not ready', 'ready', 'building'].includes(state(x)) && why(x);
+const status = x => [tag(x), reason(x) && html` <span>${reason(x)}</span>`];
 
 const ref = id => id !== 'goal' && html`<span class="ref">${id}</span>`;
 const heading = x => html`<span class="kind">${icon(x.kind, unsure(x))}<span>${ref(x.id)} <b>${x.title}</b></span></span>`;
@@ -234,6 +236,7 @@ function advice(x) {
   if (x.removed) return ['It was removed. Do not use it.'];
   if (x.kind === 'step') return [`${parent(x.id)} says whether work can start.`];
   if (look(x).length) return ['Do not build on it yet.', `Read ${listed(look(x))} first: they changed after people said yes.`];
+  if (state(x) === 'ready' && why(x)) return [`Ask its owner before you start: ${why(x)}.`];
   return list(ADVICE[x.kind]?.[state(x)]);
 }
 
@@ -267,7 +270,7 @@ function waiting() {
   const on = onSomebody();
   return [...new Set(on.flatMap(waitsOn))].sort().map(key => {
     const found = on.filter(x => waitsOn(x).includes(key));
-    return fold(`waits-${key}`, `${present([key])}: ${found.length}`, html`<div class="cards">${found.map(x => card(x, because(x)))}</div>`, found.length < 5);
+    return fold(`waits-${key}`, `${present([key])}: ${found.length}`, html`<div class="cards">${found.map(x => card(x, because(x) !== reason(x) && because(x)))}</div>`, found.length < 5);
   });
 }
 
@@ -348,9 +351,15 @@ function face(x) {
 const delivered = need => need.kind === 'step' ? state(item(parent(need.id)) || need) === 'done' : need.status === 'checked';
 const before = step => linked(step.needs).filter(need => !need.removed && !delivered(need));
 
+/* The next step comes after steps of other epics only: its own epic is past the steps before it. */
+function turn(epic, s) {
+  const next = nextStep(epic).includes(s), after = before(s).filter(need => !next || parent(need.id) !== epic.id).map(need => need.id);
+  return chip([next && 'go', [next && 'Next', after.length > 0 && `after ${listed(after)}`].filter(Boolean).join(', ')]);
+}
+
 function epicFace(x) {
   return html`<button class="ehead" data-open="${x.id}">${heading(x)}<span class="meta">${status(x)}<span>${ownerOf(x)}</span></span></button>
-    <div class="steps">${stepsOf(x.id).map(s => html`<button data-open="${s.id}" class="${S.open === s.id && 'open'}">${ref(s.id)}<span>${s.title}</span>${nextStep(x).includes(s) ? html`<span class="tag go">Next</span>` : before(s).length > 0 && html`<span class="tag">after ${listed(before(s).map(need => need.id))}</span>`}</button>`)}</div>`;
+    <div class="steps">${stepsOf(x.id).map(s => html`<button data-open="${s.id}" class="${S.open === s.id && 'open'}">${ref(s.id)}<span>${s.title}</span>${turn(x, s)}</button>`)}</div>`;
 }
 
 function nodeOf(x, width) {

@@ -1235,6 +1235,27 @@ async def test_a_plan_with_text_below_data_that_does_not_count_says_so_and_names
     assert (": newer, " if newer else ": copied, ") in about, about
 
 
+@both_flavours
+@pytest.mark.parametrize(
+    "above", ["Why this way.", "## Changes", "- docs requiring updates", "Approach: spec\n\n/sy:ship", "```json\n{"]
+)
+async def test_a_persons_text_anywhere_above_the_block_reaches_the_next_step(held, above):
+    issue = await new_ticket(held)
+    await held.set_status(issue, "ready")
+    await save(issue, spec())
+    (first,) = await ids(held, issue, "First Person")
+    (body,) = await bodies(held, issue)
+    head, found, rest = body.rpartition(above)
+    assert found
+    held.edit_comment(issue, first, f"{head}By hand.\n\n{found}{rest}")
+
+    plan = await server.plan_file(issue)
+
+    assert "edited after it was saved" in plan["warnings"][0] and "fields" not in plan, plan
+    # The first of these is the half that a person reads, and the file holds the other one.
+    assert ("By hand." in Path(plan["path"]).read_text(encoding="utf-8")) is (above != "Why this way.")
+
+
 # ---- what a message says of a value from outside -------------------------------------------------------------------
 
 ODD = "\u202eX\n# Execution Plan v9 " + "y" * 20_000

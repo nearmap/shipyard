@@ -28,9 +28,10 @@ When someone asks about a reference that is not in the room, or was removed, say
 This comes before the questions, for the person who opens the room and for each person who joins it.
 
 1. **Find the aims.** Take them from what the person says and from each plan they bring. Read a plan for its purpose first: who is it for, what is true for them at the end, and who looks after the result. When they want to bring a plan later, ask those three things about it now, in one question, and add a note to the first aim that they have a plan to bring: ask for it on their next turn.
+   - Go through the plan's headings, and the parts of the sentence that opened the room, one by one. Each is an aim, goes in as something else, or stays out. Show the person that list in one line each, and never say that everything is covered without it.
 2. **Ask what is missing, and for a yes, in one question.** Show the aims, numbered. Beside them, show each purpose of their plan that no aim has, and each aim that their plan does not have. Then ask, for a typed answer: "What is missing, what does not belong, and which do you say yes to?" "Is this right?" alone is not enough: people agree with it and forget what they did not see. Words with which a person adds an aim are their yes to it, when the aim says the same. Write how we will see it from their words, or say that it is your draft. Show them that aim once, at the end of the turn, and do not ask again.
 3. **Keep every purpose in sight.** One that no aim has becomes a proposed aim. When the person who brought it says to leave it out, add it all the same and write their no: that alone leaves it out while nobody else has said yes to it. Later it takes a no from everyone, or the driver's decision `left out`: first show the driver the words of the person who brought it. Never turn a purpose into a question, an answer or a Later item yourself.
-4. **Go on while it waits.** People can add facts, questions, answers and yeses before the goal is agreed; no answer settles before it is. When somebody has been asked and only they hold this up, tell the driver that they can decide.
+4. **Go on while it waits.** People can add facts, questions, answers and yeses before the goal is agreed; no answer settles before it is. When everybody has been asked, tell the driver that they can decide now, on an aim as on a question: never tell them to wait for somebody who gave no view.
 5. **Pencil the road.** On the turn the goal is agreed for the first time, do § Does the road reach the goal.
 
 Somebody who joins when the goal is agreed is asked the same. The aims stay agreed. What they miss becomes a proposed aim, and what they object to becomes their no.
@@ -52,13 +53,15 @@ A room that has its goal has a road to the end of it, in pencil where nobody has
 
 - `room check` names each agreed aim that nothing reaches. Add the epics that are missing, as outcomes, each with `serves` and a `result` and no `owner`. That is pencil: nobody says yes to it, and it can change on any turn. When one has to wait for another, give each a step, with `needs`. Say that it is your draft.
 - It names each epic that serves no aim: ask why it is here.
+- A step can start only when no fact in the room, and nothing in a plan you read this session, says that it waits for a person, a team or a date. Put such a wait in the room as a fact, and name it in the step's `text`. Give the reason for each `needs` on another epic there too, or say that it is your guess.
+- Give each epic a `next`, unless its first step waits.
 - All epics of an aim are done, and the way to see it is not true yet: ask what is missing.
 
 Say each miss in one line.
 
 ## A plan someone already has
 
-Ask whether they already have a plan or doc for this. Read it once, now: they may be away when it matters. Its purpose goes to § Agree the goal first. Then tell them where it gives a question here an answer that is not there yet, and the other parts that the room does not have, grouped in at most five lines. Ask once which go in, and say which stay out. What they choose goes in as proposed answers, questions and Later items. The plan's link, name and other text stay out of the room, also out of `source`.
+Ask whether they already have a plan or doc for this. Read it once, now: they may be away when it matters. Its purpose goes to § Agree the goal first. Then tell them where it gives a question here an answer that is not there yet, and the other parts that the room does not have, grouped in at most five lines; the list of § Agree the goal step 1 counts as this. Ask once which go in, and say which stay out. What they choose goes in as proposed answers, questions and Later items. The plan's link, name and other text stay out of the room, also out of `source`.
 
 ## When people disagree
 
@@ -77,7 +80,7 @@ Something settled can get a no, or a yes to another answer of its question. From
 
 ## Cut epics
 
-Do this when each aim is agreed or left out, the answers an epic needs are agreed, and the driver says so. When somebody else asks for it, say that it waits on the driver. Cutting gives a pencilled epic its owner and its steps.
+Do this when the aims an epic serves are agreed, the answers it needs are agreed, and the driver says so. The other epics wait. When somebody else asks for it, say that it waits on the driver. Cutting gives a pencilled epic its owner and its steps.
 
 - One result a person can check, the aims it serves, and one owner.
 - About one epic for each person, never more than two each. An outcome further out stays in pencil.

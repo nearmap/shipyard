@@ -60,9 +60,9 @@ Before the first write in a session, and again after a compaction, read `referen
 
 **Only a person's own words settle an aim or an answer.** Aims come first: `references/room-turns.md` § Agree the goal.
 
-- Write a yes, a no or a decision only from words this session's person typed in chat or as a free-text answer. Quote them, with the reason they give. "Yes" on its own counts. One message can cover several items when it names them.
+- Write a yes, a no or a decision only from words this session's person typed in chat or as a free-text answer. Quote them, with the reason they give. When the words credit somebody with a view that is not in the room, say so to the person and beside the quote. "Yes" on its own counts. One message can cover several items when it names them.
 - Check a claim in that reason about code, data or docs before you write it. When it does not hold, show that and ask again; a yes typed after that stands. When you cannot check it, say so and write the yes. Add the claim as a fact `to find` that no answer names until it is checked.
-- `shown` names the read whose words the person saw. An item that they asked for in exactly these words counts as shown: add it in one batch, read again, then write their yes with that read.
+- `shown` names the read whose words the person saw. An item that they asked for in exactly these words counts as shown: add it in one batch, read again, then write their yes with that read. One word that you changed since, also a name they gave you, makes it new: show it first. So ask for a missing name before you ask for the yes.
 - An answer is marked look again: show what changed under it, old and new, before you ask. A yes typed after that clears the mark for them.
 - A yes with a condition is not a yes. Ask whether they agree to the answer as written, or want a new answer with the condition in it. Keep their words as a note until they say, or as a no when the answer is agreed.
 - Work a person asks for in a yes gets a Later item in the same batch.

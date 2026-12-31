@@ -780,6 +780,27 @@ def test_rule_9_that_somebody_else_leaves_frees_no_epic_under_way(shed: Room) ->
     assert 'in the session of "Ben"' in shed.refused("P1", {"room": {"left": "P3"}} | change("E1", status="none"))
 
 
+@pytest.mark.parametrize("status", ["building", "done"])
+def test_rule_9_nobody_is_sent_to_an_owner_who_left_for_the_status_of_their_epic(shed: Room, status: str) -> None:
+    shed.turn("P3", {"join": {"as": "new", "name": "Cal"}})
+    an_epic(shed)
+    sets, says = change("E1", status=status), "E1: `status` is its owner's word, and it has no owner: name one first"
+    assert says in shed.refused("P1", BEN_LEFT | sets)
+    shed.turn("P1", BEN_LEFT)
+    for person in ("P1", "P3"):
+        assert says in shed.refused(person, sets)
+    shed.turn("P3", change("E1", owner="P3"))
+    assert 'write it in the session of "Cal"' in shed.refused("P1", sets)
+    shed.turn("P3", sets)
+    assert shed.says("E1") == status
+
+
+def test_rule_9_who_hands_over_and_leaves_marks_their_own_epic_done_in_that_batch(shed: Room) -> None:
+    under_way(shed, ("P2", change("E1", owner="P1")))
+    shed.turn("P1", {"room": {"driver": "P3", "left": "P1"}} | change("E1", status="done"))
+    assert shed.says("E1") == "done"
+
+
 def test_rule_10_an_epic_that_is_building_and_that_nobody_owns_is_a_gap(shed: Room) -> None:
     under_way(shed, ("P2", no("E1")), ("P1", change("E1", owner=None)))
     gap = "E1: it is building and nobody owns it: it needs a new owner"

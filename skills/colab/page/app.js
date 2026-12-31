@@ -117,14 +117,17 @@ const waits = x => waitsOn(x).length > 0 && `Waits on ${[present(waitsOn(x)), be
 
 /* Words that came before the change that they belong to are not shown yet. */
 const known = entry => entry?.rev > store.main.rev ? undefined : entry;
+/* Whoever may write a document of `yes` can store any value in it. Words with an object where text belongs are left out. */
+const typed = entry => ['rev', 'on', 'words', 'to', 'by'].some(key => typeof (entry?.[key] ?? '') === 'object') ? undefined : known(entry);
 
 /* Everything people typed about one item. A document that is not its person's own is left out, and so are decisions by
    somebody who never drove. Only a word that room/derived names still counts; a removed item has no entry there. */
 function voices(x) {
   const out = [], root = x.kind === 'answer' ? item(parent(x.id)) || x : x, asked = [x, root].flatMap(one => list(derived(one).waits_on));
   for (const { id, data } of store.yes) {
-    const { who } = data, name = nameOf(who), said = known(data.said?.[x.id]), decided = known(data.decided?.[x.id]);
-    if (person(who)?.uid !== id) continue;
+    const { who } = data;
+    if (typeof who !== 'string' || person(who)?.uid !== id) continue;
+    const name = nameOf(who), said = typed(data.said?.[x.id]), decided = typed(data.decided?.[x.id]);
     if (said) {
       const say = said.say === 'no' ? 'no' : 'yes', counted = derived(x)[say], stands = !counted || list(counted).includes(who);
       out.push({ ...said, line: `${name} said ${say}${stands ? '' : ` to earlier words${asked.includes(who) ? ', asked again' : ''}`}.` });
@@ -134,7 +137,7 @@ function voices(x) {
       const what = decided.to === 'agreed' ? 'this' : `“${decided.to}”`, over = x.removed ? 'before it was removed' : now.decided != null ? 'before, and a later decision replaced it' : 'before, and it no longer counts';
       out.push({ ...decided, decision: true, line: stands ? `${unsaid.length ? `${names(unsaid)} had not said yes. ` : ''}${name} decided${decided.to === 'agreed' ? '' : `: ${decided.to}`}.` : `${name} decided ${what} ${over}.` });
     }
-    if (Array.isArray(data.kept) && drove(who)) out.push(...data.kept.filter(kept => known(kept)?.ref === x.id).map(kept => ({ ...kept, line: `${name} kept it as it is.` })));
+    if (Array.isArray(data.kept) && drove(who)) out.push(...data.kept.filter(kept => typed(kept)?.ref === x.id).map(kept => ({ ...kept, line: `${name} kept it as it is.` })));
   }
   return out.sort((a, b) => (a.rev || 0) - (b.rev || 0));
 }

@@ -1286,7 +1286,7 @@ class Batch:
         if item["kind"] == "question" and not is_new:
             self._check_dropped(name, ref, given.get("notes"))
         if item["kind"] == "epic":
-            self._check_status(name, item, self.old.items.get(ref), None if is_new else self._holder(ref))
+            self._check_status(name, ref, None if is_new else self._holder(ref))
 
     def _holder(self, epic: str) -> str | None:
         """The owner whose word a change to an epic needs: nobody once they leave, also in this same batch."""
@@ -1309,10 +1309,13 @@ class Batch:
             leave = "leave them in `affects`, or give their own words in `notes`"
             self._fault(f"{name}: {self.new.names(silent)} has not answered: {leave}")
 
-    def _check_status(self, name: str, item: Json, before: Json | None, owner: str | None) -> None:
+    def _check_status(self, name: str, ref: str, owner: str | None) -> None:
+        item, before = self.new.items[ref], self.old.items.get(ref)
         if item["status"] == (before or {}).get("status", "none"):
             return
-        speaks = owner or (item["owner"] if item["status"] in UNDER_WAY else self.me)
+        # Who says in this batch that they leave themselves still speaks in it.
+        mine = item["owner"] == self.me or item["status"] not in UNDER_WAY
+        speaks = owner or (self.me if mine else owner_of(self.new, ref))
         if before and item["owner"] != before["owner"]:
             self._fault(f"{name}: `owner` and `status` cannot change in one batch: send the owner first")
         elif speaks is None:

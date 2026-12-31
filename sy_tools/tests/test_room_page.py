@@ -308,6 +308,26 @@ def test_words_that_another_account_wrote_for_a_person_are_not_shown():
     assert "Ben said" not in panel(store(items, derived, {"u-Cal": said}), "Q1a")
 
 
+NO_TEXT = {"toString": 1}  # JavaScript cannot make text of it, and throws
+
+
+@pytest.mark.parametrize("account", ["u-stranger", "u-Ben"])
+@pytest.mark.parametrize(
+    "bad",
+    [{"who": NO_TEXT}, {"said": NO_TEXT}, {"decided": NO_TEXT}, {"kept": NO_TEXT}, {"kept": [NO_TEXT, None]}]
+    + [{part: {"Q1a": {"words": "Bad", key: NO_TEXT}}} for part in ("said", "decided") for key in ("rev", "on", "by")]
+    + [{"said": {"Q1a": {"words": NO_TEXT}}}, {"decided": {"Q1a": {"words": "Bad", "to": NO_TEXT}}}]
+    + [{"kept": [{"ref": "Q1a", "words": "Bad", key: NO_TEXT}]} for key in ("rev", "on", "by")],
+)
+def test_a_document_of_words_with_a_wrong_form_stops_nobody_else(account, bad):
+    items = {"Q1": {"kind": "question", "title": "Where?"}, "Q1a": {"kind": "answer", "title": "The shed"}}
+    fine = {"who": "P1", "said": {"Q1a": {"say": "yes", "words": "Fine", "rev": 3}}}
+    room = store(items, {"Q1a": {"state": "proposed", "yes": ["P1"]}}, {"u-Ana": fine, account: {"who": "P2"} | bad})
+    room["room"]["main"]["drove"].insert(0, {"who": "P2", "from": 0, "to": 1, "until": None})
+    markup = panel(room, "Q1a")
+    assert "Ana said yes." in markup and "Bad" not in markup
+
+
 def test_words_to_an_earlier_text_do_not_read_as_a_yes_that_counts():
     items = {"Q1": {"kind": "question", "title": "Where?"}, "Q1a": {"kind": "answer", "title": "The shed"}}
     yes = {"u-Ben": {"who": "P2", "said": {"Q1a": {"say": "yes", "words": "Fine", "rev": 3}}}}

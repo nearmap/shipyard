@@ -9,17 +9,9 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Annotated, Any, Literal
 
-from pydantic import (
-    AfterValidator,
-    BaseModel,
-    ConfigDict,
-    Field,
-    NonNegativeInt,
-    StrictInt,
-    StringConstraints,
-    ValidationError,
-    ValidationInfo,
-)
+from pydantic import Field, NonNegativeInt, StrictInt, ValidationError
+
+from .records import Strict, Text, as_json, blocks
 
 SCHEMA_ID = "shipyard.report_ledger.v1"
 """The `schema` value that makes a fenced JSON block a snapshot of this shape."""
@@ -27,42 +19,30 @@ SCHEMA_ID = "shipyard.report_ledger.v1"
 HEADING = "# Report ledger"
 
 
-def _cleaned(value: str, info: ValidationInfo) -> str:
-    return info.context(value) if info.context else value
-
-
-Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1), AfterValidator(_cleaned)]
-"""Free text, passed through the validation context when that is set: `next_entry`'s `clean`."""
-
-
-class _Strict(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-
-class Decision(_Strict):
+class Decision(Strict):
     decision: Text
     why: Text
 
 
-class Assumption(_Strict):
+class Assumption(Strict):
     assumption: Text
     question: Text | None
     answer: Text | None
 
 
-class Artifact(_Strict):
+class Artifact(Strict):
     name: Text
     url: Text
     version: Text | None = None
 
 
-class Dataset(_Strict):
+class Dataset(Strict):
     path: Text
     rows: NonNegativeInt | None = None
     sha256: Annotated[Text, Field(pattern=r"^[0-9a-f]{64}$")]
 
 
-class Check(_Strict):
+class Check(Strict):
     check: Text
     verdict: Text
 
@@ -70,7 +50,7 @@ class Check(_Strict):
 Phase = Literal["INTAKE", "PLAN", "BUILD", "REVIEW", "HANDOVER"]
 
 
-class ReportLedgerV1(_Strict):
+class ReportLedgerV1(Strict):
     """One analysis run's whole state. Every field is required, so an entry never drops one silently."""
 
     schema_id: Literal["shipyard.report_ledger.v1"] = Field(alias="schema")
@@ -89,6 +69,19 @@ class ReportLedgerV1(_Strict):
     data: list[Dataset]
     checks: list[Check]
     head: Text | None
+
+
+def snapshot(body: str) -> ReportLedgerV1 | None:
+    """The snapshot in a ledger entry, or None when it holds no valid one."""
+    # Last first: the tool writes its block at the end, and `human` may quote an earlier one.
+    for block in reversed(blocks(body)):
+        parsed = as_json(block)
+        if isinstance(parsed, dict) and parsed.get("schema") == SCHEMA_ID:
+            try:
+                return ReportLedgerV1.model_validate(parsed)
+            except ValidationError:
+                return None
+    return None
 
 
 _NEXT_PHASES: dict[Phase, tuple[Phase, ...]] = {

@@ -1,0 +1,709 @@
+"""The `shipyard.record.v1` record: what a writer refuses, what the comment says, and what a reader makes of it."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+import json
+from typing import Any
+
+import pytest
+
+from sy_tools import records, server
+
+SHA = "5e1f0c9d2b7a4836a1c0e9f8d7b6a5c4d3e2f1a0"
+MVP_SHA = "0123456789abcdef0123456789abcdef01234567"
+BAIL_ID = "MY_PROJ-12-v3-GATE-r2"
+
+SPEC: dict[str, Any] = {
+    "plan_base_sha": SHA,
+    "resolves_bail": BAIL_ID,
+    "carried_fixes": ["F1", "F_2"],
+    "standards_exceptions": [],
+    "docs": ["docs/usage.md", "docs/some_file.md: the new key"],
+    "visual_debug": [],
+    "pre_gate_checkpoint": "draft PR",
+    "reviewer_orientation": "This is a speed change, not a feature.",
+    "reference": {"branch": "mvp/fast_path", "sha": MVP_SHA},
+    "checks": [
+        {"id": "V1", "kind": "obligation", "lens": "data loss", "check": "no row is dropped", "evidence": "test_rows"},
+        {"id": "AC1", "kind": "metric", "check": "p95 falls below 2 s", "evidence": "the `bench` task"},
+    ],
+    "profile": {"start": "cheap", "build": "standard", "gate": "standard", "effort": "high"},
+}
+BAIL: dict[str, Any] = {
+    "id": BAIL_ID,
+    "kind": "plan-contract",
+    "phase": "GATE",
+    "plan_version": 3,
+    "reason": "I2 and AC4: both cannot hold",
+    "invalidates": ["I2", "AC4"],
+    "findings": [],
+    "owner_options": ["drop I2", "keep it, and lose AC4"],
+    "anchors": ["app/db.py:12"],
+    "pending_fixes": None,
+    "verdict": "scratch/gate_r2.md",
+    "branch": "feat/fast_path",
+    "pr": 7,
+    "head_sha": MVP_SHA,
+}
+OLD_PLAN = "# Execution Plan v{}\n\nSupersedes: v1\nApproach: spec\n\nWhy."
+COPIED_FROM = "copied from comment 1 by Ana"
+
+
+def _record(fields: dict[str, Any] = SPEC, *, base: int | None = 4, on: str = "MY_PROJ-12", **more: Any) -> Any:
+    kind = "spec" if "checks" in fields else "bail"
+    given: dict[str, Any] = {"kind": kind, "fields": fields, "sources": [{"what": "bail", "ref": BAIL_ID}]}
+    if kind == "spec":
+        given |= {"base_version": base, "approved_by": "Ana O'Neil"}
+    replaces = more.pop("replaces", [{"version": base, "comment": "40"}] if kind == "spec" and base else [])
+    write = more.pop("write", "w-1")
+    return records.new_record(
+        records.draft(given, lambda text: text),
+        on=on,
+        write=write,
+        program="1.65.0",
+        for_="Ana",
+        approved_at="2026-01-02T03:04:05Z",
+        replaces=replaces,
+    )
+
+
+def _body(record: Any, human: str = "Why this way.", detail: str = "## Changes\n\n1. Edit `app.py`.") -> str:
+    return server._two_part("human", *records.compose(record, human, detail))
+
+
+def _comment(id: str, body: str, minute: int = 0, **more: Any) -> dict[str, Any]:
+    return {
+        "id": id,
+        "author": "Ana",
+        "created": f"2026-01-01T00:{minute:02}:00Z",
+        "edited": False,
+        "body": body,
+    } | more
+
+
+def _data(record: Any, change: Callable[[dict[str, Any]], object] = lambda data: None) -> str:
+    """The record's block with its JSON changed, made without the module's own writer."""
+    data = record.model_dump(by_alias=True)
+    change(data)
+    return f"```json\n{json.dumps(data)}\n```"
+
+
+def _under(heading: str, block: str) -> str:
+    return f"{heading}\n\nWhy.\n\n{block}\n"
+
+
+def _read(body: str) -> records.Found:
+    found = records.parse(body)
+    assert found is not None
+    return found
+
+
+# --- Writing --------------------------------------------------------------------------------------------------------
+
+
+def test_a_spec_prints_each_field_under_its_label_and_ends_with_its_data():
+    halves = records.compose(_record(), "Why this way.", "## Changes\n\n1. Edit `app.py`.")
+    assert halves.human == (
+        "# Execution Plan v5\n\nSupersedes: v4\n\nApproach: spec\n\nApproved by Ana O'Neil, as the agent reports.\n\n"
+        "Why this way."
+    )
+    text, data = halves.agent_detail.split("\n\n```json\n")
+    assert text == (
+        f"- plan base: `PLAN_BASE_SHA` `{SHA}`\n"
+        f"- resolves bail: `{BAIL_ID}`\n"
+        "- carried fixes: F1, `F_2`\n"
+        "- standards exceptions: none\n"
+        "- docs requiring updates: docs/usage.md; `docs/some_file.md`: the new key\n"
+        "- visual-debug obligations: none\n"
+        "- pre-gate checkpoint: draft PR\n"
+        "- reviewer orientation: This is a speed change, not a feature.\n"
+        f"- reference: `mvp/fast_path@{MVP_SHA}`\n\n"
+        "verification obligations:\n\n"
+        "- V1: data loss → no row is dropped → `test_rows`\n\n"
+        "tests and acceptance criteria:\n\n"
+        "- AC1 (metric): p95 falls below 2 s → the `bench` task\n\n"
+        "## Changes\n\n1. Edit `app.py`.\n\n"
+        "Approach: spec\n\n/sy:ship `MY_PROJ-12`\n\nSTART cheap / BUILD standard / GATE standard / effort high"
+    )
+    assert json.loads(data.removesuffix("\n```")) == {
+        "schema": "shipyard.record.v1",
+        "kind": "spec",
+        "form": 1,
+        "on": "MY_PROJ-12",
+        "name": None,
+        "version": 5,
+        "replaces": [{"version": 4, "comment": "40"}],
+        "program": "1.65.0",
+        "for": "Ana",
+        "approved": {"by": "Ana O'Neil", "at": "2026-01-02T03:04:05Z"},
+        "sources": [{"what": "bail", "ref": BAIL_ID}],
+        "write": "w-1",
+        "body": {**SPEC, "approach": "spec", "checks": [SPEC["checks"][0], {**SPEC["checks"][1], "lens": None}]},
+    }
+
+
+def test_fields_that_are_null_print_none_or_nothing():
+    fields = {**SPEC, "resolves_bail": None, "carried_fixes": [], "reviewer_orientation": None, "reference": None}
+    fields["checks"] = [{"id": "AC1", "kind": "scenario", "check": "it runs", "evidence": "the suite"}]
+    halves = records.compose(_record(fields, base=None), "Why.", "")
+    assert halves.human.startswith("# Execution Plan v1\n\nApproach: spec\n\n"), "a first version supersedes nothing"
+    text = halves.agent_detail.split("\n\n```json")[0]
+    assert "- resolves bail: none\n- carried fixes: none\n" in text
+    assert "orientation" not in text and "- reference" not in text
+    assert "verification obligations: none\n\ntests and acceptance criteria:\n\n- AC1" in text
+
+
+def test_a_bail_prints_todays_yaml_and_needs_no_detail():
+    halves = records.compose(_record(BAIL), "Two rules contradict.", "")
+    assert halves.human == f"# Bail to spec — {BAIL_ID}\n\nTwo rules contradict."
+    assert halves.agent_detail.startswith(
+        f"```yaml\nbail:\n  id: {BAIL_ID}\n  kind: plan-contract\n  phase: GATE\n  plan_version: 3\n"
+        "  reason: 'I2 and AC4: both cannot hold'\n  invalidates: [I2, AC4]\n  findings: []\n"
+        "  owner_options: [drop I2, 'keep it, and lose AC4']\n  anchors: ['app/db.py:12']\n  pending_fixes: null\n"
+        "  verdict: scratch/gate_r2.md\n  branch: feat/fast_path\n  pr: 7\n"
+        f"  head_sha: {MVP_SHA}\n```\n\n```json\n"
+    )
+
+
+@pytest.mark.parametrize(
+    ("change", "fault"),
+    [
+        ({"plan_base_sha": SHA[:7]}, "fields.plan_base_sha: must be a full commit SHA"),
+        ({"carried_fixes": "F1"}, "fields.carried_fixes: Input should be a valid list"),
+        ({"docs": ["a\nb"]}, "fields.docs.0: must be one line of text"),
+        ({"docs": ["a\u2028b"]}, "fields.docs.0: must be one line of text"),
+        ({"docs": ["a\x00b"]}, "fields.docs.0: must be one line of text"),
+        ({"docs": ["\ud800"]}, "fields.docs.0: "),
+        ({"docs": [" "]}, "fields.docs.0: String should have at least 1 character"),
+        ({"resolves_bail": "a `b`"}, "fields.resolves_bail: must be an id"),
+        ({"pre_gate_checkpoint": "maybe"}, "fields.pre_gate_checkpoint: Input should be 'none', 'draft PR' or"),
+        ({"checks": []}, "fields.checks: List should have at least 1 item"),
+        ({"approach": "a b"}, "fields.approach: must be an approach id"),
+        ({"plan base": SHA}, "fields.plan base: is not a field of this form"),
+        ({"reference": {"branch": "a b", "sha": SHA}}, "fields.reference.branch: must be one word"),
+    ],
+)
+def test_a_field_that_does_not_fit_is_refused_by_its_path(change, fault):
+    with pytest.raises(ValueError) as raised:
+        records.draft({"kind": "spec", "fields": {**SPEC, **change}}, str)
+    assert str(raised.value).startswith(fault), str(raised.value)
+    assert ";" not in str(raised.value), "one fault is one message"
+
+
+def test_every_fault_is_in_one_message():
+    checks = [
+        {"id": "AC1", "kind": "scenario", "check": "x", "evidence": "y"},
+        {"id": " AC1", "kind": "metric", "lens": "speed", "check": 3},
+        {"id": "V1", "kind": "obligation", "check": "x", "evidence": "y"},
+    ]
+    fields = {key: value for key, value in SPEC.items() if key != "docs"} | {"checks": checks, "odd": 1}
+    given = {
+        "kind": "spec",
+        "fields": fields,
+        "base_version": True,
+        "approved_by": "Ana\n# v9",
+        "sources": [{}],
+        "x": 1,
+    }
+    with pytest.raises(ValueError) as raised:
+        records.draft(given, str)
+    paths = {fault.split(": ")[0] for fault in str(raised.value).split("; ")}
+    assert paths == {
+        "fields.docs",
+        "fields.odd",
+        "fields.checks.1.id",
+        "fields.checks.1.lens",
+        "fields.checks.1.check",
+        "fields.checks.1.evidence",
+        "fields.checks.2.lens",
+        "base_version",
+        "approved_by",
+        "sources.0.what",
+        "sources.0.ref",
+        "x",
+    }
+
+
+@pytest.mark.parametrize(
+    ("given", "fault"),
+    [
+        ("spec", "record: must be an object"),
+        ({}, "kind: must be one of spec, bail"),
+        ({"kind": ["spec"], "fields": {}}, "kind: must be one of spec, bail"),
+        ({"kind": "spec", "fields": None}, "fields: "),
+        ({"kind": "bail", "fields": BAIL, "base_version": 3}, "base_version: a bail has no version"),
+        ({"kind": "bail", "fields": BAIL, "approved_by": "Ana"}, "approved_by: a bail is not approved"),
+        ({"kind": "bail", "fields": {**BAIL, "pr": True}}, "fields.pr: Input should be a valid integer"),
+        ({"kind": "bail", "fields": {**BAIL, "plan_version": 0}}, "fields.plan_version: Input should be greater"),
+        ({"kind": "spec", "fields": SPEC, "base_version": 0}, "base_version: Input should be greater"),
+        ({"kind": "spec", "fields": SPEC, "approved_by": "ana@example.com"}, "approved_by: must be one person's name"),
+        ({"kind": "spec", "fields": SPEC, "approved_by": "..."}, "approved_by: must be one person's name"),
+    ],
+)
+def test_what_stands_around_the_fields_is_checked_too(given, fault):
+    with pytest.raises(ValueError) as raised:
+        records.draft(given, str)
+    assert str(raised.value).startswith(fault), str(raised.value)
+
+
+def test_a_name_in_any_script_may_approve():
+    given = {"kind": "spec", "fields": SPEC, "approved_by": "José नीना Smith-Jones Jr."}
+    assert records.draft(given, str).approved_by == "José नीना Smith-Jones Jr."
+
+
+def test_clean_sees_every_text_value_and_its_result_is_what_stands_and_what_is_checked():
+    seen: list[str] = []
+
+    def clean(text: str) -> str:
+        seen.append(text)
+        return text.replace('p"w', "<REDACTED:X_TOKEN>")
+
+    fields = {**SPEC, "docs": ['uses p"w here']}
+    given = {"kind": "spec", "fields": fields, "approved_by": "Ana", "sources": [{"what": "answers", "ref": "r1"}]}
+    assert records.draft(given, clean).fields.model_dump()["docs"] == ["uses <REDACTED:X_TOKEN> here"]
+    assert {'uses p"w here', "Ana", "answers", "r1", SHA, BAIL_ID, "mvp/fast_path", "cheap", "test_rows"} <= set(seen)
+    with pytest.raises(ValueError, match=r"^approved_by: must be one person's name") as raised:
+        records.draft({**given, "approved_by": 'p"w'}, clean)
+    assert 'p"w' not in str(raised.value)
+
+
+def test_the_writers_own_values_are_checked_as_well():
+    checked = records.draft({"kind": "spec", "fields": SPEC}, str)
+    with pytest.raises(ValueError, match=r"on: must be one line of text; replaces\.0\.version: .*; program: "):
+        records.new_record(
+            checked,
+            on="A\nB",
+            write="w",
+            program="",
+            for_=None,
+            approved_at="",
+            replaces=[{"version": True, "comment": "1"}],
+        )
+
+
+@pytest.mark.parametrize("opening", ["# Execution Plan v5", "\n#  Execution Plan v5  \r"])
+def test_a_repeated_heading_is_dropped_from_the_persons_half(opening):
+    human = records.compose(_record(), f"{opening}\nWhy.", "").human
+    assert human.count("Execution Plan") == 1
+    assert human.endswith("\n\nWhy.")
+
+
+def test_a_bails_heading_is_recognised_as_a_rich_text_tracker_gives_it_back():
+    assert records.without_heading("# Bail to spec — MY\\_PROJ-12-v3-GATE-r2\n\nWhy.", "bail", name=BAIL_ID) == "Why."
+
+
+@pytest.mark.parametrize(
+    ("record", "human"),
+    [
+        (_record(), "# Execution Plan v4\n\nWhy."),
+        (_record(), "## Execution Plan v5\n\nWhy."),
+        (_record(), "# Execution Plan v5 (continued)\n\nWhy."),
+        (_record(), "# Execution Plan v5"),
+        (_record(BAIL), "# Bail to spec — OTHER-1-v1-GATE-r1\n\nWhy."),
+    ],
+)
+def test_a_persons_half_for_another_record_or_with_nothing_in_it_is_refused(record, human):
+    with pytest.raises(ValueError, match=r"^human: "):
+        records.compose(record, human, "")
+
+
+HOSTILE = [
+    "</details> <!-- x",
+    "~~~ a``b` c",
+    "``` `",
+    "`",
+    "*a* _b_ [c](d) \\ ~e~ <REDACTED:X_TOKEN>",
+    '"quoted" \\" \\u003c',
+    "x" * 5_000,
+    "# Execution Plan v9",
+    "naïve — ✅ \u202e",
+]
+
+
+@pytest.mark.parametrize("text", HOSTILE)
+def test_hostile_text_in_any_field_reads_back_as_the_same_record(text):
+    spec = {
+        **SPEC,
+        "carried_fixes": [text],
+        "standards_exceptions": [text],
+        "docs": [text, text],
+        "visual_debug": [text],
+        "reviewer_orientation": text,
+        "checks": [{"id": "V1", "kind": "obligation", "lens": text, "check": text, "evidence": text}],
+    }
+    bail = {**BAIL, "reason": text, "invalidates": [text], "owner_options": [text], "anchors": [text], "verdict": text}
+    for record in (_record(spec), _record(bail)):
+        body = _body(record, detail="")
+        found = _read(body)
+        assert (found.state, found.record) == ("checked", record)
+        half = server._agent_half(body)
+        assert "</details>" not in half.split("```json")[1], "the data opens or closes no tag of the comment"
+        assert half.splitlines().count("```json") == 1
+
+
+def test_the_words_markdown_would_change_are_in_back_ticks_and_code_stays_as_given():
+    text = "(some_name), `a_b *c*` and 2*3 or `odd, plain (text)."
+    assert records._inline(text) == "(`some_name`), `a_b *c*` and `2*3` or `` `odd ``, plain (text)."
+
+
+def test_the_form_names_every_field_with_its_type_and_whether_it_is_required():
+    spec, bail = records.form_text("spec"), records.form_text("bail")
+    for fields, text in ((SPEC, spec), (BAIL, bail)):
+        for name in fields:
+            assert f"\n- `{name}` (" in text, name
+    assert spec.startswith("Heading, which code writes: # Execution Plan v<N>\n")
+    assert '- `pre_gate_checkpoint` ("none" | "draft PR" | "running preview"; required): ' in spec
+    assert '- `approach` (an approach id of letters, digits and `._:-`; default "spec"): ' in spec
+    assert "\n  - `evidence` (one line of text; required): " in spec
+    assert "`approved_by`" in spec and "`base_version`" in spec
+    assert bail.startswith("Heading, which code writes: # Bail to spec — <id>\n")
+    assert "`approved_by`" not in bail and "`base_version`" not in bail, "a bail has neither"
+    assert "`sources`" in bail
+    with pytest.raises(ValueError, match="kind: must be one of spec, bail"):
+        records.form_text("plan")
+
+
+# --- Reading one comment --------------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("newline", ["\n", "\r\n"])
+@pytest.mark.parametrize("fields", [SPEC, BAIL], ids=["spec", "bail"])
+def test_a_record_reads_back_whole(fields, newline):
+    record = _record(fields)
+    found = _read(_body(record).replace("\n", newline))
+    assert (found.state, found.record, found.warning, found.write) == ("checked", record, None, "w-1")
+    assert (found.version, found.name) == ((5, None) if fields is SPEC else (None, BAIL_ID))
+
+
+@pytest.mark.parametrize(
+    ("body", "kind", "version", "name"),
+    [
+        (OLD_PLAN.format(3), "spec", 3, None),
+        ("\n  # Execution Plan v12  \r\nWhy.\r\n", "spec", 12, None),
+        ("# Bail to spec — PROJ-9-v1-START-r0\n\n```yaml\nbail:\n  id: x\n```", "bail", None, "PROJ-9-v1-START-r0"),
+        ("# Bail to spec — MY\\_PROJ-9-v1-START-r0", "bail", None, "MY_PROJ-9-v1-START-r0"),
+    ],
+)
+def test_todays_form_is_old_and_says_nothing(body, kind, version, name):
+    assert _read(body) == records.Found(kind, version, name, "old")
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "",
+        "Looks good.",
+        "# Execution Plan v4 — revised",
+        "## Execution Plan v4",
+        "\\# Execution Plan v4",
+        "# Execution Plan v" + "9" * 5_000,
+        "# SEAMS\n\n# Execution Plan v4",
+        "# Ship retrospective",
+        "Quoted:\n\n" + _data(_record()),
+    ],
+)
+def test_a_comment_without_a_known_heading_is_no_record(body):
+    assert records.parse(body) is None
+
+
+def test_an_older_record_quoted_above_the_real_one_does_not_count():
+    older, record = _record(base=2, write="w-0"), _record()
+    quoted = f"The last one said:\n\n{records.block(older)}\n\nShown:\n\n````md\n{records.block(older)}\n````"
+    found = _read(_body(record, human=quoted, detail=quoted))
+    assert (found.state, found.record) == ("checked", record)
+
+
+def test_a_record_shown_inside_a_longer_fence_is_no_data():
+    shown = f"````md\n{_body(_record())}````"
+    assert _read(_under("# Execution Plan v5", shown)).state == "old"
+    below = _read(_under("# Execution Plan v5", f"{records.block(_record())}\n\n{shown}\n\nAnd a note."))
+    assert below.state == "checked", "text under the data does not hide it"
+
+
+@pytest.mark.parametrize("human", ["```\nls", "~~~\nls", "````\nls\n```"])
+def test_data_below_a_fence_left_open_never_reads_as_checked(human):
+    assert _read(_body(_record(), human=human)).state != "checked"
+
+
+def _set(*path: str | int, to: Any) -> Callable[[dict[str, Any]], None]:
+    def change(data: Any) -> None:
+        for step in path[:-1]:
+            data = data[step]
+        data[path[-1]] = to
+
+    return change
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        lambda data: data.pop("write"),
+        lambda data: data.pop("body"),
+        lambda data: data.pop("form"),
+        _set("form", to=True),
+        _set("form", to=0),
+        _set("form", to=1.5),
+        _set("form", to="2"),
+        _set("kind", to=None),
+        _set("kind", to={}),
+        _set("version", to=True),
+        _set("version", to="5"),
+        _set("version", to=None),
+        _set("name", to="x"),
+        _set("body", to=[]),
+        _set("body", to=None),
+        _set("body", "plan_base_sha", to="x"),
+        _set("body", "docs", to="a"),
+        _set("body", "checks", 0, "id", to="AC1"),
+        _set("body", "checks", 0, "lens", to=None),
+        _set("approved", to={"by": "Ana\n#", "at": "x"}),
+        _set("replaces", to=[None] * 1_000),
+    ],
+)
+def test_data_that_does_not_fit_is_broken(change):
+    found = _read(_under("# Execution Plan v5", _data(_record(), change)))
+    assert (found.state, found.record) == ("broken", None)
+    assert found.warning and "Read its text" in found.warning and len(found.warning) < 500
+    assert not records.usable(found)
+
+
+def test_a_bail_whose_data_names_another_id_than_its_body_or_claims_an_approval_is_broken():
+    for change in (_set("name", to="X-1"), _set("approved", to={"by": "Ana", "at": "x"}), _set("version", to=1)):
+        assert _read(_under(f"# Bail to spec — {BAIL_ID}", _data(_record(BAIL), change))).state == "broken"
+
+
+def _schema_only(rest: str) -> str:
+    return f'```json\n{{"schema": "shipyard.record.v1", {rest}}}\n```'
+
+
+@pytest.mark.parametrize(
+    "block",
+    [
+        _data(_record()).replace('"version": 5', '"version": 4, "version": 5'),
+        _data(_record()).replace('"id": "AC1"', '"id": "AC9", "id": "AC1"'),
+        _data(_record()).replace('"version": 5', '"version": NaN'),
+        _data(_record()).replace('"write": "w-1"', '"write": "w-1", "x": -Infinity'),
+        _data(_record()).replace('"version": 5', '"version": ' + "9" * 5_000),
+        _data(_record())[:-200],
+        _data(_record())[:-4],
+        _data(_record()).replace("}", "", 1),
+        _schema_only('"x": ' + "[" * 200_000 + "]" * 200_000),
+        _schema_only('"x": ' + '{"a":' * 200_000),
+        _schema_only(""),
+    ],
+    ids=["key", "deep key", "nan", "infinity", "digits", "cut", "open", "brace", "lists", "objects", "comma"],
+)
+def test_json_that_is_damaged_or_hostile_is_broken_and_never_raises(block):
+    found = _read(_under("# Execution Plan v5", block))
+    assert (found.state, found.record, found.write) == ("broken", None, None)
+
+
+def test_a_huge_or_deep_field_that_no_form_knows_is_ignored():
+    deep: Any = []
+    for _ in range(200):
+        deep = [deep]
+    more = _data(_record(), lambda data: data.update(later={"a": deep, "b": "x" * 500_000}))
+    found = _read(_under("# Execution Plan v5", more))
+    assert (found.state, found.record) == ("checked", _record())
+
+
+def test_an_unknown_field_at_any_depth_is_allowed_when_reading():
+    def add(data: Any) -> None:
+        for part in (data, data["body"], data["body"]["checks"][0], data["approved"], data["replaces"][0]):
+            part["later"] = {"x": 1}
+
+    found = _read(_under("# Execution Plan v5", _data(_record(), add)))
+    assert (found.state, found.record) == ("checked", _record())
+
+
+def test_a_newer_form_is_named_and_its_body_is_not_judged():
+    def newer(data: Any) -> None:
+        data.update(form=2, body="all new", version="later")
+
+    found = _read(_under("# Execution Plan v5", _data(_record(), newer)))
+    assert (found.state, found.record, found.write) == ("newer", None, "w-1")
+    assert found.warning and "form 2" in found.warning
+    huge = _read(_under("# Execution Plan v5", _data(_record(), _set("form", to=10**4_000))))
+    assert huge.state == "newer"
+
+
+@pytest.mark.parametrize(
+    ("heading", "says"),
+    [("# Execution Plan v6", "v5"), (f"# Bail to spec — {BAIL_ID}", "a spec's")],
+)
+def test_data_under_another_records_heading_is_copied(heading, says):
+    found = _read(_under(heading, _data(_record())))
+    assert found.state == "copied"
+    assert found.warning and says in found.warning
+
+
+def test_a_bails_data_under_another_bails_heading_is_copied():
+    assert _read(_under("# Bail to spec — X-1-v1-GATE-r1", _data(_record(BAIL)))).state == "copied"
+
+
+def test_what_a_warning_quotes_from_the_data_is_short_and_plain():
+    found = _read(_under("# Execution Plan v5", _data(_record(), _set("kind", to="a\n\x1b[31m\ud800" * 500))))
+    assert found.state == "copied"
+    assert found.warning and found.warning.isprintable() and len(found.warning) < 1_000
+
+
+# --- Reading a thread -----------------------------------------------------------------------------------------------
+
+
+def test_a_thread_is_read_in_any_order_oldest_first_and_each_id_once():
+    v5 = _comment("9", _body(_record()), 1)
+    v6 = _comment("10", _body(_record(base=5, write="w-2")), 1)
+    bail = _comment("8", _body(_record(BAIL, write="w-3")), 0)
+    found = records.index([v6, _comment("11", "Looks good.", 3), v5, bail, v5, v6], "MY_PROJ-12")
+    assert [(f.kind, f.version, f.name, f.comment, f.state) for f in found] == [
+        ("bail", None, BAIL_ID, "8", "checked"),
+        ("spec", 5, None, "9", "checked"),
+        ("spec", 6, None, "10", "checked"),
+    ]
+    assert all(records.usable(f) and f.warning is None and f.author == "Ana" for f in found)
+
+
+def test_the_oldest_is_the_first_moment_not_the_first_text():
+    early = _comment("2", _body(_record()), created="2026-04-05T02:30:00.000+1100")
+    late = _comment("1", _body(_record()), created="2026-04-05T02:10:00.000+1000")
+    assert [f.comment for f in records.index([late, early], "MY_PROJ-12")] == ["2"]
+
+
+@pytest.mark.parametrize(("edited", "counts"), [(True, False), (False, True), (None, True), ("yes", True)])
+def test_an_edited_record_keeps_its_state_and_its_data_does_not_count(edited, counts):
+    (found,) = records.index([_comment("1", _body(_record()), edited=edited)], "MY_PROJ-12")
+    assert (found.state, records.usable(found)) == ("checked", counts)
+    assert bool(found.warning) is not counts
+    comment = _comment("1", _body(_record()))
+    del comment["edited"]
+    assert records.index([comment], "MY_PROJ-12")[0].edited is None
+
+
+def test_an_edited_plan_in_todays_form_says_nothing():
+    (found,) = records.index([_comment("1", OLD_PLAN.format(2), edited=True)], "MY_PROJ-12")
+    assert (found.state, found.warning) == ("old", None)
+
+
+def test_a_record_of_another_ticket_is_copied():
+    (found,) = records.index([_comment("1", _body(_record()))], "OTHER-3")
+    assert found.state == "copied"
+    assert found.warning == "written for MY_PROJ-12, this ticket is OTHER-3: moved or copied"
+
+
+def test_one_save_posted_twice_is_one_record_and_its_oldest_comment_stands_for_it():
+    body = _body(_record())
+    comments = [_comment("21", body.replace("\n", "\r\n"), 2), _comment("20", body, 2), _comment("30", body, 1)]
+    (found,) = records.index(comments, "MY_PROJ-12")
+    assert (found.comment, found.state) == ("30", "checked")
+
+
+def test_a_newer_plan_that_carries_the_last_ones_data_along_is_copied():
+    """A session on the last release copies a comment whole and changes the text and the number."""
+    v5 = _body(_record())
+    comments = [_comment("1", v5), _comment("2", v5.replace("Plan v5", "Plan v6"), 1)]
+    first, second = records.index(comments, "MY_PROJ-12")
+    assert (first.state, second.state) == ("checked", "copied")
+    assert not records.usable(second)
+
+
+def test_one_save_under_other_text_at_its_own_version_is_a_clash_and_says_whose_data_it_is():
+    v5 = _body(_record())
+    comments = [_comment("1", v5), _comment("2", v5.replace("Why this way.", "Another way."), 1)]
+    first, second = records.index(comments, "MY_PROJ-12")
+    assert (first.state, second.state) == ("clash", "clash")
+    assert COPIED_FROM in str(second.warning) and COPIED_FROM not in str(first.warning)
+
+
+def test_a_bails_data_under_other_text_is_copied():
+    body = _body(_record(BAIL))
+    comments = [_comment("1", body), _comment("2", body.replace("Why this way.", "Another."), 1)]
+    assert [f.state for f in records.index(comments, "MY_PROJ-12")] == ["checked", "copied"]
+
+
+def test_two_saves_of_one_version_clash_until_a_later_record_names_both():
+    mine = _comment("1", _body(_record(write="w-1")))
+    theirs = _comment("2", _body(_record(write="w-2")), 1, author="Ben")
+    thread = [mine, theirs]
+    found = records.index(thread, "MY_PROJ-12")
+    assert [(f.state, records.usable(f)) for f in found] == [("clash", False)] * 2
+    assert all("comment 1 by Ana, comment 2 by Ben" in str(f.warning) for f in found)
+
+    both = [{"version": 5, "comment": "1"}, {"version": 5, "comment": "2"}]
+    one = _comment("3", _body(_record(base=5, write="w-3", replaces=both[:1])), 2)
+    assert [f.state for f in records.index([*thread, one], "MY_PROJ-12")] == ["clash", "clash", "checked"]
+    settled = _comment("3", _body(_record(base=5, write="w-3", replaces=both)), 2)
+    assert [f.state for f in records.index([*thread, settled], "MY_PROJ-12")] == ["checked"] * 3
+    edited = settled | {"edited": True}
+    assert [f.state for f in records.index([*thread, edited], "MY_PROJ-12")] == ["clash", "clash", "checked"]
+
+
+@pytest.mark.parametrize("other", [OLD_PLAN.format(5), _under("# Execution Plan v5", _data(_record(), dict.clear))])
+def test_a_record_clashes_with_a_plan_of_any_form_at_its_version(other):
+    found = records.index([_comment("1", other), _comment("2", _body(_record()), 1)], "MY_PROJ-12")
+    assert [f.state for f in found] == ["clash", "clash"]
+
+
+def test_two_bails_of_one_id_do_not_clash():
+    comments = [_comment("1", _body(_record(BAIL))), _comment("2", _body(_record(BAIL, write="w-2")), 1)]
+    assert [f.state for f in records.index(comments, "MY_PROJ-12")] == ["checked", "checked"]
+
+
+def test_a_thread_of_junk_never_raises():
+    junk: list[Any] = [
+        None,
+        "x",
+        {},
+        {"body": 7, "created": 5, "id": 3},
+        {"id": None, "body": _body(_record()), "created": "0001-01-01T00:00:00+14:00", "author": None},
+        {"id": None, "body": _body(_record(write="w-2")), "created": "soon", "edited": "x"},
+        {"id": "4", "body": "# Execution Plan v" + "9" * 5_000, "created": "2026-01-01"},
+    ]
+    found = records.index(junk, "MY_PROJ-12")
+    assert [f.state for f in found] == ["clash", "clash"]
+    assert "comment (no id) by an unknown author" in str(found[0].warning)
+
+
+def test_the_highest_version_counts_every_heading_that_opens_like_the_kinds():
+    comments = [
+        _comment("4", "### Execution Plan v5 (continued)\n\nmore", 4),
+        _comment("1", OLD_PLAN.format(3), 1),
+        _comment("3", "# Execution Plan v5 — revised", 3),
+        _comment("5", "Quotes:\n# Execution Plan v9", 5),
+        _comment("6", _body(_record(BAIL)), 6),
+        _comment("7", "####### Execution Plan v8", 7),
+    ]
+    standing = records.highest(comments, "spec")
+    assert standing and (standing.version, [c["id"] for c in standing.comments]) == (5, ["3", "4"])
+    assert records.highest(comments[-2:], "spec") is None
+    assert records.highest(comments, "bail") is None, "a bail has no version"
+
+
+# --- The half without its data --------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("fields", [SPEC, BAIL], ids=["spec", "bail"])
+def test_the_data_block_leaves_the_half_and_nothing_else_does(fields):
+    record = _record(fields)
+    half = server._agent_half(_body(record))
+    text = records.without_block(half)
+    assert half == f"{text}\n\n{records.block(record)}"
+    assert records.without_block(f"{half}\n\nA note.\n") == f"{text}\n\nA note.\n"
+
+
+@pytest.mark.parametrize(
+    "half",
+    [
+        "",
+        "## Changes\r\n\r\n1. x\r\n",
+        '1. x\n\n```json\n{"a": 1}\n```',
+        "```json\n" + _data(_record(), _set("body", to={})).split("\n")[1] + "\n```",
+        _data(_record(), _set("form", to="1")),
+        _data(_record(), _set("kind", to=[])),
+        f"````md\n{_data(_record())}\n````",
+        f"{_data(_record())}\n\n```\nls\n```",
+        _data(_record())[:-3],
+    ],
+)
+def test_a_half_whose_last_block_is_no_record_stays_as_it_is(half):
+    assert records.without_block(half) == half

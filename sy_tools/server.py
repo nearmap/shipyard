@@ -52,6 +52,7 @@ from . import (
     dispatch_check,
     memory,
     problems,
+    records,
     retro,
     secrets,
     ship_events,
@@ -521,7 +522,7 @@ async def report_ledger(
             f"{issue} has more comments than one read returns and none of those read is a ledger entry, so an earlier "
             "one may be out of reach. Nothing was posted: run the analysis on a new Task."
         )
-    stored = _ledger_snapshot(str(newest.get("body") or "")) if newest else None
+    stored = report_ledgers.snapshot(str(newest.get("body") or "")) if newest else None
     known, _, _ = _known_secrets()
     texts: list[str] = []
 
@@ -541,7 +542,7 @@ async def report_ledger(
     (human, *_), scrub = _scrub_texts(human, *texts)
     snapshot = json.dumps(entry.model_dump(by_alias=True), indent=2, ensure_ascii=False)
     body = _two_part("human", f"{report_ledgers.HEADING}\n\n{human.strip()}", f"```json\n{snapshot}\n```")
-    if _SWALLOWS_BELOW.search(human) or _ledger_snapshot(body) != entry:
+    if records.SWALLOWS_BELOW.search(human) or report_ledgers.snapshot(body) != entry:
         raise ToolError(
             "'human' has an unclosed code fence, a `~~~` line that holds a backtick, a code fence on a list line, or a "
             "line that starts with `<!`, `<?`, `<pre`, `<script`, `<style` or `<textarea`. The last three are refused "
@@ -554,43 +555,6 @@ async def report_ledger(
     posted = await adapter.post_comment(issue, body)
     recorded = entry.model_dump(include={"version", "phase", "layers", "sign_off"})
     return {**posted, "scrub": scrub, **recorded}
-
-
-_SWALLOWS_BELOW = re.compile(
-    r"^[ \t]*(?:<(?:!|\?|pre\b|script\b|style\b|textarea\b)|(?:(?:[-*+]|\d+[.)])[ \t]+)+(?:`{3}|~{3})|~{3}.*`)",
-    re.MULTILINE | re.IGNORECASE,
-)
-"""A line that opens unending HTML, a fence behind a list marker, or a `~~~` fence holding a backtick."""
-
-_LEDGER_FENCE = re.compile(r"( {0,3})(`{3,}(?=[^`]*$)|~{3,})(.*)")
-"""A code fence line as Markdown reads it: its indent, marker, then the rest. `_FENCE_OPENER` is loose on purpose."""
-
-
-def _ledger_snapshot(body: str) -> report_ledgers.ReportLedgerV1 | None:
-    """The snapshot in a ledger entry, or None when it holds no valid one."""
-    blocks: list[str] = []
-    content: list[str] = []
-    indent = marker = ""
-    # A comment edited in a browser comes back with CRLF line ends.
-    for line in body.replace("\r\n", "\n").split("\n"):
-        fence = _LEDGER_FENCE.fullmatch(line)
-        if not marker:
-            if fence:
-                indent, marker, content = fence[1], fence[2], []
-        elif fence and fence[1] >= indent and fence[2].startswith(marker) and not fence[3].strip():
-            blocks.append("\n".join(content))
-            marker = ""
-        else:
-            content.append(line)
-    # Last first: the tool writes its block at the end, and `human` may quote an earlier one.
-    for block in reversed(blocks):
-        parsed = _as_json(block)
-        if isinstance(parsed, dict) and parsed.get("schema") == report_ledgers.SCHEMA_ID:
-            try:
-                return report_ledgers.ReportLedgerV1.model_validate(parsed)
-            except ValidationError:
-                return None
-    return None
 
 
 @tool("pr_comment", writes=True)
@@ -910,18 +874,6 @@ def _outside_fences(body: str, spans: list[tuple[int, int]]) -> str:
     return "".join(kept)
 
 
-def _as_json(block: str) -> object:
-    """One fenced block's parsed JSON, or None when it is not JSON at all (a shell sample, prose)."""
-    try:
-        return json.loads(block)
-    # `json.loads` fails three ways and only one is a `JSONDecodeError` (itself a `ValueError`): an integer
-    # literal past `sys.int_info.str_digits_check_threshold` raises a bare `ValueError`, and nesting deeper
-    # than the decoder's recursive descent raises `RecursionError`. Catching only the decode error let a
-    # body pick which uncaught exception escaped the tool.
-    except (ValueError, RecursionError):
-        return None
-
-
 _UNICODE_ESCAPE = re.compile(r"\\u([0-9a-fA-F]{4})")
 """A JSON `\\uXXXX` escape. Fixed width, so matching it cannot backtrack and the scan stays linear."""
 
@@ -1016,17 +968,17 @@ def _validate_machine_log(body: str) -> None:
     # the id while holding no literal occurrence of it, which walked past every plain substring search.
     named = SCHEMA_ID in _json_unescaped(body)
     spans = _fenced_contents(body)
-    records: list[dict[Any, Any]] = []
+    logs: list[dict[Any, Any]] = []
     unread = 0
     for start, end in spans:
         # The content span, never the whole block: text after the opening marker is never parsed, and an
         # info string holding a second complete machine log posted verbatim beside a valid one.
         # `_outside_fences` cuts this same span, so an info string falls to the stray check.
         content = body[start:end]
-        parsed = _as_json(content)
+        parsed = records.as_json(content)
         record = _record(parsed)
         if record is not None:
-            records.append(record)
+            logs.append(record)
         # A block that claims the id but will not parse is a candidate, never a skip: tallying only parsed
         # matches left a malformed block invisible to this count and to the schema check, so a valid one
         # beside it validated alone. A claim nested below the top level counts too, but is never validated.
@@ -1034,13 +986,13 @@ def _validate_machine_log(body: str) -> None:
             unread += 1
     # The other half of arming: a body that never names the id in plain text is still this check's
     # business the moment a block claims this schema, which is the escaped-record case.
-    if not named and not records and not unread:
+    if not named and not logs and not unread:
         return
     # An unclosed fence, or a closing marker with trailing text, yields no block to tally at all, so a
     # claim in what is left over is a candidate on its own terms. Narrow enough to stay usable because
     # unfenced text only counts when it names this id: quoting someone else's broken JSON still posts.
     stray = SCHEMA_ID in _json_unescaped(_outside_fences(body, spans))
-    blocks = len(records) + unread
+    blocks = len(logs) + unread
     if blocks + stray > 1:
         raise ToolError(
             f"this body claims {SCHEMA_ID} in {blocks + stray} places, so it was refused: "
@@ -1051,9 +1003,9 @@ def _validate_machine_log(body: str) -> None:
             "on its own, as its own comment, and when quoting earlier numbers as prose, leave the "
             "literal id out — say `the ship metrics log` instead, because naming the id arms this check."
         )
-    if records:
+    if logs:
         try:
-            ShipMetricsV1.model_validate(records[0])
+            ShipMetricsV1.model_validate(logs[0])
         except ValidationError as exc:
             raise ToolError(
                 f"this body carries a {SCHEMA_ID} block that does not match the schema, so it was "

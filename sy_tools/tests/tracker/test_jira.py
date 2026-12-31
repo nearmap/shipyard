@@ -18,8 +18,9 @@ from typing import Any
 import httpx2
 import pytest
 
-from sy_tools import server
+from sy_tools import records, report_ledger, server
 from sy_tools.server import _AGENT_DETAIL_CLOSE, _AGENT_DETAIL_OPEN, ToolError, _agent_half, _validate_body_size
+from sy_tools.tests.test_records import BAIL, BAIL_ID, HOSTILE, SPEC
 from sy_tools.tests.test_report_ledger import FIRST
 from sy_tools.tests.test_server import (
     PLAN_AGENT,
@@ -679,7 +680,7 @@ async def test_a_ledger_snapshot_survives_the_rich_text_round_trip(credentials, 
     calls = _transport(monkeypatch, ISSUE, {"comments": [stored], "startAt": 0, "total": 1}, (201, {"id": "2"}))
     result = await server.report_ledger("PROJ-7", "The plan.", {"phase": "PLAN"})
 
-    posted = server._ledger_snapshot(adf.adf_to_markdown(_sent(calls[-1])["body"]))
+    posted = report_ledger.snapshot(adf.adf_to_markdown(_sent(calls[-1])["body"]))
     assert result["comment_id"] == "2" and posted is not None, result
     assert posted.model_dump(by_alias=True) == {"schema": "shipyard.report_ledger.v1", **FIRST, "phase": "PLAN"}
 
@@ -2073,6 +2074,58 @@ def test_a_plan_comment_reads_back_as_the_shape_the_core_tests_fixture_on():
         "the superseded-plan fixture must already be at the conversion's fixed point, or it is not a "
         "read-back shape at all"
     )
+
+
+def _saved(kind: str, fields: dict[str, Any], detail: str = "## Changes\n\n- one\n- two") -> tuple[records.Record, str]:
+    """A record on a project whose key Markdown would escape, and its comment as this tracker gives it back."""
+    checked = records.draft({"kind": kind, "fields": fields, "sources": []}, str)
+    record = records.new_record(
+        checked, on="MY_PROJ-12", write="w-1", program="1.65.0", for_=None, approved_at="2026-01-02T03:04:05Z"
+    )
+    body = server._two_part("human", *records.compose(record, "Why *this* way.\n\n```\nls\n```", detail))
+    return record, adf.adf_to_markdown(adf.markdown_to_adf(body))
+
+
+@pytest.mark.parametrize("newline", ["\n", "\r\n"])
+@pytest.mark.parametrize(("kind", "fields"), [("spec", SPEC), ("bail", BAIL)])
+def test_a_record_survives_the_rich_text_round_trip(kind, fields, newline):
+    record, read_back = _saved(kind, fields)
+    found = records.parse(read_back.replace("\n", newline))
+    assert found is not None
+    assert (found.state, found.record) == ("checked", record), found.warning
+
+
+def test_a_bails_heading_comes_back_escaped_and_still_names_the_bail():
+    _, read_back = _saved("bail", BAIL)
+    assert read_back.startswith("# Bail to spec — MY\\_PROJ-12-v3-GATE-r2\n"), "no escape: this pins nothing"
+    old = records.parse(read_back.split("\n")[0])
+    assert old == records.Found("bail", None, BAIL_ID, "old")
+
+
+def test_a_specs_printed_fields_come_back_as_they_were_written():
+    record, read_back = _saved("spec", SPEC)
+    printed = records.KINDS["spec"].printed(record.body)
+    half = records.without_block(_agent_half(read_back))
+    for line in printed.splitlines():
+        assert line in half.splitlines(), f"{line!r} was changed on the way: {half}"
+    assert half.endswith(
+        "\n\nApproach: spec\n\n/sy:ship `MY_PROJ-12`\n\nSTART cheap / BUILD standard / GATE standard / effort high"
+    )
+    assert "\n\nApproach: spec\n\nWhy *this* way." in read_back, "each heading line is its own paragraph"
+
+
+@pytest.mark.parametrize("text", HOSTILE)
+def test_hostile_text_in_a_record_survives_the_rich_text_round_trip(text):
+    checks = [{"id": "V1", "kind": "obligation", "lens": text, "check": text, "evidence": text}]
+    spec = {**SPEC, "docs": [text], "reviewer_orientation": text, "checks": checks}
+    bail = {**BAIL, "reason": text, "anchors": [text], "verdict": text}
+    for kind, fields in (("spec", spec), ("bail", bail)):
+        record, read_back = _saved(kind, fields, detail="")
+        found = records.parse(read_back)
+        assert found is not None
+        assert (found.state, found.record) == ("checked", record), found.warning
+        # The converter makes the fence longer when the data holds one of its length.
+        assert _agent_half(read_back).rstrip("`").endswith("\n}\n"), "the data no longer ends the half"
 
 
 SITE_LINK_TYPES = {

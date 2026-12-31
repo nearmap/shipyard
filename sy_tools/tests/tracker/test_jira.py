@@ -22,11 +22,20 @@ from sy_tools import server
 from sy_tools.server import _AGENT_DETAIL_CLOSE, _AGENT_DETAIL_OPEN, ToolError, _agent_half, _validate_body_size
 from sy_tools.tests.test_report_ledger import FIRST
 from sy_tools.tests.test_server import (
+    BAIL_AGENT,
+    BAIL_HUMAN,
+    BAIL_ID,
+    BAIL_RECORD,
     PLAN_AGENT,
     PLAN_AGENT_READ_BACK,
     PLAN_HUMAN,
     PLAN_HUMAN_READ_BACK,
+    SHIP_PLAN_AGENT,
+    SHIP_PLAN_HUMAN,
     SUPERSEDED_READ_BACK,
+    bail_record,
+    resolves_bail_lines,
+    written_half,
 )
 from sy_tools.tracker import TIMEOUT_SECONDS, TrackerError
 from sy_tools.tracker.jira import adapter, adf
@@ -2073,6 +2082,45 @@ def test_a_plan_comment_reads_back_as_the_shape_the_core_tests_fixture_on():
         "the superseded-plan fixture must already be at the conversion's fixed point, or it is not a "
         "read-back shape at all"
     )
+
+
+async def _post_then_store(monkeypatch, human: str, agent_detail: str) -> dict:
+    """Post one comment through the tool, and have the next read find the rich text that was sent."""
+    monkeypatch.setattr(server.tracker, "adapter", adapter.JiraAdapter)
+    calls = _transport(monkeypatch, (201, {"id": "30001"}))
+    posted = await server.post_comment("PROJ-7", human, agent_detail)
+    stored = {"id": "30001", "author": None, "created": "", "body": _sent(calls[-1])["body"]}
+    _transport(monkeypatch, ISSUE, {"comments": [stored], "startAt": 0, "total": 1})
+    return posted
+
+
+@pytest.mark.anyio
+async def test_a_posted_plan_reaches_the_plan_file_through_the_rich_text_round_trip(credentials, monkeypatch, tmp_path):
+    values = adapter.config.get
+    monkeypatch.setattr(
+        adapter.config,
+        "get",
+        lambda path, *, default=None: str(tmp_path) if path == "scratch.dir" else values(path, default=default),
+    )
+    posted = await _post_then_store(monkeypatch, SHIP_PLAN_HUMAN, SHIP_PLAN_AGENT)
+
+    read = await server.plan_file("PROJ-7")
+
+    assert (read["comment_id"], read["version"]) == (posted["comment_id"], 4) == ("30001", 4), read
+    assert resolves_bail_lines(read["path"])[0] == f"- resolves bail: {BAIL_ID}"
+    # Today's form, not a wish: Jira does not keep code inside bold, so the half's title line changes.
+    title, _, rest = SHIP_PLAN_AGENT.partition("\n")
+    assert title == "**For `/sy:ship`**", title
+    assert written_half(read["path"]) == f"**For** `/sy:ship`\n{rest}\n"
+
+
+@pytest.mark.anyio
+async def test_a_bail_record_survives_the_rich_text_round_trip(credentials, monkeypatch):
+    await _post_then_store(monkeypatch, BAIL_HUMAN, BAIL_AGENT)
+
+    read = await server.get_issue("PROJ-7")
+
+    assert bail_record(read["comments"][0]["body"]) == BAIL_RECORD
 
 
 SITE_LINK_TYPES = {

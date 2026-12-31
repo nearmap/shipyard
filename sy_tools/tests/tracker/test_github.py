@@ -16,6 +16,17 @@ import pytest
 
 from sy_tools import server
 from sy_tools.tests.test_report_ledger import FIRST
+from sy_tools.tests.test_server import (
+    BAIL_AGENT,
+    BAIL_HUMAN,
+    BAIL_ID,
+    BAIL_RECORD,
+    SHIP_PLAN_AGENT,
+    SHIP_PLAN_HUMAN,
+    bail_record,
+    resolves_bail_lines,
+    written_half,
+)
 from sy_tools.tracker import TIMEOUT_SECONDS, TrackerError
 from sy_tools.tracker.github import adapter
 
@@ -923,6 +934,49 @@ async def test_a_ledger_snapshot_survives_the_round_trip(monkeypatch, board, new
     posted = server._ledger_snapshot(fake.calls[-1][-1])
     assert posted is not None, fake.calls[-1]
     assert posted.model_dump(by_alias=True) == {"schema": "shipyard.report_ledger.v1", **FIRST, "phase": "PLAN"}
+
+
+async def _post_then_store(monkeypatch: pytest.MonkeyPatch, human: str, agent_detail: str) -> dict:
+    """Post one comment through the tool, and have the next read find it as `gh issue view` lists it."""
+    monkeypatch.setattr(server.tracker, "adapter", adapter.GithubAdapter)
+    fake = _install(monkeypatch, (0, COMMENT_URL, ""))
+    posted = await server.post_comment("7", human, agent_detail)
+    body = fake.calls[-1][fake.calls[-1].index("--body") + 1]
+    stored = {"id": "IC_kwDOdemo1", "author": {"login": "octocat"}, "createdAt": "", "url": COMMENT_URL, "body": body}
+    _install(monkeypatch, _json({**_issue_view(), "comments": [stored]}), _json(_items(status="Ready")))
+    return posted
+
+
+@pytest.mark.anyio
+async def test_a_posted_plan_reaches_the_plan_file_unchanged(monkeypatch, tmp_path):
+    _configure(monkeypatch, **{"scratch.dir": str(tmp_path)})
+    await _post_then_store(monkeypatch, SHIP_PLAN_HUMAN, SHIP_PLAN_AGENT)
+
+    read = await server.plan_file("7")
+
+    assert (read["comment_id"], read["version"]) == ("IC_kwDOdemo1", 4), read
+    assert resolves_bail_lines(read["path"])[0] == f"- resolves bail: {BAIL_ID}"
+    assert written_half(read["path"]) == SHIP_PLAN_AGENT + "\n"
+
+
+@pytest.mark.anyio
+async def test_a_bail_record_survives_the_round_trip(monkeypatch, board):
+    await _post_then_store(monkeypatch, BAIL_HUMAN, BAIL_AGENT)
+
+    read = await server.get_issue("7")
+
+    assert bail_record(read["comments"][0]["body"]) == BAIL_RECORD
+
+
+@pytest.mark.anyio
+async def test_a_comments_post_id_is_not_the_id_a_read_gives_it(monkeypatch, board):
+    """Today's form, not a wish: a post names the number in the URL, a read names the node id."""
+    posted = await _post_then_store(monkeypatch, "A note.", "HEAD d2a7c4e9")
+
+    read = await server.get_issue("7")
+
+    assert posted["comment_id"] == "1", posted
+    assert [comment["id"] for comment in read["comments"]] == ["IC_kwDOdemo1"], read["comments"]
 
 
 @pytest.mark.anyio

@@ -59,7 +59,7 @@ def test_each_kind_has_a_name_a_panel_and_a_view():
 def test_the_page_draws_form_one_and_nothing_newer():
     script = text("app.js")
     assert re.findall(r"const FORM = (\d+);", script) == ["1"]
-    assert "main.form > FORM" in script
+    assert "main?.form > FORM" in script
 
 
 def test_the_page_only_follows_the_database():
@@ -67,3 +67,15 @@ def test_the_page_only_follows_the_database():
     assert set(re.findall(r"\bdb\.(\w+)", script)) == {"doc", "collection"}
     assert re.findall(r"\bdb\.doc\([^)]*\)\.(\w+)", script) == ["onSnapshot"]
     assert re.findall(r"\bquery\.limit\(QUERY_LIMIT\)\.(\w+)", script) == ["onSnapshot"]
+
+
+def test_what_code_works_out_is_never_read_from_an_item():
+    """`owner` is the one exception: an item still names an owner who left."""
+    script = text("app.js")
+    assert re.findall(r"\bx\.(?:decided|decided_by|agreed|look|waits_on|next)\b", script) == []
+    assert re.search(r"derived\(x\)\.owner \? .*x\.owner \?", script)
+
+
+def test_a_screen_reader_hears_one_place():
+    found = re.findall(r"role=.(?:status|alert)|aria-live", text("index.html") + text("app.js"))
+    assert found == ['role="status']

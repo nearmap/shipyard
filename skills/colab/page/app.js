@@ -1,5 +1,6 @@
 /* The planning room. It draws one database and never writes to it.
-   Each state comes from room/derived as it is: nothing here works one out. */
+   States, turns, owners and the words that count come from room/derived as they are. Only the goal has no entry
+   there: its state here is main.goal_agreed with the states of its aims. */
 (function () {
 'use strict';
 
@@ -47,7 +48,7 @@ const bullets = lines => html`<ul>${lines.map(line => html`<li>${rich(line)}</li
 
 /* ---- the store ---- */
 
-const store = { main: undefined, derived: undefined, items: undefined, yes: [], log: [] };
+const arrived = { main: undefined, derived: undefined, items: undefined, yes: [], log: [] }, store = {}; // `store` is what is drawn
 let items = new Map();
 
 function indexItems() {
@@ -80,49 +81,64 @@ const names = keys => listed(keys.map(nameOf));
 /* Text that code wrote names people by their keys. */
 const withNames = text => text.replace(/\bP\d+\b/g, nameOf);
 
+const today = () => new Date().toISOString().slice(0, 10);
 function driving() {
-  const today = new Date().toISOString().slice(0, 10), open = (store.main.drove || []).filter(turn => turn.to == null);
-  return { driver: open.findLast(turn => !turn.until)?.who, acting: open.findLast(turn => turn.until >= today) };
+  const open = (store.main.drove || []).filter(turn => turn.to == null);
+  return { driver: open.findLast(turn => !turn.until)?.who, acting: open.findLast(turn => turn.until >= today()) };
 }
-const invited = key => person(key) && !person(key).uid && person(key).left == null;
-const waitedOn = keys => listed(keys.map(key => nameOf(key) + (invited(key) ? ' (invited, not here yet)' : '')));
+const drove = key => (store.main.drove || []).some(turn => turn.who === key);
+const absent = key => person(key)?.left != null ? ' (left the room)' : person(key) && !person(key).uid ? ' (invited, not here yet)' : '';
+const present = keys => listed(keys.map(key => nameOf(key) + absent(key)));
 const drivesNow = () => driving().acting?.who || driving().driver || 'driver';
 
 const derived = x => store.derived?.items?.[x.id] || {};
 const waitsOn = x => [...new Set(list(derived(x).waits_on).map(key => key === 'driver' ? drivesNow() : key))];
-const proposedAims = () => all('aim', x => state(x) === 'proposed').length;
-const without = x => list(derived(x).without);
+const without = x => list(derived(settled(x)).without);
 const why = x => withNames(list(derived(x).why).join(' '));
+const from = (say, x) => list(derived(x)[say]).length > 0 && `${say === 'no' ? 'No' : 'Yes'} from ${names(list(derived(x)[say]))}`;
 function state(x) {
   if (x.removed) return 'removed';
-  if (x.kind === 'goal') return !store.main.goal_agreed ? 'not agreed yet' : proposedAims() ? `agreed, ${plural(proposedAims(), 'aim')} still proposed` : 'agreed';
-  const given = derived(x).state || x.status || '';
-  return x.kind === 'epic' && !x.owner && given !== 'building' && given !== 'done' ? 'pencilled' : given;
+  if (x.kind !== 'goal') return derived(x).state || x.status || '';
+  const states = all('aim').map(state), proposed = states.filter(now => now === 'proposed').length;
+  if (states.length && states.every(now => now === 'left out')) return 'every aim is left out';
+  if (store.main.goal_agreed == null || !states.length) return 'not agreed yet';
+  return proposed ? `agreed, ${plural(proposed, 'aim')} still proposed` : 'agreed';
 }
 const agreedAnswer = question => answersOf(question).find(a => state(a) === 'agreed');
-/* What a reader must look at again: a question has the marks of its agreed answer. */
-const look = x => x.kind === 'question' ? look(agreedAnswer(x.id) || {}) : state(x) === 'set aside' ? [] : list(derived(x).look);
+/* A question has the marks of its agreed answer, and the people who had not said yes to it. */
+const settled = x => x.kind === 'question' && agreedAnswer(x.id) || x;
+const look = x => list(derived(settled(x)).look);
 
-/* Everything people typed about one item. A document that is not its person's own is left out.
-   Only a word that room/derived names still counts. */
+function because(x) {
+  if (look(x).length) return `${listed(look(x))} changed`;
+  if (state(x) === 'agreed') return list(derived(x).no).length ? `${names(list(derived(x).no))} said no` : 'somebody chose another answer';
+  return list(derived(x).waits_on).includes('driver') ? 'the driver decides' : 'not heard yet';
+}
+const waits = x => waitsOn(x).length > 0 && `Waits on ${present(waitsOn(x))}: ${because(x)}.`;
+
+/* Words that came before the change that they belong to are not shown yet. */
+const known = entry => entry?.rev > store.main.rev ? undefined : entry;
+
+/* Everything people typed about one item. A document that is not its person's own is left out, and so are decisions by
+   somebody who never drove. Only a word that room/derived names still counts; a removed item has no entry there. */
 function voices(x) {
-  const out = [], decidedAt = derived(x.kind === 'answer' ? item(parent(x.id)) || x : x).decided;
+  const out = [], root = x.kind === 'answer' ? item(parent(x.id)) || x : x, asked = [x, root].flatMap(one => list(derived(one).waits_on));
   for (const { id, data } of store.yes) {
-    const { who } = data, name = nameOf(who), said = data.said?.[x.id], decided = data.decided?.[x.id];
+    const { who } = data, name = nameOf(who), said = known(data.said?.[x.id]), decided = known(data.decided?.[x.id]);
     if (person(who)?.uid !== id) continue;
     if (said) {
-      const say = said.say === 'no' ? 'no' : 'yes', stands = !['aim', 'answer', 'epic'].includes(x.kind) || list(derived(x)[say]).includes(who);
-      out.push({ ...said, line: `${name} said ${say}${stands ? '' : ' to earlier words, asked again'}.` });
+      const say = said.say === 'no' ? 'no' : 'yes', counted = derived(x)[say], stands = !counted || list(counted).includes(who);
+      out.push({ ...said, line: `${name} said ${say}${stands ? '' : ` to earlier words${asked.includes(who) ? ', asked again' : ''}`}.` });
     }
-    if (decided) {
-      const stands = decided.rev === decidedAt, unsaid = stands ? without(x) : list(decided.for);
-      out.push({ ...decided, stands, decision: true, line: `${unsaid.length ? `${names(unsaid)} had not said yes. ` : ''}${name} decided${decided.to === 'agreed' ? '' : `: ${decided.to}`}.${stands ? '' : ' This no longer holds.'}` });
+    if (decided && drove(who)) {
+      const { decided: rev, decided_by: by } = derived(root), stands = decided.rev === rev && who === by, unsaid = stands ? without(x) : list(decided.for);
+      out.push({ ...decided, decision: true, line: `${unsaid.length ? `${names(unsaid)} had not said yes. ` : ''}${name} decided${decided.to === 'agreed' ? '' : `: ${decided.to}`}.${stands ? '' : ' This no longer holds.'}` });
     }
-    if (Array.isArray(data.kept)) out.push(...data.kept.filter(kept => kept?.ref === x.id).map(kept => ({ ...kept, line: `${name} kept it as it is.` })));
+    if (Array.isArray(data.kept) && drove(who)) out.push(...data.kept.filter(kept => known(kept)?.ref === x.id).map(kept => ({ ...kept, line: `${name} kept it as it is.` })));
   }
   return out.sort((a, b) => (a.rev || 0) - (b.rev || 0));
 }
-const saidYes = x => list(derived(x).yes);
+const decisions = x => voices(x).filter(v => v.decision);
 
 const branchOf = question => question.branch || 'Other questions';
 const branches = () => [...new Set(all('question').map(branchOf))].map((label, i) => ({ label, color: `var(--b${i % 6})`, questions: all('question', q => branchOf(q) === label) }));
@@ -130,7 +146,7 @@ const branchColor = question => branches().find(b => b.label === branchOf(questi
 
 /* ---- small parts ---- */
 
-const S = { tab: 'start', open: null, question: null, expanded: null, folds: {} };
+const S = { tab: 'start', open: null, missing: null, opener: null, question: null, expanded: null, folds: {} };
 
 const RING = '<circle cx="9" cy="9" r="8"/>', DIAMOND = '<path d="M9 .6 17.4 9 9 17.4.6 9z"/>';
 const GLYPH = {
@@ -165,9 +181,12 @@ const heading = x => html`<span class="kind">${icon(x.kind, unsure(x))}<span>${r
 const card = (x, note, cls) => html`<button class="card ${cls}" data-go="${x.id}">${icon(x.kind, unsure(x))}<span>${ref(x.id)} ${x.title}<small>${status(x)} ${note}</small></span></button>`;
 const cards = (title, found, cls) => found.length > 0 && html`<h3>${title}</h3><div class="cards">${found.map(x => card(x, '', cls))}</div>`;
 const fold = (key, title, body, open = false) => html`<details class="fold" data-fold="${key}" ${(S.folds[key] ?? open) && new Html('open')}><summary>${title}</summary><div>${body}</div></details>`;
-const quote = v => html`<blockquote><b>${v.line || nameOf(v.who)}</b> <span class="muted">${day(v.on)}</span>${v.words && html`<p class="prose">${rich(v.words)}</p>`}</blockquote>`;
-const ownerOf = x => x.owner ? nameOf(x.owner) : 'No owner yet';
-const ownerAndNext = epic => [ownerOf(epic), linked(epic.next).map(s => `. Next: ${s.id} ${s.title}`)];
+const quote = v => html`<blockquote><b>${v.line || nameOf(v.who)}</b>${v.by && `, written down by ${nameOf(v.by)}`} <span class="muted">${day(v.on)}</span>${v.words && html`<p class="prose">${rich(v.words)}</p>`}</blockquote>`;
+/* An owner who left owns nothing: the item still has their name. */
+const ownerOf = x => derived(x).owner ? nameOf(derived(x).owner) : !x.owner ? 'No owner yet' : `${nameOf(x.owner)} left the room${state(x) === 'done' ? '' : ': it needs a new owner'}`;
+const affects = x => list(x.affects).filter(key => person(key)?.left == null);
+const nextStep = epic => linked(derived(epic).next);
+const ownerAndNext = epic => [ownerOf(epic), nextStep(epic).map(s => `. Next: ${s.id} ${s.title}`)];
 
 /* ---- the panel: a part for people, then the part for their agent ---- */
 
@@ -181,14 +200,14 @@ const PANELS = {
     cards('Epics that reach it', naming('epic', 'serves', x.id)), cards('Questions that serve it', naming('question', 'serves', x.id)), cards('Later', naming('later', 'serves', x.id))],
   question: x => [cards('Its answers', answersOf(x.id)),
     answersOf(x.id).length > 0 && html`<p class="act"><button class="button main" data-reasons="${x.id}">See the reasons on one page</button></p>`,
-    html`<p class="muted">${x.owner ? `${nameOf(x.owner)} looks after it.` : 'Nobody looks after it yet.'}${list(x.affects).length > 0 && ` It affects ${names(list(x.affects))}.`}</p>`,
+    html`<p class="muted">${ownerOf(x)}${derived(x).owner && ' looks after it'}.${affects(x).length > 0 && ` It affects ${names(affects(x))}.`}</p>`,
     serves(x), cards('Work that uses it', epicsUsing(x.id))],
   answer: x => [x.cost && html`<div class="callout cost"><b>What it costs</b>${prose(x.cost)}</div>`,
     cards('It answers', linked(parent(x.id))), cards('What speaks for it', linked(x.for)), cards('What speaks against it', linked(x.against), 'against'), usedBy(x)],
   fact: x => [x.source && html`<h3>Source</h3>${prose(x.source)}`, usedBy(x)],
   axiom: usedBy,
   epic: x => [x.result && html`<h3>Done when</h3>${prose(x.result)}`, html`<h3>Owner</h3><p>${ownerOf(x)}</p>`,
-    cards('Next', linked(x.next)), cards('Steps', stepsOf(x.id)), cards('Uses work from', epicsBefore(x).map(item)), serves(x), rests(x),
+    cards('Next', nextStep(x)), cards('Steps', stepsOf(x.id)), cards('Uses work from', epicsBefore(x).map(item)), serves(x), rests(x),
     x.tracker && html`<h3>In the tracker</h3><p>${rich(x.tracker)}</p>`],
   step: x => [prose(x.goal), x.done_when && html`<h3>Done when</h3>${prose(x.done_when)}`,
     cards('First finish', linked(x.needs)), cards('Then this can start', naming('step', 'needs', x.id)), cards('Part of', linked(parent(x.id))), rests(x)],
@@ -197,7 +216,7 @@ const PANELS = {
 };
 
 function standing(x) {
-  const lines = [look(x).length > 0 && `Look again, because of ${listed(look(x))}.`, waitsOn(x).length > 0 && `Waits on ${waitedOn(waitsOn(x))}.`, why(x)].filter(Boolean);
+  const lines = [waits(x), why(x)].filter(Boolean);
   return lines.length > 0 && html`<div class="callout">${lines.map(line => html`<p>${rich(line)}</p>`)}</div>`;
 }
 
@@ -213,7 +232,8 @@ const advice = x => x.removed ? 'It was removed. Do not use it.' : look(x).lengt
 function panel() {
   const x = S.open && item(S.open);
   if (!x) return '';
-  const said = voices(x), notes = Array.isArray(x.notes) ? x.notes : [], agent = [advice(x), ...list(x.agent)].filter(Boolean);
+  const onAnswers = answersOf(x.id).flatMap(a => decisions(a).map(v => ({ ...v, line: `${a.id}: ${v.line}` })));
+  const said = [...voices(x), ...onAnswers], notes = [x.notes].flat().filter(note => note?.who), agent = [advice(x), ...list(x.agent)].filter(Boolean);
   return html`<header><span class="tag">${icon(x.kind, unsure(x))}${KINDS[x.kind]}</span>${ref(x.id)}${tag(x)}<button class="button" data-close>Close</button></header>
     <h2>${x.title}</h2>${standing(x)}${prose(x.text)}${!x.removed && PANELS[x.kind](x)}
     ${said.length > 0 && html`<h3>What people said</h3>${said.map(quote)}`}
@@ -224,9 +244,9 @@ function panel() {
 /* ---- start here ---- */
 
 function aimCard(x) {
-  const yes = saidYes(x), decision = voices(x).find(v => v.decision && v.stands), epics = naming('epic', 'serves', x.id);
+  const yes = from('yes', x), no = from('no', x), decision = decisions(x).at(-1), epics = naming('epic', 'serves', x.id);
   return html`<article class="aim ${state(x) === 'agreed' && 'done'}"><button data-go="${x.id}">${heading(x)}</button><p>${tag(x)}</p>
-    <p>${yes.length > 0 && `Yes from ${names(yes)}. `}${decision && `${decision.line} `}${!yes.length && !decision && 'Nobody has said yes yet. '}${waitsOn(x).length > 0 && html`<span class="bad">Waits on ${waitedOn(waitsOn(x))}.</span>`}</p>
+    <p>${yes && `${yes}. `}${no && `${no}. `}${decision ? `${decision.line} ` : !yes && 'Nobody has said yes yet. '}${waits(x) && html`<span class="bad">${waits(x)}</span>`}</p>
     <p class="muted">${epics.length ? html`Reached by ${refLinks(epics.map(e => e.id))}.` : 'No epic reaches it yet.'}</p></article>`;
 }
 
@@ -237,7 +257,7 @@ function waiting() {
   const on = [...items.values()].filter(x => !x.removed && waitsOn(x).length).sort(byRef);
   return [...new Set(on.flatMap(waitsOn))].sort().map(key => {
     const found = on.filter(x => waitsOn(x).includes(key));
-    return fold(`waits-${key}`, `${waitedOn([key])}: ${found.length}`, html`<div class="cards">${found.map(x => card(x, look(x).length > 0 && `because of ${listed(look(x))}`))}</div>`, found.length < 5);
+    return fold(`waits-${key}`, `${present([key])}: ${found.length}`, html`<div class="cards">${found.map(x => card(x, because(x)))}</div>`, found.length < 5);
   });
 }
 
@@ -246,7 +266,7 @@ function pickUp() {
   const groups = [
     ['Ready to start: ask the owner', all('epic', e => state(e) === 'ready' && aimed(e)), ownerAndNext],
     ['Epics that need an owner', all('epic', e => state(e) === 'pencilled' && aimed(e))],
-    ['Questions that need an owner', all('question', q => !q.owner && state(q) !== 'agreed')],
+    ['Questions that need an owner', all('question', q => !derived(q).owner && state(q) !== 'agreed')],
     ['Facts to find', all('fact', f => state(f) === 'to find')],
   ].filter(([, found]) => found.length);
   return groups.length ? [html`<p>To take something, give your Claude the link to this page and say “I’ll take ${groups[0][1][0].id}”.</p>`,
@@ -255,8 +275,7 @@ function pickUp() {
 
 function whoIsHere() {
   const { driver, acting } = driving();
-  return Object.entries(store.main.people || {}).map(([key, p]) => html`<li><b>${p.name}</b>${key === driver && ' drives'}${key === acting?.who && ` drives until ${day(acting.until)}`}.
-    <span class="muted">${p.left != null ? 'Left the room.' : invited(key) ? 'Invited, not here yet.' : `Last here ${day(p.on)}.`}</span></li>`);
+  return Object.entries(store.main.people || {}).map(([key, p]) => html`<li><b>${p.name}</b>${key === driver && ' drives'}${key === acting?.who && ` drives until ${day(acting.until)}`}<span class="muted">${absent(key) || `, last here ${day(p.on)}`}</span></li>`);
 }
 
 const RULES = [
@@ -272,11 +291,10 @@ function start() {
   const epics = all('epic').sort((a, b) => depth(a) - depth(b)), now = epics.filter(e => state(e) === 'building');
   const gaps = list(store.derived?.gaps), [last, ...before] = store.log, held = waiting(), missing = store.main.counts?.items - store.items.length;
   return html`<div class="start">
-    ${!store.derived && html`<p class="notice">The states of the items are not worked out yet.</p>`}
     ${missing > 0 && html`<p class="notice">${plural(missing, 'item')} of this room could not be shown here.</p>`}
     <section class="goal"><p>The goal ${tag(item('goal'))}</p><h2 style="--size:${Math.max(20, Math.min(38, Math.round(6400 / item('goal').title.length)))}px">${item('goal').title}</h2>
       <p class="muted">The codes: G is an aim, Q a question, E an epic, F a fact. Choose one to read it.</p>
-      ${kept.length ? html`<div class="aims">${kept.map(aimCard)}</div>` : html`<p>No aims yet. The first thing to do is to agree what we want to reach.</p>`}
+      ${kept.length ? html`<div class="aims">${kept.map(aimCard)}</div>` : html`<p>${out.length ? 'Every aim is left out. The next' : 'No aims yet. The first'} thing to do is to agree what we want to reach.</p>`}
       ${out.length > 0 && fold('out', `Left out of the goal (${out.length})`, out.map(leftOut))}</section>
     ${last && html`<section class="last"><h3>What changed last</h3>${change(last)}${before.length > 0 && fold('before', `Before that (${before.length})`, before.map(change))}</section>`}
     <section><h3>The road, roughly in order</h3>${epics.length ? html`<ol class="road">${epics.map(e => html`<li><button data-go="${e.id}" class="${state(e)}">${heading(e)}<span class="meta">${status(e)}<span>${ownerOf(e)}</span><span>${plural(stepsOf(e.id).length, 'step')}</span></span></button></li>`)}</ol>
@@ -295,13 +313,13 @@ function start() {
 
 function face(x) {
   const chosen = x.kind === 'question' && agreedAnswer(x.id), uses = x.kind === 'fact' ? answersUsing(x.id).length : 0;
-  const plain = ['held', 'checked'].includes(state(x)), yes = x.kind === 'answer' ? saidYes(x) : [];
-  return html`${heading(x)}<span class="meta">${!plain && tag(x)}${yes.length > 0 && html`<span>Yes from ${names(yes)}</span>`}${x.kind === 'question' && html`<span>${chosen ? `${chosen.id} ${chosen.title}` : plural(answersOf(x.id).length, 'answer')}</span>`}${uses > 1 && html`<span>Used by ${uses} answers</span>`}</span>`;
+  const plain = ['held', 'checked'].includes(state(x)), yes = x.kind === 'answer' && from('yes', x), no = from('no', x);
+  return html`${heading(x)}<span class="meta">${!plain && tag(x)}${yes && html`<span>${yes}</span>`}${no && html`<span class="bad">${no}</span>`}${x.kind === 'question' && html`<span>${chosen ? `${chosen.id} ${chosen.title}` : plural(answersOf(x.id).length, 'answer')}</span>`}${uses > 1 && html`<span>Used by ${uses} answers</span>`}</span>`;
 }
 
 function epicFace(x) {
   return html`<button class="ehead" data-open="${x.id}">${heading(x)}<span class="meta">${status(x)}<span>${ownerOf(x)}</span></span></button>
-    <div class="steps">${stepsOf(x.id).map(s => html`<button data-open="${s.id}" class="${S.open === s.id && 'open'}">${ref(s.id)}<span>${s.title}</span>${x.next === s.id ? html`<span class="tag go">Next</span>` : list(s.needs).length > 0 && html`<span class="tag">after ${listed(list(s.needs))}</span>`}</button>`)}</div>`;
+    <div class="steps">${stepsOf(x.id).map(s => html`<button data-open="${s.id}" class="${S.open === s.id && 'open'}">${ref(s.id)}<span>${s.title}</span>${derived(x).next === s.id ? html`<span class="tag go">Next</span>` : list(s.needs).length > 0 && html`<span class="tag">after ${listed(list(s.needs))}</span>`}</button>`)}</div>`;
 }
 
 function nodeOf(x, width) {
@@ -345,7 +363,7 @@ const VIEWS = {
     branches().forEach((b, i) => {
       const side = weight[0] <= weight[1] ? 0 : 1;
       weight[side] += b.questions.length + 1;
-      sides[side].push({ node: { id: `branch-${i}`, body: b.label, cls: 'branch', color: b.color, width: 180 }, kids: b.questions.map(q => ({ node: nodeOf(q, 226), kids: S.expanded === q.id ? answersOf(q.id).map(a => ({ node: nodeOf(a, 236) })) : [] })) });
+      sides[side].push({ node: { id: `branch-${i}`, body: b.label, cls: 'branch', color: b.color, width: 180 }, kids: b.questions.map(q => ({ node: { ...nodeOf(q, 226), expanded: S.expanded === q.id }, kids: S.expanded === q.id ? answersOf(q.id).map(a => ({ node: nodeOf(a, 236) })) : [] })) });
     });
     const root = { ...nodeOf(item('goal'), 240), body: item('goal').title, cls: `root ${S.open === 'goal' ? 'open' : ''}` };
     return { ...view, graph: tree(root, sides) };
@@ -470,7 +488,7 @@ function put(element, content) {
   element.innerHTML = text;
 }
 
-let camera = { x: 0, y: 0, k: 1 }, positions = null, shown = null;
+let camera = { x: 0, y: 0, k: 1 }, positions = null, drawnOn, shown = null;
 const viewport = () => $('view').querySelector('.viewport');
 const world = () => $('view').querySelector('.world');
 
@@ -536,6 +554,7 @@ function drawGraph(view, same) {
     }
     old.delete(n.id);
     element.className = `node ${n.cls}`;
+    if ('expanded' in n) element.ariaExpanded = n.expanded;
     element.style.setProperty('--c', n.color);
     element.style.width = `${n.width}px`;
     put(element, n.body);
@@ -572,26 +591,30 @@ function selectorOf(element) {
 
 function draw(focus) {
   const view = VIEWS[S.tab](), key = [S.tab, S.tab === 'answers' && S.question, small()].join();
-  const same = key === shown, active = document.activeElement, again = focus || selectorOf(active);
+  const same = key === shown, active = document.activeElement, again = [focus || selectorOf(active)].flat().filter(Boolean);
   const scrolled = same ? [...$('view').children].map(e => [e.scrollLeft, e.scrollTop]) : [];
   const { driver, acting } = driving();
   document.title = store.main.title || 'Planning room';
   put($('title'), document.title);
   put($('sub'), [driver ? `${nameOf(driver)} drives.` : 'Nobody drives yet.', acting && ` ${nameOf(acting.who)} drives until ${day(acting.until)}.`, store.log[0] && ` Last change ${day(store.log[0].on)}.`, stopped && html` <b class="bad">This page no longer follows the room. Open it again.</b>`]);
   put($('tabs'), TABS.map(([id, label, kind]) => html`<button data-tab="${id}" aria-current="${S.tab === id}">${label}${kind && html` <span class="muted">${all(kind).length}</span>`}</button>`));
-  put($('head'), view.title && html`<h2>${view.title}</h2>${view.tag}${view.text && html`<p>${rich(view.text)}</p>`}`);
+  put($('head'), S.missing ? html`<p class="notice">${S.missing} is not in this room.</p>` : view.title && html`<h2>${view.title}</h2>${view.tag}${view.text && html`<p>${rich(view.text)}</p>`}`);
   put($('rail'), rail());
   put($('panel'), panel());
   const drawable = view.graph?.nodes.length > 0;
   put($('view'), drawable ? CANVAS : view.body || none('Nothing here yet.'));
   if (drawable) drawGraph(view, same); else positions = null;
   shown = key;
+  drawnOn = today();
   scrolled.forEach(([left, top], i) => $('view').children[i]?.scrollTo(left, top));
-  if (again && (focus || !active.isConnected)) document.querySelector(again)?.focus({ preventScroll: true });
-  if (location.hash !== `#${S.open || S.tab}`) location.hash = S.open || S.tab;
+  for (const part of document.querySelectorAll('.top,#rail,.main')) part.inert = small() && !!S.open; // there the panel covers them
+  if (focus || !active.isConnected) again.map(selector => document.querySelector(selector)).some(element => { element?.focus({ preventScroll: true }); return element && element === document.activeElement; });
+  if (location.hash !== `#${address()}`) location.hash = address();
 }
 
 /* ---- moving about ---- */
+
+const address = () => S.missing || S.open || S.tab;
 
 const mainElement = id => $('view').querySelector(`[data-id="${id}"],[data-open="${id}"]`);
 
@@ -608,7 +631,10 @@ function reveal(id) {
 
 function open(id) {
   const x = item(id), question = x.kind === 'question' ? id : x.kind === 'answer' ? parent(id) : null;
+  const active = document.activeElement;
+  if (!$('panel').contains(active)) S.opener = $('search').contains(active) ? '#find' : selectorOf(active);
   S.open = id;
+  S.missing = null;
   if (question) S.question = question;
   if (S.tab === 'map') S.expanded = question;
   draw('#panel');
@@ -629,7 +655,7 @@ function goTo(id) {
 }
 
 function goToTab(tab, more) {
-  Object.assign(S, { tab, open: null, expanded: null }, more);
+  Object.assign(S, { tab, open: null, missing: null, expanded: null }, more);
   draw();
   if (positions) fit();
   scrollTo(0, 0);
@@ -638,14 +664,18 @@ function goToTab(tab, more) {
 function close() {
   const id = S.open;
   S.open = S.expanded = null;
-  draw(`#view [data-open="${id}"],#view [data-go="${id}"]`);
+  draw([S.opener, `#view [data-open="${id}"],#view [data-go="${id}"]`, `#view [data-open="${parent(id)}"]`, '#tabs [aria-current=true]']);
   if (positions) fit(undefined, true);
 }
 
+const named = text => [...items.keys()].find(key => key.toLowerCase() === text?.toLowerCase());
+
 function followAddress() {
-  const wanted = location.hash.slice(1), id = [...items.keys()].find(key => key.toLowerCase() === wanted.toLowerCase());
-  if (wanted === (S.open || S.tab)) return;
-  if (id) goTo(id); else if (TABS.some(([tab]) => tab === wanted)) goToTab(wanted);
+  const wanted = location.hash.slice(1);
+  if (wanted === address()) return;
+  if (named(wanted)) goTo(named(wanted));
+  else if (TABS.some(([tab]) => tab === wanted)) goToTab(wanted);
+  else if (/^[a-z]\d+[a-z]?$/i.test(wanted)) goToTab('start', { missing: wanted });
 }
 
 function search(text) {
@@ -705,6 +735,7 @@ $('view').addEventListener('focusin', event => {
 
 $('find').addEventListener('input', () => {
   const found = search($('find').value);
+  tell($('find').value.trim() && `${plural(found.length, 'item')} found`);
   $('hits').hidden = !$('find').value.trim();
   put($('hits'), found.length ? found.map(x => html`<button data-go="${x.id}">${icon(x.kind, unsure(x))}<span>${ref(x.id)} ${x.title}</span></button>`) : html`<p>Nothing here has that reference or word.</p>`);
 });
@@ -730,51 +761,89 @@ addEventListener('resize', () => {
 
 /* ---- following the database ---- */
 
-let stopped = false, pending;
+const LATE = 4000, TOO_LATE = 40000; // a listener of the database can fall back to a refresh each 30 seconds
+let stopped = false, pending, apartSince = 0;
+
+/* The one live region. Only a notice is also seen. */
+function tell(text, notice = false) {
+  if (apartSince && !notice || $('news').textContent === text) return;
+  $('news').className = notice ? 'notice' : 'unseen';
+  $('news').textContent = text;
+}
 
 function say(title, text) {
   clearTimeout(slow);
   $('app').hidden = true;
   $('message').hidden = false;
   put($('message'), html`<h1>${title}</h1><p>${text}</p>`);
+  apartSince = 0;
+  tell(title);
 }
 const slow = setTimeout(() => say('This is taking a while', 'The room opens only when you are signed in to Claude. Sign in, then open this page again.'), 10000);
 
-function update() {
-  const { main } = store;
-  if (main === undefined) return;
-  if (main === null) return say('This room is empty', 'Give your Claude the link to this page to start it.');
-  if (main.form > FORM) return say('This room needs a newer page', `It is kept in form ${main.form}, and this page reads form ${FORM} only. Update Shipyard, then ask your Claude to publish the page again.`);
-  if (store.items === undefined || store.derived === undefined) return;
-  clearTimeout(slow);
-  indexItems();
-  if (!item(S.open)) S.open = null;
-  if (!item(S.expanded)) S.expanded = null;
-  $('message').hidden = true;
-  $('app').hidden = false;
-  if (!shown) followAddress();
-  draw();
+/* Whether room/main, the states and the items are of one rev: each arrives by itself. This cannot see whether typed
+   words and the log are as new, so for a moment some can be missing, nor whether the items are, in a room of more
+   than QUERY_LIMIT. */
+function whole({ main, derived, items }) {
+  if (!main || !items || derived?.rev !== main.rev) return false;
+  return main.counts?.items > QUERY_LIMIT || items.length === main.counts?.items && items.reduce((sum, { data }) => sum + (data.at || 0), 0) === main.last?.sum;
 }
 
-/* One batch changes many documents at once: wait for all of them, then draw once. */
-const changed = () => { clearTimeout(pending); pending = setTimeout(update, 30); };
+const notLoaded = () => say('The room did not load', 'Open this page again in a minute, or ask the person who shared it whether you may see it.');
+
+function update() {
+  const { main, derived, items: found } = arrived, before = store.main?.rev;
+  clearTimeout(slow);
+  if (main === null) return say('This room is empty', 'Give your Claude the link to this page to start it.');
+  if (main?.form > FORM) return say('This room needs a newer page', `It is kept in form ${main.form}, and this page reads form ${FORM} only. Update Shipyard, then ask your Claude to publish the page again.`);
+  if (whole(arrived)) apartSince = 0;
+  else {
+    const waited = Date.now() - (apartSince ||= Date.now());
+    if (waited >= LATE) tell('This page is catching up: a change is still arriving.', true);
+    if (waited < TOO_LATE) return changed((waited < LATE ? LATE : TOO_LATE) - waited);
+    if (!main || !derived || !found) return notLoaded();
+  }
+  try {
+    Object.assign(store, arrived);
+    store.log = store.log.filter(known);
+    indexItems();
+    if (!item(S.open)) S.open = null;
+    if (!item(S.expanded)) S.expanded = null;
+    $('message').hidden = true;
+    $('app').hidden = false;
+    if (!shown) followAddress(); else if (named(S.missing)) goTo(named(S.missing));
+    draw();
+    if (before !== main.rev || $('news').className === 'notice') tell(before ? `Updated to change ${main.rev}.` : '');
+  } catch (error) {
+    console.error(error);
+    say('This room could not be drawn', 'Something in its database has a wrong form. Ask your Claude to run a check of the room.');
+  }
+}
+
+/* The parts of one batch mostly come together. */
+const changed = (wait = 30) => { clearTimeout(pending); pending = setTimeout(update, wait); };
+
+/* Acting for the driver ends with a date, not with a change. */
+const newDay = () => { if (shown && drawnOn !== today()) draw(); };
+setInterval(newDay, 60000);
+document.addEventListener('visibilitychange', newDay);
 
 async function follow() {
   const db = await window.claude?.use('db');
   if (!db) return say('This page has no database', 'This view cannot open the room. Sign in to Claude and open the room from its link.');
   const failed = () => {
     stopped = true;
-    if (shown) draw(); else say('The room did not load', 'Open this page again in a minute, or ask the person who shared it whether you may see it.');
+    if (shown) draw(); else notLoaded();
   };
   for (const name of ['main', 'derived']) db.doc(`room/${name}`).onSnapshot(snap => {
     if (!snap.exists && snap.metadata?.fromCache) return;
-    store[name] = snap.exists ? snap.data() : null;
+    arrived[name] = snap.exists ? snap.data() : null;
     changed();
   }, failed);
   const queries = { items: db.collection('items'), yes: db.collection('yes'), log: db.collection('log').orderBy('rev', 'desc') };
   for (const [name, query] of Object.entries(queries)) query.limit(QUERY_LIMIT).onSnapshot(snap => {
     if (!snap.docs.length && snap.metadata?.fromCache) return;
-    store[name] = snap.docs.map(doc => name === 'log' ? doc.data() : { id: doc.id, data: doc.data() });
+    arrived[name] = snap.docs.map(doc => name === 'log' ? doc.data() : { id: doc.id, data: doc.data() });
     changed();
   }, failed);
 }

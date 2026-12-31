@@ -114,6 +114,7 @@ blockquote p{margin-top:2px}
 .start li{max-width:74ch}
 .goal h2{font-size:min(var(--size),max(22px,3.4vw));line-height:1.1;margin:4px 0 18px}
 .notice{background:var(--agent);color:var(--agent-text);padding:10px 14px;border-radius:8px}
+#news.notice{position:fixed;left:50%;bottom:62px;z-index:20;width:max-content;max-width:92vw;transform:translateX(-50%);box-shadow:0 4px 20px #0004}
 .aims{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,290px),1fr));gap:12px}
 .aim{border:1px solid var(--line);border-top:4px solid var(--aim);border-radius:12px;background:var(--card);padding:12px 14px;font-size:14px}
 .aim.done{border-top-color:var(--ok)}

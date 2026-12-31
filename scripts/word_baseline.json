@@ -108,10 +108,10 @@
       "total": 338
     },
     "skill:colab": {
-      "own": 2887,
-      "refs": 7874,
-      "total": 10761,
-      "new": true
+      "new": true,
+      "own": 2039,
+      "refs": 6383,
+      "total": 8422
     },
     "skill:config": {
       "own": 1131,

@@ -1185,7 +1185,9 @@ class Batch:
     def _change(self) -> None:
         changes = self.changes.get("change", {})
         made_from = self._read_main("from", self.changes.get("from")) if changes else None
-        for ref, given in changes.items():
+        # Removals go first, so that no order in the file lets another item newly name what goes.
+        in_order = sorted(changes.items(), key=lambda one: not (isinstance(one[1], dict) and "removed" in one[1]))
+        for ref, given in in_order:
             if not self._in_room(ref) or made_from is None:
                 continue
             if not isinstance(given, dict) or not given:
@@ -1220,7 +1222,8 @@ class Batch:
             elif key in ("note", "notes"):
                 self._add_notes(name, item, [{"who": self.me, "words": value}] if key == "note" else value)
             elif key == "removed" and value is True and not is_new and (others := self._others_who_want(ref)):
-                self._fault(f"{name}: {self.new.names(others)} said yes to this aim. Do not remove it: leave it out")
+                says = f"{self.new.names(others)} brought this aim or said yes to it"
+                self._fault(f"{name}: {says}. Do not remove it: leave it out")
             elif key == "removed" and value is True and not is_new:
                 for part in [ref, *self.new.parts(ref)]:
                     self.new.items[part]["removed"] = True
@@ -1233,12 +1236,26 @@ class Batch:
                 self._fault(f"{name}: {item['kind']} does not take {quoted(key)}: {quoted(value)}. It takes {known}")
         if item.get("next") and home(item["next"]) != ref:
             self._fault(f"{name}: `next` takes a step of this epic")
+        if item["kind"] == "question" and not is_new:
+            self._check_dropped(name, ref, given.get("notes"))
         if item["kind"] == "epic":
             self._check_status(name, item, self.old.items.get(ref), None if is_new else owner_of(self.old, ref))
 
     def _others_who_want(self, ref: str) -> list[str]:
-        """Who else said yes to an aim; the driver, or a no from everybody, leaves it out where all can read it."""
-        return [who for who in yeses(self.old, ref) if who != self.me] if kind_of(ref) == "aim" else []
+        """Who else brought or wants an aim; the driver, or a no from everybody, leaves it out where all can read it."""
+        if kind_of(ref) != "aim":
+            return []
+        by, no = self.old.items[ref]["by"], said(self.old, ref, "no")
+        brought = [by] if by and self.new.people[by]["left"] is None and by not in no else []
+        return [who for who in dict.fromkeys([*brought, *yeses(self.old, ref)]) if who != self.me]
+
+    def _check_dropped(self, name: str, ref: str, notes: object) -> None:
+        """Somebody else who has not answered leaves `affects` only with their own words, as a note beside it."""
+        excused = [one.get("who") for one in notes if isinstance(one, dict)] if isinstance(notes, list) else []
+        asked = [who for who in self.old.items[ref]["affects"] if who != self.me and who not in excused]
+        if silent := [who for who in dropped(self.old, self.new, ref) if who in asked]:
+            leave = "leave them in `affects`, or give their own words in `notes`"
+            self._fault(f"{name}: {self.new.names(silent)} has not answered: {leave}")
 
     def _check_status(self, name: str, item: Json, before: Json | None, owner: str | None) -> None:
         if item["status"] == (before or {}).get("status", "none"):
@@ -1509,6 +1526,8 @@ class Batch:
                 continue
             if kind_of(ref) not in ("aim", "question"):
                 self._fault(f"`keep` takes the aim or the question, not {ref}")
+            elif state(self.old, ref) not in ("agreed", "left out"):
+                self._fault(f"{ref} is not settled, so there is nothing to keep: decide, or leave `keep` out")
             elif entry := self._entry(ref, given):
                 self.touched.add(ref)
                 self._doc()["kept"].append({"ref": ref, **entry})
@@ -1772,10 +1791,22 @@ def ended(old: Store, new: Store, me: str) -> list[str]:
     return lines
 
 
+def dropped(old: Store, new: Store, ref: str) -> list[str]:
+    """Whose word this question no longer needs, though they are here and have not answered."""
+    heard_from = heard(old, ref) | heard(new, ref)
+    gone = [who for who in needed(old, ref) if who not in needed(new, ref) and who not in heard_from]
+    return [who for who in gone if new.people[who]["left"] is None]
+
+
 def changed_states(old: Store, new: Store, on: str) -> list[str]:
     """What a batch does to the states: each item whose state, turn or mark is not what it was."""
     before, after = derive(old)["items"], derive(new)["items"]
     lines = ["The goal is agreed."] if new.main["goal_agreed"] != old.main["goal_agreed"] else []
+    for ref, was in before.items():
+        if ref not in after:
+            lines.append(f"{ref} {quoted(old.items[ref]['title'])}: removed (it was {was['state']})")
+        elif kind_of(ref) == "question" and (silent := new.names(dropped(old, new, ref))):
+            lines.append(f"No longer asked on {ref}: {silent}, who had not answered")
     for ref, entry in after.items():
         was = before.get(ref, {})
         if any(was.get(key) != entry[key] for key in ("state", "waits_on", "without", "look")):

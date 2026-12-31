@@ -266,7 +266,7 @@ SEQUENCES: dict[str, list[Step]] = {
     ],
     "nobody needed agrees nothing": [
         CAL_JOINS,
-        ("P1", change("Q1", owner="P3", affects=[]), {}),
+        ("P1", change("Q1", owner="P3", affects=[], notes=[{"who": "P2", "words": "Not mine"}]), {}),
         ("P3", yes("Q1a"), {"Q1a": "agreed"}),
         ("P1", {"room": {"left": "P3"}}, {"Q1": "open <- driver", "Q1a": "proposed"}),
         ("P1", decide("Q1a"), {"Q1": "open <- driver"}),
@@ -884,6 +884,7 @@ def test_a_yes_needs_a_read_after_the_words(shed: Room) -> None:
         ({"say": [{"ref": "Q1a", "say": "yes", "who": "P2"}]}, "`say` entry 1 takes exactly ref, say, words, shown"),
         (decide("Q1a", "open"), "Q1a: `to` is agreed (aim, answer)"),
         (keep("Q1a"), "`keep` takes the aim or the question, not Q1a"),
+        (keep("Q1"), "Q1 is not settled, so there is nothing to keep"),
         ({"look": [{"ref": "Q1", "because": "F1"}]}, "`look` takes an answer as `ref`"),
         (change("Q1a", agreed=3), "Q1a: only code sets `agreed`"),
         (change("Q1a", at=3), "Q1a: only code sets `at`"),
@@ -917,6 +918,14 @@ def test_a_yes_needs_a_read_after_the_words(shed: Room) -> None:
 )
 def test_what_a_batch_refuses_and_what_it_says(shed: Room, changes: Json, says: str) -> None:
     assert says in shed.refused("P1", changes)
+
+
+@pytest.mark.parametrize("order", [["E1", "Q1b"], ["Q1b", "E1"]])
+def test_nothing_newly_names_an_item_that_the_batch_removes(shed: Room, order: list[str]) -> None:
+    an_epic(shed)
+    changes: Json = {"E1": {"rests_on": ["Q1b"]}, "Q1b": {"removed": True}}
+    printed = shed.refused("P1", {"from": "now", "change": {ref: changes[ref] for ref in order}})
+    assert "E1: `rests_on` names Q1b, which is not in the room" in printed
 
 
 def test_only_the_owner_says_that_work_is_under_way(shed: Room) -> None:
@@ -1197,12 +1206,33 @@ def test_a_name_is_kept_with_single_spaces(shed: Room, tmp_path: Path) -> None:
 
 
 def test_an_aim_that_somebody_else_wants_is_left_out_and_not_removed(shed: Room) -> None:
+    says = '"Ben" brought this aim or said yes to it. Do not remove it: leave it out'
     shed.turn("P2", LATE_AIM)
+    assert says in shed.refused("P1", change("G2", removed=True))
     shed.turn("P2", yes("G2"))
-    assert '"Ben" said yes to this aim. Do not remove it: leave it out' in shed.refused(
-        "P1", change("G2", removed=True)
-    )
+    assert says in shed.refused("P1", change("G2", removed=True))
     shed.turn("P2", change("G2", removed=True))
+    shed.turn("P2", LATE_AIM)
+    shed.turn("P2", no("G3"))
+    shed.turn("P1", change("G3", removed=True))
+
+
+def test_who_is_taken_out_of_a_question_before_they_answer_is_named_and_needs_their_words(shed: Room) -> None:
+    shed.turn("P3", {"join": {"as": "new", "name": "Cal"}})
+    for words in ({}, {"notes": [{"who": "P1", "words": "Ben is busy"}]}, {"note": "Ben is busy"}):
+        printed = shed.refused("P3", change("Q1", affects=[], **words))
+        assert 'Q1: "Ben" has not answered: leave them in `affects`, or give their own words in `notes`' in printed
+    printed = shed.turn("P3", change("Q1", affects=[], notes=[{"who": "P2", "words": "Not mine"}]))
+    assert 'No longer asked on Q1: "Ben", who had not answered\n' in printed
+    printed = shed.turn("P3", change("Q1", owner="P3"))
+    assert 'No longer asked on Q1: "Ana", who had not answered\n' in printed
+
+
+def test_who_answered_or_takes_themself_out_of_a_question_needs_no_note(shed: Room) -> None:
+    shed.turn("P2", change("Q1", affects=[]))
+    shed.turn("P2", change("Q1", affects=["P2"]))
+    shed.turn("P2", no("Q1a"))
+    assert "No longer asked" not in shed.turn("P1", change("Q1", affects=[]))
 
 
 # ---- what a batch writes ----
@@ -1710,7 +1740,9 @@ def test_since_names_an_answer_that_became_agreed_through_somebody_elses_word(sh
 
 def test_check_says_who_is_here_and_when_they_last_wrote(shed: Room) -> None:
     shed.set_day("2026-03-11")
-    assert '"Cal" is P3 from now on\n' in shed.turn("P1", {"room": {"invite": ["Cal"]}} | change("Q1", affects=["P3"]))
+    assert '"Cal" is P3 from now on\n' in shed.turn(
+        "P1", {"room": {"invite": ["Cal"]}} | change("Q1", affects=["P2", "P3"])
+    )
     report = shed.run("check", shed.work / shed.read())[1]
     assert (
         'P1: "Ana" is here since rev 0, last wrote on 2026-03-11\n'

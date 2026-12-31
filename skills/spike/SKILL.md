@@ -81,20 +81,20 @@ Create one standalone, reproducible artifact folder with:
 
 Before posting it, pressure-test the conclusion with `sy:debate` unconditionally (`${CLAUDE_PLUGIN_ROOT}/skills/shared/references/debate.md`).
 
-`post-comment` it with the `record` that `record_check {"record": {"kind": "spike"}}` lists. Its `human` part is the call being made:
+`post-comment` it with `record: {"kind": "spike", "fields": {"artifact": "<path or link>", "room_findings": [{"answer": "<task>/<answer>", "what": "<what goes against it>"}]}, "sources": [{"what": "roadmap", "ref": "<url>"}]}`. Its `human` part is the call being made:
 
 - TL;DR verdict;
 - strongest failure cases;
 - recommendation: stop, iterate another spike, or start `/sy:plan`; for a planned Task, what its Epic plans next.
 
-Its `agent_detail` part is what a later session reruns or cites from:
+Its `agent_detail` part:
 
 - headline gain and regression numbers;
 - baseline-fidelity confidence.
 
 If a new idea clears the bar, write a `/sy:plan` brief that states the opportunity, evidence, success bar, constraints, failure modes, and the next unanswered project-level questions. Link it from the verdict.
 
-Once the verdict is durable, ask the person in one `AskUserQuestion` whether to close the spike Task, and whether the decision is replace-now or adopt-later; one they want to iterate stays open. Their answer stands in the verdict, or in a second, whole one. Set the Task `done` only if they close it. End with the Task key/link, artifact path, verdict, and `/sy:plan <brief>` if written, or `/sy:plan <epic>` for a planned Task.
+Once the verdict is durable, ask the person in one `AskUserQuestion` whether to close the spike Task, and whether the decision is replace-now or adopt-later; one they want to iterate stays open. Post their answer in a second, whole verdict. Set the Task `done` only if they close it. End with the Task key/link, artifact path, verdict, and `/sy:plan <brief>` if written, or `/sy:plan <epic>` for a planned Task.
 
 ## Recycle
 

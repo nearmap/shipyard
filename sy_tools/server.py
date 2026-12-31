@@ -449,9 +449,8 @@ async def post_comment(
         dict[str, Any] | None,
         BeforeValidator(_json_object),
         Field(
-            description="Saves the comment as a checked record. `{kind, fields, base_version, approved_by, sources}`: "
-            f"`kind` is one of {', '.join(records.POSTED)}, and `base_version` the version you read and build on, left "
-            "out for a first one."
+            description="Saves the comment as a checked record: `{kind, fields, base_version, approved_by, sources}`, "
+            "as `record_check` lists for the `kind`."
         ),
     ] = None,
 ) -> dict[str, Any]:

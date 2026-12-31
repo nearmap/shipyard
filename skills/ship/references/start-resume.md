@@ -55,6 +55,7 @@ head_sha: null
 ci_green_sha: null
 review_base_sha: null
 reviewed_sha: null
+pr_record: null
 target_sha: null
 review_model_requested: null
 review_effort: <the effort `agent_model {"name": "gate"}` reports>

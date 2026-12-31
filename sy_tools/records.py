@@ -693,7 +693,7 @@ class RoomFinding(Strict):
 
 RoomFindings = Annotated[
     list[RoomFinding],
-    Field(description="What goes against an answer of the task's room; `answer` is `<task>/<answer>`"),
+    Field(description="What goes against the task's room; `answer`: `<task>/<answer>`"),
 ]
 
 
@@ -712,7 +712,7 @@ class RunBody(Strict):
 
     approach: Approach = Field(description="The plan's, or `unknown`")
     pr: Url | None
-    reviewed_sha: Sha | None = Field(description="The PR head that the review covers")
+    reviewed_sha: Sha | None
     room_findings: RoomFindings
     decisions: list[RunDecision] = Field(
         description="Each accepted deviation, `needs-decision` you resolved, memory refutation and pre-gate-checkpoint "
@@ -877,7 +877,7 @@ class MvpManifestBody(Strict):
 
     reference_sha: Sha
     tasks: list[Id] = Field(description="Every Task that owns a row")
-    groups: list[Line] = Field(description="Every named group that owns a row, no Task yet")
+    groups: list[Line] = Field(description="Every named group that owns a row")
 
 
 def _manifest_printed(body: MvpManifestBody) -> str:
@@ -952,6 +952,8 @@ class Kind:
     """Whether its state stands in a block of its own, so that an entry counts without a record."""
     carries: str | None = None
     """For a ledger, whose entry says in `follows` which one it was built on: what that one hands to the next."""
+    sources: tuple[str, ...] = ()
+    """What one of this kind mostly comes from: the words that its form offers. A save takes each of `SOURCES`."""
 
     @property
     def single(self) -> bool:
@@ -1029,6 +1031,7 @@ KINDS: dict[str, Kind] = {
             versioned=True,
             approvable=True,
             needs_detail=True,
+            sources=("room answers", "roadmap", "spike verdict", "bail", "mvp reference"),
         ),
         Kind(
             name="bail",
@@ -1040,6 +1043,7 @@ KINDS: dict[str, Kind] = {
             faults=_bail_faults,
             by_hand="a fenced YAML block, `bail:` with every field of the form under its own name",
             name_field="id",
+            sources=("spec", "pr", "findings"),
         ),
         Kind(
             name="context",
@@ -1053,8 +1057,15 @@ KINDS: dict[str, Kind] = {
             versioned=True,
             tool="share_context",
         ),
-        _single("run", "Ship retrospective", RunBody, _run_printed, lines=_run_lines),
-        _single("spike", "Spike verdict", SpikeBody, _spike_printed),
+        _single(
+            "run",
+            "Ship retrospective",
+            RunBody,
+            _run_printed,
+            lines=_run_lines,
+            sources=("spec", "bail", "pr record", "usage log", "metrics log"),
+        ),
+        _single("spike", "Spike verdict", SpikeBody, _spike_printed, sources=("room answers", "roadmap")),
         _single("mvp-brief", "MVP brief", NoFields, _nothing, by_hand=None, approvable=True),
         _single(
             "mvp-ledger",
@@ -1064,8 +1075,16 @@ KINDS: dict[str, Kind] = {
             added={"deploys": []},
             in_data_only="rules, decisions, deploys, bugs and `read_on_resume`",
             carries="rules, decisions, deploys, hold, bugs, harvest and `read_on_resume`",
+            sources=("mvp brief",),
         ),
-        _single("mvp-reference", "MVP reference", MvpReferenceBody, _reference_printed, lines=_reference_lines),
+        _single(
+            "mvp-reference",
+            "MVP reference",
+            MvpReferenceBody,
+            _reference_printed,
+            lines=_reference_lines,
+            sources=("mvp brief",),
+        ),
         _single(
             "mvp-manifest",
             "MVP coverage manifest",
@@ -1073,6 +1092,7 @@ KINDS: dict[str, Kind] = {
             _manifest_printed,
             approvable=True,
             needs_detail=True,
+            sources=("mvp ledger", "mvp reference"),
         ),
         _single(
             "report",
@@ -1092,6 +1112,7 @@ KINDS: dict[str, Kind] = {
             loose=re.compile(r"#[ \t]+Review and acceptance\b"),
             printed=_pr_printed,
             faults=_same_ids,
+            sources=("spec", "findings"),
             name_field="reviewed_sha",
             by_hand=None,
             tool="pr_comment",
@@ -1186,9 +1207,7 @@ class Draft(Strict):
         default=None, description="The version you read and build on, when the ticket has one"
     )
     approved_by: Person | None = Field(default=None, description="The person who approved it in this session")
-    sources: list[GivenSource] = Field(
-        default=[], description=f"What it came from; `what` is one of {', '.join(SOURCES)}"
-    )
+    sources: list[GivenSource] = Field(default=[], description="What it came from")
 
     @property
     def version(self) -> int | None:
@@ -1388,14 +1407,16 @@ def form_text(kind: str) -> str:
     if not owner.approvable:
         unused.add("approved_by")
     around["properties"] = {name: prop for name, prop in around["properties"].items() if name not in unused}
+    words = f"one of {', '.join(owner.sources)}, other" if owner.sources else "`other`"
+    around["properties"]["sources"]["description"] += f"; `what` is {words}"
     fields = owner.model.model_json_schema()
+    lines = _form_lines(fields, fields.get("$defs", {}))
+    but = " but those with a default" if any("; default " in line for line in lines) else ""
     return "\n".join(
         [
             f"Heading, which code writes: {owner.title.format(version='<N>', name='<id>')}",
-            "`fields`, all required but those with a default; one line for each text; [] or null for none:"
-            if owner.model.model_fields
-            else "`fields`: none",
-            *_form_lines(fields, fields.get("$defs", {})),
+            f"`fields`, all required{but}; one line for each text; [] or null for none:" if lines else "`fields`: none",
+            *lines,
             "Beside `kind` and `fields`:",
             *_form_lines(around, around.get("$defs", {})),
         ]

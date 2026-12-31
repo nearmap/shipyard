@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 import json
 from pathlib import Path
+import re
 import time
 from typing import Any
 
@@ -700,12 +701,47 @@ def test_the_file_that_the_ship_agents_take_a_bails_kind_from_lists_every_kind()
     assert len(kinds) == 7 and all(f"`{kind}`" in text for kind in kinds)
 
 
-def test_the_file_that_the_gate_takes_the_pr_record_from_and_the_code_name_its_four_labels():
+def test_the_file_that_the_gate_takes_the_pr_record_from_and_the_code_name_what_a_review_ran_with():
     text = (Path(records.__file__).parents[1] / "skills/ship/references/immutable-gate.md").read_text(encoding="utf-8")
-    for label in ("REVIEW_BASE_SHA", "REVIEW_MODEL_REQUESTED", "REVIEW_EFFORT"):
-        assert f"\n{label}: <" in text, label
+    assert "`agent_detail`: the review's base SHA, model and effort" in text
     printed = records.KINDS["pr"].printed(records.PrBody(reviewed_sha=SHA, checks=[]))
     assert printed.startswith(f"- REVIEWED_SHA: `{SHA}`\n"), "code writes the fourth"
+
+
+INLINE = {
+    "skills/spike/SKILL.md": ["spike"],
+    "skills/mvp/references/kickoff.md": ["mvp-brief"],
+    "skills/mvp/references/harvest.md": ["mvp-reference", "mvp-manifest"],
+}
+"""Each file that gives a whole record, so that nobody has to ask for its form."""
+
+
+def _inline(path: str) -> list[dict[str, Any]]:
+    text = (Path(records.__file__).parents[1] / path).read_text(encoding="utf-8")
+    return [json.JSONDecoder().raw_decode(text, at.start())[0] for at in re.finditer(r'\{"kind": "[^"]+", ', text)]
+
+
+@pytest.mark.parametrize("path", INLINE)
+def test_a_record_that_a_skill_gives_whole_names_every_field_of_the_form_and_no_other(path):
+    given = _inline(path)
+    assert [one["kind"] for one in given] == INLINE[path]
+    values = {"sha": SHA, "reference_sha": SHA, "commits": SHA[:7], "answer": "PROJ-7/Q3b"}
+
+    def filled(value: Any, key: str = "") -> Any:
+        if isinstance(value, dict):
+            return {name: filled(inner, name) for name, inner in value.items()}
+        if isinstance(value, list):
+            return [filled(inner, key) for inner in value]
+        return value if key == "kind" else values.get(key, "PROJ-1")
+
+    for one in given:
+        kind = records.KINDS[one["kind"]]
+        # What stands in for each value fits, so that only a wrong or a missing name can be refused.
+        sources = [{**source, "ref": PR_URL} for source in one.get("sources", [])]
+        checked = records.draft({**filled(one), "sources": sources}, str)
+        assert {source["what"] for source in sources} <= set(kind.sources) and bool(sources) is bool(kind.sources)
+        assert set(checked.fields.model_fields_set) == set(kind.model.model_fields), one
+        assert ("approved_by" in one) is kind.approvable, one
 
 
 @pytest.mark.parametrize(
@@ -891,7 +927,11 @@ def test_the_form_of_a_later_kind_names_each_field_and_what_a_source_can_be(kind
     for name in AFTER[kind][1]:
         assert f"\n- `{name}` (" in form, name
     assert ("\n`fields`: none\n" in form) is (kind == "mvp-brief")
-    assert "`what` is one of room answers, roadmap, spec, " in form
+    own = records.KINDS[kind].sources
+    assert form.splitlines()[-1].endswith(
+        f"; `what` is one of {', '.join(own)}, other" if own else "; `what` is `other`"
+    )
+    assert set(own) <= set(records.SOURCES) and "other" not in own
     assert ("`approved_by`" in form) is (kind in ("mvp-brief", "mvp-manifest"))
 
 

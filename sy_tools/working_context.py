@@ -62,12 +62,19 @@ class Source:
     """For a ship run, the state that an earlier workflow left on the ticket."""
     settled: Mapping[tuple[str, str], str] = field(default_factory=dict)
     """Who settled each decision, by its `(decision, why)`."""
+    beside: Mapping[str, Any] | None = None
+    """For another workflow, the ship state beside it: its branch and pull request go on."""
     passed: tuple[str, ...] = ()
     """The state files beside it that are not known to be of this repository, so nothing of them is shared."""
 
     @property
     def is_ship(self) -> bool:
         return self.path.name == run_state.SHIP_FILENAME
+
+    @property
+    def ship(self) -> Mapping[str, Any] | None:
+        """The state of the ship on this ticket, whichever workflow is shared."""
+        return self.state if self.is_ship else self.beside
 
 
 def choose(directory: Path, workflow: str, here: config.Repository) -> Source:
@@ -93,23 +100,22 @@ def choose(directory: Path, workflow: str, here: config.Repository) -> Source:
         if (owner := _owner(path, state, here)) != "ours":
             passed[path.name] = owner, state.get("repo")
             continue
-        read = [text]
-        earlier = None
-        if path == ship and run.is_file():
-            try:
-                left = _bytes(run)
-                earlier = _parsed(left, run)
-            except ValueError:  # it adds to a ship share, and is no reason against one
-                earlier = None
-            else:
-                if (owner := _owner(run, earlier, here)) != "ours":
-                    passed[run.name], earlier = (owner, earlier.get("repo")), None
-                read += [left] if earlier else []
+        read, other, beside = [text], run if path == ship else ship, None
+        with contextlib.suppress(ValueError):  # it adds to a share, and is no reason against one
+            if other.is_file():
+                left = _bytes(other)
+                beside = _parsed(left, other)
+                if (owner := _owner(other, beside, here)) != "ours":
+                    passed[other.name], beside = (owner, beside.get("repo")), None
+                else:
+                    read.append(left)
         settled = run_state.decided_by(directory)
         read.append(repr(sorted(settled.items())).encode())
         named = "ship" if path == ship else _known_workflow(state.get("workflow"))
         stamp = None if path == ship else state.get("updated_at")
-        return Source(path, named, _moment(stamp, path), _digest(read), state, earlier, settled, tuple(passed))
+        earlier, shipped = (beside, None) if path == ship else (None, beside)
+        moment = _moment(stamp, path)
+        return Source(path, named, moment, _digest(read), state, earlier, settled, shipped, tuple(passed))
     wanted = f"a {driven} run" if driven else "a run"
     why = [f"there is no state file of {wanted} on this ticket in this repository"]
     says = {"other": "is of another repository", "doubt": "can be of another repository"}
@@ -186,7 +192,7 @@ def places(source: Source) -> Places:
     except (config.ConfigError, accounts.AccountError, AssertionError, OSError, RuntimeError) as exc:
         raise ValueError(f"the places to clean out of the text are not known: {exc}") from None
     found: dict[str, list[str]] = {"worktree": [], "cwd": [], "session_id": [], "ship_session_id": [], "account": []}
-    _collect([source.state, source.earlier], found)
+    _collect([source.state, source.earlier, source.beside], found)
     for name in (run_state.FILENAME, run_state.SHIP_FILENAME):
         with contextlib.suppress(ValueError):  # a ticket may have none
             other = source.path.parent / name
@@ -299,7 +305,7 @@ def project(
     """The fields of a `context` record for `ticket`, from `source` and what the agent adds.
 
     Only the fields named here pass; any other is left out and named in `left_out`. Every text is scrubbed, then
-    cleaned. `measured` is `measure`'s answer for a ship run. The agent gives `ruled_out` as `{option, why}`,
+    cleaned. `measured` is `measure`'s answer for `source.ship`. The agent gives `ruled_out` as `{option, why}`,
     `findings` as `{text, link}` and `questions` as `{question, options, context, owner}`, each with only its first
     key required. `draft` is the attached copy's `{id, filename}`.
 
@@ -310,6 +316,8 @@ def project(
     make.left |= set(source.passed)
     state, ship = source.state, source.is_ship
     make.skipped(state, _SHIP_FIELDS if ship else _RUN_FIELDS)
+    told = ("accepted_deviations", "pending_question", "pregate_checkpoint_request_text")
+    make.left |= {f"ship.{name}" for name in told if (source.beside or {}).get(name)}
     goal_from = (source.earlier or {}) if ship else state
     decided = _decisions(make, goal_from.get("decisions"), _origin(source), source.settled)
     threads: list[Any] = [] if ship else state.get("open_threads") or []
@@ -331,7 +339,7 @@ def project(
         + _questions(make, list(questions), "questions", owner=True),
         "ruled_out": make.rows(list(ruled_out), "ruled_out", "option", "why"),
         "findings": make.rows(list(findings), "findings", "text", "link", flat=True),
-        "ship": _ship(make, state, measured or {}, places) if ship else None,
+        "ship": _ship(make, source.ship, measured or {}, places) if source.ship else None,
         "draft": {"id": draft["id"], "filename": draft["filename"]} if draft else None,
     }
     return Projection(fields, _sources(make, state.get("tracker_record")), make.changed, sorted(make.left))

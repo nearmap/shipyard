@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 import json
 import os
 import re
@@ -61,6 +62,25 @@ def standing(branch: str | None, key: str) -> dict[str, Any]:
     except (_Unknown, config.ConfigError):
         pass
     return found
+
+
+def of_ticket(key: str, names: Iterable[str]) -> list[str] | None:
+    """The branches on origin that `names` holds or whose own name, or open PR, is for the ticket `key`; None when
+    origin does not say.
+
+    A name counts below a folder too, as in `feature/T-1-x`: to name one too many costs a look, to miss one costs work.
+    """
+    try:
+        refs = _run(["git", "ls-remote", "--heads", "origin"]).splitlines()
+    except _Unknown:
+        return None
+    try:
+        wanted = {str(pull["headRefName"]) for pull in _pulls("--search", key) if _is_for(pull, key)} | set(names)
+    except _Unknown:  # then only its name tells what a branch is for
+        wanted = set(names)
+    there = [ref.partition("\t")[2].removeprefix("refs/heads/") for ref in refs]
+    named = re.compile(rf"(?:^|/){re.escape(key)}(?:[/_-]|$)", re.IGNORECASE)
+    return [name for name in there if name in wanted or named.search(name)]
 
 
 def _is_for(pull: dict[str, Any], key: str) -> bool:

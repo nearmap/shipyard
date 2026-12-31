@@ -293,7 +293,7 @@ class _Share:
             raise _Ended(str(exc), " ".join([*then, again])) from None
         except (ValueError, config.ConfigError) as exc:
             raise _Ended(said(exc), "Mend that, then type it again.") from None
-        measured = working_context.measure(source.state) if source.is_ship else None
+        measured = working_context.measure(source.ship) if source.ship else None
         projection = working_context.project(
             source,
             self._issue,

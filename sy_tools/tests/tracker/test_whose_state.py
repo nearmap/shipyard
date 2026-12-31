@@ -8,12 +8,15 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+from typing import Any
 
 import pytest
 import yaml
 
 from sy_tools import config, run_state, server
+from sy_tools.pr import branches
 from sy_tools.tests.tracker.test_context_share import (
+    NOWHERE,
     QUESTION,
     anyio_backend,  # noqa: F401
     contexts,
@@ -23,6 +26,7 @@ from sy_tools.tests.tracker.test_context_share import (
     saved_run,
     saved_ship,
     share,
+    warned,
     with_plan,
 )
 from sy_tools.tests.tracker.test_stand_in import both_flavours, new_ticket
@@ -307,3 +311,127 @@ async def test_the_hook_says_when_it_is_not_known_whose_a_run_is(people, checkou
     server.run_state("#1")
     unstamped(state_file("#1"))
     assert "is not known" in hook(**typed)
+
+
+# ---- a branch below the newest context -------------------------------------------------------------------------------
+
+
+def on_origin(monkeypatch: pytest.MonkeyPatch, there: str = "yes", others: list[str] | None = None) -> None:
+    now: dict[str, Any] = {**NOWHERE, "on_origin": there, "pr": 7, "pr_state": "open" if there == "yes" else None}
+    monkeypatch.setattr(branches, "standing", lambda branch, key: {**now, "branch": branch})
+    monkeypatch.setattr(branches, "of_ticket", lambda key, names: others or [])
+
+
+@both_flavours
+async def test_a_spec_share_over_a_ship_share_still_names_the_branch(people, monkeypatch):  # noqa: F811
+    issue = await with_plan(people.now("Ana"))
+    saved_ship(issue, phase_active="GATE")
+    await share(issue, "ship")
+    people.now("Cleo")
+    saved_run(issue, goal="another plan")
+    assert (await share(issue))["version"] == 2
+
+    people.now("Ben")
+    on_origin(monkeypatch)
+    given = await server.context_file(issue)
+    assert [(read["version"], "ship" in read) for read in given["contexts"]] == [(2, False), (1, True)]
+    assert "start fresh" not in given["do"] and "older `contexts[1]` only the `ship`" in given["do"]
+    assert "GATE was running" in given["do"]
+    on_origin(monkeypatch, "no")
+    assert "start fresh" in (await server.context_file(issue))["do"]
+    await server.context_file(issue, answered=True)
+    assert warned(await server.plan_file(issue)) == []
+
+
+@both_flavours
+async def test_a_spec_share_after_a_bail_names_the_branch_beside_it(people, monkeypatch):  # noqa: F811
+    issue = await with_plan(people.now("Ana"))
+    saved_ship(issue, pr=7, bail={"id": "b1"}, accepted_deviations=["no table"])
+    saved_run(issue, goal="the plan anew")
+    answer = await share(issue)
+    assert answer["shared"] is True and "ship.accepted_deviations" in answer["left_out"], answer
+    saved_ship(issue, pr=8, bail={"id": "b1"})
+    assert (await share(issue))["version"] == 2, "the branch's state is a part of what is compared"
+    people.now("Ben")
+    on_origin(monkeypatch)
+    (opened,) = (await server.context_file(issue))["contexts"]
+    assert (opened["workflow"], opened["ship"]["branch"]) == ("spec", "t-1-x")
+
+
+@both_flavours
+async def test_ones_own_spec_share_hides_no_colleagues_branch(people, monkeypatch):  # noqa: F811
+    issue = await with_plan(people.now("Ana"))
+    saved_ship(issue)
+    await share(issue, "ship")
+    people.now("Ben")
+    await server.context_file(issue)
+    saved_run(issue, goal="Ben's")
+    assert (await share(issue))["version"] == 2
+    assert "working context v1" in warned(await server.plan_file(issue))[0]
+    on_origin(monkeypatch)
+    (opened,) = (await server.context_file(issue))["contexts"]
+    assert (opened["version"], opened["yours"], "ship" in opened) == (1, False, True)
+
+
+@both_flavours
+async def test_a_branch_of_an_older_ship_stops_a_fresh_start(people, monkeypatch):  # noqa: F811
+    issue = await with_plan(people.now("Ana"))
+    saved_ship(issue, branch="t-1-old")
+    await share(issue, "ship")
+    people.now("Cleo")
+    saved_ship(issue, branch="t-1-new")
+    await share(issue, "ship")
+    people.now("Ben")
+    on_origin(monkeypatch, "no", ["t-1-old"])
+    given = await server.context_file(issue)
+    assert [read["ship"]["branch"] for read in given["contexts"]] == ["t-1-new"]
+    assert given["on_origin"] == ["t-1-old"]
+    assert "start fresh" not in given["do"] and "t-1-old" not in given["do"], "no name from outside is an order"
+
+
+@both_flavours
+async def test_a_branch_that_no_context_names_stops_a_fresh_start(people, monkeypatch):  # noqa: F811
+    issue = await with_plan(people.now("Ana"))
+    saved_run(issue)
+    await share(issue)
+    people.now("Ben")
+    on_origin(monkeypatch, "no", ["t-1-x"])
+    given = await server.context_file(issue)
+    assert given["on_origin"] == ["t-1-x"] and "start fresh" not in given["do"]
+    monkeypatch.setattr(branches, "of_ticket", lambda key, names: None)
+    assert "is not known: look before a fresh start" in (await server.context_file(issue))["do"]
+
+
+@both_flavours
+async def test_ones_own_ship_below_a_colleagues_plan_is_not_started_again(people, monkeypatch):  # noqa: F811
+    issue = await with_plan(people.now("Ana"))
+    saved_ship(issue)
+    await share(issue, "ship")
+    people.now("Ben")
+    await server.context_file(issue)
+    saved_run(issue)
+    await share(issue)
+    people.now("Ana")
+    on_origin(monkeypatch, "no")
+    given = await server.context_file(issue)
+    assert [(read["version"], read["yours"]) for read in given["contexts"]] == [(2, False), (1, True)]
+    assert "start fresh" not in given["do"] and "the person's own: go on from your own state" in given["do"]
+
+
+@both_flavours
+async def test_an_older_context_without_data_may_name_a_branch(people, monkeypatch):  # noqa: F811
+    held = people.now("Ana")
+    issue = await with_plan(held)
+    saved_ship(issue)
+    await share(issue, "ship")
+    comments = (await held.read_comments(issue))["comments"]
+    (shared,) = [comment for comment in comments if comment["body"].startswith("# Working context")]
+    held.edit_comment(issue, shared["id"], shared["body"].replace('"open_threads"', '"open"'))
+    people.now("Cleo")
+    saved_run(issue)
+    assert (await share(issue))["version"] == 2
+    people.now("Ben")
+    on_origin(monkeypatch, "not known")
+    given = await server.context_file(issue)
+    assert [read["version"] for read in given["contexts"]] == [2, 1]
+    assert "start fresh" not in given["do"] and "ask its author" in given["do"]

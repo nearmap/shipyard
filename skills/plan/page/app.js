@@ -15,7 +15,7 @@ const GLYPH = {
   report: [PAPER, 'M5.5 8h7M5.5 11h7M5.5 14h4'],
   outside: [RING, 'M6 12l6-6M7.4 6H12v4.6'],
 };
-const ACTIVE = ['ready-to-spec', 'ready', 'in-progress', 'ready or in progress', 'in-review'];
+const BEGUN = ['in-progress', 'ready or in progress', 'in-review'], ACTIVE = ['ready-to-spec', 'ready', ...BEGUN];
 const UNCUT = 'Not cut yet: there is no ticket yet';
 const READABLE = .8; // below this scale the small text of a node is under 12 px
 
@@ -30,7 +30,7 @@ const nameOf = id => item(id)?.name ?? (/^\d+$/.test(id) ? `#${id}` : id);
 
 function take(given) {
   const entry = (t, kind) => ({
-    ...t, id: key(t.id), name: t.id, kind, needs: (t.needs || []).map(key),
+    ...t, id: key(t.id), name: t.id, kind, needs: [...new Set((t.needs || []).map(key))],
     text: [t.id, t.outcome, t.question, t.held, t.person, t.next].filter(Boolean).join('\n'), // what the search reads
   });
   plan = given;
@@ -50,17 +50,22 @@ const blocks = t => tasks.filter(other => other.needs.includes(t.id));
 const outside = () => [...items.values()].filter(t => t.kind === 'outside');
 const drawnOutside = () => outside().filter(t => !done(t) && blocks(t).some(other => !done(other)));
 
+/* The layer directly below, when that is all the task still needs. */
+function layerBelow(t) {
+  const [need, more] = blockers(t);
+  return need && !more && lists('stacks').some(ids => ids.includes(t.id) && ids[ids.indexOf(t.id) - 1] === need.id) ? need : null;
+}
 /* The layer below may still be open: a stack is built on it. A third layer waits. */
 function startable(t) {
   if (!['backlog', 'ready-to-spec', 'ready'].includes(t.state) || t.held) return false;
-  const [under, more] = blockers(t);
-  return !under || !more && !under.held && !blockers(under).length && lists('stacks').some(ids => ids.includes(t.id) && ids[ids.indexOf(t.id) - 1] === under.id);
+  const need = layerBelow(t);
+  return !blockers(need || t).length && !need?.held;
 }
 const canStart = t => startable(t) && !!t.next;
 const onPerson = t => !!t.person || t.state === 'in-review';
 const held = t => !!t.held;
-/* What this one can start on although it is not done, and what can start on this one. */
-const under = t => startable(t) ? blockers(t) : [];
+/* The open layer that this one was begun on, or can start on, and those that stand so on this one. */
+const under = t => BEGUN.includes(t.state) || startable(t) ? [layerBelow(t)].filter(Boolean) : [];
 const upon = t => blocks(t).filter(other => under(other).includes(t));
 
 /* All that comes before a task, and by how many steps. It is remembered, for `depth` and `edgesOf` walk every path, and a
@@ -114,7 +119,7 @@ const waiting = t => blockers(t).length > 0 && html`<p>${under(t).length ? 'Buil
 const job = t => html`<article class="job ${canStart(t) && 'first'}" style="--c:${color(t)}"><button data-go="${t.id}">${heading(t)}</button><p class="meta">${state(t)}</p>
   ${t.question && html`<p><b>The question:</b> ${rich(t.question)}</p>`}<p>${rich(t.outcome)}</p>${t.person && html`<p><b>Who:</b> ${rich(t.person)}</p>`}${t.pr && html`<p>${result(t)}</p>`}
   ${waiting(t)}${next(t)}</article>`;
-const heldJob = t => html`<article class="job" style="--c:${color(t)}"><button data-go="${t.id}">${heading(t)}</button><p><b class="held">Held until:</b> ${rich(t.held)}</p></article>`;
+const heldJob = t => html`<article class="job" style="--c:${color(t)}"><button data-go="${t.id}">${heading(t)}</button><p><b class="held">Held until:</b> ${rich(t.held)}</p>${waiting(t)}</article>`;
 const jobs = (id, title, found, empty, one = job) => (found.length > 0 || empty) && section(title, found.length ? html`<div class="jobs">${found.map(one)}</div>` : html`<p>${empty}</p>`, id);
 
 function nextLine() {
@@ -128,7 +133,8 @@ function nextLine() {
 }
 
 function order() {
-  const path = critical(), stacks = lists('stacks'), together = lists('together');
+  const open = id => !done(item(id)), path = critical().some(open) ? critical() : [];
+  const stacks = lists('stacks').filter(ids => ids.some(open)), together = lists('together').map(ids => ids.filter(open)).filter(ids => ids.length > 1);
   if (!path.length && !stacks.length && !together.length) return '';
   return section('The order', html`${path.length > 0 && html`<h4>Critical path: a delay here delays the whole plan</h4><ol>${path.map(id => html`<li>${done(item(id)) && '✓ '}${refLinks([id])} ${item(id).title}</li>`)}</ol>`}
     ${stacks.length > 0 && html`<h4>${stacks.length > 1 ? 'Stacks' : 'A stack'}: each builds on the one before it</h4><ul>${stacks.map(ids => html`<li>${chain(ids)}</li>`)}</ul>`}
@@ -196,10 +202,11 @@ const cards = (title, found, note) => found.length > 0 && html`<h3>${title}</h3>
 function panel() {
   const t = S.open && item(S.open);
   if (!t) return '';
+  const beside = done(t) ? [] : lists('together').filter(ids => ids.includes(t.id)).map(ids => ids.filter(id => id !== t.id && !done(item(id)))).filter(ids => ids.length);
   const place = [
     ...layers(t).map(({ ids, text }) => html`${text} of a stack: ${chain(ids)}`),
-    critical().includes(t.id) && 'On the critical path: a delay here delays the whole plan.',
-    ...lists('together').filter(ids => ids.includes(t.id)).map(ids => html`Can run at the same time as ${refLinks(ids.filter(id => id !== t.id))}.`),
+    critical().includes(t.id) && `On the critical path${done(t) ? '' : ': a delay here delays the whole plan'}.`,
+    ...beside.map(ids => html`Can run at the same time as ${refLinks(ids)}.`),
   ].filter(Boolean);
   const links = [link(t.url, `${t.name} in the tracker`), result(t)].filter(Boolean);
   const idle = !done(t) && t.kind !== 'outside' && !t.next && !t.person && ['backlog', 'ready-to-spec', 'ready', 'not cut yet'].includes(t.state);
@@ -209,9 +216,9 @@ function panel() {
     ${prose(t.outcome)}${t.question && html`<div class="callout"><p><b>The question:</b> ${rich(t.question)}</p></div>`}${t.held && html`<div class="callout on-hold"><p><b class="held">Held until:</b> ${rich(t.held)}</p></div>`}
     ${t.person && html`<h3>Waits for a person</h3>${prose(t.person)}`}${canStart(t) && html`<h3>Start it with</h3>`}${next(t)}
     ${idle && html`<h3>What to run</h3><p>Nothing yet.${blockers(t).length > 0 && html` It waits for ${refLinks(blockers(t).map(need => need.id))}.`}</p>`}
-    ${base.length ? cards('Builds on', base, html`${code(t)} can start now, before ${names(base)} is done.`) : cards('Blocked by', blockers(t))}
-    ${cards('Next layer', layer, html`${names(layer)} ${layer.length > 1 ? 'build' : 'builds'} on it and can start now.`)}${cards('Blocks', waits)}
-    ${cards('Came before it', needed(t).filter(done))}${cards('Came after it', later)}${place.length > 0 && html`<h3>The order</h3><ul>${place.map(line => html`<li>${line}</li>`)}</ul>`}
+    ${base.length ? cards('Builds on', base, startable(t) && html`${code(t)} can start now, before ${names(base)} is done.`) : !done(t) && cards('Blocked by', blockers(t))}
+    ${cards('Next layer', layer, html`${names(layer)} ${layer.length > 1 ? 'build' : 'builds'} on it${layer.every(startable) && ' and can start now'}.`)}${cards('Blocks', waits)}
+    ${cards('Came before it', needed(t).filter(done))}${cards('Comes after it', later)}${place.length > 0 && html`<h3>The order</h3><ul>${place.map(line => html`<li>${line}</li>`)}</ul>`}
     ${links.length > 0 && html`<h3>Links</h3><ul>${links.map(one => html`<li>${one}</li>`)}</ul>`}`;
 }
 

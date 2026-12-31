@@ -163,7 +163,7 @@ def ids(markup: str) -> list[str]:
 TWELVE = {
     "SHOP-43": {"State": "in-review", "Person": "Ben reviews the pull request"},
     "SHOP-44": {"State": "in-progress", "Next": "/sy:ship SHOP-44"},
-    "SHOP-45": {"State": "backlog", "Waits for": "SHOP-44", "Next": "/sy:spec SHOP-45"},
+    "SHOP-45": {"State": "backlog", "Builds on": "SHOP-44", "Next": "/sy:spec SHOP-45"},
     "SHOP-46": {"State": "backlog", "Waits for": "SHOP-45"},
     "SHOP-47": {
         "State": "ready-to-spec",
@@ -191,10 +191,11 @@ def in_checkpoint(text: str) -> dict[str, dict[str, str]]:
 def in_panel(panel: str) -> dict[str, str]:
     """The same, as the panel of one task shows it."""
     parts = dict(re.findall(r"<h3>([^<]*)</h3>(.*?)(?=<h3>|$)", panel, re.DOTALL))
-    cards = parts.get("Blocked by") or parts.get("Builds on") or ""
+    cards = {name: re.findall(r'<button class="card" data-go="([^"]*)"', text) for name, text in parts.items()}
     said = {
         "State": re.findall(r'<p class="meta"><span class="tag [^"]*">([^<]*)', panel)[0].lower(),
-        "Waits for": ", ".join(re.findall(r'<button class="card" data-go="([^"]*)"', cards)),
+        "Waits for": ", ".join(cards.get("Blocked by", [])),
+        "Builds on": ", ".join(cards.get("Builds on", [])),
         "Held until": "".join(re.findall(r"Held until:</b>(.*?)</p>", panel)),
         "Question": "".join(re.findall(r"The question:</b>(.*?)</p>", panel)),
         "Next": "".join(re.findall(r'data-copy="([^"]*)"', panel)),
@@ -302,7 +303,7 @@ def test_the_start_has_a_card_for_each_task_that_somebody_can_move(run) -> None:
     active = part(seen["view"], "Also active")
     assert active.startswith("LEND-4 Build the shelves In progress")
     assert active.endswith("To go on, while the ticket says In progress: /sy:ship LEND-4 Copy")
-    assert part(seen["view"], "Held") == "LEND-9 Open the shed Held until: The roof is repaired"
+    assert part(seen["view"], "Held") == "LEND-9 Open the shed Held until: The roof is repaired Waits for LEND-8 ."
 
 
 def test_only_the_command_of_a_task_that_can_start_stands_out(run) -> None:
@@ -491,6 +492,41 @@ def test_the_map_is_drawn_when_only_work_of_another_epic_is_done(run) -> None:
     assert (seen["message"], seen["shown"]) == ("", ["column-0", "LEND-2"])
 
 
+def test_a_need_that_stands_twice_counts_once(run) -> None:
+    plan = shed()
+    plan["tasks"] = [{**one, "needs": one["needs"] * 2} if "needs" in one else one for one in plan["tasks"]]
+    seen, panel = run(plan, ("go", "LEND-5"))
+    assert jobs(seen["view"], "Can start now") == ["LEND-5", "LEND-7"]
+    assert panel["panel"].count('data-go="LEND-4"') == 2  # in Builds on, and in the order
+
+
+def test_a_layer_that_was_begun_builds_on_the_open_one_below_it(run) -> None:
+    plan = shed()
+    plan["tasks"] = [{**one, "state": "in-progress"} if one["id"] == "LEND-5" else one for one in plan["tasks"]]
+    start, upper, lower = run(plan, ("go", "LEND-5"), ("go", "LEND-4"))
+    assert "Builds on LEND-4 before that is done." in part(start["view"], "Also active")
+    assert "Builds on LEND-4 Build the shelves" in words(upper["panel"]) and "Blocked by" not in upper["panel"]
+    assert "Next layer LEND-5 builds on it. LEND-5 Hang the hooks In progress" in words(lower["panel"])
+
+
+def test_done_work_is_not_spoken_of_as_open(run) -> None:
+    tasks = [task("LEND-2", "Count", "done", needs=["LEND-3"]), task("LEND-3", "Sort", "in-progress")]
+    lists = {"critical": ["LEND-2"], "stacks": [["LEND-2"]], "together": [["LEND-2", "LEND-3"]]}
+    plan = {**numbered(), "tasks": tasks, **lists}
+    start, first, second = run(refused(plan), ("go", "LEND-2"), ("go", "LEND-3"))
+    assert part(start["view"], "The order") == ""
+    assert "Blocked by" not in first["panel"] and "delays" not in first["panel"]
+    assert "Can run at the same time" not in first["panel"] + second["panel"]
+
+
+def test_a_held_task_that_was_begun_stands_under_held_only(run) -> None:
+    plan = shed()
+    plan["tasks"] = [{**one, "held": "Rain", "next": None} if one["id"] == "LEND-4" else one for one in plan["tasks"]]
+    [seen] = run(refused(plan))
+    assert jobs(seen["view"], "Also active") == []
+    assert jobs(seen["view"], "Held") == ["LEND-4", "LEND-9"]
+
+
 def test_the_tasks_stand_in_groups_and_each_stands_in_one(run) -> None:
     seen = run(shed(), ("go", "tasks"))[1]
     groups = re.findall(
@@ -533,7 +569,7 @@ def test_a_long_list_of_done_tasks_is_closed_until_one_is_wanted(run, count: int
             "LEND-2",
             [
                 "Task LEND-2",
-                "Came after it LEND-3 Label the tools In review LEND-4 Build the shelves",
+                "Comes after it LEND-3 Label the tools In review LEND-4 Build the shelves",
                 "The pull request",
             ],
         ),

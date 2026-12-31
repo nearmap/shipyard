@@ -462,7 +462,7 @@ def test_the_checkpoint_of_the_twelve_says_what_each_task_waits_for_and_what_to_
                 "PR": "<https://code.example.com/shop/pull/322>",
             },
             "SHOP-44": {"State": "in-progress", "Next": "`/sy:ship SHOP-44`"},
-            "SHOP-45": {"State": "backlog", "Waits for": "SHOP-44", "Next": "`/sy:spec SHOP-45`"},
+            "SHOP-45": {"State": "backlog", "Builds on": "SHOP-44", "Next": "`/sy:spec SHOP-45`"},
             "SHOP-47": {
                 "State": "ready-to-spec",
                 "Question": "What size and weight does the carrier take back, and what does it cost above that?",
@@ -512,6 +512,17 @@ def test_the_checkpoints_of_the_other_two_list_what_is_not_done(command: Command
             for number, part in enumerate(("orders", "stock", "prices", "delivery", "accounts"), start=1)
         ],
     ]
+
+
+def test_a_layer_that_was_begun_builds_on_the_open_one_below_it(command: Command) -> None:
+    running = {"SHOP-2": {"state": "in-progress"}, "SHOP-3": {"state": "in-progress"}}
+    assert lists(command.checkpoint(small(running)))["Active, or can start now"]["SHOP-3"]["Builds on"] == "SHOP-2"
+    held = {"SHOP-2": {"held": "Rain", "next": GONE}, "SHOP-3": {"next": GONE}}
+    assert lists(command.checkpoint(small(held)))["Queue"]["SHOP-3"]["Waits for"] == "SHOP-2"
+
+
+def test_done_work_no_longer_runs_at_the_same_time(command: Command) -> None:
+    assert "At the same time" not in command.checkpoint(small({"together": [["SHOP-1", "SHOP-2"]]}))
 
 
 def test_parts_with_nothing_in_them_are_left_out(command: Command) -> None:

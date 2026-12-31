@@ -73,7 +73,8 @@ from .plain_text import plain_line
 PAGE = Path(__file__).resolve().parents[1] / "skills" / "plan" / "page"
 DONE, NOT_CUT, IN_REVIEW, BACKLOG = "done", "not cut yet", "in-review", "backlog"
 NOT_BEGUN = ("ready-to-spec", "ready")
-ACTIVE = (*NOT_BEGUN, "in-progress", "ready or in progress", IN_REVIEW)
+BEGUN = ("in-progress", "ready or in progress", IN_REVIEW)
+ACTIVE = (*NOT_BEGUN, *BEGUN)
 STATES = (BACKLOG, *ACTIVE, DONE, NOT_CUT)
 KINDS = ("task", "bug", "spike", "report")
 NEW = re.compile(r"(?<![\w-])new-[0-9]+(?![\w-])", re.IGNORECASE)
@@ -263,20 +264,21 @@ class Plan:
         """What the task waits for now, each once."""
         return [one for one in dict.fromkeys(task.needs) if one not in self.known or self.known[one].state != DONE]
 
+    def layer_below(self, task: Work) -> Work | None:
+        """The stack layer directly below, when that is all the task still needs."""
+        blockers = self.open_blockers(task)
+        return self.own.get(blockers[0]) if len(blockers) == 1 and (blockers[0], task.id) in self._layers else None
+
     def startable(self, task: Work) -> bool:
         """Whether nothing but a command or a person is missing for the task to start."""
         if task.state not in (BACKLOG, *NOT_BEGUN) or task.held:
             return False
-        blockers = self.open_blockers(task)
-        if len(blockers) != 1:
-            return not blockers
-        below = self.own.get(blockers[0])
-        return (
-            below is not None
-            and (below.id, task.id) in self._layers
-            and not below.held
-            and not self.open_blockers(below)
-        )
+        below = self.layer_below(task)
+        return not self.open_blockers(below or task) and not (below and below.held)
+
+    def builds_on(self, task: Work) -> bool:
+        """Whether the task goes on, or can start, although the layer below it is not done."""
+        return self.layer_below(task) is not None and (task.state in BEGUN or self.startable(task))
 
     def both_open(self, one: str, other: str) -> bool:
         """Whether both ids are tasks that are not done: once either is, no blocker has to join them."""
@@ -446,10 +448,11 @@ def checkpoint(data: Json) -> str:
     plan, page = Plan(data), data.get("page")
     undone = [task for task in plan.tasks if task.state != DONE]
     now = [task for task in undone if task.state in ACTIVE or plan.startable(task)]
+    open_together = [[one for one in group if plan.own[one].state != DONE] for group in plan.together]
     order = [
         *_chain("Critical path", " → ", plan.critical),
         *(line for stack in plan.stacks for line in _chain("Stack", " → ", stack)),
-        *(line for group in plan.together for line in _chain("At the same time", ", ", group)),
+        *(line for group in open_together if len(group) > 1 for line in _chain("At the same time", ", ", group)),
     ]
     phases = [f"- {plain_line(one['title'])}: {plain_line(one['state'])}" for one in data.get("phases", [])]
     parts = [f"# Current plan (checkpoint {data['checkpoint']}, {data['date']})"]
@@ -489,7 +492,7 @@ def _lines(plan: Plan, task: Work) -> str:
     safe = command == task.next and "`" not in command
     said = {
         "State": task.state,
-        "Waits for": _named(plan.open_blockers(task)),
+        "Builds on" if plan.builds_on(task) else "Waits for": _named(plan.open_blockers(task)),
         "Held until": plain_line(task.held),
         "Question": plain_line(task.question),
         "Next": f"`{command}`" if command and safe else command,

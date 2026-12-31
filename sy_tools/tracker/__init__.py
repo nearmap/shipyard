@@ -86,10 +86,10 @@ class TrackerError(ToolError):
 
 @runtime_checkable
 class TrackerAdapter(Protocol):
-    """Every canonical verb of `skills/tracker/CONTRACT.md`, plus two reads that are no verb: core's only surface.
+    """Every canonical verb of `skills/tracker/CONTRACT.md`, plus three reads that are no verb: core's only surface.
 
-    The two, `read_comments` and `as_read`, have no tool of their own: core uses them to check a comment
-    before and after it posts one.
+    The three have no tool of their own: core uses `read_comments` and `as_read` to check a comment before and
+    after it posts one, and `is_public` to know who could read it.
 
     The per-method docstrings are what a verb *means*, independently of any tracker. Issue ids are
     opaque strings that round-trip untouched; only an adapter may interpret one.
@@ -120,6 +120,10 @@ class TrackerAdapter(Protocol):
         and with `with_newer` those posted after it, plus the counts `latest_comment` adds. `ref` is the
         tracker's own reference for the issue, the `issue` of `read_comments`, or None where the answer had
         none. Each comment's `edited` is as in `read_comments`. `about_comments` adds `records`.
+
+        `taken_by` names everybody assigned but this account, as the tracker shows them: `[]` when there is
+        nobody else, None when that is not known, which never fails the read. Who this account is costs one
+        small read, made only for an issue that has an assignee and kept for the life of the process.
         """
         ...
 
@@ -137,6 +141,14 @@ class TrackerAdapter(Protocol):
         """The text a later read is expected to give back for a comment posted as `body`. Not a contract verb.
 
         It calls no tracker, so it is not `async`.
+        """
+        ...
+
+    async def is_public(self, issue: str) -> bool | None:
+        """Whether the repository that `issue` itself is in is a public one. Not a contract verb.
+
+        That repository need not be the configured one. None means not known, for any fault and for an answer
+        this adapter does not recognise; it never raises. A tracker without public repositories answers False.
         """
         ...
 

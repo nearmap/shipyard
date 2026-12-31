@@ -70,6 +70,12 @@ def anyio_backend() -> str:
     return "asyncio"
 
 
+@pytest.fixture(autouse=True)
+def _no_account_kept_from_another_test() -> None:
+    """Forget who this account is, which the adapter keeps for the life of the process."""
+    adapter._ACCOUNT_IDS.clear()
+
+
 @pytest.fixture
 def credentials(monkeypatch) -> None:
     """Resolved identifiers and the planted credential, exactly where each really lives."""
@@ -423,6 +429,7 @@ ISSUE: dict[str, Any] = {
             {"type": {"name": "Relates"}, "outwardIssue": {"key": "PROJ-4"}},
         ],
         "labels": ["decomposed", "shipyard"],
+        "assignee": None,
     },
 }
 """One issue as `GET /issue/{id}?fields=...` returns it: its blocker is `PROJ-6`, and it blocks `PROJ-5`."""
@@ -637,6 +644,7 @@ async def test_get_issue_reads_canonical_fields_markdown_and_only_the_blockers(c
         "url",
         "comments",
         "comments_truncated",
+        "taken_by",
     }, (
         "the content keys are the cross-adapter contract; the `*_truncated` flags are per-adapter, each "
         f"naming a list that tracker's own API can silently clip — github reports `dependencies_truncated` "
@@ -670,6 +678,70 @@ async def test_every_name_of_an_issue_reads_as_the_key_jira_gives_it(credentials
     read = await adapter.JiraAdapter().read_comments(asked)
 
     assert (full["id"], full["ref"], read["issue"]) == (asked, "PROJ-7", "PROJ-7")
+
+
+def _assigned(owner: object) -> dict:
+    """`ISSUE` with `owner` as its assignee."""
+    return {**ISSUE, "fields": {**ISSUE["fields"], "assignee": owner}}
+
+
+SOMEBODY = {"accountId": "someone-else", "displayName": "Sam Other"}
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("owner", "taken_by"),
+    [
+        (SOMEBODY, ["Sam Other"]),
+        ({"accountId": "someone-else"}, ["someone-else"]),
+        ({"accountId": "5f8a1c2d3e4f", "displayName": "Renamed Bot"}, []),
+        ({"displayName": "Sam Other"}, None),
+    ],
+    ids=["somebody", "without-a-name", "this-account", "without-an-account"],
+)
+async def test_get_issue_names_the_assignee_unless_it_is_this_account(credentials, monkeypatch, owner, taken_by):
+    _transport(monkeypatch, _assigned(owner), THREAD, MYSELF_BODY)
+    assert (await adapter.JiraAdapter().get_issue("PROJ-7"))["taken_by"] == taken_by
+
+
+@pytest.mark.anyio
+async def test_get_issue_asks_for_no_account_while_nobody_is_assigned(credentials, monkeypatch):
+    hidden = {**ISSUE, "fields": {key: value for key, value in ISSUE["fields"].items() if key != "assignee"}}
+    calls = _transport(monkeypatch, ISSUE, THREAD, hidden, THREAD)
+
+    answers = [await adapter.JiraAdapter().get_issue("PROJ-7") for _ in range(2)]
+
+    assert [answer["taken_by"] for answer in answers] == [[], None], "a field Jira leaves out is not known"
+    assert "assignee" in calls[0]["url"].partition("fields=")[2].split(","), calls[0]["url"]
+    assert MYSELF not in [call["url"] for call in calls]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "failure",
+    [adapter.JiraStatusError("HTTP 503", 503), {}, ValueError("not utf-8")],
+    ids=["refused", "no-account", "another-error"],
+)
+async def test_an_account_that_cannot_be_read_costs_get_issue_only_taken_by(credentials, monkeypatch, failure):
+    """The failure is not kept, and the first account that can be read is, until the credential changes."""
+    read = [_assigned(SOMEBODY), THREAD]
+    calls = _transport(monkeypatch, *read, failure, *read, MYSELF_BODY, *read, *read, {"accountId": "someone-else"})
+
+    answers = [await adapter.JiraAdapter().get_issue("PROJ-7") for _ in range(3)]
+    monkeypatch.setenv(adapter.TOKEN_ENV, "another-fake-token")
+    answers.append(await adapter.JiraAdapter().get_issue("PROJ-7"))
+
+    assert [answer["taken_by"] for answer in answers] == [None, ["Sam Other"], ["Sam Other"], []]
+    assert answers[0]["title"] == "Ship the thing"
+    assert [call["url"] for call in calls].count(MYSELF) == 3
+    assert FAKE_TOKEN not in str(adapter._ACCOUNT_IDS), "what is kept must not hold the credential"
+
+
+@pytest.mark.anyio
+async def test_no_jira_issue_is_in_a_public_repository_and_no_call_is_made_to_say_so(credentials, monkeypatch):
+    calls = _transport(monkeypatch)
+    assert await adapter.JiraAdapter().is_public("PROJ-7") is False
+    assert calls == []
 
 
 def _said(*numbers: int, **page: Any) -> dict:

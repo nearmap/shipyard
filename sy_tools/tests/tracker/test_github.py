@@ -71,6 +71,12 @@ def anyio_backend() -> str:
     return "asyncio"
 
 
+@pytest.fixture(autouse=True)
+def _no_account_kept_from_another_test() -> None:
+    """Forget who this account is, which the adapter keeps for the life of the process."""
+    adapter._own_login.cache_clear()
+
+
 _NO_LINKS = {"relatesTo": {"totalCount": 0, "nodes": []}, "duplicateOf": None}
 
 
@@ -281,6 +287,7 @@ def _issue_view() -> dict:
         "comments": [
             {"id": "IC_1", "author": {"login": "octocat"}, "createdAt": "2026-07-31T00:00:00Z", "body": "a note"}
         ],
+        "assignees": [],
     }
 
 
@@ -2544,6 +2551,93 @@ async def test_read_comments_fails_on_an_answer_it_cannot_read(monkeypatch, boar
     _install(monkeypatch, _json(answer))
     with pytest.raises(TrackerError):
         await adapter.GithubAdapter().read_comments("7")
+
+
+def _account_reads(fake: _FakeSubprocess) -> int:
+    return sum(call[1:] == ["api", "user"] for call in fake.calls)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("assignees", "taken_by"),
+    [
+        ([{"login": "OctoCat"}], []),
+        ([{"login": "OctoCat"}, {"login": "hubot"}, {"login": "Mona"}], ["hubot", "Mona"]),
+        ([{"login": "hubot"}, {"id": "U_1"}], None),
+    ],
+    ids=["only-this-account", "others-beside-it", "one-without-a-login"],
+)
+async def test_get_issue_names_everybody_assigned_but_this_account(monkeypatch, board, assignees, taken_by):
+    view = {**_issue_view(), "assignees": assignees}
+    _install(monkeypatch, _json(view), _json(_items()), _json({"login": "octocat"}))
+
+    assert (await adapter.GithubAdapter().get_issue("7"))["taken_by"] == taken_by
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(("answer", "taken_by"), [({"assignees": []}, []), ({}, None)], ids=["nobody", "not-said"])
+async def test_get_issue_asks_for_no_account_while_nobody_is_assigned(monkeypatch, board, answer, taken_by):
+    view = {key: value for key, value in _issue_view().items() if key != "assignees"}
+    fake = _install(monkeypatch, _json({**view, **answer}), _json(_items()))
+
+    assert (await adapter.GithubAdapter().get_issue("7"))["taken_by"] == taken_by
+
+    assert "assignees" in fake.calls[0][-1].split(","), fake.calls[0]
+    assert _account_reads(fake) == 0
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "failure",
+    [(1, "", "HTTP 403: Resource not accessible by integration"), _json({}), _json([])],
+    ids=["refused", "no-login", "not-an-object"],
+)
+async def test_an_account_that_cannot_be_read_costs_get_issue_only_taken_by(monkeypatch, board, failure):
+    """The failure is not kept, and the first account that can be read is, for every adapter after it."""
+    read = [_json({**_issue_view(), "assignees": [{"login": "hubot"}]}), _json(_items())]
+    fake = _install(monkeypatch, *read, failure, *read, _json({"login": "octocat"}), *read)
+
+    answers = [await adapter.GithubAdapter().get_issue("7") for _ in range(3)]
+
+    assert [answer["taken_by"] for answer in answers] == [None, ["hubot"], ["hubot"]]
+    assert answers[0]["title"] == TITLE
+    assert _account_reads(fake) == 2
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("word", "public"), [("PUBLIC", True), ("PRIVATE", False), ("INTERNAL", False), ("SECRET", None), (None, None)]
+)
+async def test_is_public_reads_the_repository_the_issue_itself_is_in(monkeypatch, board, word, public):
+    """The issue was moved: the number and the configured repository lead elsewhere than GitHub's own answer."""
+    moved = "https://ghe.example.com/hubot/other/issues/12"
+    fake = _install(monkeypatch, _json({"url": moved}), _json({"visibility": word}))
+
+    assert await adapter.GithubAdapter().is_public(ISSUE_URL) is public
+
+    assert [call[1:] for call in fake.calls] == [
+        ["issue", "view", ISSUE_URL, *REPO_ARGS, "--json", "url"],
+        ["repo", "view", "https://ghe.example.com/hubot/other", "--json", "visibility"],
+    ]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("asked", "answers"),
+    [
+        ("not-an-issue", []),
+        ("7", [(1, "", "HTTP 502")]),
+        ("7", [_json({})]),
+        ("7", [_json({"url": "https://github.com/octocat"})]),
+        ("7", [_json({"url": ISSUE_URL}), (1, "", "HTTP 502")]),
+        ("7", [_json({"url": ISSUE_URL}), _json({})]),
+    ],
+    ids=["bad-reference", "issue-unread", "no-url", "no-repository", "repository-unread", "no-visibility"],
+)
+async def test_is_public_is_not_known_after_any_fault(monkeypatch, board, asked, answers):
+    fake = _install(monkeypatch, *answers)
+    assert await adapter.GithubAdapter().is_public(asked) is None
+    assert len(fake.calls) == len(answers)
 
 
 def test_as_read_is_the_body_itself():

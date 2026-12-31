@@ -13,6 +13,7 @@ returned dict, or in an exception message.
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 import mimetypes
 import os
@@ -52,7 +53,7 @@ One tuple rather than two lists because the two verbs are required to agree: an 
 must carry the same keys, canonicalised the same way, as the corresponding read.
 """
 
-ISSUE_FIELDS = (*SUMMARY_FIELDS, "description", "subtasks", "issuelinks")
+ISSUE_FIELDS = (*SUMMARY_FIELDS, "description", "subtasks", "issuelinks", "assignee")
 """Exactly what a full read needs. Named explicitly instead of `*all`, which fetches every custom
 field on the board — kilobytes of noise per issue that nothing above this seam looks at."""
 
@@ -118,6 +119,11 @@ NOT_A_REFUSAL = (408, 425, 429)
 _MEDIA_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 
 
+_ACCOUNT_IDS: dict[str, str] = {}
+"""The account id that `myself` gave for each site and credential, under a hash of the two, so that a changed
+credential is asked about again and none is kept here. It serves `taken_by`; a write asks Jira itself."""
+
+
 class JiraStatusError(TrackerError):
     """A `TrackerError` for a call Jira actually answered, carrying the status it answered with.
 
@@ -173,7 +179,8 @@ class JiraAdapter:
         """Read one issue and its comments, with rich text as Markdown and statuses canonicalised.
 
         Three calls at most: the field read scoped to `ISSUE_FIELDS`, a bounded newest-first comment
-        read, and a child search on anything that is not a `LEAF_TYPES` type. `comments_truncated` and
+        read, and a child search on anything that is not a `LEAF_TYPES` type. The first read of an assigned
+        issue in this process adds the one `_taken_by` makes. `comments_truncated` and
         `children_truncated` report whether either bound cut anything off — a clipped page and a
         genuinely quiet issue read identically otherwise.
         """
@@ -194,6 +201,7 @@ class JiraAdapter:
             "links": _links(fields.get("issuelinks"), "issuelinks"),
             "comments": comments,
             "comments_truncated": truncated,
+            "taken_by": await self._taken_by(base, auth, fields),
             **about_comments(comments, key or issue, latest_comment_heading, with_newer),
         }
 
@@ -214,6 +222,10 @@ class JiraAdapter:
     def as_read(self, body: str) -> str:
         """`body` through this adapter's own conversion to rich text and back."""
         return adf.adf_to_markdown(adf.markdown_to_adf(body))
+
+    async def is_public(self, issue: str) -> bool | None:
+        """False: a Jira issue is in no repository. It says nothing of a project open to anonymous readers."""
+        return False
 
     async def update_issue(self, issue: str, body: str) -> dict:
         """Replace `issue`'s description with `body`, converted to Jira rich text."""
@@ -585,6 +597,25 @@ class JiraAdapter:
                 )
             self._account_id = account_id
         return self._account_id
+
+    async def _taken_by(self, base: str, auth: str, fields: dict) -> list[str] | None:
+        """The assignee in a read issue's `fields` unless it is this account, or None where that is not known."""
+        # Jira sends null for nobody and leaves the field out where this account may not see it.
+        if "assignee" not in fields:
+            return None
+        owner = fields["assignee"]
+        if owner is None:
+            return []
+        account_id = _field(owner, "accountId")
+        if account_id is None:
+            return None
+        key = hashlib.sha256(f"{base} {auth}".encode()).hexdigest()
+        try:
+            if key not in _ACCOUNT_IDS:
+                _ACCOUNT_IDS[key] = await self._account(base, auth)
+        except Exception:  # an issue that was read must not be lost because this account could not be
+            return None
+        return [] if account_id == _ACCOUNT_IDS[key] else [_field(owner, "displayName") or account_id]
 
 
 async def request(

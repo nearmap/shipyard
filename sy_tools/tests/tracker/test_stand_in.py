@@ -9,10 +9,11 @@ resolved config, as they do for a real adapter; `write_config` writes one that w
 
 Several processes can use one folder at once: every call holds a lock while it reads and writes the state.
 
-Faults are switched on with `lose_reply`, `fail_post`, `delay_comment`, `before_post`, `cut_comment`, `refuse_over`
-and `fail_reads`. Each one acts on the next call it matches, or on every one with `always=True` until
+Faults are switched on with `lose_reply`, `fail_post`, `delay_comment`, `before_post`, `cut_comment`, `refuse_over`,
+`fail_reads` and `fail_account`. Each one acts on the next call it matches, or on every one with `always=True` until
 `clear_faults`. `issue` limits it to one issue. A fault belongs to the object it was set on, so the second writer
-that `as_user` returns is not touched by it.
+that `as_user` returns is not touched by it. `set_public` is no fault: it changes the tracker in the folder, for
+everybody.
 
 To give a real session these tools, start the `sy` server on a folder, with this checkout on `PYTHONPATH`:
 
@@ -129,9 +130,20 @@ class StandIn(ABC):
         """Raise what the real adapter raises on a timeout from a read of an issue, a thread, a search or a file."""
         self._faults.append(_Fault("fail_read", issue, always))
 
+    def fail_account(self, *, issue: str | None = None, always: bool = False) -> None:
+        """Fail the question who the acting user is, which `get_issue` asks only when somebody is assigned."""
+        self._faults.append(_Fault("fail_account", issue, always))
+
     def clear_faults(self) -> None:
         """Switch off every fault that is still on. A comment that is delayed or cut stays so."""
         self._faults.clear()
+
+    def set_public(self, public: bool | None = True) -> None:
+        """Make the repository of every issue public or not, or with None let nobody find out which."""
+        if self.flavour == "rich":
+            raise ValueError("a rich tracker has no repositories, so none can be public")
+        with self._state() as state:
+            state["public"] = public
 
     def edit_comment(self, issue: str, comment_id: str, body: str) -> None:
         """Replace a comment's body as a person would on the tracker's own page. Takes a post's id or a read's."""
@@ -171,6 +183,9 @@ class StandIn(ABC):
         with self._state() as state:
             number, record = self._find(state, issue)
             read = self._issue(state, issue, number, self._visible(record))
+            assigned = record["assignees"]
+        known = not (assigned and self._take("fail_account", issue))
+        read["taken_by"] = [name for name in assigned if name != self.user] if known else None
         newest_first = read["comments"] if self.flavour == "rich" else read["comments"][::-1]
         return {**read, **about_comments(newest_first, read["ref"], latest_comment_heading, with_newer)}
 
@@ -199,6 +214,10 @@ class StandIn(ABC):
     def as_read(self, body: str) -> str:
         """The text that a later read gives back for `body`."""
         return self._markdown(self._stored(body))
+
+    @abstractmethod
+    async def is_public(self, issue: str) -> bool | None:
+        """Whether the issue's repository is public. Never raises."""
 
     async def update_issue(self, issue: str, body: str) -> dict:
         """Replace the issue's body."""
@@ -514,6 +533,10 @@ class RichStandIn(StandIn):
     name = jira.JiraAdapter.name
     body_limit = jira.JiraAdapter.body_limit
 
+    async def is_public(self, issue: str) -> bool | None:
+        """False without a look at the issue, in the real adapter's own words."""
+        return await jira.JiraAdapter().is_public(issue)
+
     async def add_link(self, issue: str, target: str, kind: str) -> dict:
         """Record the relation under the link type the config names for `kind`."""
         if kind not in LINK_KINDS:
@@ -661,6 +684,16 @@ class MarkdownStandIn(StandIn):
     flavour = "markdown"
     name = github.GithubAdapter.name
     body_limit = github.GithubAdapter.body_limit
+
+    async def is_public(self, issue: str) -> bool | None:
+        """What `set_public` last said, private at first; None for an unknown issue or a failed read."""
+        try:
+            self._check_read(issue)
+            with self._state() as state:
+                self._find(state, issue)
+                return state.get("public", False)
+        except TrackerError:
+            return None
 
     async def add_link(self, issue: str, target: str, kind: str) -> dict:
         """Refuse every kind, in the real adapter's own words: it does so before it calls anything."""
@@ -1022,6 +1055,47 @@ async def test_get_issue_narrows_to_the_newest_comment_under_a_heading(held):
     read = await held.get_issue(issue, "# Plan", with_newer=True)
     assert [c["body"].strip() for c in read["comments"]] == ["chat", "# Plan two"]
     assert (read["comments_total"], read["comments_matching"]) == (3, 2)
+
+
+@pytest.mark.anyio
+@both_flavours
+async def test_get_issue_names_who_else_has_it_unless_the_account_is_not_known(held, flavour):
+    issue = await new_ticket(held)
+    held.fail_account(issue=issue)
+    assert (await held.get_issue(issue))["taken_by"] == [], "nobody is assigned, so nobody asks who this is"
+
+    await held.assign(issue)
+    second = held.as_user("Second Person")
+    assert (await held.get_issue(issue))["taken_by"] is None
+    assert (await held.get_issue(issue))["taken_by"] == []
+    assert (await second.get_issue(issue))["taken_by"] == ["First Person"]
+
+    await second.assign(issue)
+    assert (await held.get_issue(issue))["taken_by"] == ["Second Person"]
+    left = {"rich": [], "markdown": ["First Person"]}[flavour]
+    assert (await second.get_issue(issue))["taken_by"] == left
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("flavour", ["markdown"])
+async def test_a_markdown_tracker_is_public_for_everybody_once_it_is_made_so(held):
+    issue = await new_ticket(held)
+    assert await held.is_public(issue) is False
+    held.set_public()
+    assert await held.as_user("Second Person").is_public(issue) is True
+    assert await held.is_public("99") is None
+    held.fail_reads()
+    assert [await held.is_public(issue), await held.is_public(issue)] == [None, True]
+    held.set_public(None)
+    assert await held.is_public(issue) is None
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("flavour", ["rich"])
+async def test_a_rich_tracker_is_never_public_and_cannot_be_made_so(held):
+    assert await held.is_public(await new_ticket(held)) is False
+    with pytest.raises(ValueError, match="no repositories"):
+        held.set_public()
 
 
 @pytest.mark.anyio

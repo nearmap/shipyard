@@ -156,10 +156,10 @@ def test_a_failing_or_missing_gh_raises_loudly(gh, monkeypatch):
     def failing(args, **kwargs):
         if "POST" not in args:
             return answer_get(args, **kwargs)
-        return subprocess.CompletedProcess(args, 1, stdout="", stderr="HTTP 404: Not Found")
+        return subprocess.CompletedProcess(args, 1, stdout="", stderr="HTTP 502: Bad Gateway")
 
     monkeypatch.setattr(comment.subprocess, "run", failing)
-    with pytest.raises(comment.CommentError, match=r"HTTP 404.*may already be posted"):
+    with pytest.raises(comment.CommentError, match=r"HTTP 502.*may already be posted"):
         comment.post(PR, "x", SESSION)
 
     def slow(args, **kwargs):
@@ -188,6 +188,40 @@ def test_a_failing_or_missing_gh_raises_loudly(gh, monkeypatch):
     monkeypatch.setattr(comment.subprocess, "run", missing)
     with pytest.raises(comment.CommentError, match="not installed"):
         comment.post(PR, "x", SESSION)
+
+
+@pytest.mark.parametrize(
+    ("said", "refused"),
+    [
+        ("gh: Resource not accessible by integration (HTTP 403)", True),
+        ("gh: Not Found (HTTP 404)", True),
+        ("gh: Validation Failed (HTTP 422)\nBody is too long", True),
+        ("gh: Too Many Requests (HTTP 429)", False),
+        ("gh: Request Timeout (HTTP 408)", False),
+        ("gh: Not Found (HTTP 404)\ngh: Bad Gateway (HTTP 502)", False),
+        ("unexpected end of JSON input", False),
+    ],
+)
+def test_only_an_answer_that_proves_it_says_that_nothing_was_posted(gh, monkeypatch, said, refused):
+    answer_get = comment.subprocess.run
+
+    def failing(args, **kwargs):
+        if "POST" not in args:
+            return answer_get(args, **kwargs)
+        return subprocess.CompletedProcess(args, 1, stdout="", stderr=said)
+
+    monkeypatch.setattr(comment.subprocess, "run", failing)
+    with pytest.raises(comment.CommentError) as raised:
+        comment.post(PR, "x", SESSION)
+    assert raised.value.refused is refused
+    assert str(raised.value).endswith("; nothing was posted") is refused, raised.value
+    assert ("may already be posted" in str(raised.value)) is not refused, raised.value
+
+
+def test_a_credential_before_the_host_is_refused_and_not_repeated(gh):
+    with pytest.raises(comment.CommentError, match="not a pull request URL") as raised:
+        comment.post("https://ana:abc123@git.example.test/acme/widgets/pull/42", "x", SESSION)
+    assert "abc123" not in str(raised.value) and not gh[0]
 
 
 def test_a_url_that_names_an_issue_is_refused_before_anything_is_posted(gh, monkeypatch):

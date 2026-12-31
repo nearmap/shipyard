@@ -271,8 +271,8 @@ async def test_a_kind_that_another_tool_saves_is_refused_and_that_tool_is_named(
         given = {"kind": kind, "fields": AFTER[kind][1]}
         for message in (await refused(issue, given), await refused(issue, None, f"{AFTER[kind][0]}\n\nWhy.")):  # ty: ignore[invalid-argument-type]
             assert message.startswith(f"Nothing was posted: only `{tool}` saves"), message
-        with pytest.raises(server.ToolError, match=f"only `{tool}` saves"):
-            await server.record_check({"kind": kind})
+    with pytest.raises(server.ToolError, match="only `report-ledger` saves"):
+        await server.record_check({"kind": "report"})
     assert await ids(held, issue) == []
 
 

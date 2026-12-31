@@ -72,6 +72,7 @@ from . import run_state as run_states  # aliased: the `run_state` tool below sha
 from . import ticket_session as ticket_sessions  # aliased: the tool below shadows the module name
 from .atomic import atomic_write
 from .pr import comment as pr_comments
+from .pr import record as pr_records
 from .ship_metrics import SCHEMA_ID, ShipMetricsV1
 from .state_lock import locked
 
@@ -472,10 +473,10 @@ async def post_comment(
     With `record`, the tool also writes the heading, each field's line and the data. Go on only with
     `state: checked`; else do what `warnings` or the refusal says.
     """
-    _refuse_other_tools_kind(record, human)
+    _refuse_other_tools_kind(record, human, "post-comment")
     if record is not None:
         _required(issue=issue)
-        return await _post_record(issue, record_save.Request(record, human, agent_detail))
+        return await _post_record(tracker.adapter(), issue, record_save.Request(record, human, agent_detail))
     _required(issue=issue, human=human, agent_detail=agent_detail)
     (human, agent_detail), scrub = _scrub_texts(human, agent_detail)
     body = _two_part("human", human, agent_detail)
@@ -497,20 +498,22 @@ async def post_comment(
     return result
 
 
-def _refuse_other_tools_kind(record: dict[str, Any] | None, human: str) -> None:
-    """Refuse a record that another tool saves, also when only the first line of `human` says what it is."""
+def _refuse_other_tools_kind(record: dict[str, Any] | None, human: str, *tools: str) -> None:
+    """Refuse a record that none of `tools` saves, also when only the first line of `human` says what it is."""
     first = human.lstrip().partition("\n")[0]
     for kind in records.KINDS.values():
         named = kind.opens(first) is not None if record is None else record.get("kind") == kind.name
-        if named and kind.tool != "post-comment":
+        if named and kind.tool not in tools:
             raise ToolError(f"Nothing was posted: only `{kind.tool}` saves a {kind.name}. Call that.")
 
 
-async def _post_record(issue: str, request: record_save.Request) -> dict[str, Any]:
-    scrub, adapter = _Scrub(), tracker.adapter()
+async def _post_record(
+    store: record_save.Store, issue: str, request: record_save.Request, refuse: record_save.Refuse = record_save.nothing
+) -> dict[str, Any]:
+    scrub = _Scrub()
     try:
         saved = await record_save.save(
-            adapter, issue, request, clean=scrub.clean, finish=partial(_finished, adapter, scrub.clean)
+            store, issue, request, clean=scrub.clean, finish=partial(_finished, store, scrub.clean), refuse=refuse
         )
     except record_save.NotSaved as exc:
         raise ToolError(str(exc)) from None
@@ -518,7 +521,7 @@ async def _post_record(issue: str, request: record_save.Request) -> dict[str, An
 
 
 def _finished(
-    adapter: tracker.TrackerAdapter, clean: record_save.Clean, record: records.Record, human: str, agent_detail: str
+    adapter: record_save.Store, clean: record_save.Clean, record: records.Record, human: str, agent_detail: str
 ) -> record_save.Finished:
     """The comment that `record` and its halves make, and every reason not to post it."""
 
@@ -594,7 +597,7 @@ async def record_check(
     record: Annotated[
         dict[str, Any],
         BeforeValidator(_json_object),
-        Field(description="As in `post-comment`. With `kind` alone, the answer is the form."),
+        Field(description="As in `post-comment` or `pr_comment`. With `kind` alone, the answer is the form."),
     ],
     issue: Annotated[
         str,
@@ -610,15 +613,17 @@ async def record_check(
 
     `path` has the comment as it would be posted. A newer version on the tracker shows only when you post.
     """
-    _refuse_other_tools_kind(record, "")
+    _refuse_other_tools_kind(record, "", "post-comment", "pr_comment")
     if set(record) <= {"kind"}:
         try:
             return {"form": records.form_text(record.get("kind", ""))}
         except ValueError as exc:
             raise ToolError(str(exc)) from None
-    scrub, adapter, on = _Scrub(), tracker.adapter(), issue.strip() or "<task>"
+    scrub, on, on_pr = _Scrub(), issue.strip() or "<task>", record.get("kind") == "pr"
+    adapter: record_save.Store = pr_records.Store() if on_pr else tracker.adapter()
+    refuse = pr_records.faults if on_pr else record_save.nothing
     try:
-        ready = record_save.prepare(record_save.Request(record, human, agent_detail), on, scrub.clean)
+        ready = record_save.prepare(record_save.Request(record, human, agent_detail), on, scrub.clean, refuse)
         base = ready.draft.base_version
         made = await record_save.record_for(
             ready.draft, on, [(base, "(named when posted)")] if base else [], scrub.clean
@@ -626,12 +631,13 @@ async def record_check(
         finished = _finished(adapter, scrub.clean, made, ready.human, ready.agent_detail)
     except records.Faults as exc:
         return {"valid": False, "errors": exc.each + _spared_later(scrub, issue), "scrub": scrub.report()}
+    told = records.advice(ready.draft) + ([pr_records.MAY_LEAVE_OUT] if on_pr else [])
     checked = {
         "valid": not finished.faults,
         "errors": finished.faults,
         "length": len(finished.body),
         "limit": adapter.body_limit,
-        **({"warnings": told} if (told := records.advice(ready.draft)) else {}),
+        **({"warnings": told} if told else {}),
     }
     if finished.leaks:  # the text holds a credential, so it goes to no file
         return {**checked, "scrub": scrub.report()}
@@ -835,6 +841,14 @@ async def pr_comment(
             "empty for none. As public as `body` is."
         ),
     ] = "",
+    record: Annotated[
+        dict[str, Any] | None,
+        BeforeValidator(_json_object),
+        Field(
+            description="Saves the comment as the checked PR record, never as a reply: "
+            '`{"kind": "pr", "fields", "sources"}`. `body` is its `human`.'
+        ),
+    ] = None,
 ) -> dict[str, Any]:
     """Post a comment on a pull request, marked as written by an agent in the named session.
 
@@ -843,16 +857,40 @@ async def pr_comment(
     credential-scrubbed first, `agent_detail` included, and the stored body is read back and must equal the
     one sent. The tool writes the boundary between the two, as `post-comment` does. A correction
     is a new comment, never an edit of a posted one.
+
+    With `record`, the tool also writes the heading, each field's line and the data. Go on only with
+    `state: checked`; else do what `warnings` or the refusal says.
     """
+    if record is not None:
+        if reply_to is not None:
+            raise ToolError("Nothing was posted: a record is a comment of its own, so leave `reply_to` or `record` out")
+        return await _post_pr_record(pr_url, session, record_save.Request(record, body, agent_detail))
     _required(pr_url=pr_url, body=body, session=session)
     (body, agent_detail), scrub = _scrub_texts(body, agent_detail)
     if agent_detail.strip():
         body = _two_part("body", body, agent_detail)
+    _validate_body_size(body, pr_records.Store.body_limit)
     try:
         posted = await to_thread.run_sync(pr_comments.post, pr_url, body, session, reply_to)
     except pr_comments.CommentError as exc:
         raise ToolError(str(exc)) from None
     return {**posted, "scrub": scrub}
+
+
+async def _post_pr_record(pr_url: str, session: str, request: record_save.Request) -> dict[str, Any]:
+    _refuse_other_tools_kind(dict(request.record), "", "pr_comment")
+    if request.kind is None:
+        raise ToolError("Nothing was posted: the `kind` of a record on a pull request is `pr`")
+    store = pr_records.Store(session)
+    try:
+        pr_comments.checked(pr_url, session)
+        saved = await _post_record(store, pr_url, request, pr_records.faults)
+    except pr_comments.CommentError as exc:
+        raise ToolError(str(exc)) from None
+    except ToolError as exc:
+        raise ToolError(f"{exc} The ticket that this speaks of is the pull request.") from None
+    left_out = store.left_out(saved["comment_id"])
+    return {**saved, "session": session, **({"left_out": left_out} if left_out else {})}
 
 
 _AGENT_DETAIL_OPEN = (

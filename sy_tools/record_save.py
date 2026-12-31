@@ -20,7 +20,7 @@ from pathlib import Path
 import re
 import subprocess
 import time
-from typing import Any, NamedTuple
+from typing import Any, NamedTuple, Protocol
 import uuid
 
 import anyio
@@ -28,7 +28,7 @@ from anyio import to_thread
 
 from . import config, records, session_versions
 from .atomic import atomic_write
-from .tracker import TrackerAdapter, TrackerError
+from .tracker import TrackerError
 
 LOCK_WAIT = 30.0
 LOCK_STEP = 0.1
@@ -50,6 +50,30 @@ class NotKnown(NotSaved):
 
 class Stale(NotSaved):
     """Nothing was posted: the version that was built on is not the highest that stands."""
+
+
+class Store(Protocol):
+    """Where a record goes: the parts of a `TrackerAdapter` that a save uses, which a pull request can have too.
+
+    A fault is a `TrackerError`, or its text is not shown.
+    """
+
+    body_limit: int
+
+    async def read_comments(self, issue: str) -> dict[str, Any]:
+        """As the adapter's. A place that can be public says so in `public`: True, False, or None when not known.
+
+        Unless that is False, a record there leaves out who it is for and what it came from.
+        """
+        ...
+
+    def as_read(self, body: str) -> str:
+        """As the adapter's."""
+        ...
+
+    async def post_comment(self, issue: str, body: str) -> dict[str, Any]:
+        """As the adapter's: `id`, `comment_id` and `url`."""
+        ...
 
 
 Clean = Callable[[str, str], str]
@@ -85,6 +109,15 @@ class Request(NamedTuple):
         return records.KINDS.get(name) if isinstance(name, str) else None
 
 
+Refuse = Callable[[Request], list[str]]
+"""What a place allows in no text, as faults that name the field."""
+
+
+def nothing(request: Request) -> list[str]:
+    """The `Refuse` of a place that takes any text."""
+    return []
+
+
 class Ready(NamedTuple):
     draft: records.Draft
     human: str
@@ -111,7 +144,14 @@ class _Kept:
 
 
 async def save(
-    adapter: TrackerAdapter, issue: str, request: Request, *, clean: Clean, finish: Finish, write: str | None = None
+    adapter: Store,
+    issue: str,
+    request: Request,
+    *,
+    clean: Clean,
+    finish: Finish,
+    write: str | None = None,
+    refuse: Refuse = nothing,
 ) -> dict[str, Any]:
     """Post the record that `request` asks for, unless it stands already, and say what stands now.
 
@@ -131,7 +171,7 @@ async def save(
         copies = _copies(folder)
         own = {str(comment["id"]) for copy in copies for comment in _ours(copy, thread["comments"], adapter)}
         try:
-            ready = prepare(request, thread["issue"], clean)
+            ready = prepare(request, thread["issue"], clean, refuse)
         except records.Faults as exc:
             raise NotSaved(_corrections(exc.each, _old_form(request, thread["comments"], own))) from None
         ready = _follows_as_read(ready, thread["comments"])
@@ -154,7 +194,7 @@ async def save(
                 "from the newest one, with its id as `follows`."
             )
         standing, first = _base(ready.draft, thread["comments"], own), kept is None
-        if kept is None or not _still_right(kept, ready.draft, thread["issue"], clean):
+        if kept is None or not _still_right(kept, ready.draft, thread, clean):
             write = kept.write if kept else write
             kept = await _composed(request, ready, thread, standing, clean, finish, write, call)
             try:
@@ -198,10 +238,10 @@ def _take_over(kind: str, entries: list[records.Comment]) -> str | None:
     return f"{added} after the entry you read: carry {its} {records.KINDS[kind].carries} over in a next entry."
 
 
-def prepare(request: Request, on: str, clean: Clean) -> Ready:
+def prepare(request: Request, on: str, clean: Clean, refuse: Refuse = nothing) -> Ready:
     """What the caller gave for a record of the ticket `on`, scrubbed and checked. Raises `records.Faults`."""
     kind, mark, human = request.kind, records.mark_of(request.record), request.human
-    faults: list[str] = []
+    faults = refuse(request)
     if kind and mark:
         try:
             # Before the scrub: a credential that is a part of the ticket's reference would change this line's id.
@@ -223,13 +263,21 @@ def prepare(request: Request, on: str, clean: Clean) -> Ready:
 
 
 async def record_for(
-    draft: records.Draft, on: str, replaces: Iterable[tuple[int, str]], clean: Clean, write: str | None = None
+    draft: records.Draft,
+    on: str,
+    replaces: Iterable[tuple[int, str]],
+    clean: Clean,
+    write: str | None = None,
+    *,
+    public: bool = False,
 ) -> records.Record:
     """The record that `draft` becomes in a save made now, over the `(version, comment)` pairs it `replaces`.
 
-    `write` is the save's id; without it, a new one. Raises `records.Faults`.
+    `write` is the save's id; without it, a new one. In `public` it names no person and no source. Raises
+    `records.Faults`.
     """
-    person = await to_thread.run_sync(_git_user)
+    draft = draft.model_copy(update={"sources": []}) if public else draft
+    person = None if public else await to_thread.run_sync(_git_user)
     # `Claude` is a session's own git identity, and a record names a person or nobody.
     # Nor does it hold an e-mail address, which some set as their name.
     plain = person is not None and person.isprintable() and person != "Claude" and "@" not in person
@@ -243,6 +291,11 @@ async def record_for(
         approved_at=datetime.now(UTC).isoformat(timespec="seconds"),
         replaces=[{"version": version, "comment": comment or "(no id)"} for version, comment in replaces],
     )
+
+
+def _public(thread: Mapping[str, Any]) -> bool:
+    """Whether anybody may be able to read this thread. A tracker's thread says nothing of it."""
+    return thread.get("public", False) is not False
 
 
 def _git_user() -> str | None:
@@ -260,7 +313,7 @@ def _git_user() -> str | None:
     return found.stdout.strip() or None
 
 
-async def _read(adapter: TrackerAdapter, issue: str, kind: records.Kind | None) -> dict[str, Any]:
+async def _read(adapter: Store, issue: str, kind: records.Kind | None) -> dict[str, Any]:
     try:
         thread = await adapter.read_comments(issue)
     except TrackerError as exc:
@@ -281,7 +334,7 @@ async def _read(adapter: TrackerAdapter, issue: str, kind: records.Kind | None) 
     return thread
 
 
-async def _read_back(adapter: TrackerAdapter, issue: str, on: str) -> dict[str, Any]:
+async def _read_back(adapter: Store, issue: str, on: str) -> dict[str, Any]:
     try:
         return await adapter.read_comments(issue)
     except Exception as exc:  # whatever failed here, the comment stands and the caller must get its id
@@ -406,9 +459,7 @@ class _Before(NamedTuple):
     """Whether a comment of it is known to stand: a read shows it, or the tracker confirmed the post."""
 
 
-def _before(
-    adapter: TrackerAdapter, folder: Path, call: str, copies: list[_Kept], thread: Mapping[str, Any]
-) -> _Before:
+def _before(adapter: Store, folder: Path, call: str, copies: list[_Kept], thread: Mapping[str, Any]) -> _Before:
     saved = _saved_before(folder, call)
     found = next((read for read in _records(thread) if saved and read.comment == saved.comment), None)
     same = [copy for copy in copies if copy.call == call]
@@ -417,14 +468,17 @@ def _before(
     return _Before(kept, saved, found, bool(found or shows or (kept and kept.posted)))
 
 
-def _still_right(kept: _Kept, draft: records.Draft, on: str, clean: Clean) -> bool:
+def _still_right(kept: _Kept, draft: records.Draft, thread: Mapping[str, Any], clean: Clean) -> bool:
     """Whether the kept text can go as it is. Sent twice with one text, a save is one record, so it goes when it can.
 
     A caller that names its save may ask for other fields now. And this process may hold a credential by now that it
-    did not hold when the copy was made.
+    did not hold when the copy was made, or the place may be public now.
     """
     read = records.parse(kept.body)
-    return bool(read and read.record and read.record.body == draft.fields) and clean(kept.body, on) == kept.body
+    if read is None or read.record is None or read.record.body != draft.fields:
+        return False
+    named = read.record.for_ or read.record.sources
+    return not (named and _public(thread)) and clean(kept.body, thread["issue"]) == kept.body
 
 
 class Earlier(NamedTuple):
@@ -435,7 +489,7 @@ class Earlier(NamedTuple):
     stands: bool
 
 
-def earlier(adapter: TrackerAdapter, thread: Mapping[str, Any], write: str) -> Earlier | None:
+def earlier(adapter: Store, thread: Mapping[str, Any], write: str) -> Earlier | None:
     """What `save` will go by for `write` on the ticket of `thread`, or None. Raises `NotSaved` without a folder."""
     folder = _folder(thread["issue"])
     before = _before(adapter, folder, write, _copies(folder), thread)
@@ -445,7 +499,7 @@ def earlier(adapter: TrackerAdapter, thread: Mapping[str, Any], write: str) -> E
     return Earlier(before.kept.body, before.stands) if before.kept else None
 
 
-def _ours(kept: _Kept, comments: list[dict[str, Any]], adapter: TrackerAdapter) -> list[dict[str, Any]]:
+def _ours(kept: _Kept, comments: list[dict[str, Any]], adapter: Store) -> list[dict[str, Any]]:
     """The comments that are this save: under its heading, with its `write`, or with a cut-off part of its text.
 
     The heading alone is no such part, as anybody can post that.
@@ -534,7 +588,7 @@ async def _composed(
 ) -> _Kept:
     replaces = [(standing.version, comment["id"]) for comment in standing.comments] if standing else []
     try:
-        record = await record_for(ready.draft, thread["issue"], replaces, clean, write)
+        record = await record_for(ready.draft, thread["issue"], replaces, clean, write, public=_public(thread))
         finished = finish(record, ready.human, ready.agent_detail)
     except records.Faults as exc:
         raise NotSaved(_corrections(exc.each)) from None
@@ -546,7 +600,7 @@ async def _composed(
     return _Kept(record.write, record.kind, call, finished.body)
 
 
-async def _posted(adapter: TrackerAdapter, issue: str, kept: _Kept, folder: Path, *, first: bool) -> _Kept:
+async def _posted(adapter: Store, issue: str, kept: _Kept, folder: Path, *, first: bool) -> _Kept:
     """Post the comment, and give the copy back with the tracker's answer in it."""
     try:
         kept = replace(kept, posted=await adapter.post_comment(issue, kept.body))
@@ -571,7 +625,7 @@ async def _posted(adapter: TrackerAdapter, issue: str, kept: _Kept, folder: Path
     return kept
 
 
-def _judged(kept: _Kept, thread: dict[str, Any], adapter: TrackerAdapter, folder: Path) -> dict[str, Any]:
+def _judged(kept: _Kept, thread: dict[str, Any], adapter: Store, folder: Path) -> dict[str, Any]:
     """What the thread says of this save. The copy goes only when the comment stands alone and whole."""
     ours = _ours(kept, thread["comments"], adapter)
     ids = {comment["id"] for comment in ours}

@@ -14,7 +14,7 @@ import threading
 
 import pytest
 
-from sy_tools import server
+from sy_tools import report_ledger, server
 from sy_tools.tests.test_report_ledger import FIRST
 from sy_tools.tests.test_server import (
     BAIL_AGENT,
@@ -932,7 +932,7 @@ async def test_a_ledger_snapshot_survives_the_round_trip(monkeypatch, board, new
     fake = _install(monkeypatch, _json(view), _json(_items()), (0, COMMENT_URL, ""))
     await server.report_ledger("7", "The plan.", {"phase": "PLAN"})
 
-    posted = server._ledger_snapshot(fake.calls[-1][-1])
+    posted = report_ledger.snapshot(fake.calls[-1][-1])
     assert posted is not None, fake.calls[-1]
     assert posted.model_dump(by_alias=True) == {"schema": "shipyard.report_ledger.v1", **FIRST, "phase": "PLAN"}
 

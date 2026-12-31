@@ -1,0 +1,1009 @@
+"""The `shipyard.record.v1` record at the end of a handover comment: its shape, how it is written, how it is read.
+
+A handover is one tracker comment. Its first line is a heading that code writes, then comes text for a person, then
+the collapsed half for the next step, and last one fenced JSON block that holds the same facts as data. This module
+owns the record's shape and nothing around it: no tracker, no configuration and no file.
+
+Writing is strict: `draft` and `new_record` raise one `ValueError` that names every fault. Reading never raises on
+what a comment holds: `parse` and `index` answer with a state, and a reader that cannot use the data has the text.
+"""
+
+from __future__ import annotations
+
+from collections import defaultdict
+from collections.abc import Callable, Iterable, Mapping
+from dataclasses import dataclass, field, replace
+from datetime import UTC, datetime
+import json
+import re
+from typing import Annotated, Any, Literal, NamedTuple
+import unicodedata
+
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    Field,
+    GetCoreSchemaHandler,
+    GetJsonSchemaHandler,
+    SerializeAsAny,
+    StrictInt,
+    StringConstraints,
+    ValidationError,
+    ValidationInfo,
+)
+from pydantic_core import CoreSchema, PydanticCustomError, core_schema
+import yaml
+
+SCHEMA_ID = "shipyard.record.v1"
+"""The `schema` value that makes a fenced JSON block a record of this shape."""
+
+
+# --- Fenced blocks in a comment -------------------------------------------------------------------------------------
+
+SWALLOWS_BELOW = re.compile(
+    r"^[ \t]*(?:<(?:!|\?|pre\b|script\b|style\b|textarea\b)|(?:(?:[-*+]|\d+[.)])[ \t]+)+(?:`{3}|~{3})|~{3}.*`)",
+    re.MULTILINE | re.IGNORECASE,
+)
+"""A line that opens unending HTML, a fence behind a list marker, or a `~~~` fence holding a backtick."""
+
+_FENCE = re.compile(r"( {0,3})(`{3,}(?=[^`]*$)|~{3,})(.*)")
+"""A code fence line as Markdown reads it: its indent, marker, then the rest."""
+
+
+class _Block(NamedTuple):
+    first: int
+    """The index of the opening fence's line."""
+    last: int
+    """The index of the closing fence's line, or of the text's last line when nothing closes the block."""
+    text: str
+    closed: bool
+
+
+def _lf(text: str) -> str:
+    # A comment edited in a browser comes back with CRLF line ends.
+    return text.replace("\r\n", "\n")
+
+
+def _blocks(lines: list[str]) -> list[_Block]:
+    found: list[_Block] = []
+    indent = marker = ""
+    first = 0
+    for at, line in enumerate(lines):
+        fence = _FENCE.fullmatch(line)
+        if not fence:
+            continue
+        if not marker:
+            indent, marker, first = fence[1], fence[2], at
+        elif fence[1] >= indent and fence[2].startswith(marker) and not fence[3].strip():
+            found.append(_Block(first, at, "\n".join(lines[first + 1 : at]), True))
+            marker = ""
+    if marker:
+        found.append(_Block(first, len(lines) - 1, "\n".join(lines[first + 1 :]), False))
+    return found
+
+
+def blocks(body: str) -> list[str]:
+    """What each closed fenced block of `body` holds, in order. A fence shown inside a longer one opens none."""
+    return [block.text for block in _blocks(_lf(body).split("\n")) if block.closed]
+
+
+def as_json(text: str) -> object:
+    """`text` parsed as JSON, or None when it is not JSON at all (a shell sample, prose)."""
+    try:
+        return json.loads(text)
+    # `json.loads` fails three ways and only one is a `JSONDecodeError` (itself a `ValueError`): an integer
+    # literal past `sys.int_info.str_digits_check_threshold` raises a bare `ValueError`, and nesting deeper
+    # than the decoder's recursive descent raises `RecursionError`. Catching only the decode error let a
+    # body pick which uncaught exception escaped the tool.
+    except (ValueError, RecursionError):
+        return None
+
+
+def _unique(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    made = dict(pairs)
+    if len(made) != len(pairs):
+        raise ValueError("a key stands twice")
+    return made
+
+
+def _no_constant(name: str) -> None:
+    raise ValueError(f"{name} is not JSON")
+
+
+def _exact_json(text: str) -> object:
+    """As `as_json`, and None also for a repeated key or `NaN`, which no record holds and a parser would hide."""
+    try:
+        return json.loads(text, object_pairs_hook=_unique, parse_constant=_no_constant)
+    except (ValueError, RecursionError):
+        return None
+
+
+# --- The types a field may have -------------------------------------------------------------------------------------
+
+
+def _cleaned(value: str, info: ValidationInfo) -> str:
+    return info.context(value) if info.context else value
+
+
+Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1), AfterValidator(_cleaned)]
+"""Free text, passed through the validation context when that is set: a writer's `clean`."""
+
+
+class Strict(BaseModel):
+    """A model that refuses a field it does not know."""
+
+    model_config = ConfigDict(extra="forbid")
+
+
+@dataclass(frozen=True)
+class _Shape:
+    """What a text value must look like: `fits` checks it, and `says` names it in a fault and in `form_text`."""
+
+    fits: Callable[[str], object]
+    says: str
+
+    def _check(self, value: str) -> str:
+        if not self.fits(value):
+            raise PydanticCustomError("shape", "must be {says}", {"says": self.says})
+        return value
+
+    def __get_pydantic_core_schema__(self, source: Any, handler: GetCoreSchemaHandler) -> CoreSchema:
+        return core_schema.no_info_after_validator_function(self._check, handler(source))
+
+    def __get_pydantic_json_schema__(self, schema: CoreSchema, handler: GetJsonSchemaHandler) -> dict[str, Any]:
+        return {**handler(schema), "format": self.says}
+
+
+def _name_like(value: str) -> bool:
+    kinds = [unicodedata.category(char)[0] for char in value]
+    return "L" in kinds and all(kind in "LMN" or char in " .,'-" for char, kind in zip(value, kinds, strict=True))
+
+
+Line = Annotated[Text, _Shape(re.compile(r"[^\x00-\x08\x0a-\x1f\x7f-\x9f\u2028\u2029]+").fullmatch, "one line of text")]
+Token = Annotated[Text, _Shape(re.compile(r"[^\s`\x00-\x1f\x7f-\x9f]+").fullmatch, "one word without a back-tick")]
+Id = Annotated[
+    Text,
+    _Shape(
+        re.compile(r"#?[^\W_](?:[\w./:#-]*[^\W_])?").fullmatch,
+        "an id of letters, digits and `._/:#-` that ends in a letter or digit",
+    ),
+]
+Approach = Annotated[Text, _Shape(re.compile(r"[\w.:-]+").fullmatch, "an approach id of letters, digits and `._:-`")]
+Sha = Annotated[Text, _Shape(re.compile(r"[0-9a-f]{40}").fullmatch, "a full commit SHA of 40 lower-case hex digits")]
+Person = Annotated[Text, _Shape(_name_like, "one person's name of letters, digits, spaces and `.,'-`")]
+Version = Annotated[StrictInt, Field(ge=1)]
+
+
+# --- The record -----------------------------------------------------------------------------------------------------
+
+
+class Replaced(Strict):
+    version: Version
+    comment: Line
+
+
+class Approved(Strict):
+    by: Person
+    at: Line
+
+
+class Source(Strict):
+    what: Line = Field(description="What the record came from, such as `room answers` or `bail`")
+    ref: Line = Field(description="Its id, link or version")
+
+
+class Record(Strict):
+    """One record. `body` holds its kind's own fields, as that kind's model."""
+
+    schema_id: Literal["shipyard.record.v1"] = Field(alias="schema")
+    kind: Line
+    form: Version
+    on: Line
+    """What it was written for, as the tracker names it: a ticket or a pull request."""
+    name: Id | None
+    """Which one it is, for a kind that one ticket holds several of."""
+    version: Version | None
+    replaces: list[Replaced]
+    program: Line
+    """The Shipyard version that wrote it."""
+    for_: Line | None = Field(alias="for")
+    """The person it was written for."""
+    approved: Approved | None
+    """Who approved it, as the agent reports. It is no permission."""
+    sources: list[Source]
+    write: Id
+    """An id for this one save, so that one save posted twice is one record."""
+    body: SerializeAsAny[BaseModel]
+
+
+def _inline(text: str) -> str:
+    """`text` with each word that Markdown would change in back-ticks; what is in back-ticks already stays."""
+    parts = re.split(r"(?<!`)((`+)(?!`).+?(?<!`)\2(?!`))", text)
+    # `re.split` gives plain text, a code span, that span's marker, and so on.
+    return "".join(
+        re.sub(r"\S+", _word, part) if at % 3 == 0 else part if at % 3 == 1 else "" for at, part in enumerate(parts)
+    )
+
+
+def _word(match: re.Match[str]) -> str:
+    word = match[0]
+    if not re.search(r"[`_*<>\[\]\\~]", word):
+        return word
+    lead = re.match(r"[(\"']*", word)
+    tail = re.search(r"[)\"',;:.!?]*$", word)
+    start, end = lead.end() if lead else 0, tail.start() if tail else len(word)
+    return word[:start] + _code(word[start:end]) + word[end:]
+
+
+def _code(text: str) -> str:
+    """`text` as a code span, which a rich-text tracker gives back unchanged."""
+    marker = "`" * (max((len(run) for run in re.findall(r"`+", text)), default=0) + 1)
+    pad = " " if text.startswith("`") or text.endswith("`") else ""
+    return f"{marker}{pad}{text}{pad}{marker}"
+
+
+def _bullet(label: str, value: str) -> str:
+    return f"- {label}: {value}"
+
+
+# --- Execution plan -------------------------------------------------------------------------------------------------
+
+
+class Reference(Strict):
+    branch: Token
+    sha: Sha
+
+
+class Check(Strict):
+    id: Id = Field(description="Its id in the plan, such as `AC1`; each stands once")
+    kind: Literal["scenario", "metric", "reference", "pipeline", "obligation"] = Field(
+        description="`obligation` for a verification obligation, else how the acceptance criterion is judged"
+    )
+    lens: Line | None = Field(default=None, description="The risk lens; for an `obligation`, and only there")
+    check: Line = Field(description="The claim that must hold")
+    evidence: Line = Field(description="What will show it: the test, the command or the comparison, by name")
+
+
+class Profile(Strict):
+    start: Token = Field(description="START's model")
+    build: Token = Field(description="BUILD's model")
+    gate: Token = Field(description="GATE's model")
+    effort: Token = Field(description="The effort tier")
+
+
+class SpecBody(Strict):
+    """The parts of an execution plan that a later step acts on; the rest of the plan is text."""
+
+    plan_base_sha: Sha = Field(description="The inspected base commit")
+    resolves_bail: Id | None = Field(description="The id of the bail this version answers, or null")
+    carried_fixes: list[Line] = Field(description="Finding ids from that bail's parked dispositions; [] for none")
+    standards_exceptions: list[Line] = Field(
+        description="Each shape the plan mandates that a standards rule would reject: rule, shape, and the reason "
+        "the rule's own exception terms accept; [] for none"
+    )
+    docs: list[Line] = Field(description="Docs that must change with the code; [] for none")
+    visual_debug: list[Line] = Field(description="What must be looked at, and how; [] for none")
+    pre_gate_checkpoint: Literal["none", "draft PR", "running preview"] = Field(
+        description="Where a person looks before GATE"
+    )
+    reviewer_orientation: Line | None = Field(
+        description="One sentence for the repository's own reviewer on what this is really about, or null"
+    )
+    reference: Reference | None = Field(description="The MVP commit the Task ports from by hand, or null")
+    checks: Annotated[list[Check], Field(min_length=1)] = Field(
+        description="Every verification obligation and acceptance criterion"
+    )
+    approach: Approach = Field(default="spec", description="`mvp` when the Task carries a `# MVP reference` comment")
+    profile: Profile = Field(description="The model of each phase, and the effort")
+
+
+def _spec_faults(fields: Mapping[str, Any]) -> list[str]:
+    """What is wrong between checks. It takes the raw fields, so these are named beside each field's own fault."""
+    checks = fields.get("checks")
+    faults: list[str] = []
+    seen: set[str] = set()
+    for at, check in enumerate(checks if isinstance(checks, list) else []):
+        if not isinstance(check, Mapping):
+            continue
+        name = check.get("id")
+        if isinstance(name, str) and name.strip():
+            if name.strip() in seen:
+                faults.append(f"checks.{at}.id: `{_shown(name.strip())}` stands on an earlier check")
+            seen.add(name.strip())
+        obligation = check.get("kind") == "obligation"
+        if obligation and check.get("lens") is None:
+            faults.append(f"checks.{at}.lens: an obligation names its lens")
+        elif check.get("lens") is not None and isinstance(check.get("kind"), str) and not obligation:
+            faults.append(f"checks.{at}.lens: only an obligation has a lens")
+    return faults
+
+
+def _spec_printed(body: SpecBody) -> str:
+    def listed(values: list[str], separator: str) -> str:
+        return separator.join(map(_inline, values)) or "none"
+
+    top = [
+        _bullet("plan base", f"`PLAN_BASE_SHA` {_code(body.plan_base_sha)}"),
+        # First of all text that could hold the same words: ship greps the file for the first line that has them.
+        _bullet("resolves bail", _code(body.resolves_bail) if body.resolves_bail else "none"),
+        _bullet("carried fixes", listed(body.carried_fixes, ", ")),
+        _bullet("standards exceptions", listed(body.standards_exceptions, "; ")),
+        _bullet("docs requiring updates", listed(body.docs, "; ")),
+        _bullet("visual-debug obligations", listed(body.visual_debug, "; ")),
+        _bullet("pre-gate checkpoint", body.pre_gate_checkpoint),
+    ]
+    if body.reviewer_orientation:
+        top.append(_bullet("reviewer orientation", _inline(body.reviewer_orientation)))
+    if body.reference:
+        top.append(_bullet("reference", _code(f"{body.reference.branch}@{body.reference.sha}")))
+
+    def flow(*values: str | None) -> str:
+        return " → ".join(_inline(value) for value in values if value)
+
+    obligations = [
+        f"- {_inline(c.id)}: {flow(c.lens, c.check, c.evidence)}" for c in body.checks if c.kind == "obligation"
+    ]
+    criteria = [
+        f"- {_inline(c.id)} ({c.kind}): {flow(c.check, c.evidence)}" for c in body.checks if c.kind != "obligation"
+    ]
+    parts = ["\n".join(top)]
+    for title, lines in (("verification obligations", obligations), ("tests and acceptance criteria", criteria)):
+        parts.append(f"{title}:\n\n" + "\n".join(lines) if lines else f"{title}: none")
+    return "\n\n".join(parts)
+
+
+def _spec_lines(body: SpecBody) -> list[str]:
+    return [f"Approach: {body.approach}"]
+
+
+def _spec_closing(body: SpecBody, on: str) -> list[str]:
+    profile = body.profile
+    # The approach again: the builder writes it into the PR and sees only this half.
+    return [
+        *_spec_lines(body),
+        f"/sy:ship {_inline(on)}",
+        f"START {_inline(profile.start)} / BUILD {_inline(profile.build)} / GATE {_inline(profile.gate)}"
+        f" / effort {_inline(profile.effort)}",
+    ]
+
+
+# --- Bail to spec ---------------------------------------------------------------------------------------------------
+
+
+class BailBody(Strict):
+    """Why a run stopped and what the next plan version must decide. Every field is given: `[]` or null for nothing."""
+
+    id: Id = Field(description="`<task>-v<plan_version>-<phase>-r<gate round, or 0>`")
+    kind: Literal[
+        "plan-contract", "false-premise", "owner-respec", "recurrence", "blocker-closed", "threshold", "pregate-respec"
+    ]
+    phase: Literal["START", "BUILD", "GATE", "parent"]
+    plan_version: Version = Field(description="The plan version that was invalidated")
+    reason: Line = Field(description="One sentence: what is wrong with the plan, not what the run did")
+    invalidates: list[Line] = Field(
+        description="Plan steps, invariants or acceptance criteria, by the plan's own labels"
+    )
+    findings: list[Line] = Field(description="Each finding's id and `root_cause_key`")
+    owner_options: list[Line] = Field(
+        description="The options the worker or triage listed, with the owner's steer if one was given"
+    )
+    anchors: list[Line] = Field(description="The return's ANCHORS")
+    pending_fixes: Line | None = Field(
+        description="The bailing round's dispositions file path(s), whose accepted fixes were not applied, or null"
+    )
+    verdict: Line | None = Field(description="Verdict file path(s), or null")
+    branch: Token | None = Field(description="Null when no branch exists yet")
+    pr: Version | None = Field(description="The PR's number, or null")
+    head_sha: Sha | None = Field(
+        description="`git rev-parse HEAD` in the recorded build worktree, pushed first when unpushed; null only when "
+        "no branch exists"
+    )
+
+
+def _bail_printed(body: BailBody) -> str:
+    # One endless line for each value: YAML would fold a long one over lines that no fence is safe from.
+    text = yaml.safe_dump(
+        {"bail": body.model_dump()}, sort_keys=False, allow_unicode=True, width=10**9, default_flow_style=None
+    )
+    return f"```yaml\n{text.strip()}\n```"
+
+
+# --- The kinds ------------------------------------------------------------------------------------------------------
+
+
+class Mark(NamedTuple):
+    """What a heading says of its record: the version, or the name, or neither."""
+
+    version: int | None = None
+    name: str | None = None
+
+    def __str__(self) -> str:
+        parts = [f"v{self.version}" if self.version is not None else "", _shown(self.name) if self.name else ""]
+        return " ".join(part for part in parts if part)
+
+
+def _no_lines(body: Any) -> list[str]:
+    return []
+
+
+def _no_closing(body: Any, on: str) -> list[str]:
+    return []
+
+
+def _no_faults(fields: Mapping[str, Any]) -> list[str]:
+    return []
+
+
+@dataclass(frozen=True)
+class Kind:
+    """One kind of record: the fields it holds, the heading it stands under, and the text code prints from it."""
+
+    name: str
+    model: type[BaseModel]
+    title: str
+    """The heading, with `{version}` or `{name}` where they stand."""
+    strict: re.Pattern[str]
+    """The whole heading line. Its groups are `version` and `name`, where the kind has them."""
+    loose: re.Pattern[str]
+    """How any heading of this kind opens, at any level and with anything after, such as `v3 (continued)`."""
+    printed: Callable[[Any], str]
+    """The body as the readable text that opens the collapsed half."""
+    lines: Callable[[Any], list[str]] = _no_lines
+    """The body's own paragraphs in the open part, under the heading."""
+    closing: Callable[[Any, str], list[str]] = _no_closing
+    """The paragraphs after the agent's own text, from the body and `on`."""
+    faults: Callable[[Mapping[str, Any]], list[str]] = _no_faults
+    """What is wrong between fields, from the raw fields."""
+    named: Callable[[Any], str | None] = lambda body: None
+    """The record's name, from the body."""
+    form: int = 1
+    """The newest form this Shipyard knows. It rises when an older one could no longer read the body right."""
+    versioned: bool = False
+    approvable: bool = False
+
+    def heading(self, version: int | None = None, name: str | None = None) -> str:
+        return self.title.format(version=version, name=name)
+
+    def match(self, line: str) -> Mark | None:
+        """What `line` says when it is this kind's whole heading, else None."""
+        return self._mark(self.strict.fullmatch(_unescaped(line)))
+
+    def opens(self, line: str) -> Mark | None:
+        """As `match`, for any heading that only opens like this kind's."""
+        return self._mark(self.loose.match(_unescaped(line)))
+
+    def _mark(self, found: re.Match[str] | None) -> Mark | None:
+        if found is None:
+            return None
+        groups = found.groupdict()
+        try:
+            return Mark(int(groups["version"]) if groups.get("version") else None, groups.get("name"))
+        except ValueError:  # more digits than `int` takes: no version that anybody wrote
+            return None
+
+
+KINDS: dict[str, Kind] = {
+    kind.name: kind
+    for kind in (
+        Kind(
+            name="spec",
+            model=SpecBody,
+            title="# Execution Plan v{version}",
+            strict=re.compile(r"#[ \t]+Execution Plan v(?P<version>\d+)[ \t]*"),
+            loose=re.compile(r"#{1,6}[ \t]+Execution Plan v(?P<version>\d+)"),
+            printed=_spec_printed,
+            lines=_spec_lines,
+            closing=_spec_closing,
+            faults=_spec_faults,
+            versioned=True,
+            approvable=True,
+        ),
+        Kind(
+            name="bail",
+            model=BailBody,
+            title="# Bail to spec — {name}",
+            strict=re.compile(r"#[ \t]+Bail to spec[ \t]+[—\u2013-][ \t]+`?(?P<name>[^\s`]+)`?[ \t]*"),
+            loose=re.compile(r"#{1,6}[ \t]+Bail to spec\b"),
+            printed=_bail_printed,
+            named=lambda body: body.id,
+        ),
+    )
+}
+
+
+def _unescaped(line: str) -> str:
+    """A heading line without the back-slashes a rich-text tracker adds; an escaped `#` stays, as it is no heading."""
+    return re.sub(r"\\([!-/:-@\[-`{-~])", r"\1", line) if line.startswith("#") else line
+
+
+def _first_line(body: str) -> str:
+    return body.lstrip().split("\n", 1)[0].rstrip("\r")
+
+
+def _shown(value: object) -> str:
+    """A value from outside, safe to put in a message: one short line, with anything odd escaped."""
+    text = str(value)
+    clipped = text[:80] + "…" if len(text) > 80 else text
+    return clipped if clipped.isprintable() else ascii(clipped)
+
+
+# --- Writing --------------------------------------------------------------------------------------------------------
+
+
+class Draft(Strict):
+    """What a caller gives to save a record, checked: the `record` argument."""
+
+    kind: str
+    fields: SerializeAsAny[BaseModel]
+    base_version: Version | None = Field(
+        default=None, description="The version you read and build on, or null when the ticket has none"
+    )
+    approved_by: Person | None = Field(
+        default=None, description="Who approved it, when a person did in this session; else null"
+    )
+    sources: list[Source] = Field(default=[], description="The records and answers it came from")
+
+    @property
+    def version(self) -> int | None:
+        """The version this save makes, or None for a kind without one."""
+        return (self.base_version or 0) + 1 if KINDS[self.kind].versioned else None
+
+    @property
+    def name(self) -> str | None:
+        return KINDS[self.kind].named(self.fields)
+
+
+class _Unread(BaseModel):
+    """Stands in for a body with faults of its own, so that the fields around it are checked too."""
+
+
+def _validated[M: BaseModel](
+    model: type[M], data: object, *, at: str = "", clean: Callable[[str], str] | None = None, reading: bool = False
+) -> tuple[M | None, list[str]]:
+    """`data` as `model`, or None and every fault, each under its path below `at`."""
+    try:
+        return model.model_validate(data, context=clean, extra="ignore" if reading else "forbid", by_alias=True), []
+    except ValidationError as exc:
+        plain = {"missing": "is missing", "extra_forbidden": "is not a field of this form"}
+        return None, [
+            f"{at}{'.'.join(_shown(part) for part in error['loc'])}".rstrip(".")
+            + f": {plain.get(error['type'], error['msg'])}"
+            for error in exc.errors(include_url=False, include_input=False, include_context=False)
+        ]
+
+
+def _body(
+    kind: Kind, fields: object, *, at: str, clean: Callable[[str], str] | None = None, reading: bool = False
+) -> tuple[BaseModel | None, list[str]]:
+    body, faults = _validated(kind.model, fields, at=at, clean=clean, reading=reading)
+    if isinstance(fields, Mapping):
+        faults += [at + fault for fault in kind.faults(fields)]
+    return (None if faults else body), faults
+
+
+def _known(kind: str) -> Kind:
+    if kind not in KINDS:
+        raise ValueError(f"kind: must be one of {', '.join(KINDS)}")
+    return KINDS[kind]
+
+
+def draft(given: object, clean: Callable[[str], str]) -> Draft:
+    """The caller's `{kind, fields, base_version, approved_by, sources}`, with `clean` applied to each text value.
+
+    Raises one `ValueError` that names every fault, each with the path of its field.
+    """
+    if not isinstance(given, Mapping):
+        raise ValueError("record: must be an object with `kind` and `fields`")
+    name = given.get("kind")
+    kind = KINDS.get(name) if isinstance(name, str) else None
+    faults = [] if kind else [f"kind: must be one of {', '.join(KINDS)}"]
+    body: BaseModel | None = None
+    if kind:
+        body, faults = _body(kind, given.get("fields", {}), at="fields.", clean=clean)
+        if not kind.versioned and given.get("base_version") is not None:
+            faults.append(f"base_version: a {kind.name} has no version, so leave it out")
+        if not kind.approvable and given.get("approved_by") is not None:
+            faults.append(f"approved_by: a {kind.name} is not approved by anybody, so leave it out")
+    around = {**given, "kind": kind.name if kind else "", "fields": body or _Unread()}
+    made, more = _validated(Draft, around, clean=clean)
+    if made is None or faults:
+        raise ValueError("; ".join(faults + more))
+    return made
+
+
+def new_record(
+    checked: Draft,
+    *,
+    on: str,
+    write: str,
+    program: str,
+    for_: str | None,
+    approved_at: str,
+    replaces: Iterable[Mapping[str, Any]] = (),
+) -> Record:
+    """The record that `checked` becomes, with what only the writer knows.
+
+    `on` is the tracker's own reference, `write` an id no other save has, and `replaces` one `{version, comment}` for
+    each comment at the base version. Raises `ValueError` naming every fault.
+    """
+    data = {
+        "schema": SCHEMA_ID,
+        "kind": checked.kind,
+        "form": KINDS[checked.kind].form,
+        "on": on,
+        "name": checked.name,
+        "version": checked.version,
+        "replaces": list(replaces),
+        "program": program,
+        "for": for_,
+        "approved": {"by": checked.approved_by, "at": approved_at} if checked.approved_by else None,
+        "sources": [source.model_dump() for source in checked.sources],
+        "write": write,
+        "body": checked.fields,
+    }
+    record, faults = _validated(Record, data)
+    if record is None:
+        raise ValueError("; ".join(faults))
+    return record
+
+
+def without_heading(human: str, kind: str, version: int | None = None, name: str | None = None) -> str:
+    """`human` without a first line that repeats the heading code writes for this record.
+
+    Raises `ValueError` when it opens with another heading of the kind: the text was written for another record.
+    """
+    owner = _known(kind)
+    text = human.strip()
+    line, _, rest = text.partition("\n")
+    if owner.match(line.rstrip("\r")) == Mark(version, name):
+        return rest.strip()
+    if owner.opens(line) is not None:
+        raise ValueError(
+            f"human: opens with {_shown(line.strip())}, and this record's heading is {owner.heading(version, name)}. "
+            "Code writes the heading: take that line out, and check that the text is this record's"
+        )
+    return text
+
+
+class Halves(NamedTuple):
+    """A comment's two parts, for the caller that writes the boundary between them."""
+
+    human: str
+    agent_detail: str
+
+
+def compose(record: Record, human: str, agent_detail: str) -> Halves:
+    """The whole comment's text around the caller's own: the heading and its lines, the printed fields, the data block.
+
+    `agent_detail` may be empty. The data block ends the second half. Raises `ValueError` when `human` is empty or
+    opens with another heading of the kind.
+    """
+    kind = KINDS[record.kind]
+    text = without_heading(human, record.kind, record.version, record.name)
+    if not text:
+        raise ValueError("human: is empty, and a person reads this part")
+    # Each its own paragraph: a rich-text tracker joins plain lines that follow each other.
+    top = [kind.heading(record.version, record.name)]
+    replaced = sorted({entry.version for entry in record.replaces})
+    if replaced:
+        top.append(f"Supersedes: {', '.join(f'v{version}' for version in replaced)}")
+    top += kind.lines(record.body)
+    if record.approved:
+        top.append(f"Approved by {record.approved.by}, as the agent reports.")
+    half = [kind.printed(record.body), agent_detail.strip(), *kind.closing(record.body, record.on), block(record)]
+    return Halves("\n\n".join([*top, text]), "\n\n".join(part for part in half if part))
+
+
+def block(record: Record) -> str:
+    """`record` as the fenced JSON block that a comment ends with."""
+    data = json.dumps(record.model_dump(by_alias=True), ensure_ascii=False, indent=2)
+    # In JSON a `<` stands only inside a string, and there no tag of the comment may be opened or closed.
+    return f"```json\n{data.replace('<', r'\u003c')}\n```"
+
+
+def form_text(kind: str) -> str:
+    """A kind's form for the agent that fills it: the heading code writes, then each field of `record`.
+
+    Raises `ValueError` for a kind that does not exist.
+    """
+    owner = _known(kind)
+    around = Draft.model_json_schema()
+    unused = {"kind", "fields"}
+    if not owner.versioned:
+        unused.add("base_version")
+    if not owner.approvable:
+        unused.add("approved_by")
+    around["properties"] = {name: prop for name, prop in around["properties"].items() if name not in unused}
+    fields = owner.model.model_json_schema()
+    return "\n".join(
+        [
+            f"Heading, which code writes: {owner.title.format(version='<N>', name='<id>')}",
+            f'record: {{"kind": "{owner.name}", "fields": {{…}}, …}}',
+            "",
+            "In `fields`:",
+            *_form_lines(fields, fields.get("$defs", {})),
+            "",
+            "Beside `fields`:",
+            *_form_lines(around, around.get("$defs", {})),
+        ]
+    )
+
+
+def _form_lines(schema: Mapping[str, Any], defs: Mapping[str, Any], depth: int = 0) -> list[str]:
+    lines = []
+    for name, prop in schema["properties"].items():
+        need = "required" if name in schema.get("required", []) else f"default {json.dumps(prop.get('default'))}"
+        nested: list[str] = []
+        says = _form_type(prop, nested)
+        described = f": {prop['description']}" if "description" in prop else ""
+        lines.append(f"{'  ' * depth}- `{name}` ({says}; {need}){described}")
+        for ref in nested:
+            lines += _form_lines(defs[ref], defs, depth + 1)
+    return lines
+
+
+def _form_type(prop: Mapping[str, Any], nested: list[str]) -> str:
+    """How a field's type reads; the name of each model in it goes into `nested`."""
+    if "$ref" in prop:
+        nested.append(prop["$ref"].rsplit("/", 1)[1])
+        return "object"
+    if "anyOf" in prop:
+        return ", or ".join(_form_type(option, nested) for option in prop["anyOf"])
+    if "enum" in prop:
+        return " | ".join(json.dumps(value) for value in prop["enum"])
+    if prop["type"] == "array":
+        return f"list, each {_form_type(prop['items'], nested)}"
+    return prop.get("format") or {"string": "text", "integer": "whole number"}.get(prop["type"], prop["type"])
+
+
+# --- Reading --------------------------------------------------------------------------------------------------------
+
+State = Literal["checked", "old", "copied", "broken", "newer", "clash"]
+
+
+@dataclass(frozen=True)
+class Found:
+    """A comment that stands under a known heading, and what its data is worth. Ask `usable` before using `record`."""
+
+    kind: str
+    version: int | None
+    name: str | None
+    """The version and the name as the heading gives them."""
+    state: State
+    """`checked`: the data fits. `old`: no data, the form before records. `copied`: the data is another record's.
+    `broken`: the data does not fit. `newer`: from a newer Shipyard. `clash`: the version stands more than once."""
+    warning: str | None = None
+    record: Record | None = field(default=None, repr=False)
+    """The data, when it fits its form, in whatever state."""
+    write: str | None = None
+    """The save that the data names, also when the rest of it could not be read."""
+    edited: bool | None = None
+    """Whether the comment was changed after it was posted; None when the tracker does not say."""
+    comment: str = ""
+    author: str = ""
+    created: str = ""
+
+
+def usable(found: Found) -> bool:
+    """Whether the record's data counts. In every other case the reader works from the comment's text."""
+    return found.state == "checked" and found.edited is not True
+
+
+def parse(body: str) -> Found | None:
+    """What the comment `body` is by itself, or None when it does not open with a known heading.
+
+    Its data is the last fenced block that names this schema, so an older record quoted above it does not count.
+    """
+    line = _first_line(body)
+    for kind in KINDS.values():
+        mark = kind.match(line)
+        if mark is not None:
+            return _read(kind, mark, _lf(body))
+    return None
+
+
+def _read(kind: Kind, mark: Mark, body: str) -> Found:
+    data = _data(_blocks(body.split("\n")))
+    if data is None:
+        return Found(kind.name, *mark, state="old")
+    write = data.get("write")
+    found = Found(kind.name, *mark, state="broken", write=write if isinstance(write, str) and write else None)
+    form, owner = data.get("form"), data.get("kind")
+    if not data:
+        return replace(found, warning="its data block is damaged or cut: read its text")
+    if isinstance(owner, str) and owner != kind.name:
+        return replace(found, state="copied", warning=f"its data is a {_shown(owner)}'s, under this heading")
+    if type(form) is int and form > kind.form:
+        return replace(
+            found,
+            state="newer",
+            warning=f"written in form {_shown(form)}, and this Shipyard knows form {kind.form}: read its text, and "
+            "update Shipyard",
+        )
+    record, faults = _fitting(kind, data)
+    if record is None:
+        named = "; ".join(faults[:3]) + (f"; and {len(faults) - 3} more" if len(faults) > 3 else "")
+        return replace(found, warning=f"its data does not fit the form of a {kind.name}: {named}. Read its text")
+    written = Mark(record.version, record.name)
+    if written != mark:
+        return replace(
+            found, state="copied", record=record, warning=f"its data is that of {written}, under the heading of {mark}"
+        )
+    return replace(found, state="checked", record=record)
+
+
+def _named(block: _Block) -> dict[str, Any] | None:
+    """The record data in a block: empty when it names the schema but cannot be read, None when it does not name it."""
+    parsed = _exact_json(block.text) if block.closed else None
+    if isinstance(parsed, dict):
+        return parsed if parsed.get("schema") == SCHEMA_ID else None
+    # A JSON object only: a longer fence that shows a whole comment names the schema too, and is no damaged block.
+    return {} if block.text.lstrip().startswith("{") and SCHEMA_ID in block.text else None
+
+
+def _data(found: list[_Block]) -> dict[str, Any] | None:
+    return next((data for data in map(_named, reversed(found)) if data is not None), None)
+
+
+def _fitting(kind: Kind, data: Mapping[str, Any]) -> tuple[Record | None, list[str]]:
+    """The record that `data` holds, or None and every fault."""
+    body, faults = _body(kind, data.get("body"), at="body.", reading=True)
+    record, more = _validated(Record, {**data, "body": body or _Unread()}, reading=True)
+    faults += more
+    if record and body:
+        if (record.version is not None) != kind.versioned:
+            faults.append(f"version: a {kind.name} has {'a' if kind.versioned else 'no'} version")
+        if record.name != kind.named(body):
+            faults.append("name: is not the one in the body")
+        if record.approved and not kind.approvable:
+            faults.append(f"approved: a {kind.name} is not approved by anybody")
+    return (None if faults else record), faults
+
+
+def without_block(half: str) -> str:
+    """`half` without its last fenced block, when that block is a record that fits; else `half` as it came.
+
+    It does not ask whose record it is: call it for a comment whose state you know.
+    """
+    lines = _lf(half).split("\n")
+    closed = [block for block in _blocks(lines) if block.closed]
+    data = _named(closed[-1]) if closed else None
+    kind = KINDS.get(data["kind"]) if data and isinstance(data.get("kind"), str) else None
+    if not data or not kind or _fitting(kind, data)[0] is None:
+        return half
+    parts = ("\n".join(lines[: closed[-1].first]).rstrip(), "\n".join(lines[closed[-1].last + 1 :]).lstrip("\n"))
+    return "\n\n".join(part for part in parts if part.strip())
+
+
+Comment = Mapping[str, Any]
+"""A comment as a tracker adapter gives it: `id`, `author`, `created`, `body`, and `edited` where it is known."""
+
+
+def _text(comment: Comment, key: str) -> str:
+    value = comment.get(key)
+    return "" if value is None else str(value)
+
+
+def _ordered(comments: Iterable[Comment]) -> list[Comment]:
+    """Oldest first, each id once."""
+
+    def age(comment: Comment) -> tuple[bool, float, str, int, str]:
+        created, name = _text(comment, "created"), _text(comment, "id")
+        try:
+            when = datetime.fromisoformat(created)
+            # Compared as moments: one tracker gives one thread's times in more than one offset.
+            seconds = (when if when.tzinfo else when.replace(tzinfo=UTC)).timestamp()
+        except (ValueError, OverflowError):
+            return True, 0.0, created, len(name), name
+        # The length before the id, so that the number 9 comes before 10.
+        return False, seconds, "", len(name), name
+
+    kept: list[Comment] = []
+    seen: set[str] = set()
+    for comment in sorted((c for c in comments if isinstance(c, Mapping)), key=age):
+        name = _text(comment, "id")
+        if name and name in seen:
+            continue
+        seen.add(name)
+        kept.append(comment)
+    return kept
+
+
+@dataclass(frozen=True)
+class Standing:
+    """The highest version of a kind on a ticket, and every comment that opens with it, oldest first."""
+
+    version: int
+    comments: list[Comment]
+
+
+def highest(comments: Iterable[Comment], kind: str) -> Standing | None:
+    """The highest version in any heading that opens like the kind's, a stub such as `v5 (continued)` included.
+
+    None when no comment has one. It asks the heading alone, whatever the data says.
+    """
+    owner = _known(kind)
+    at: dict[int, list[Comment]] = defaultdict(list)
+    for comment in _ordered(comments):
+        mark = owner.opens(_first_line(_text(comment, "body")))
+        if mark and mark.version is not None:
+            at[mark.version].append(comment)
+    return Standing(max(at), at[max(at)]) if at else None
+
+
+def index(comments: Iterable[Comment], on: str) -> list[Found]:
+    """Every record in a ticket's thread, oldest first, judged against the thread and the ticket `on`.
+
+    `comments` come in any order. One save that was posted twice, with the same text, is one record: the oldest.
+    """
+    found: list[Found] = []
+    first: dict[str, tuple[Found, str]] = {}
+    for comment in _ordered(comments):
+        body = _text(comment, "body")
+        read = parse(body)
+        if read is None:
+            continue
+        edited = comment.get("edited")
+        read = replace(
+            read,
+            edited=edited if isinstance(edited, bool) else None,
+            comment=_text(comment, "id"),
+            author=_text(comment, "author"),
+            created=_text(comment, "created"),
+        )
+        text = _lf(body).strip()
+        if read.write and read.write in first:
+            original, whole = first[read.write]
+            if text == whole:
+                continue
+            if read.state == "checked":
+                read = replace(read, state="copied", warning=f"its data was copied from {_who(original)}")
+        elif read.write:
+            first[read.write] = (read, text)
+        if read.state == "checked" and read.record and read.record.on != on:
+            read = replace(
+                read,
+                state="copied",
+                warning=f"written for {_shown(read.record.on)}, this ticket is {_shown(on)}: moved or copied",
+            )
+        found.append(read)
+    clashes = _clashes(found)
+    return [_warned(read, clashes.get((read.kind, read.version))) for read in found]
+
+
+def _who(found: Found) -> str:
+    return f"comment {_shown(found.comment or '(no id)')} by {_shown(found.author or 'an unknown author')}"
+
+
+def _clashes(found: list[Found]) -> dict[tuple[str, int | None], str]:
+    """What to say of each version that stands more than once and that no later record names whole."""
+    at: dict[tuple[str, int | None], list[Found]] = defaultdict(list)
+    for read in found:
+        if KINDS[read.kind].versioned:
+            at[read.kind, read.version].append(read)
+    replaced: dict[tuple[str, int], set[str]] = defaultdict(set)
+    for read in found:
+        if usable(read) and read.record and read.record.version is not None:
+            for entry in read.record.replaces:
+                if entry.version < read.record.version:
+                    replaced[read.kind, entry.version].add(entry.comment)
+    said = {}
+    for (kind, version), reads in at.items():
+        if len(reads) < 2 or {read.comment for read in reads} <= replaced[kind, version or 0]:
+            continue
+        listed = ", ".join(_who(read) for read in reads[:5])
+        more = f" and {len(reads) - 5} more" if len(reads) > 5 else ""
+        said[kind, version] = (
+            f"v{version} stands {len(reads)} times: {listed}{more}. None of them is chosen: agree on one, then save "
+            "the next version on it"
+        )
+    return said
+
+
+def _warned(read: Found, clash: str | None) -> Found:
+    warnings = [clash, read.warning]
+    if read.edited and read.state != "old":
+        warnings.append("edited after it was saved, so its data does not count: read its text")
+    warning = ". ".join(text for text in warnings if text) or None
+    return replace(read, state="clash" if clash else read.state, warning=warning)

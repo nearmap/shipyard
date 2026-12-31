@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import itertools
+import re
 import subprocess
 
 import pytest
@@ -244,10 +246,82 @@ def test_an_accounts_name_goes_beside_a_mark_and_a_branch_can_be_cleaned_without
     assert clean("ana-work /home/bob/x", PLACES.for_branch) == ("ana-work (local path)", 1)
 
 
+def test_a_login_goes_whatever_its_scheme_and_its_password():
+    schemes = ["http", "https", "postgres", "postgresql+asyncpg", "mongodb+srv", "redis", "amqp", "ssh", "smb", "mssql"]
+    hosts = ["db:5432/app", "db.example.com/x", "10.0.0.1:27017,h2:27017/x"]
+    left = []
+    for scheme, user, held, host in itertools.product(schemes, ["app", "", "a@b.example"], ['"{}"', "U={}"], hosts):
+        for char in [*map(chr, range(33, 127)), *"\u00e9\u2013\u2014\u2026\u201c\u00bb\u2192\u4e2d\uff0c"]:
+            for word in (f"Zk{char}Qab", f"{char}ZkQab", f"ZkQab{char}", f"12{char}ZkQab", f"Zk{char}{char}Q@ab"):
+                if scheme.startswith(("http", "ssh")) and word[:3] in ("12/", "12?", "12#"):
+                    continue  # to its client that is a host and its port
+                made = clean(held.format(f"{scheme}://{user}:{word}@{host}"), PLACES)[0]
+                left += [(scheme, word, made)] if re.search("Zk|Q@?ab", made) or host not in made else []
+    assert not left, f"{len(left)} of them, such as {left[:4]}"
+
+
+@pytest.mark.parametrize("held", ["{}", "url={}", "'{}'", "({})", "<{}>", "\u201c{}\u201d", '{{"u":"{}","n":1}}'])
+@pytest.mark.parametrize(
+    "scheme", ["ftp", "ldaps", "nats", "socks5h", "jdbc:mysql", "git+https", "clickhouse+native", ""]
+)
+@pytest.mark.parametrize(
+    "word", ["qR7#vX|kM", "qR7`,vX)kM", "/qR7?vX@kM/", "qR7\u2192vX\u00bb;kM", "\\qR7&vX[kM]", "77/qR7~vX%kM"]
+)
+def test_no_part_of_a_password_stays_whatever_stands_around_its_address(held, scheme, word):
+    made, times = clean("use " + held.format(f"{scheme}://ana:{word}@db:9000/app") + " then", PLACES)
+    assert (made, times) == ("use " + held.format(f"{scheme}://db:9000/app") + " then", 1)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        *(
+            "oci://registry:5000/x@sha256:" + "0a" * 32,
+            "http://api:8080/x@v1.4",
+            "git+https://git.example.com/a.git@v2.0.1",
+        ),
+        *("ws://localhost:9222/x@1", "redis://10.0.0.1:6379/0?x=a@b", "https:\\/\\/m.example.com:8443\\/x@v1"),
+        *("<redis://db:6379>,@bob", "docker run -itu 1000:1000 x", "chown -hu root:root x", "grep -nu one:two"),
+        *("ssh://git@host:22/x@v1", "ssh://git@git.example.com/acme/api.git", "https://host.example.com:8443/x@v1"),
+        *(
+            "http://localhost:3000/@bob",
+            "https://m.example.com/@ana/x",
+            "https://cdn.example.com/react@18.2.0/index.js",
+        ),
+        *("redis://db:6379/0", "s3://bucket/x@y", '{"u":"redis://db:6379","m":"a","x":"@y"}'),
+        *("https://a.example/x,https://b.example/y@2", "key=lambda kv: -sum(kv[1].values()))[:8]"),
+    ],
+)
+def test_an_address_without_a_password_stays(text):
+    assert clean(text, PLACES) == (text, 0)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "curl -sSu bob:hunter22pw x",
+        "curl -U bob:hunter22pw x",
+        "curl --proxy-user bob:hunter22pw x",
+        "PW=hunter22pw",
+        "DBPASS=hunter22pw",
+        "/net/home/bobby/x",
+        "/nas/users/bobby/x",
+    ],
+)
+def test_more_forms_of_a_login_and_a_home_go(text):
+    made = clean(text, PLACES)[0]
+    assert "hunter22pw" not in made and "bobby" not in made
+
+
+def test_a_long_credential_goes_to_its_end():
+    assert clean("token=" + "aZ3x9Q" * 5_000 + " then", PLACES)[0] == "token=(credential) then"
+
+
 SHAPES = ["{}", "https://a.example/x{}", "'/home/a b{}", "password: {} = x"]
 UNITS = [
     *(")", ",", ":", ".", "@", "/", "\\", "-", "=", "~", "`", "x", "\ue000", " A", " a", "a.", "A ", "/a", "\\n", "a@"),
     *("https://a:", "\u201c/home/a ", "token=", "a://", "'/home/a", "-----BEGIN PRIVATE KEY-----", "/home/a B ", "%2F"),
+    *("http://token=a", "/home/", "https://a.example/b,", "redis://a:b,", "x://a:", '"u":"redis://db:1",'),
     *(" - A/", "/srv/scratch/T-1/a ", "password: a ", "token='", "C:\\a b", "/home/a A.bc "),
 ]
 

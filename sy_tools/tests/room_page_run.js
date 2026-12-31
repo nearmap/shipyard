@@ -2,11 +2,14 @@
    Usage: node room_page_run.js <script>..., in the order in which the page loads them, with { store, cached, steps, clipboard }
    as JSON on stdin. As in a browser, a script that is broken does not stop the next one; the last one has to run.
    A step: ['go', address], ['store', store, cached], ['focus', region, name, value, nth], ['click', region, name, value, nth],
-   ['wait', milliseconds], ['press', key], ['type', text], which fills in the search box, or ['fail'].
+   ['wait', milliseconds], ['press', key], ['type', text], which fills in the search box, or ['fail']. On a map also
+   ['node', id], which gives a node the focus as Tab does, ['sign', side], a sign pressed by keyboard, ['drag', x, y] and
+   ['resize', width, height].
    `clipboard` is 'takes', 'refuses', or left out for a browser that has none.
    It prints a list: what the page holds once it is open, then after each step. The window is as wide as a phone, where the
    page draws lists. With `size`, [width, height], it is a wide one with a map of that size: a node is 100 high, or what
-   `heights` says of its id. The styles are not run. */
+   `heights` says of its id. It has no places on the screen (getBoundingClientRect): there a map can still be in motion.
+   The styles are not run. */
 'use strict';
 const fs = require('fs'), vm = require('vm');
 
@@ -25,7 +28,7 @@ class Element {
   focus() { document.activeElement = this; }
   matches() { return false; }
   closest() { return null; }
-  contains() { return false; }
+  contains(other) { return other === this || Object.values(this.controls).flat().includes(other); }
   querySelector() { return null; }
   addEventListener(type, run) { this.listeners[type] = run; }
   scrollIntoView() {}
@@ -33,7 +36,9 @@ class Element {
 
 /* What the map draws on: the nodes in their order, the signs and the lines. */
 class Box extends Element {
-  constructor(tag = 'div') { super('', { localName: tag, nodes: [], parts: {}, classes: new Set(), style: { setProperty() {} }, clientWidth: size?.[0], clientHeight: size?.[1] }); }
+  constructor(tag = 'div') { super('', { localName: tag, nodes: [], parts: {}, classes: new Set(), style: { setProperty() {} }, parentElement: { closest: () => byId.view } }); }
+  get clientWidth() { return size?.[0]; }
+  get clientHeight() { return size?.[1]; }
   get className() { return [...(this.classes || [])].join(' '); }
   set className(text) { this.classes = new Set(text.split(' ').filter(Boolean)); }
   get classList() { const { classes } = this; return { add: name => classes.add(name), remove: name => classes.delete(name), toggle: (name, on) => { if (on) classes.add(name); else classes.delete(name); } }; }
@@ -41,9 +46,18 @@ class Box extends Element {
   get offsetHeight() { return this.classes.has('column') ? 20 : heights[this.dataset.id] || 100; }
   append(node) { this.nodes.push(node); }
   appendChild(node) { return this.parts[`.${node.className}`] = node; }
-  matches(selector) { return selector === '.cut' && this.classes.has('cut'); }
-  querySelectorAll(selector) { return selector === '.node' ? this.nodes : []; }
-  querySelector(selector) { return selector === '.signs' ? this.parts[selector] || null : this.parts[selector] ||= new Box(); }
+  focus() { super.focus(); byId.view.listeners.focusin({ target: this }); }
+  closest(selector) { return selector === '.node' && this.classes.has('node') ? this : null; }
+  matches(selector) { return selector === '.cut' ? this.classes.has('cut') : selector === ':focus-visible'; }
+  setPointerCapture() {}
+  /* The lines, as the markup of .edges holds them. */
+  get lines() { return this.drawn === this.markup ? this.paths : (this.drawn = this.markup, this.paths = [...this.markup.matchAll(/<path data-from="([^"]*)" data-to="([^"]*)"/g)].map(([, from, to]) => Object.assign(new Box('path'), { dataset: { from, to } }))); }
+  querySelectorAll(selector) { return selector === '.node' ? this.nodes : selector === '.edges path' ? this.querySelector('.edges').lines : []; }
+  querySelector(selector) {
+    if (selector === '.signs') return this.parts[selector] || null;
+    const side = /^(?:button|\[data-further="(\w+)"\])$/.exec(selector); // of the signs
+    return !side ? this.parts[selector] ||= new Box() : this.all(`data-further="${side[1] || /data-further="(\w+)"/.exec(this.markup)?.[1]}"`)[0] || null;
+  }
 }
 
 const listen = (type, run) => { (listeners[type] ||= []).push(run); };
@@ -51,7 +65,12 @@ const document = {
   body: new Element('body'), activeElement: null, addEventListener: listen,
   createElement: tag => new Box(tag),
   getElementById: id => byId[id] ||= id === 'view' && size ? Object.assign(new Box(), { id }) : new Element(id),
-  querySelectorAll(selector) { const [, id, data] = /^#(\w+) \[(data-.*)\]$/.exec(selector) || []; return id ? this.getElementById(id).all(data) : []; },
+  querySelectorAll(selector) {
+    if (selector === '#panel') return [this.getElementById('panel')];
+    const map = byId.view?.parts?.['.world'], node = map && /^#view .*\[data-(?:open|id)="([^"]*)"\]/.exec(selector);
+    if (node) return map.nodes.filter(one => one.dataset.id === node[1]);
+    const [, id, data] = /^#(\w+) \[(data-.*)\]$/.exec(selector) || []; return id ? this.getElementById(id).all(data) : [];
+  },
   querySelector(selector) { return this.querySelectorAll(selector)[0] || null; },
 };
 document.activeElement = document.body;
@@ -85,16 +104,31 @@ const STEPS = {
     listeners.click.forEach(run => run({ target, preventDefault() {} }));
   },
   wait,
+  node(id) { byId.view.parts['.world'].nodes.find(node => node.dataset.id === id).focus(); },
+  sign(side) { const sign = signs().querySelector(`[data-further="${side}"]`); sign.focus(); listeners.click.forEach(run => run({ target: { closest: () => sign }, preventDefault() {} })); },
+  drag(x, y) {
+    const { pointerdown, pointermove } = byId.view.listeners, target = { closest: () => null };
+    pointerdown({ clientX: 0, clientY: 0, target }); pointermove({ clientX: x, clientY: y }); listeners.pointerup.forEach(run => run()); wait(1);
+  },
+  resize(...wanted) { size = wanted; [page.innerWidth, page.innerHeight] = size; listeners.resize.forEach(run => run()); wait(200); },
   press(key) { listeners.keydown.forEach(run => run({ key, target: byId.view, preventDefault() {} })); },
   type(text) { byId.find.value = text; byId.find.listeners.input(); },
   fail() { follows.forEach(({ failed }) => failed({ code: 'revoked' })); },
 };
 
+/* Whether a node stands on the map, in part at least. */
+function inView(node) {
+  const [[x, y, k], [left, top]] = [byId.view.parts['.world'], node].map(one => one.style.transform.match(/-?[\d.]+/g).map(Number));
+  return !node.matches('.cut') && left * k + x < size[0] && (left + node.offsetWidth) * k + x > 0 && top * k + y < size[1] && (top + node.offsetHeight) * k + y > 0;
+}
+const signs = () => byId.view.parts['.viewport']?.parts['.signs'];
 const seen = () => ({
   ...Object.fromEntries(['message', 'title', 'sub', 'head', 'view', 'panel', 'hits'].map(id => [id, byId[id]?.innerHTML || ''])),
   news: byId.news?.textContent || '', notice: byId.news?.className === 'notice', focus: document.activeElement.nth ?? null,
   copied: [...copied], selected: [...selected],
-  ...size && { shown: byId.view.parts['.world']?.nodes.filter(node => !node.matches('.cut')).map(node => node.dataset.id), signs: byId.view.parts['.viewport']?.parts['.signs']?.innerHTML },
+  ...size && { shown: byId.view.parts['.world']?.nodes.filter(inView).map(node => node.dataset.id), signs: signs()?.innerHTML,
+    on: document.activeElement.isConnected ? document.activeElement.dataset.id || document.activeElement.dataset.further || document.activeElement.id : null,
+    lines: byId.view.parts['.world']?.querySelectorAll('.edges path').filter(line => !line.matches('.cut')).map(line => [line.dataset.from, line.dataset.to]) },
 });
 
 const page = {

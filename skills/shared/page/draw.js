@@ -260,6 +260,19 @@ function fitWhole(ids = positions[S.open] ? [S.open, ...graph.expanded] : inColu
   moveCamera(glide, room);
 }
 
+/* On a graph with `whole`, by ids: what stands on the map once it is still, at least in part, the largest part first; and what stands there whole. */
+let seen = [], read = [];
+/* Where the reader is there: what stands there whole, or when no task does, all that is seen. A change of the window leaves it as it was, so
+   one that comes back shows the same again. */
+let kept = [];
+
+/* The nodes for a fit that the reader did not ask for: the given one, else the one with the focus, else the open one; then all else
+   that they saw. */
+function here(id = [document.activeElement.dataset.id, S.open].find(one => seen.includes(one))) {
+  const ids = graph.whole ? [id, ...kept].filter(one => positions[one]) : [];
+  return ids.length ? ids : undefined; // then `fit` chooses
+}
+
 let fitted; // the room that the last fit left for the signs, until the reader moves the drawing
 /* What is further on at each side, by the names of its columns. After a fit a node that would be cut is not shown, but for one that is too high
    to be seen whole, and for all of them when no task is seen whole. After a drag each one is shown. */
@@ -267,19 +280,24 @@ function showSides(room) {
   fitted = room;
   const { clientWidth: width, clientHeight: height } = viewport(), { x, y, k } = camera, { top, bottom } = room || { top: 0, bottom: 0 }, sides = { left: [], right: [], above: [], below: [] };
   const found = [...world().querySelectorAll('.node')].map(element => {
-    const { id, open } = element.dataset, p = positions[id];
-    const side = p.x * k + x < -1 ? 'left' : (p.x + p.w) * k + x > width + 1 ? 'right' : p.y * k + y < top - 1 ? 'above' : (p.y + p.h) * k + y > height - bottom + 1 ? 'below' : null;
+    const { id, open } = element.dataset, p = positions[id], left = p.x * k + x, right = left + p.w * k, up = p.y * k + y, down = up + p.h * k;
+    const side = left < -1 ? 'left' : right > width + 1 ? 'right' : up < top - 1 ? 'above' : down > height - bottom + 1 ? 'below' : null;
     if (side && !isHead(id)) sides[side].push(id);
-    return { element, side, task: !!open, high: (side === 'above' || side === 'below') && p.h * k > height - top - bottom };
+    const part = Math.max(0, Math.min(right, width) - Math.max(left, 0)) * Math.max(0, Math.min(down, height) - Math.max(up, 0));
+    return { id, element, side, part, task: !!open, high: (side === 'above' || side === 'below') && p.h * k > height - top - bottom };
   }), whole = found.find(one => one.task && !one.side);
   for (const { element, side, high } of found) element.classList.toggle('cut', !!(room && whole && side && !high));
+  const ids = some => some.map(one => one.id);
+  seen = ids(found.filter(one => one.part).sort((a, b) => b.part - a.part));
+  read = ids(found.filter(one => !one.side));
+  kept = whole ? read : seen;
   const names = side => heads().filter(head => sides[side].some(id => positions[id].x === positions[head].x)).map(head => graph.nodes.find(n => n.id === head).body);
   const named = found => found.length > 2 ? `${found[0]} to ${found.at(-1)}` : listed(found);
   const sign = (side, text) => sides[side].length > 0 && html`<button class="button ${side}" data-further="${side}">${text}</button>`;
   const box = viewport().querySelector('.signs') || viewport().appendChild(Object.assign(document.createElement('div'), { className: 'signs' }));
   const pressed = box.contains(document.activeElement) && document.activeElement.dataset.further;
   put(box, html`${sign('left', `← More: ${named(names('left'))}`)}${sign('above', '↑ More above')}${sign('right', `More: ${named(names('right'))} →`)}${sign('below', '↓ More below')}`);
-  if (pressed) (box.querySelector(`[data-further="${pressed}"]`) || whole?.element || world().querySelector('[data-open]'))?.focus({ preventScroll: true }); // that sign can be gone
+  if (pressed) (box.querySelector(`[data-further="${pressed}"]`) || whole?.element || box.querySelector('button'))?.focus({ preventScroll: true }); // that sign can be gone, but without a whole task there is another
   cut = Object.values(sides).some(found => found.length);
   put($('view').querySelector('.legend'), legend());
 }
@@ -326,7 +344,7 @@ function drawGraph(view, same) {
   put(box.querySelector('.edges'), view.graph.edges.map(e => html`<path data-from="${e.from}" data-to="${e.to}" class="${e.cls}" style="--c:${e.color}" d="${view.graph.path(e, at)}"/>`));
   positions = at;
   graph = view.graph;
-  if (!same) fit(); else if (graph.whole) showSides(fitted); else put($('view').querySelector('.legend'), legend());
+  if (!same) fit(shown === 'resized' ? here() : undefined); else if (graph.whole) showSides(fitted); else put($('view').querySelector('.legend'), legend());
 }
 
 let alight; // the id that `light` was last given
@@ -388,6 +406,7 @@ const address = () => S.missing || S.open || S.tab;
 const mainElement = id => $('view').querySelector(`[data-id="${id}"],[data-open="${id}"]`);
 
 function reveal(id) {
+  if (positions?.[id] && graph.whole) { if (!read.includes(id)) fit(here(id), true); return; } // not by the screen, where the map can still glide
   const element = mainElement(id), box = viewport()?.getBoundingClientRect();
   if (!element) return;
   if (!box) return element.scrollIntoView({ block: 'nearest', inline: 'nearest' });
@@ -400,7 +419,9 @@ function reveal(id) {
 
 function open(id) {
   const active = document.activeElement;
-  if (!$('panel').contains(active)) S.opener = $('search').contains(active) ? '#find' : placeOf(active);
+  if ($('search').contains(active)) S.opener = '#find';
+  else if (positions && graph.whole) S.opener = null; // the map goes along to each one, so closing gives the focus to the last
+  else if (!$('panel').contains(active)) S.opener = placeOf(active);
   S.open = id;
   S.missing = null;
   page.opening(id);
@@ -424,7 +445,8 @@ function goTo(id) {
 function goToTab(tab, more) {
   Object.assign(S, { tab, open: null, missing: null, expanded: null }, more);
   draw();
-  if (positions) fit();
+  const { id } = document.activeElement.dataset; // it can have come along from a list
+  if (positions) fit(positions[id] && here(id));
   scrollTo(0, 0);
 }
 
@@ -432,7 +454,7 @@ function close() {
   const id = S.open;
   S.open = S.expanded = null;
   draw([S.opener, `#view [data-open="${id}"],#view [data-go="${id}"]`, `#view [data-open="${page.parent(id)}"]`, '#tabs [aria-current=true]']);
-  if (positions) fit(graph.whole && positions[id] ? [id] : undefined, true);
+  if (positions) fit(here(id), true);
 }
 
 const named = text => [...page.items().keys()].find(key => key.toLowerCase() === text?.toLowerCase());
@@ -441,6 +463,7 @@ function followAddress() {
   const wanted = location.hash.slice(1);
   if (wanted === address()) return;
   if (named(wanted)) goTo(named(wanted));
+  else if (S.open && wanted === S.tab && positions && graph.whole) close(); // the way back from an open one
   else if (Object.hasOwn(page.VIEWS, wanted)) goToTab(wanted);
   else if (page.refs.address.test(wanted)) goToTab('start', { missing: wanted });
 }
@@ -523,7 +546,7 @@ addEventListener('resize', () => {
   clearTimeout(resizing);
   const refits = () => positions && graph.whole; // it shows the open one by itself
   if (!shown || width === innerWidth && !refits()) return; // a phone's address bar changes only the height
-  resizing = setTimeout(() => { width = innerWidth; shown = 'resized'; draw(); if (S.open && !refits()) reveal(S.open); }, 120);
+  resizing = setTimeout(() => { const before = kept; width = innerWidth; shown = 'resized'; draw(); kept = before; if (S.open && !refits()) reveal(S.open); }, 120);
 });
 
 /* ---- notices ---- */

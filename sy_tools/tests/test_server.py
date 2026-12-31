@@ -2103,6 +2103,28 @@ def bail_record(body: str) -> dict:
     return yaml.safe_load(block.group(1))["bail"]
 
 
+async def check_two_uploads_of_one_filename(issue: str, ids: tuple[str, str], folder: Path) -> None:
+    """Attach one filename twice through the tools: its name is refused, and each of `ids` gives its own upload back."""
+    log, got = folder / "log.txt", folder / "got.txt"
+    async with mcp.Client(server.mcp) as client:
+        for text in ("the first upload", "the second upload"):
+            log.write_text(text, encoding="utf-8")
+            result = await client.call_tool("attach-artifact", {"issue": issue, "path": str(log)})
+            assert result.is_error is False, _text(result)
+
+        wanted = {"issue": issue, "output_path": str(got)}
+        refused = await client.call_tool("attachment-download", {**wanted, "filename_or_id": log.name})
+        assert refused.is_error is True and "expected exactly one" in _text(refused), _text(refused)
+        assert all(each in _text(refused) for each in ids), f"the refusal must name both ids: {_text(refused)}"
+        assert not got.exists(), "a refused download writes no file"
+
+        for each, text in zip(ids, ("the first upload", "the second upload"), strict=True):
+            result = await client.call_tool("attachment-download", {**wanted, "filename_or_id": each})
+            assert result.is_error is False, _text(result)
+            assert (_payload(result)["id"], _payload(result)["filename"]) == (each, log.name), _text(result)
+            assert got.read_text(encoding="utf-8") == text
+
+
 def _comment_body(human: str, agent: str, *, boundary: str | None = None) -> str:
     """One two-part comment body, assembled around the boundary `post-comment` writes."""
     if boundary is not None:
@@ -2222,6 +2244,7 @@ READY_TO_SPEC_WARNING = (
         ({"status": "backlog", "status_also": ["ready-to-spec", "ready"]}, None),
         ({"status": "ready-to-spec", "status_also": ["in-progress"]}, None),
         ({"status": "ready"}, None),
+        ({"status": "in-progress"}, None),
         ({"status": "in-progress", "status_also": ["in-review"]}, None),
         ({"status": "in-review"}, None),
         ({"status": "done"}, None),
@@ -2236,6 +2259,7 @@ READY_TO_SPEC_WARNING = (
         "a column shared with ready",
         "a column shared with a later status",
         "ready",
+        "in-progress alone",
         "in-progress",
         "in-review",
         "done",

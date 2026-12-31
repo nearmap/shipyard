@@ -10,8 +10,10 @@ exception mapping and its own timeout are what get exercised.
 from __future__ import annotations
 
 import base64
+from functools import partial
 import json
 from pathlib import Path
+import re
 import subprocess
 from typing import Any
 
@@ -36,6 +38,7 @@ from sy_tools.tests.test_server import (
     SHIP_PLAN_HUMAN,
     SUPERSEDED_READ_BACK,
     bail_record,
+    check_two_uploads_of_one_filename,
     resolves_bail_lines,
     written_half,
 )
@@ -1906,6 +1909,30 @@ async def test_an_attachment_id_names_one_of_two_uploads_sharing_a_filename(cred
         f"the id must select the attachment, not the first namesake: {calls[1]['url']}"
     )
     assert got["id"] == "10502", got
+
+
+@pytest.mark.anyio
+async def test_two_uploads_of_one_filename_are_told_apart_by_id_through_the_tools(credentials, monkeypatch, tmp_path):
+    entries: list[dict] = []
+    contents: dict[str, bytes] = {}
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        url = str(request.url)
+        if request.method == "POST" and url == f"{BASE}/issue/PROJ-7/attachments":
+            head, _, rest = request.content.partition(b"\r\n\r\n")
+            named = re.search(r'filename="([^"]+)"', head.decode())
+            assert named is not None, head
+            entry = _attachment(str(10501 + len(entries)), named[1])
+            entries.append(entry)
+            contents[entry["content"]] = rest.partition(b"\r\n--")[0]
+            return httpx2.Response(200, json=[entry])
+        if url == f"{BASE}/issue/PROJ-7?fields=attachment":
+            return httpx2.Response(200, json=_attachments(*entries))
+        return httpx2.Response(200, content=contents[url])
+
+    monkeypatch.setattr(server.tracker, "adapter", adapter.JiraAdapter)
+    monkeypatch.setattr(adapter, "request", partial(adapter.request, transport=httpx2.MockTransport(handler)))
+    await check_two_uploads_of_one_filename("PROJ-7", ("10501", "10502"), tmp_path)
 
 
 @pytest.mark.anyio

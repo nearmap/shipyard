@@ -258,6 +258,31 @@ def test_an_illegal_transition_is_logged_and_still_applied(state):
     assert len(yaml.safe_load(state.read_text())["transition_log"]) == 3, "one entry per illegal event"
 
 
+def test_the_first_round_on_a_freshly_seeded_state_is_a_clean_round_one(state):
+    fresh = {**SEED, "gate_rounds_budget_base": 0, "phase_active": None}
+    state.write_text(yaml.safe_dump(fresh))
+    assert server.ship_phase("dispatch", "GATE", str(state))["illegal"] == []
+
+    out = server.ship_gate_round(str(state), entry=_round(_finding("a")))
+
+    saved = yaml.safe_load(state.read_text())
+    assert out["illegal"] == [] and "transition_log" not in saved, out
+    assert (saved["gate_rounds_total"], [e["round"] for e in saved["gate_round_log"]]) == (1, [1])
+    assert out["budget"] == {"used": 1, "cap": 3, "left": 2, "base": 0}
+    assert (out["prior_accepts"], out["breaking_recurrences"], out["next_pass_terminal"]) == ({"a": 1}, [], False)
+
+
+def test_a_round_total_copied_without_its_log_is_logged_as_a_breach(state):
+    state.write_text(yaml.safe_dump({**SEED, "gate_rounds_total": 2, "gate_rounds_budget_base": 0}))
+
+    out = server.ship_gate_round(str(state), entry=_round())
+
+    saved = yaml.safe_load(state.read_text())
+    breach = "SHIP-S03 gate_rounds_total 2 disagreed with 0 logged rounds before this one"
+    assert out["illegal"] == [breach] == saved["transition_log"][0]["illegal"], out
+    assert [e["round"] for e in saved["gate_round_log"]] == [3], "the round lands, numbered on from the copied total"
+
+
 def test_derive_survives_hand_written_logs():
     log = ["free text", {"round": "2-3", "findings": ["note", {"disposition": "accepted"}]}]
     out = ship_events.derive({"gate_round_log": log, "gate_rounds_total": 2}, 5)

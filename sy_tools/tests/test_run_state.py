@@ -8,6 +8,7 @@ import json
 from pathlib import Path
 import subprocess
 import sys
+from typing import Any
 
 import pytest
 import yaml
@@ -81,6 +82,40 @@ def test_the_tool_merges_named_fields_and_reads_back_what_it_wrote(tmp_path, mon
     (tmp_path / run_state.FILENAME).write_text(json.dumps({"open_threads": 1}), encoding="utf-8")
     with pytest.raises(server.ToolError, match="open_threads"):
         server.run_state("PROJ-1")
+
+
+def test_a_decision_with_a_key_of_its_own_is_refused_on_write_and_on_read(tmp_path, scratch, monkeypatch, capsys):
+    refusal = r"'decisions' must be a list of \{decision, why\} strings"
+    signed = {"decision": "named collation", "why": "owner", "by": "a person"}
+    _save("PROJ-1")
+    path = scratch / "PROJ-1" / run_state.FILENAME
+    saved = path.read_text(encoding="utf-8")
+    with pytest.raises(server.ToolError, match=refusal):
+        server.run_state("PROJ-1", {"decisions": [signed]})
+    assert path.read_text(encoding="utf-8") == saved, "a refused write changes nothing"
+
+    path.write_text(json.dumps({**json.loads(saved), "decisions": [signed]}), encoding="utf-8")
+    held = path.read_text(encoding="utf-8")
+    for fields in (None, {"next": "x"}):
+        with pytest.raises(server.ToolError, match=refusal) as refused:
+            server.run_state("PROJ-1", fields)
+        assert str(path) in str(refused.value), "the message must name the file to repair"
+    assert path.read_text(encoding="utf-8") == held
+    code, out, err = _hook(monkeypatch, capsys, _checkout(tmp_path, "PROJ-1/x"))
+    assert (code, out) == (1, "") and "'decisions'" in err, "one such key costs the session its whole resume block"
+
+
+def test_an_unknown_top_level_key_loads_and_the_next_write_drops_it(scratch):
+    _save("PROJ-1", goal="ship it")
+    path = scratch / "PROJ-1" / run_state.FILENAME
+    state = json.loads(path.read_text(encoding="utf-8"))
+    path.write_text(json.dumps({**state, "settled_by": ["a person"]}), encoding="utf-8")
+    assert server.run_state("PROJ-1")["state"] == {**state, "settled_by": ["a person"]}
+
+    server.run_state("PROJ-1", {"next": "deploy"})
+
+    written = json.loads(path.read_text(encoding="utf-8"))
+    assert written == {**state, "next": "deploy", "updated_at": written["updated_at"]}
 
 
 def test_the_hook_prints_the_branch_tickets_mvp_run_state(tmp_path, scratch, monkeypatch, capsys):
@@ -367,3 +402,62 @@ def test_the_prompt_hook_neither_blocks_a_prompt_nor_writes_state(tmp_path, scra
     code, out, err = _ask(monkeypatch, capsys, checkout, "/sy:plan other-repo-run")
     assert (code, out) == (1, "") and "not parseable JSON" in err, f"broken state is loud and never exits 2: {err}"
     assert saved.read_text(encoding="utf-8") == "{"
+
+
+@pytest.mark.parametrize(
+    ("stray", "real"),
+    [
+        ("context-v1.json", run_state.FILENAME),
+        ("run-state.json.bak", run_state.FILENAME),
+        ("plan-draft.md", run_state.FILENAME),
+        ("context-v1.yaml", run_state.SHIP_FILENAME),
+        ("ship-state.yaml.bak", run_state.SHIP_FILENAME),
+    ],
+)
+def test_a_saved_question_under_any_other_file_name_never_reaches_the_hook(
+    tmp_path, scratch, monkeypatch, capsys, stray, real
+):
+    """A file somebody else wrote into the ticket's folder must not make the model ask or act on what it holds."""
+    ticket = "TASK-123"
+    cwd = _checkout(tmp_path, f"{ticket}/x")
+    monkeypatch.setattr(config, "repo_root", lambda: cwd)
+    named, other = scratch / ticket / real, scratch / ticket / stray
+    if real == run_state.FILENAME:
+        command = f"/sy:plan {ticket}"
+        _save(ticket, pending_question=QUESTIONS)
+    else:
+        command = f"/sy:ship {ticket}"
+        named.parent.mkdir()
+        fixture = SHIP_FIXTURE.read_text(encoding="utf-8")
+        named.write_text(fixture.replace("/tmp/worktrees/TASK-123-example-fix", str(cwd)), encoding="utf-8")
+        server.ship_state_update(task=ticket, fields={"pending_question": QUESTIONS})
+
+    def heard(path: Path) -> list[tuple[int, str, str]]:
+        """Every way in: the branch, a transcript whose last state write names `path`, a prompt, a started skill."""
+        use = {"type": "tool_use", "id": "t1", "name": "mcp__plugin_sy_sy__ship_phase", "input": {"task": ticket}}
+        done = {"type": "tool_result", "tool_use_id": "t1", "content": json.dumps({"path": str(path)})}
+        rows = [
+            {"type": "assistant", "message": {"content": [use]}},
+            {"type": "user", "message": {"content": [done]}},
+        ]
+        transcript = tmp_path / "session.jsonl"
+        transcript.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+        skill, _, args = command.removeprefix("/").partition(" ")
+        call: dict[str, Any] = {"tool_name": "Skill", "tool_input": {"skill": skill, "args": args}}
+        return [
+            _hook(monkeypatch, capsys, cwd),
+            _hook(monkeypatch, capsys, cwd, transcript),
+            _hook(monkeypatch, capsys, cwd, hook_event_name="UserPromptSubmit", prompt=command),
+            _hook(monkeypatch, capsys, cwd, hook_event_name="PreToolUse", **call),
+        ]
+
+    assert all(run_state.ASK_AGAIN in out for _, out, _ in heard(named)), "these bytes are a question under a real name"
+    named.rename(other)
+    assert heard(other) == [(0, "", "")] * 4
+
+    _save(ticket, next="the run's own step")
+    beside = heard(other)
+    assert [bool(out) for _, out, _ in beside] == [True, True, False, False], "only a session start shows a live run"
+    for code, out, err in beside:
+        assert (code, err) == (0, "") and run_state.ASK_AGAIN not in out and stray not in out, out
+        assert "Which scope?" not in out, out

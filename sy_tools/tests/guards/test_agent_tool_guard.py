@@ -9,6 +9,7 @@ import re
 
 import mcp
 import pytest
+import yaml
 
 from sy_tools import config, server
 from sy_tools.guards import agent_tool_guard
@@ -239,6 +240,27 @@ def test_harness_tools_are_denied_to_shipyard_agents_only(tool: str, agent: str)
     assert "parent session owns" in (decision(_event(tool, f"sy:{agent}", "a1")) or "")
     assert decision(_event(tool)) is None
     assert decision(_event(tool, "other:trace", "a1")) is None
+
+
+PERSON_ONLY = {
+    "afk": "Only the person knows that they are leaving, and `all` interrupts their other sessions.",
+    "colab": "It opens a shared page that people come to and agree on.",
+    "config": "It changes the repository's or the person's own settings.",
+    "init-repo": "It interviews the person and writes the repository's first settings.",
+    "mvp": "It builds outside spec, GATE and the merge standards, which a person must choose.",
+    "spike": "It spends time on an experiment that ships nothing, which a person must choose.",
+    "whiteboard": "It is a live design session, so a person must be there for it.",
+}
+"""Each skill that only a person starts, and why Claude may not."""
+
+
+def test_only_the_skills_a_person_must_start_are_closed_to_claude() -> None:
+    closed = set()
+    for path in (AGENTS_DIR.parent / "skills").glob("*/SKILL.md"):
+        frontmatter = path.read_text(encoding="utf-8").split("\n---\n", 1)[0].removeprefix("---\n")
+        if yaml.safe_load(frontmatter).get("disable-model-invocation") is True:
+            closed.add(path.parent.name)
+    assert closed == set(PERSON_ONLY)
 
 
 def _invocable() -> set[str]:

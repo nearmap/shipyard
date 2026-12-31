@@ -24,6 +24,7 @@ from sy_tools.tests.test_server import (
     SHIP_PLAN_AGENT,
     SHIP_PLAN_HUMAN,
     bail_record,
+    check_two_uploads_of_one_filename,
     resolves_bail_lines,
     written_half,
 )
@@ -2947,6 +2948,43 @@ async def test_the_comment_attach_artifact_writes_is_the_one_the_lifecycle_verbs
     got = await adapter.GithubAdapter().attachment_download("1", path.name, tmp_path / "downloaded.txt")
 
     assert got["id"] == GIST_ID, f"the lifecycle verbs could not find the gist attach-artifact linked: {posted!r}"
+
+
+class _KeptGists(_FakeSubprocess):
+    """A fake `gh` that keeps each uploaded file and posted comment, and answers later reads from them."""
+
+    def __init__(self, *urls: str) -> None:
+        super().__init__()
+        self.urls = list(urls)
+        self.gists: dict[str, str] = {}
+        self.comments: list[dict[str, str]] = []
+
+    def run(self, argv: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        match argv[1:]:
+            case ["gist", "create", *_, path]:
+                url = self.urls.pop(0)
+                self.gists[url.rsplit("/", 1)[-1]] = Path(path).read_text(encoding="utf-8")
+                out = url
+            case ["api", _]:
+                out = json.dumps({"public": False})
+            case ["issue", "comment", *rest]:
+                body = rest[rest.index("--body") + 1]
+                self.comments.append({"id": f"IC_{len(self.comments) + 1}", "body": body})
+                out = COMMENT_URL
+            case ["issue", "view", *_]:
+                out = json.dumps({"comments": self.comments})
+            case ["gist", "view", gist_id, *_]:
+                out = self.gists[gist_id]
+            case _:
+                raise AssertionError(f"this fake was asked for an unexpected gh call: {argv}")
+        return subprocess.CompletedProcess(argv, 0, f"{out}\n", "")
+
+
+@pytest.mark.anyio
+async def test_two_uploads_of_one_filename_are_told_apart_by_id_through_the_tools(monkeypatch, board, tmp_path):
+    monkeypatch.setattr(server.tracker, "adapter", adapter.GithubAdapter)
+    monkeypatch.setattr(adapter, "subprocess", _KeptGists(GIST_URL, OTHER_GIST_URL))
+    await check_two_uploads_of_one_filename("7", ("abc123", "def456"), tmp_path)
 
 
 @pytest.mark.anyio

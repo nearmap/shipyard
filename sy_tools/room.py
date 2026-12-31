@@ -1996,7 +1996,8 @@ def settled(store: Store, epic: str, link: str, day: str) -> str:
 def _plain(text: str) -> str:
     """Text on one line, that opens no comment, tag or code fence."""
     line = "".join(c if c.isprintable() else " " for c in text)
-    opens = re.compile(r"<(?=[!/?A-Za-z])|`{3,}|~{3,}")
+    # A backslash that is there already would undo the escape after it.
+    opens = re.compile(r"\\*(?:<(?=[!/?A-Za-z])|`{3,}|~{3,})")
     return opens.sub(lambda mark: "".join(f"\\{c}" for c in mark[0]), " ".join(line.split()))
 
 
@@ -2037,7 +2038,9 @@ def _titled(store: Store, mark: str, ref: str) -> list[str]:
     item = store.items.get(ref)
     if item is None or item.get("removed"):
         return [f"{mark} {ref}", f"Not given: {'it is removed' if item else 'the room has no such item'}"]
-    return [f"{mark} {ref} {item['title']}", item["text"], f"Source: {item['source']}" if item.get("source") else ""]
+    status = f"State: {item['status']}" if item.get("status") in ("to find", "contested") else ""
+    source = f"Source: {item['source']}" if item.get("source") else ""
+    return [f"{mark} {ref} {item['title']}", item["text"], status, source]
 
 
 # ---- the commands ----

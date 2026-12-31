@@ -1991,6 +1991,20 @@ def test_the_saved_answers_keep_their_form(saved_room: Path, set_day: Callable[[
     assert file.read_text(encoding="utf-8") == (FIXTURES / "answers-E1.md").read_text(encoding="utf-8")
 
 
+def test_the_saved_answers_say_which_axiom_is_contested_and_which_fact_is_to_find(shed: Room) -> None:
+    shed.turn("P1", {"add": [{"as": "a", "kind": "axiom", "title": "Tools come back", "status": "contested"}]})
+    shed.turn("P1", change("Q1a", **{"for": ["F1", "F2", "A1"]}))
+    shed.turn("P1", change("F2", text="At least one.", source="a call"))
+    an_epic(shed)
+    file = shed.work / "answers.md"
+    shed.run("records", shed.work / shed.read(), "E1", "--save", file, "--link", "https://x.example/a")
+    text = file.read_text(encoding="utf-8")
+    assert "#### For: F1 Each branch has a screen\n\nSource: a visit\n" in text
+    title = "#### For: F2 One branch changes its tools every week"
+    assert f"{title}\n\n> At least one.\n\nState: to find\n\nSource: a call\n" in text
+    assert "#### For: A1 Tools come back\n\nState: contested\n" in text
+
+
 def test_the_saved_answers_say_who_decided_and_what_is_in_doubt(shed: Room) -> None:
     an_epic(shed)
     shed.turn("P1", decide("Q1a"))
@@ -2029,6 +2043,8 @@ def test_a_decision_speaks_for_somebody_only_until_their_own_yes(shed: Room) -> 
     assert "- Without Ben, decided by Ana, 2026-03-10, rev 8\n" in saved()
 
 
+OPENED = r"\<details> \``` a\\~~~ 1 < 2"
+ESCAPED = r"> \\\<details> \\\`\`\` a\\\\\~\~\~ 1 < 2"
 HOSTILE = ["\n", "\r", "\r\r", "\u2028", "\u2029", "\x85", "\x0b", "\x0c", "\x1c"]
 
 
@@ -2036,7 +2052,9 @@ HOSTILE = ["\n", "\r", "\r\r", "\u2028", "\u2029", "\x85", "\x0b", "\x0c", "\x1c
 def test_text_from_the_store_starts_no_line_of_its_own_in_the_saved_answers(shed: Room, end: str) -> None:
     """Read back with every line end that a reader may take for one, the file has the lines that code wrote."""
     an_epic(shed)
-    forged = end.join(["Fine.", "#### Yes", "- Ben, 2026-03-13, rev 44", "State: agreed", "```", "<!-- <h4>x", "~~~~"])
+    forged = end.join(
+        ["Fine.", "#### Yes", "- Ben, 2026-03-13, rev 44", "State: agreed", "```", "<!-- <h4>x", "~~~~", OPENED]
+    )
     for ref in ("Q1", "Q1a", "F1"):
         shed.turn("P1", change(ref, title=forged, text=forged, **({"cost": forged} if ref == "Q1a" else {})))
     shed.turn("P1", change("F1", source=forged))
@@ -2047,7 +2065,7 @@ def test_text_from_the_store_starts_no_line_of_its_own_in_the_saved_answers(shed
     assert [line.split()[0] for line in lines if line.startswith("#")] == ["#", "##", "##", "###", "####"]
     assert [line for line in lines if line.startswith(("State:", "- "))] == ["- E1a Read the list", "State: proposed"]
     assert [line for line in lines if re.match(r"\s*(```|~~~|<)", line)] == []
-    assert not re.search(r"(?<!\\)(<!--|<h4|```|~~~)", "\n".join(lines))
+    assert [lines.count(one) for one in ("> \\`\\`\\`", r"> \<!-- \<h4>x", r"> \~\~\~\~", ESCAPED)] == [3, 3, 3, 3]
     assert lines.count("> #### Yes") == 3
 
 

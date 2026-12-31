@@ -213,7 +213,7 @@ Sha = Annotated[
 Person = Annotated[Text, _Shape(_name_like, "one person's name of letters, digits, spaces and `.,'-`", "name")]
 SourceRef = Annotated[
     Line,
-    _Shape(re.compile(r"(?!v\d+$)\S+").fullmatch, "a comment's id, or the URL of anything else", "comment id or URL"),
+    _Shape(re.compile(r"(?i:https?)://\w[\w.-]*(?::\d+)?(?:[/?#]\S*)?").fullmatch, "a URL with http or https", "URL"),
 ]
 Version = Annotated[StrictInt, Field(ge=1)]
 
@@ -260,28 +260,31 @@ class Record(Strict):
     body: SerializeAsAny[BaseModel]
 
 
+_SPAN = re.compile(r"(?<!`)(`+)(?!`)(.+?)(?<!`)\1(?!`)")
+"""A code span as Markdown reads it: its marker, then what it holds."""
+
+_WORD = re.compile(rf"(?:{_SPAN.pattern}|\S)+")
+"""Text up to the next space outside a code span."""
+
+
 def _inline(text: str) -> str:
-    """`text` with each word that Markdown would change in back-ticks; what is in back-ticks already stays."""
-    parts = re.split(r"(?<!`)((`+)(?!`).+?(?<!`)\2(?!`))", text)
-
-    def plain(at: int) -> str:
-        def word(match: re.Match[str]) -> str:
-            # Against a code span it stays: the two markers would run into one.
-            beside = (match.start() == 0 and at > 0) or (match.end() == len(parts[at]) and at < len(parts) - 1)
-            return match[0] if beside else _word(match[0])
-
-        return re.sub(r"\S+", word, parts[at])
-
-    # `re.split` gives plain text, a code span, that span's marker, and so on.
-    return "".join(plain(at) if at % 3 == 0 else part if at % 3 == 1 else "" for at, part in enumerate(parts))
+    """`text` with each word that Markdown would change as one code span; a word that is one already stays."""
+    return _WORD.sub(lambda match: _word(match[0]), text)
 
 
 def _word(word: str) -> str:
-    if not re.search(r"[`_*<>\[\]\\~]", word):
+    if not re.search(r"[`_*<>\[\]\\~]", _SPAN.sub("", word)):
         return word
     start = len(word) - len(word.lstrip("(\"'"))
     end = len(word.rstrip(")\"',;:.!?"))
-    return word[:start] + _code(word[start:end]) + word[end:]
+    # A code span inside it gives up its marks: two spans that touch would run into one.
+    return word[:start] + _code(_SPAN.sub(_held, word[start:end])) + word[end:]
+
+
+def _held(span: re.Match[str]) -> str:
+    """What a code span shows: Markdown takes one space off each end, unless there are only spaces."""
+    text = span[2]
+    return text[1:-1] if text[0] == text[-1] == " " and text.strip(" ") else text
 
 
 def _code(text: str) -> str:
@@ -534,9 +537,11 @@ class Kind:
     """Whether the fields alone are too little for the next step, so that the agent writes a half of its own."""
 
     def named(self, body: Any) -> str | None:
+        """The record's name as its body gives it, or None for a kind without one."""
         return getattr(body, self.name_field) if self.name_field else None
 
     def heading(self, version: int | None = None, name: str | None = None) -> str:
+        """The first line of this kind's comment. The kind says which of the two it needs."""
         return self.title.format(version=version, name=name)
 
     def match(self, line: str) -> Mark | None:
@@ -646,6 +651,7 @@ class Draft(Strict):
 
     @property
     def name(self) -> str | None:
+        """The name this save goes by, or None for a kind without one."""
         return KINDS[self.kind].named(self.fields)
 
 
@@ -921,10 +927,9 @@ def _read(kind: Kind, mark: Mark, body: str) -> Found:
     if not named:
         return old
     block, data = named[-1]
-    found = _judged(kind, mark, data)
-    # Code writes its block last: one that does not fit and has text below it is an example that the text shows.
+    # Every save has its `write`. A block without one that has text below it is an example that the text shows.
     below = "\n".join(lines[block.last + 1 :]).replace("</details>", "").strip()
-    return old if below and found.state != "checked" else found
+    return old if below and '"write"' not in block.text else _judged(kind, mark, data)
 
 
 def _judged(kind: Kind, mark: Mark, data: dict[str, Any]) -> Found:

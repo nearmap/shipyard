@@ -12,6 +12,8 @@ from __future__ import annotations
 import base64
 import json
 from pathlib import Path
+import random
+import re
 import subprocess
 from typing import Any
 
@@ -2565,3 +2567,28 @@ def test_link_types_resolve_from_a_real_config_layer(link_types_layer):
     link_types_layer({"relate": "Follows"})
     with pytest.raises(TrackerError, match=r"link_types\.relate names no link kind"):
         adapter._link_types()
+
+
+PIECES = [
+    *("`", "``", "```", "`src/`", "`a b`", "`<x>`", "`` `y ``", "_", "*", "**", "<", ">", "<b>", "</details>", "<!--"),
+    *("[", "](", "]", "\\", "~~", " ", " ", " ", "a", "b_c", "f.md", ".", ",", ":", "!", "(", ")", '"', "'", "|", "#"),
+    *("&lt;", "&", "-", "+", "=", "$", "^", "{", "}", "@", "é", "中", "—", "https://a.example/b_c?d=1&e=2", "a@b.c"),
+]
+
+
+def _marks(text: str) -> str:
+    """`text` without spaces and back-ticks: what no printing and no tracker may lose, add or move."""
+    return re.sub(r"[\s`]+", "", text)
+
+
+def test_no_text_loses_or_moves_a_character_in_a_printed_field_or_in_what_a_rich_text_tracker_gives_back():
+    rng = random.Random(20261231)
+    values = ["".join(rng.choices(PIECES, k=rng.randint(1, 8))).strip() or "x" for _ in range(6_000)]
+    for at in range(0, len(values), 8):
+        docs, more = values[at : at + 5], values[at + 5 : at + 8]
+        check = {"id": "V1", "kind": "obligation", "lens": more[0], "check": more[1], "evidence": more[2]}
+        body = records.SpecBody.model_validate({**SPEC, "docs": docs, "checks": [check]})
+        printed = records.KINDS["spec"].printed(body)
+        for line in (f"- docs requiring updates: {'; '.join(docs)}", f"- V1: {' → '.join(more)}"):
+            assert _marks(line) in map(_marks, printed.split("\n")), line
+        assert _marks(adf.adf_to_markdown(adf.markdown_to_adf(printed))) == _marks(printed), (docs, more)

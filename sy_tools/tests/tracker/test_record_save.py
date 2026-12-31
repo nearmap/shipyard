@@ -789,7 +789,7 @@ async def test_a_comment_that_was_cut_above_its_data_says_so(held):
     held.lose_reply()
     await refused(issue, bail())
     saved = await save(issue, bail())
-    assert saved["state"] == "broken" and "does not count: it was cut above its data, or " in saved["warnings"][0]
+    assert saved["state"] == "broken" and "does not count: it was cut above its data. The " in saved["warnings"][0]
 
 
 # ---- AC6: one ticket's spellings, a project's key in a variable, and damage ----------------------------------------
@@ -859,6 +859,7 @@ FREE_TEXT = [
     lambda text: (spec(reviewer_orientation=text), HUMAN, DETAIL),
     lambda text: (spec(docs=[text]), HUMAN, DETAIL),
     lambda text: (spec(checks=[{**CHECK, "check": text}]), HUMAN, DETAIL),
+    lambda text: ({**spec(), "sources": [{"what": text, "ref": "https://a.example/x"}]}, HUMAN, DETAIL),
     lambda text: ({**spec(), "sources": [{"what": "room", "ref": text}]}, HUMAN, DETAIL),
     lambda text: (bail(reason=text), HUMAN, ""),
     lambda text: (bail(owner_options=[text]), HUMAN, ""),
@@ -1125,3 +1126,33 @@ async def test_record_check_says_when_a_fault_may_come_from_a_value_that_post_co
     assert whole["valid"] is True and (await save("1", given))["state"] == "checked"
     named = await server.record_check(spec(docs=None), "1", HUMAN, DETAIL)
     assert len(named["errors"]) == 1, "with nothing redacted there is nothing to add"
+
+
+# ---- what a person writes into a saved comment ---------------------------------------------------------------------
+
+
+@both_flavours
+@pytest.mark.parametrize("newer", [True, False], ids=["a newer form", "the last plan's data"])
+async def test_a_plan_with_text_below_data_that_does_not_count_says_so_and_names_a_later_bail(held, newer):
+    """Release 1.64.0 carries a comment on to the next version and ends it with its own lines."""
+    issue = await new_ticket(held)
+    await save(issue, spec())
+    await held.set_status(issue, "ready")
+    half = server._agent_half((await bodies(held, issue))[0])
+    if newer:
+        half = half.replace('"form": 1', '"form": 2')
+    said = f"# Execution Plan v{1 if newer else 2}\n\nWhy."
+    body = server._two_part("human", said, f"{half}\n\n/sy:ship X\n\nSTART a / BUILD b / GATE c / effort high")
+    if newer:
+        (first,) = await ids(held, issue, "First Person")
+        held.edit_comment(issue, first, body)
+    else:
+        await held.as_user("Second Person").post_comment(issue, body)
+    await save(issue, bail("PROJ-1-v2-GATE-r1"))
+
+    plan = await server.plan_file(issue)
+
+    assert plan["state"] == ("newer" if newer else "copied") and "fields" not in plan, plan
+    assert "Bail PROJ-1-v2-GATE-r1 " in plan["warnings"][-1], plan
+    about = [line for line in (await server.get_issue(issue))["records"] if line.startswith("spec")][-1]
+    assert (": newer, " if newer else ": copied, ") in about, about

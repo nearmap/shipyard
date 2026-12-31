@@ -495,7 +495,7 @@ def _standing(
         return _answer(at, found, "clash", [warning], thread)
     if found.state != "checked":
         again = f"with `base_version: {found.version}`" if found.version else "with a word changed"
-        why = found.warning or "it was cut above its data, or text was added below it"
+        why = found.warning or "it was cut above its data"
         where = f" The text you gave is kept in {kept.path(folder)}." if kept else ""
         warning = (
             f"The comment stands, but its data does not count: {why}. The next step works from its text, so read that. "

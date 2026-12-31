@@ -1,0 +1,35 @@
+{
+ "epic": {"id": "SHOP-40", "title": "Returns without a phone call", "url": "https://tracker.example.com/browse/SHOP-40", "goal": "A customer can send an order back without calling us, and gets the money within five days."},
+ "checkpoint": 3,
+ "date": "2026-12-31",
+ "by": "Ana",
+ "page": {"url": "https://pages.example.com/returns", "by": "Ana", "updated": true},
+ "changed": [
+  "SHOP-41 and SHOP-42 shipped: a customer can ask for a return, and staff can see it.",
+  "SHOP-47 is new. The carrier refused a label for a large parcel, so we need to know what they accept first.",
+  "Refunds to a gift card moved to later: only 2 in 100 orders use one."
+ ],
+ "tasks": [
+  {"id": "SHOP-41", "title": "Store a return request for an order", "url": "https://tracker.example.com/browse/SHOP-41", "state": "done", "pr": "https://code.example.com/shop/pull/311"},
+  {"id": "SHOP-42", "title": "Show open returns to the staff", "url": "https://tracker.example.com/browse/SHOP-42", "state": "done", "pr": "https://code.example.com/shop/pull/315", "needs": ["SHOP-41"]},
+  {"id": "SHOP-43", "title": "Ask for a return from the order page", "url": "https://tracker.example.com/browse/SHOP-43", "state": "in-review", "needs": ["SHOP-41"], "pr": "https://code.example.com/shop/pull/322", "outcome": "A customer picks the items and a reason on the order page, and sees that we got it.", "person": "Ben reviews the pull request"},
+  {"id": "SHOP-44", "title": "Get a label from the carrier", "url": "https://tracker.example.com/browse/SHOP-44", "state": "in-progress", "needs": ["SHOP-41"], "outcome": "The shop asks the carrier for a label and stores it with the return.", "next": "/sy:ship SHOP-44"},
+  {"id": "SHOP-45", "title": "Send the label by email", "url": "https://tracker.example.com/browse/SHOP-45", "state": "backlog", "needs": ["SHOP-44"], "outcome": "The customer gets the label as a file by email within a minute.", "next": "/sy:spec SHOP-45"},
+  {"id": "SHOP-46", "title": "Show where the parcel is", "url": "https://tracker.example.com/browse/SHOP-46", "state": "backlog", "needs": ["SHOP-45"], "outcome": "The order page shows sent, on its way or received, from the carrier's messages."},
+  {"id": "SHOP-47", "title": "Which parcels does the carrier refuse?", "url": "https://tracker.example.com/browse/SHOP-47", "kind": "spike", "state": "ready-to-spec", "question": "What size and weight does the carrier take back, and what does it cost above that?", "outcome": "A table of limits and prices, and a choice for parcels over the limit.", "next": "/sy:spike SHOP-47"},
+  {"id": "SHOP-48", "title": "Return a large parcel", "url": "https://tracker.example.com/browse/SHOP-48", "state": "backlog", "needs": ["SHOP-44", "SHOP-47"], "outcome": "A customer with a large item gets a pick-up time in place of a label."},
+  {"id": "SHOP-49", "title": "Pay the money back when the parcel arrives", "url": "https://tracker.example.com/browse/SHOP-49", "state": "backlog", "needs": ["SHOP-46"], "outcome": "The refund starts by itself when the carrier says received, and staff can stop it."},
+  {"id": "SHOP-50", "title": "Tell customers that returns are open", "url": "https://tracker.example.com/browse/SHOP-50", "state": "backlog", "needs": ["SHOP-49"], "outcome": "The help page and the order email say how to return an item.", "held": "Legal has approved the new return terms"},
+  {"id": "later-1", "title": "Refund to a gift card", "state": "not cut yet", "needs": ["SHOP-49"], "outcome": "An order paid with a gift card is paid back to a gift card."},
+  {"id": "later-2", "title": "Which items come back most, and why?", "kind": "report", "state": "not cut yet", "needs": ["SHOP-50"], "outcome": "A report for the buyers after the first month."}
+ ],
+ "critical": ["SHOP-44", "SHOP-45", "SHOP-46", "SHOP-49", "SHOP-50"],
+ "stacks": [["SHOP-44", "SHOP-45", "SHOP-46"]],
+ "together": [["SHOP-44", "SHOP-47"]],
+ "phases": [
+  {"title": "Ask for a return", "state": "done but for one review"},
+  {"title": "Send it back and get the money", "state": "in work"},
+  {"title": "Open it to everybody", "state": "waits for legal"},
+  {"title": "Learn from what comes back", "state": "not planned in detail"}
+ ]
+}

@@ -1,4 +1,5 @@
-"""The room page's three files: read as text, for what they load and hold, and run by node, for what the page says."""
+"""The room page's three files, as `room new` writes them: read as text, for what they load and hold, and run by node,
+for what the page says."""
 
 from __future__ import annotations
 
@@ -13,11 +14,22 @@ from typing import Any
 
 import pytest
 
-PAGE = Path(__file__).resolve().parents[2] / "skills" / "colab" / "page"
+from sy_tools.room import main
+
+PAGE = Path()  # the folder that `written` fills
 RUN = Path(__file__).with_name("room_page_run.js")
 FILES = ("index.html", "app.css", "app.js")
 KINDS = {"goal", "aim", "question", "answer", "fact", "axiom", "epic", "step", "word", "later"}
 PEOPLE = {"P1": "Ana", "P2": "Ben", "P3": "Cal"}
+
+
+@pytest.fixture(scope="session", autouse=True)
+def written(tmp_path_factory: pytest.TempPathFactory) -> None:
+    """What people publish, which need not be how the sources are kept."""
+    global PAGE
+    out = tmp_path_factory.mktemp("room") / "new"
+    assert main(["new", str(out)]) == 0
+    PAGE = out / "page"
 
 
 def text(name: str) -> str:

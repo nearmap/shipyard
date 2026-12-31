@@ -18,7 +18,7 @@ You write one file, `changes.json`, and `room batch` makes the documents from it
 
 - Every item also takes `title`, `text`, `agent` (a list of lines for an agent), `notes` (`who` and `words`: what a person said that is not a yes or a no; your own reason goes in `agent`) and `removed: true`. A note is added to those there. Any other list that you give replaces the one there: write what stays too.
 - People are keys in fields (`P2`), and names in everything a person reads.
-- People say yes to the title, the text, and an answer's `cost`. Everything they must know before they agree stands there; the rest goes in `agent`. A changed word there ends every yes, on a question also each yes to its answers. So change an item that has one only when what it says changes, and put news about it in a fact.
+- People say yes to the title, the text, and an answer's `cost`. Everything they must know before they agree stands there; the rest goes in `agent`. A changed word there ends every yes, on a question also each yes to its answers. The owner's yes to an epic ends when its result, its owner, or the set or titles of its steps change. So change an item that has one only when what it says changes, and put news about it in a fact.
 - `affects` names the people whose yes a question needs. Somebody who has no opinion, or says that it is not theirs, is taken out, with their words as a note.
 - A fact that narrows or contradicts an answer, or a fact under it, goes in the answer's `against`.
 
@@ -29,7 +29,6 @@ You write one file, `changes.json`, and `room batch` makes the documents from it
 - An aim's title says who can do what when this is done. Its text says how we will see that it is true, and names who looks after the result later when somebody knows.
 - An aim is for a person or a team who gets something. A piece of work, a way to build, and agreeing with each other are not aims: a way to build is an answer to a question. When an aim says how, take the how out and ask it as a question.
 - Two to five aims, not counting those left out. When there are more, the driver says which to join, leave out or move to another room. Until then they stay.
-- An aim that somebody brought and the room does not want stays, left out, with the reason.
 
 ## Epics and steps
 

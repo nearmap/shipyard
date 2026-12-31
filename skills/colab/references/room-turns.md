@@ -15,9 +15,9 @@ Start with two to five questions, each asking one thing. One that depends on ano
 ## Join
 
 1. When the room does not open, it may be private or gone, and the two look the same: ask the person to get access from whoever sent it, and stop.
-2. Take the catch-up from the read that you made before your first write. Then, before any question, write the person's own entry with `join`: as the invited entry that is theirs, else as `new`. Ask which when you cannot tell. Somebody with the name of a person who is there joins with a surname.
-   - The server refuses the write because they cannot edit the page: say that whoever owns the page can give edit access, per `page.md` § Share it. Until then catch them up, and offer lines to paste to somebody who can write. Those go in the room as `notes` in their name once the driver has invited them, never as a yes or a no; the driver can decide for them.
-3. Catch the person up, in this order: the goal and each aim, title and text, with its state; what was settled, changed or marked look again since they were last here; who drives, and who else was here when; per `tracker.md`, what is planned, being built, in review and done for each epic the tracker has; what waits on them; what waits on others. Somebody the driver decided for is asked nothing, but can still type a yes or a no: say so.
+2. Before any question, write the person's own entry with `join`: as the invited entry that is theirs, else as `new`. Ask which when you cannot tell. Somebody with the name of a person who is there joins with a surname.
+   - The server refuses the write because they cannot edit the page: say that whoever owns the page can make them Editor, per `page.md` § Share it. Until then catch them up, and offer lines to paste to somebody who can write. Those go in the room as `notes` in their name once the driver has invited them, never as a yes or a no; the driver can decide for them.
+3. Catch the person up, in this order: the goal and each aim, title and text, with its state; what was settled, changed or marked look again since they were last here; who drives, and who else was here when; per `tracker.md`, what is planned, being built, in review and done for each epic the tracker has; what waits on them; what waits on others. Somebody the driver decided for is asked nothing about those answers, but can still type a yes or a no: say so. Ask for the aims once, per § Agree the goal.
 4. A new person: follow § A plan someone already has. An aim that has no word from them: do § Agree the goal before any question.
 5. Go on with step 3 of `SKILL.md` § Every turn. Add the person to `affects` where they say a question affects them. Their own ideas go in as proposed answers, beside the ones there, never over them. An offer to own work is a note on the epic, or on the aim until there is one.
 
@@ -38,14 +38,10 @@ Somebody who joins when the goal is agreed is asked the same. The aims stay agre
 
 ## Change the goal
 
-Expect this. It can come from any person at any stage, from a fact, or from a build.
-
 1. Add the new aim, or change the words of the old one, with the person's words as a note.
-2. In the same batch, go through each agreed answer, each epic, and each left out aim and Later item once. Give `look` to an answer that the change makes wrong or incomplete, and to nothing else. Name an epic or a Later item that it makes wrong in step 3, and write why in its `notes`. Change `serves` where it is now different. Do this again when a later answer in the same turn says more about the aim.
+2. In the same batch, go through each agreed answer, each that somebody said yes to, each epic, and each left out aim and Later item once. Give `look` to an answer that the change makes wrong or incomplete, and to nothing else. Name an epic or a Later item that it makes wrong in step 3, and write why in its `notes`. Change `serves` where it is now different. Do this again when a later answer in the same turn says more about the aim.
 3. Tell the person, by reference: what must be looked at again and by whom, what still holds, and which work under way goes on. Work under way stops only on its owner's word. When an aim is left out, an epic that serves no other aim waits on its owner; one in pencil is removed, and a step that another epic needs moves there.
 4. Do § Does the road reach the goal.
-
-The rest of the room goes on while people answer.
 
 ## Does the road reach the goal
 
@@ -91,11 +87,11 @@ Do this when the aims an epic serves are agreed, the answers it needs are agreed
 
 These sizes are starting values. Say when an epic is over them, and carry on.
 
-Then show the owner the result and the steps, and ask for their yes to owning it: `say` on the epic. After that they have the Epic created per `tracker.md`, or take it to `/sy:plan <room link> E2`, and update its `status` on their next turn here. Last, do § Does the road reach the goal.
+Then show the owner the result and the steps, and ask for their yes to owning it: `say` on the epic. After that they have the Epic created per `tracker.md`, or take it to `/sy:plan <room link> E2`, and on their next turn here you set the epic's `status`, and its `tracker` to the Epic's link. Last, do § Does the road reach the goal.
 
 ## Coming back from a build
 
-People come back at any stage. What the build found arrives as a line somebody pastes: `Q3b, F5: <what is true>. Source: <id>`. It is a claim until you have checked it.
+What the build found arrives as a line somebody pastes: `Q3b, F5: <what is true>. Source: <id>`. It is a claim until you have checked it.
 
 - It holds: correct the fact it changes, or add a checked fact to the answer's `against`. Put the id in its `source`, beside what is there. Never take an id out of a `source`.
 - It does not hold: add a checked fact that says what you looked at, with the id in its `source`, and name it in no answer.
@@ -107,4 +103,4 @@ An epic's `status` follows the work, on the owner's word only:
 
 - The tracker shows the Epic being worked on and the room does not: ask its owner once in a session to set `building`.
 - The step looks delivered and no task is left in the plan's queue for it: ask the owner whether the next one becomes `next`. Never move it yourself. Work in that queue that is not a task yet needs `/sy:plan <epic>`.
-- The owner says that the `result` is true: set `done` and clear `next`, name what is still open in the tracker, and offer to close the Epic per `tracker.md`.
+- The owner says that the `result` is true: set `done`, set `next` to null, name what is still open in the tracker, and offer to close the Epic per `tracker.md`.

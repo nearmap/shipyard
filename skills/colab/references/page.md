@@ -14,7 +14,7 @@ Only for a new room. Tools are named as in `SKILL.md` § Bounds; here also `publ
 
 ## Share it
 
-The person does this, on the page, under Share: they give each person **edit** access. With less, a person can read the page, but their Claude cannot write, not even their own yes. Others join with `/sy:colab <link>`. A link to one item is the room's link with `#Q3b` at the end.
+The person does this, on the page, under Share: they make each person **Editor**; giving that to a named person takes a Team or Enterprise plan. With less, a person can read the page, but their Claude cannot write, not even their own yes. Others join with `/sy:colab <link>`. A link to one item is the room's link with `#Q3b` at the end.
 
 ## Update the page's files
 

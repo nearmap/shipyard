@@ -1164,6 +1164,59 @@ def test_another_file_another_verdict_or_a_finished_round_is_a_new_round(state, 
     assert [f["file"] for entry in _held(state) for f in entry["rulings"]] == [one, two, two, one, two, two]
 
 
+FINISHED: dict[str, Any] = {"human_thread_fix": False, "next_round_causes": ["gate-finding"]}
+
+
+LABELLED = [
+    ({"disposition": "none", "escalate": "owner-choice"}, "escalated", "breaking", 1),
+    ({"impact": "none"}, "accepted", "breaking", 1),
+    ({"impact": None}, "accepted", "breaking", 1),
+    ({"impact": "breaking (crash)"}, "accepted", "breaking", 1),
+    ({"impact": "major", "disposition": None, "escalate": "plan-contract"}, "escalated", "breaking", 1),
+    ({"impact": "non-breaking"}, "accepted", "non-breaking", 0),
+]
+
+
+@pytest.mark.parametrize(("given", "ruling", "impact", "used"), LABELLED)
+@pytest.mark.parametrize("way", ["file", "inline", "late", "stored"])
+def test_a_missing_label_and_an_odd_impact_count_alike_on_every_way(state, ruled, given, ruling, impact, used, way):
+    p, row, low = str(state), {**RULED, **given}, {**NIT, "disposition": "deferred"}
+    if way == "file":
+        out = server.ship_gate_round(p, entry=_entry(), rulings=[ruled(row)])
+    elif way == "inline":
+        out = server.ship_gate_round(p, entry=_entry(findings=[row]))
+    elif way == "late":
+        server.ship_gate_round(p, entry=_entry(findings=[]))
+        out = server.ship_gate_round(p, findings=[row])
+    else:
+        log = [{**_entry(findings=[row]), "terminal_pass": False, "round": 1}]
+        state.write_text(yaml.safe_dump({**SEED, "gate_rounds_total": 1, "gate_round_log": log}))
+        out = server.ship_gate_round(p, entry=_entry(findings=[row]))
+        assert out["rounds_total"] == 1, "a round of an older build is known again"
+    assert [(f["disposition"], f["impact"]) for f in out["recorded"]] == [(ruling, impact)]
+    server.ship_gate_round(p, findings=[low])
+    out = server.ship_gate_round(p, **FINISHED)
+    assert (out["budget"]["used"], out["next_pass_terminal"]) == (used, not used)
+
+
+def test_an_escalation_written_as_none_is_no_ruling():
+    row = {**_finding("k"), "disposition": None}
+    assert [ship_events.as_logged({**row, "escalate": word})["disposition"] for word in ("None", "x")] == [
+        None,
+        "escalated",
+    ]
+
+
+def test_findings_whose_key_is_the_word_none_share_no_cause(state):
+    """Also in rounds that release 1.64.0 stored, beside a key that does recur."""
+    rows = [_finding("none"), _finding("None", impact="non-breaking"), _finding("k")]
+    log = [{**_round(*rows), "round": n, "human_thread_fix": False} for n in (1, 2)]
+    state.write_text(yaml.safe_dump({**SEED, "gate_rounds_total": 2, "gate_round_log": log}))
+    out = server.ship_gate_round(str(state), entry=_round(*rows))
+    assert (out["prior_accepts"], out["breaking_recurrences"]) == ({"k": 3}, ["k"])
+    assert [f["disposition"] for f in out["recorded"]] == ["accepted"] * 3 and out["recurrence_deferred"] == []
+
+
 def test_files_on_a_round_the_hook_opened_stand_before_what_came_late_to_it(state, ruled):
     run = yaml.safe_load(state.read_text())
     opened = ship_events.open_round(run, SHA, "not safe", "/v/v1")

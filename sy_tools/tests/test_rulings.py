@@ -87,14 +87,12 @@ def folder(tmp_path: Path, monkeypatch) -> Path:
 
 
 def _saved(folder: Path, *rows: object, sha: str = SHA, notes: str = "") -> rulings.Saved:
-    given: dict[str, Any] = {"on": "app", "verdict_files": [], "program": "1.0.0", "clean": lambda text: text}
+    given: dict[str, Any] = {"on": "app", "program": "1.0.0", "clean": lambda text: text}
     return rulings.save(list(rows), reviewed_sha=sha, notes=notes, folder=folder, **given)
 
 
 def test_rulings_become_the_readable_file_of_today_and_the_same_rows_as_data(folder):
-    out = server.rulings_file(
-        SHA, [ACCEPTED, REJECTED, WAITING], notes="`short` is the patch of G1.", verdict_files=["/r/verdict.md"]
-    )
+    out = server.rulings_file(SHA, [ACCEPTED, REJECTED, WAITING], notes="`short` is the patch of G1.")
     path = Path(out["path"])
     assert (out["rulings"], out["severities"]) == (
         {"accept": 1, "reject": 1, "escalated": 1},
@@ -108,7 +106,7 @@ def test_rulings_become_the_readable_file_of_today_and_the_same_rows_as_data(fol
     assert sorted(file.name for file in folder.iterdir()) == [f"{path.stem}.json", path.name]
     assert (data["schema"], data["kind"], data["form"]) == ("shipyard.record.v1", "rulings", 1)
     assert (data["on"], data["name"]) == ("app", f"0123456789ab-{write}")
-    assert data["sources"] == [{"what": "findings", "ref": "/r/verdict.md"}]
+    assert data["sources"] == []
     assert data["body"]["reviewed_sha"] == SHA and data["body"]["notes"] == "`short` is the patch of G1."
     empty = dict.fromkeys(rulings.Row.model_fields) | {"escalate": "none", "options": []}
     assert data["body"]["rows"] == [empty | row for row in (ACCEPTED, REJECTED, WAITING)]
@@ -273,12 +271,50 @@ def test_a_credential_reaches_neither_file_nor_the_answer(folder, monkeypatch):
     monkeypatch.setenv("APP_TOKEN", "s3cret-value")
     monkeypatch.setattr(server, "_known_secrets", lambda: ({"APP_TOKEN": "s3cret-value"}, [], []))
     row = {**ACCEPTED, "finding": "s3cret-value", "fix": "use s3cret-value", "s3cret-value": "s3cret-value", "kind": ""}
-    out = server.rulings_file(SHA, [row], notes="s3cret-value", task="s3cret-value", verdict_files=["/s3cret-value"])
+    out = server.rulings_file(SHA, [row], notes="s3cret-value", task="s3cret-value")
     path = Path(out["path"])
     for text in (path.read_text(), path.with_suffix(".json").read_text(), json.dumps(out)):
         assert "s3cret-value" not in text
     assert "The value of APP_TOKEN was taken out: leave it out of your return too" in out["warnings"]
     assert rulings.read([str(path)], SHA, None)[0].rows[0]["finding"] == "<REDACTED:APP_TOKEN>"
+
+
+def test_a_mark_inside_or_around_a_label_hides_nothing(folder, monkeypatch):
+    """Marks go before spaces are joined, and what a taken-out mark makes whole is cleaned again."""
+    monkeypatch.setattr(server, "_known_secrets", lambda: ({"APP_TOKEN": "s3cret-value"}, [], []))
+    with pytest.raises(server.ToolError, match="finding: X stands on 2 rows"):
+        server.rulings_file(SHA, [_row(), _row(finding="\x00 X")])
+    with pytest.raises(server.ToolError, match="finding: X Y stands on 2 rows"):
+        server.rulings_file(SHA, [_row(finding="X Y"), _row(finding="X \x00 Y")])
+    with pytest.raises(server.ToolError, match=r"row 1 \(X\): has no ruling"):
+        server.rulings_file(SHA, [_row(disposition=None, escalate="\x07 none")])
+    with pytest.raises(server.ToolError, match=r"^No file was written. task: is no text$"):
+        server.rulings_file(SHA, [_row()], task="\x00 \x00")
+    out = server.rulings_file(SHA, [_row(finding="s3cret\x00-value")], task="s3cret\x00-value")
+    assert "s3cret-value" not in Path(out["path"]).with_suffix(".json").read_text() + json.dumps(out)
+
+
+def test_a_credential_with_a_quote_inside_an_object_is_taken_out(folder, monkeypatch):
+    monkeypatch.setattr(server, "_known_secrets", lambda: ({"APP_TOKEN": 's3"cret-value'}, [], []))
+    out = server.rulings_file(SHA, [_row(verify={'s3"cret-value': ['use s3"cret-value', 1, None, True]})])
+    [row] = json.loads(Path(out["path"]).with_suffix(".json").read_text())["body"]["rows"]
+    assert row["notes"] == 'verify: {"<REDACTED:APP_TOKEN>": ["use <REDACTED:APP_TOKEN>", 1, null, true]}'
+
+
+def test_the_data_is_written_before_the_text(folder, monkeypatch):
+    """A text that stands without data would read as one written by hand."""
+    written = []
+    opened = Path.open
+    monkeypatch.setattr(Path, "open", lambda self, *a, **k: written.append(self.suffix) or opened(self, *a, **k))
+    _saved(folder, REJECTED)
+    assert written == [".json", ".md"]
+
+
+def test_a_label_written_as_none_is_one_nobody_gave(folder):
+    labels = ("source", "kind", "severity", "impact", "root_cause_key")
+    said, left = ({**WAITING, "disposition": word, **dict.fromkeys(labels, word)} for word in (" None", None))
+    one, two = _saved(folder, said), _saved(folder, left)
+    assert (one.body, one.warnings) == (two.body, two.warnings) and one.body.rows[0].disposition is None
 
 
 def test_a_credential_that_two_fields_make_together_is_refused(folder, monkeypatch):

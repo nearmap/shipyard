@@ -1844,14 +1844,10 @@ def rulings_file(
     ],
     notes: Annotated[str, Field(description="What holds for more than one finding.")] = "",
     task: Annotated[str, Field(description="The ship's task key, when you were told it.")] = "",
-    verdict_files: Annotated[
-        list[str] | None, Field(description="The verdict files you ruled on, when you were told them.")
-    ] = None,
 ) -> dict[str, Any]:
     """Save your rulings on one round's findings, all in one call, as the file you return as `DISPOSITIONS_FILE`.
 
-    Spec, BUILD and people read it, and `ship_gate_round` takes its data. Do what `warnings` or a refusal says before
-    you go on. Each call writes a new file: return only the last `path`.
+    Do what `warnings` or a refusal says before you go on. Each call writes a new file: return only the last `path`.
     """
     scrub = _Scrub()
     try:
@@ -1860,7 +1856,6 @@ def rulings_file(
             reviewed_sha=reviewed_sha,
             notes=notes,
             on=task.strip() or config.repo_name(),
-            verdict_files=verdict_files or [],
             program=session_versions.plugin_version(config.plugin_root()),
             folder=config.repo_scratch_dir(),
             clean=scrub.clean,

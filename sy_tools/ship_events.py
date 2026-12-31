@@ -26,6 +26,9 @@ RULINGS = {
 }
 """Each ruling word a caller sends or an older build stored, and the word the log holds for it."""
 ACCEPTS = ("accepted", "deferred")  # a tuple: a hand-written log may hold a ruling that has no hash
+NOT_GIVEN = "none"
+LABELS = ("source", "kind", "severity", "impact", "disposition", "root_cause_key")
+"""The labels of a finding that a file of rulings prints as `NOT_GIVEN` when nobody gave them."""
 ISSUE_LIMIT = 300
 RECURRENCE = "recurrence"
 NEXT_ROUND_CAUSES = frozenset({"gate-finding", "ci-fix", "automated-reviewer", "human-thread", "drift", "rebase"})
@@ -98,14 +101,21 @@ EVENT_OWNED = {
 """Fields only an event verb writes, and the verb that does; `ship_state_update` refuses a change to one."""
 
 
+def not_given(label: object) -> bool:
+    """Whether a label is the word that stands for one nobody gave."""
+    return isinstance(label, str) and label.strip().casefold() == NOT_GIVEN
+
+
 def as_logged(finding: dict[str, Any]) -> dict[str, Any]:
     """`finding` in the form the round log holds: its ruling as one of `RULINGS`' values, its issue on one line.
 
-    A finding with no ruling whose `escalate` names a reason is `escalated`. Any other word stays as it is. A reader
-    passes stored findings through here too, because an older build logged them as they were sent.
+    A label given as `none` is one that nobody gave, so it is null. A finding with no ruling whose `escalate` names a
+    reason is `escalated`. Any other word stays as it is. A reader passes stored findings through here too, because an
+    older build logged them as they were sent.
     """
-    ruling, logged = finding.get("disposition"), dict(finding)
-    if not ruling and (finding.get("escalate") or "none") != "none":
+    logged = {k: None if k in LABELS and not_given(v) else v for k, v in finding.items()}
+    ruling = logged.get("disposition")
+    if not ruling and finding.get("escalate") and not not_given(finding["escalate"]):
         logged["disposition"] = "escalated"
     elif isinstance(ruling, str):
         logged["disposition"] = RULINGS.get(ruling, ruling)
@@ -311,12 +321,17 @@ def last_reviewed_sha(state: dict[str, Any]) -> str | None:
 
 
 def recorded(state: dict[str, Any]) -> list[dict[str, Any]]:
-    """The labels of each finding that the last logged round holds, late ones last."""
+    """The labels of each finding that the last logged round holds, late ones last, its `impact` as it counts."""
     log = _log(state)
     last = log[-1] if log and isinstance(log[-1], dict) else {}
-    labels = ("source", "kind", "severity", "impact", "disposition")
     return [
-        {"finding": f.get("finding"), "key": f.get("root_cause_key"), **{name: f.get(name) for name in labels}}
+        {
+            "finding": f.get("finding"),
+            "key": f.get("root_cause_key"),
+            **{name: f.get(name) for name in ("source", "kind", "severity")},
+            "impact": "breaking" if _breaking(f) else "non-breaking",
+            "disposition": f.get("disposition"),
+        }
         for f in _findings(last, keyed=False)
     ]
 
@@ -394,15 +409,12 @@ def _substantive(entry: dict[str, Any]) -> bool:
 
 def _all_low(entry: dict[str, Any]) -> bool:
     accepted = [f for f in _findings(entry, keyed=False) if _accepting(f)]
-    return bool(
-        accepted
-        and not entry.get("human_thread_fix", True)
-        and all(f.get("impact", "breaking") == "non-breaking" for f in accepted)
-    )
+    return bool(accepted and not entry.get("human_thread_fix", True) and not any(_breaking(f) for f in accepted))
 
 
 def _breaking(finding: dict[str, Any]) -> bool:
-    return finding.get("impact", "breaking") == "breaking"
+    """Whether a finding counts as breaking: a missing `impact` or an unknown word does, so that none goes unseen."""
+    return finding.get("impact") != "non-breaking"
 
 
 def _accepting(finding: dict[str, Any]) -> bool:
@@ -552,8 +564,8 @@ def _round_no(entry: dict[str, Any], position: int) -> int:
 def _findings(entry: dict[str, Any], keyed: bool = True) -> list[dict[str, Any]]:
     """An entry's findings `as_logged`, by default only the keyed ones a recurrence can match; older hand-written
     logs vary."""
-    held = [f for f in entry.get("findings") or [] if isinstance(f, dict)]
-    return [as_logged(f) for f in held if f.get("root_cause_key") or not keyed]
+    held = [as_logged(f) for f in entry.get("findings") or [] if isinstance(f, dict)]
+    return [f for f in held if f.get("root_cause_key") or not keyed]
 
 
 def _with_log(state: dict[str, Any], fields: dict[str, Any], event: str, illegal: list[str]) -> dict[str, Any]:

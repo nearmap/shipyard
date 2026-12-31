@@ -250,7 +250,7 @@ async def _opened(
     # Without its data, nobody can say that it is not from a ship run.
     if ship or about is None:
         answer["ship"] = await to_thread.run_sync(branches.standing, ship.branch if ship else None, _key(on))
-        then = {"running", "pushed_head", "unpushed_commits", "uncommitted", "unmerged_slices"}
+        then = {"running", "pushed_head", "unpushed_commits", "uncommitted", "unmerged_slices", "unfinished_slices"}
         answer["then"] = counts.ship.model_dump(include=then) if counts and counts.ship else None
     return answer
 
@@ -340,6 +340,8 @@ def _of_ship(context: Mapping[str, Any]) -> list[str]:
     unknown = [name.replace("_", " ") for name in names if then[name] is None]
     if missing:
         says.append(f"Tell them what is only on its author's machine: {', '.join(missing)}.")
+    if then["unfinished_slices"]:
+        says.append(f"Slices not finished there: {len(then['unfinished_slices'])}, named in `then`.")
     if unknown:
         says.append(f"Not known there: {', '.join(unknown)}.")
     return says

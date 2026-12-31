@@ -316,6 +316,7 @@ def project(
     make.left |= set(source.passed)
     state, ship = source.state, source.is_ship
     make.skipped(state, _SHIP_FIELDS if ship else _RUN_FIELDS)
+    built, unfinished = _built(make, source.ship)
     told = ("accepted_deviations", "pending_question", "pregate_checkpoint_request_text")
     make.left |= {f"ship.{name}" for name in told if (source.beside or {}).get(name)}
     goal_from = (source.earlier or {}) if ship else state
@@ -331,15 +332,15 @@ def project(
         "state_at": source.at,
         "resume": f"/sy:{source.workflow} {ticket}" if source.workflow else None,
         "goal": make.text(goal_from.get("goal")),
-        "next": None if ship else make.text(state.get("next")),
+        "next": _ship_next(state, unfinished) if ship else make.text(state.get("next")),
         "decisions": decided,
-        "done": [] if ship else make.rows(state.get("done"), "done", "item", "evidence"),
+        "done": built if ship else make.rows(state.get("done"), "done", "item", "evidence"),
         "open_threads": [text for text in (make.text(thread, "open_threads") for thread in threads) if text],
         "questions": _questions(make, state.get("pending_question"), "pending_question", owner=False)
         + _questions(make, list(questions), "questions", owner=True),
         "ruled_out": make.rows(list(ruled_out), "ruled_out", "option", "why"),
         "findings": make.rows(list(findings), "findings", "text", "link", flat=True),
-        "ship": _ship(make, source.ship, measured or {}, places) if source.ship else None,
+        "ship": _ship(make, source.ship, measured or {}, unfinished, places) if source.ship else None,
         "draft": {"id": draft["id"], "filename": draft["filename"]} if draft else None,
     }
     return Projection(fields, _sources(make, state.get("tracker_record")), make.changed, sorted(make.left))
@@ -432,7 +433,7 @@ def _decisions(
 
 
 def _deviations(make: _Make, given: object) -> list[dict[str, str | None]]:
-    """What the run decided against its plan. Only `source: owner_ruling` says who settled it."""
+    """What the run decided against its plan. `source: owner_ruling` marks a person's; another source is not one's."""
     made = []
     for entry in _entries(given):
         row: dict[str, Any] = {"decision": entry}
@@ -440,7 +441,8 @@ def _deviations(make: _Make, given: object) -> list[dict[str, str | None]]:
         if isinstance(entry, Mapping):
             make.skipped(entry, ("source", "finding", "choice"), "accepted_deviations.")
             row = {"decision": entry.get("choice"), "why": entry.get("finding")}
-            by = "person" if entry.get("source") == "owner_ruling" else None
+            source = entry.get("source")
+            by = "person" if source == "owner_ruling" else "agent" if source else None
         made += [
             {**kept, "by": by, "from": "ship"} for kept in make.rows([row], "accepted_deviations", "decision", "why")
         ]
@@ -468,7 +470,35 @@ def _questions(make: _Make, given: object, name: str, *, owner: bool) -> list[di
     return made
 
 
-def _ship(make: _Make, state: Mapping[str, Any], measured: Mapping[str, Any], places: Places) -> dict[str, Any]:
+def _built(make: _Make, state: Mapping[str, Any] | None) -> tuple[list[dict[str, str | None]], list[str] | None]:
+    """The slices that a ship state calls integrated, as `done` entries, and the names of all others.
+
+    The others are None when the state lists no slice, which does not say that there is none.
+    """
+    checkpoint = (state or {}).get("phase_checkpoint")
+    listed = _entries_below(checkpoint, top=True)
+    done: list[dict[str, str | None]] = []
+    rest = []
+    for name, entry in listed:
+        shown = make.line(name) or records.NOT_RECORDED
+        if _integrated(entry):
+            done.append({"item": f"slice {shown}", "evidence": make.line(entry.get("sha"))})
+        else:
+            rest.append(shown)
+    return done, rest if listed else None
+
+
+def _ship_next(state: Mapping[str, Any], unfinished: list[str] | None) -> str | None:
+    """What the state itself says is ahead, as a fact: a ship keeps no `next` of its own."""
+    phase = state.get("phase_active")
+    says = [f"slices not finished: {', '.join(unfinished)}"] if unfinished else []
+    says += [f"{phase} was running"] if phase in ship_events.PHASES else []
+    return "; ".join(says) or None
+
+
+def _ship(
+    make: _Make, state: Mapping[str, Any], measured: Mapping[str, Any], unfinished: list[str] | None, places: Places
+) -> dict[str, Any]:
     bail, phase, version = state.get("bail"), state.get("phase_active"), state.get("plan_version")
     open_bail = None
     if bail and state.get("bail_resolved_by") is None:
@@ -491,6 +521,7 @@ def _ship(make: _Make, state: Mapping[str, Any], measured: Mapping[str, Any], pl
         "unpushed_commits": measured.get("unpushed_commits"),
         "uncommitted": measured.get("uncommitted"),
         "unmerged_slices": None if slices is None else [make.line(name) or records.NOT_RECORDED for name in slices],
+        "unfinished_slices": unfinished,
         "bail": open_bail,
     }
 
@@ -602,13 +633,17 @@ def _slices(checkpoint: object) -> _Slices:
     found = _entries_below(checkpoint, top=True)
     if not found and not (isinstance(checkpoint, Mapping) and checkpoint.get("slices") in ([], {})):
         raise _Unknown
-    return [(name, entry) for name, entry in found if str(entry.get("status")).strip().casefold() != "integrated"]
+    return [(name, entry) for name, entry in found if not _integrated(entry)]
+
+
+def _integrated(entry: Mapping[str, Any]) -> bool:
+    return str(entry.get("status")).strip().casefold() == "integrated"
 
 
 def _entries_below(value: object, name: str = "", *, top: bool = False) -> _Slices:
     if isinstance(value, list):
         return [found for inner in value for found in _entries_below(inner)]
-    if not isinstance(value, Mapping):
+    if not isinstance(value, Mapping) or "root_cause_key" in value:  # a finding, which can have a status too
         return []
     inside = [found for key, inner in value.items() for found in _entries_below(inner, str(key))]
     # The checkpoint as a whole may have a status of its own.

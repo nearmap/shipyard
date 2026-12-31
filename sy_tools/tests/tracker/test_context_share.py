@@ -1336,7 +1336,7 @@ async def test_a_takeover_of_a_ship_starts_with_a_full_review(people, monkeypatc
 
     (opened,) = given["contexts"]
     assert (opened["workflow"], opened["ship"]["branch"]) == ("ship", "t-1-x")
-    assert opened["then"] == {"running": "GATE", **measured}
+    assert opened["then"] == {"running": "GATE", **measured, "unfinished_slices": None}
     slices = "unmerged slices (1, named in `then`)"
     for part in ("GATE was running at", "recommend to wait", "unpushed commits (2)", "uncommitted changes", slices):
         assert part in given["do"], part

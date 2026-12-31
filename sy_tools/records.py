@@ -529,7 +529,10 @@ class ShipRun(Strict):
     uncommitted: Literal["yes", "no"] | None = Field(
         description="Measured: a changed or new file in the worktrees the state names"
     )
-    unmerged_slices: list[Text] | None = Field(description="Measured: slices whose work is not on the branch yet")
+    unmerged_slices: list[Text] | None = Field(description="Measured: slices with a commit that the branch lacks")
+    unfinished_slices: list[Text] | None = Field(
+        default=None, description="Every slice that the state does not call integrated, one not begun included"
+    )
     bail: Line | None = Field(description="The id of the bail that no plan has resolved yet")
 
 
@@ -588,9 +591,17 @@ def _part(title: str, items: Iterable[list[str]]) -> str:
 _SETTLED = {"person": "settled by a person", "agent": "settled by the agent", None: "who settled it is not recorded"}
 
 
+def _settled(decision: Decision) -> str:
+    # A ship marks each decision that a person took, so an unmarked one says something too.
+    unmarked = decision.by is None and decision.from_ == "ship"
+    return "not marked as a person's decision" if unmarked else _SETTLED[decision.by]
+
+
+def _slices(names: list[str] | None) -> str:
+    return _NOT_KNOWN if names is None else "; ".join(_inline(" ".join(name.split())) for name in names) or "none"
+
+
 def _ship_items(ship: ShipRun) -> list[str]:
-    slices = ship.unmerged_slices
-    listed = _NOT_KNOWN if slices is None else "; ".join(_inline(" ".join(name.split())) for name in slices) or "none"
     comment = f", comment {_inline(ship.plan_comment)}" if ship.plan_comment else ""
     return [
         _bullet("plan", f"v{ship.plan_version}{comment}" if ship.plan_version else NOT_RECORDED),
@@ -600,7 +611,8 @@ def _ship_items(ship: ShipRun) -> list[str]:
         _bullet("running at the time", ship.running or "nothing"),
         _bullet("unpushed commits", _NOT_KNOWN if ship.unpushed_commits is None else str(ship.unpushed_commits)),
         _bullet("uncommitted changes", ship.uncommitted or _NOT_KNOWN),
-        _bullet("slices not merged", listed),
+        _bullet("slices not finished", _slices(ship.unfinished_slices)),
+        _bullet("commits of slices not merged", _slices(ship.unmerged_slices)),
         _bullet("unresolved bail", _inline(ship.bail) if ship.bail else "none"),
     ]
 
@@ -618,7 +630,7 @@ def _context_printed(body: ContextBody) -> str:
         *_items(body.next or NOT_RECORDED, "next"),
     ]
     decisions = (
-        [*_items(d.decision), *more(d.why, "why"), f"  - {_SETTLED[d.by]}, from {_inline(d.from_)}"]
+        [*_items(d.decision), *more(d.why, "why"), f"  - {_settled(d)}, from {_inline(d.from_)}"]
         for d in body.decisions
     )
     questions = (

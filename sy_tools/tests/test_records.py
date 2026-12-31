@@ -85,6 +85,7 @@ SHIP_RUN: dict[str, Any] = {
     "unpushed_commits": 2,
     "uncommitted": "yes",
     "unmerged_slices": ["s2", "s3"],
+    "unfinished_slices": ["s2", "s3", "s4"],
     "bail": BAIL_ID,
 }
 OLD_PLAN = "# Execution Plan v{}\n\nSupersedes: v1\nApproach: spec\n\nWhy."
@@ -277,16 +278,18 @@ def test_what_of_a_ship_run_could_not_be_measured_is_printed_as_not_known():
         "- running at the time: GATE\n"
         "- unpushed commits: 2\n"
         "- uncommitted changes: yes\n"
-        "- slices not merged: s2; s3\n"
+        "- slices not finished: s2; s3; s4\n"
+        "- commits of slices not merged: s2; s3\n"
         f"- unresolved bail: `{BAIL_ID}`"
     )
     assert ship(**dict.fromkeys(SHIP_RUN)) == (
         "- plan: not recorded\n- branch: not recorded\n- pushed head: not known\n- PR: not recorded\n"
         "- running at the time: nothing\n- unpushed commits: not known\n- uncommitted changes: not known\n"
-        "- slices not merged: not known\n- unresolved bail: none"
+        "- slices not finished: not known\n- commits of slices not merged: not known\n- unresolved bail: none"
     )
-    measured = ship(unpushed_commits=0, uncommitted="no", unmerged_slices=[])
-    assert "- unpushed commits: 0\n- uncommitted changes: no\n- slices not merged: none\n" in measured
+    measured = ship(unpushed_commits=0, uncommitted="no", unmerged_slices=[], unfinished_slices=["s4"])
+    assert "- unpushed commits: 0\n- uncommitted changes: no\n- slices not finished: s4\n" in measured
+    assert "- commits of slices not merged: none\n" in measured
 
 
 def test_a_context_is_versioned_and_nobody_approves_it():

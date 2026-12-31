@@ -712,6 +712,8 @@ def test_make_writes_the_checkpoint_and_the_page_and_says_how_to_publish(command
         f"checkpoint: {command.out / 'checkpoint.md'}: post it unchanged",
         "first line of the Epic's body: Plan page: <https://pages.example.com/shed> by Ana",
         f"page: {command.out / 'page'}: publish index.html, app.css, app.js, plan.js in one call over {PAGE_URL}",
+        "  each time all of them: the page's own code can be newer than what stands there",
+        "  title: leave it out, and the page keeps the one it has",
         "  base_version: the version that was read first",
         "  shared_live: what `get_artifact` gave as `read`; leave it out when that is `owner`",
         "  artifact_title: the page's title, only when `read` is `public`",

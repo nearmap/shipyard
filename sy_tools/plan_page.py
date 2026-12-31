@@ -569,6 +569,8 @@ def _make(args: argparse.Namespace) -> int:
         return 0
     _write(args.out / "page", files)
     print(f"page: {args.out / 'page'}: publish {', '.join(files)} in one call over {page['url']}")
+    print("  each time all of them: the page's own code can be newer than what stands there")
+    print("  title: leave it out, and the page keeps the one it has")
     print("  base_version: the version that was read first")
     print("  shared_live: what `get_artifact` gave as `read`; leave it out when that is `owner`")
     print("  artifact_title: the page's title, only when `read` is `public`")

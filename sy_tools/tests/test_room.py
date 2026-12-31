@@ -298,6 +298,13 @@ SEQUENCES: dict[str, list[Step]] = {
         ("P1", yes("G2"), {"G2": "proposed <- driver"}),
         ("P1", no("G2"), {"G2": "left out"}),
     ],
+    "a yes to an aim that the driver left out waits on the driver, who can keep it out": [
+        ("P1", LATE_AIM, {}),
+        ("P2", yes("G2"), {}),
+        ("P1", decide("G2", "left out"), {"G2": "left out"}),
+        ("P2", yes("G2"), {"G2": "left out <- driver"}),
+        ("P1", keep("G2"), {"G2": "left out"}),
+    ],
     "an agreed aim is left out late, and reopened": [
         ("P1", decide("G1", "left out"), {"G1": "left out"}),
         ("P1", decide("G1", "open"), {"G1": "proposed <- P1 P2"}),
@@ -322,6 +329,12 @@ SEQUENCES: dict[str, list[Step]] = {
     "a mark waits on the driver for those a decision covers, and a new decision clears it": [
         ("P1", decide("Q1a"), {}),
         ("P1", change("Q1a", against=["F2"]), {"Q1a": "agreed <- P1 driver look F2"}),
+        ("P1", decide("Q1a"), {"Q1a": "agreed"}),
+    ],
+    "a mark waits on who said yes after a decision for them, until the next decision": [
+        ("P1", decide("Q1a"), {}),
+        ("P2", yes("Q1a"), {"Q1a": "agreed"}),
+        ("P1", change("F1", source="a second visit"), {"Q1a": "agreed <- P1 P2 look F1"}),
         ("P1", decide("Q1a"), {"Q1a": "agreed"}),
     ],
     "a decision for somebody whose own yes is marked covers them": [
@@ -416,6 +429,16 @@ def test_rule_2_an_aim_needs_everybody_invited_until_it_is_agreed(empty: Room) -
     assert empty.says("G1") == "agreed"
 
 
+def test_rule_2_an_aim_stays_agreed_when_everybody_who_agreed_it_has_left(empty: Room) -> None:
+    empty.turn("P1", LATE_AIM)
+    empty.turn("P1", yes("G1"))
+    empty.turn("P2", {"join": {"as": "new", "name": "Ben"}})
+    empty.turn("P1", {"room": {"driver": "P2", "left": "P1"}})
+    assert (empty.says("G1"), empty.doc("room/marks")["agreed"]) == ("agreed", {"G1": 2})
+    empty.turn("P2", change("G1", text="Within a day."))
+    assert empty.says("G1") == "proposed <- P2"
+
+
 def test_rule_3_only_a_decision_made_while_driving_counts(shed: Room) -> None:
     printed = shed.refused("P2", decide("Q1a"))
     assert 'only who drives can decide: that is "Ana"' in printed
@@ -454,6 +477,20 @@ def test_rule_3_an_open_that_nothing_followed_keeps_its_rev(shed: Room) -> None:
     shed.turn("P1", decide("Q1", "open"))
     shed.turn("P1", change("Q1", title="Other words"))
     assert decided(shed, "Q1") == (6, "P1")
+
+
+def test_rule_3_a_decision_is_shown_only_while_it_settles(shed: Room) -> None:
+    shed.turn("P1", decide("G1", "open"))
+    assert decided(shed, "G1") == (5, "P1")
+    for person in ("P1", "P2"):
+        shed.turn(person, yes("G1"))
+    assert (shed.says("G1"), decided(shed, "G1")) == ("agreed", (None, None))
+    shed.turn("P2", yes("Q1a"))
+    shed.turn("P1", decide("Q1a"))
+    assert shed.doc("room/derived")["items"]["Q1a"]["why"] == "P1 decided: agreed"
+    shed.turn("P2", no("Q1a"))
+    answer = shed.doc("room/derived")["items"]["Q1a"]
+    assert (answer["state"], answer["why"]) == ("proposed", "")
 
 
 def test_rule_3_a_decision_of_somebody_who_acted_stays_when_their_time_is_over(shed: Room) -> None:
@@ -541,6 +578,18 @@ def test_rule_7_an_agent_marks_an_answer_for_a_changed_aim(shed: Room) -> None:
     assert 'Q1a "One shared list": proposed; waits on "Ben"; look again because of G1' in printed
 
 
+def test_a_held_answer_marked_for_a_changed_aim_is_looked_at_again(shed: Room) -> None:
+    shed.turn("P1", LATE_AIM)
+    shed.turn("P1", change("Q1", serves=["G1", "G2"]))
+    for person in ("P1", "P2"):
+        shed.turn(person, yes("Q1a"))
+    assert shed.says("Q1a") == "proposed"
+    shed.turn("P1", change("G2", text="Within a day.") | {"look": [{"ref": "Q1a", "because": "G2"}]})
+    for person in ("P1", "P2"):
+        shed.turn(person, yes("G2"))
+    assert shed.says("Q1a") == "agreed <- P1 P2 look G2"
+
+
 def test_rule_8_the_driver_is_a_role_and_the_day_says_who_it_is(shed: Room) -> None:
     shed.turn("P1", {"room": {"acting": {"who": "P2", "until": "2026-03-12"}}})
     shed.turn("P1", yes("Q1a"))
@@ -574,6 +623,8 @@ def test_rule_9_an_epic_is_ready_on_its_owners_yes_and_what_changes_after_ends_i
         shed.turn(person, yes("Q1a"))
     shed.turn("P1", {"look": [{"ref": "Q1a", "because": "G2"}]})
     assert (shed.says("E1"), shed.says("Q1a")) == ("ready", "agreed <- P1 P2 look G2")
+    says = "Q1a is marked look again because of G2: /sy:spec will ask about it"
+    assert shed.doc("room/derived")["items"]["E1"]["why"] == says
     shed.turn("P1", {"add": [{"as": "s", "kind": "step", "epic": "E1", "title": "Write to the list"}]})
     assert shed.says("E1") == "not ready <- P2"
     shed.turn("P2", change("E1", status="building"))
@@ -594,6 +645,13 @@ def test_rule_9_what_an_epic_lacks(shed: Room, fields: Json, why: str) -> None:
     shed.turn("P2", yes("E1"))
     shed.turn("P1", change("E1", **fields))
     assert shed.doc("room/derived")["items"]["E1"]["why"] == why
+
+
+def test_rule_9_an_epic_that_its_owner_says_no_to_waits_on_the_driver(shed: Room) -> None:
+    an_epic(shed)
+    shed.turn("P2", no("E1"))
+    assert shed.says("E1") == "not ready <- driver"
+    assert shed.doc("room/derived")["items"]["E1"]["why"] == "P2 says no to owning it"
 
 
 def test_rule_9_no_owner_is_pencil(shed: Room) -> None:
@@ -621,6 +679,15 @@ def test_rule_10_the_gaps(shed: Room) -> None:
     shed.turn("P1", change("E1", owner="P1"))
     shed.turn("P1", change("E1", status="done"))
     assert "it is in the tracker" not in " ".join(shed.doc("room/derived")["gaps"])
+
+
+def test_rule_10_an_epic_that_is_building_on_a_fallen_answer_is_a_gap_without_a_link_too(shed: Room) -> None:
+    an_epic(shed)
+    shed.turn("P2", change("E1", status="building"))
+    gap = "E1: it is building and rests on Q1a, not agreed now. Its tasks go back with /sy:plan <this room's link> E1"
+    assert gap not in shed.doc("room/derived")["gaps"]
+    printed = shed.turn("P1", decide("Q1b"))
+    assert gap in shed.doc("room/derived")["gaps"] and f"- {gap}\n" in printed
 
 
 def test_rule_10_an_aim_that_nothing_serves_is_no_gap_before_the_goal_is_agreed(empty: Room) -> None:
@@ -1279,8 +1346,9 @@ def test_a_settled_answer_that_waits_on_the_driver_keeps_its_words(shed: Room) -
 
 
 def test_a_question_with_nobody_to_ask_says_that_it_needs_an_owner(shed: Room) -> None:
-    printed = shed.turn("P1", change("Q1", owner=None, affects=[]))
-    says = 'Q1 "Where the list lives": open; it needs an owner: nobody who is here is asked for a yes\n'
+    printed = shed.turn("P1", change("Q1", owner=None, affects=[], notes=[{"who": "P2", "words": "Not mine"}]))
+    assert shed.doc("room/derived")["items"]["Q1"]["why"] == "it needs an owner, or somebody in `affects`"
+    says = 'Q1 "Where the list lives": open; it needs an owner, or somebody in `affects`\n'
     assert says in printed and says in shed.run("check", shed.work / shed.read())[1]
     assert "can decide now" not in printed
 
@@ -1723,8 +1791,27 @@ def test_the_saved_answers_say_who_decided_and_what_is_in_doubt(shed: Room) -> N
     shed.turn("P1", change("F2", source="a call"))
     assert shed.run("records", shed.work / shed.read(), *arguments[2:])[0] == 0
     text = file.read_text(encoding="utf-8")
-    assert "Doubt: it is marked look again because of F2, for Ana, Ben\n" in text
+    assert "Doubt: it is marked look again because of F2, for Ana, the driver\n" in text
     assert "#### Decided\n\n- Without Ben, decided by Ana, 2026-03-10, rev 11\n" in text
+
+
+def test_a_decision_speaks_for_somebody_only_until_their_own_yes(shed: Room) -> None:
+    def saved() -> str:
+        file = shed.work / "answers.md"
+        shed.run("records", shed.work / shed.read(), "E1", "--save", file, "--link", "https://x.example/a")
+        return file.read_text(encoding="utf-8")
+
+    shed.turn("P1", decide("Q1a"))
+    shed.turn("P1", {"add": [{"as": "e", "kind": "epic", "title": "The site lends", "rests_on": ["Q1a"]}]})
+    assert "- Without Ben, decided by Ana, 2026-03-10, rev 4\n" in saved()
+    shed.turn("P2", yes("Q1a"))
+    assert "Without" not in saved() and "#### Decided\n\n- Decided by Ana, 2026-03-10, rev 4\n" in saved()
+    shed.turn("P1", change("F1", source="a second visit"))
+    assert "marked look again because of F1, for Ana, Ben\n" in saved()
+    shed.turn("P1", decide("Q1a"))
+    answer = shed.doc("room/derived")["items"]["Q1a"]
+    assert (answer["yes"], answer["without"], answer["look"]) == (["P2", "P1"], ["P2"], [])
+    assert "- Without Ben, decided by Ana, 2026-03-10, rev 8\n" in saved()
 
 
 HOSTILE = ["\n", "\r", "\r\r", "\u2028", "\u2029", "\x85", "\x0b", "\x0c", "\x1c"]
@@ -1940,6 +2027,18 @@ def test_a_step_of_a_done_epic_holds_nothing(shed: Room) -> None:
     shed.turn("P1", change("E2", next="E2a"))
     shed.turn("P2", change("E1", status="building"))
     assert shed.doc("room/derived")["items"]["E2"]["next"] is None
+
+
+def test_an_epic_whose_next_step_needs_one_of_another_epic_says_so_until_that_is_done(shed: Room) -> None:
+    second_epic(shed)
+    shed.turn("P1", yes("E2"))
+    needs = 'its next step E2a needs E1a "Read the list" of E1, which is not done'
+    assert (shed.says("E2"), shed.doc("room/derived")["items"]["E2"]["why"]) == ("ready", needs)
+    assert f'E2 "Two": ready; owner "Ana"; {needs}\n' in shed.run("check", shed.work / shed.read())[1]
+    shed.turn("P1", change("E2", status="building"))
+    assert shed.doc("room/derived")["items"]["E2"]["why"] == needs
+    shed.turn("P2", change("E1", status="done"))
+    assert shed.doc("room/derived")["items"]["E2"]["why"] == ""
 
 
 def test_an_epic_under_way_says_what_holds_its_next_step(shed: Room) -> None:

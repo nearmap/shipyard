@@ -427,12 +427,24 @@ def covered(store: Store, ref: str) -> dict[str, int]:
     return dict.fromkeys(made[1]["for"], made[1]["seen"]) if made else {}
 
 
+def without(store: Store, ref: str) -> list[str]:
+    """For whom a decision still speaks: no yes of theirs counts, or a change came after it that the decision saw."""
+    made, own = agrees(store, ref), said(store, ref, "yes")
+    if not made:
+        return []
+    changed = max((rev for rev in store.marks["look"].get(ref, {}).values() if rev <= made[1]["seen"]), default=0)
+    return [who for who in made[1]["for"] if who not in own or own[who]["seen"] < changed]
+
+
 def holds(store: Store, ref: str) -> bool:
     """Rule 3: everybody needed said yes or is covered, and no decision on another answer stands in the way."""
     made = decision(store, ref)
     if (made and made[1] != ref) or (kind_of(ref) == "aim" and left_out(store, ref)):
         return False
     who, have = needed(store, ref), yeses(store, ref) | covered(store, ref)
+    if not who and kind_of(ref) == "aim":
+        # Everybody who agreed the aim has left: it stays agreed until it is reworded or reopened.
+        return store.items[ref]["words"] <= store.marks["agreed"].get(ref, -1)
     return bool(who) and all(person in have for person in who)
 
 
@@ -526,6 +538,12 @@ def active_marks(store: Store, ref: str) -> dict[str, list[str]]:
     return {} if state(store, ref) == "set aside" else marks(store, ref)
 
 
+def looks_again(store: Store, ref: str) -> list[str]:
+    """Rule 8: who clears the marks of an answer: the driver for those a decision speaks for, else each person."""
+    decided = without(store, ref)
+    return list(dict.fromkeys("driver" if person in decided else person for person in active_marks(store, ref)))
+
+
 def causes_of(marked: dict[str, list[str]]) -> list[str]:
     """Every change behind the marks of one answer."""
     return sorted({cause for causes in marked.values() for cause in causes}, key=_order)
@@ -556,20 +574,24 @@ def waits_on(store: Store, ref: str) -> list[str]:
     """Rule 8: whose turn it is, on a set-aside answer nobody's; `driver` is whoever drives on the day it is read."""
     item, now = store.items[ref], state(store, ref)
     if item["kind"] == "epic":
-        return [item["owner"]] if now == "not ready" and item["owner"] not in said(store, ref, "yes") else []
+        if now != "not ready" or item["owner"] in said(store, ref, "yes"):
+            return []
+        return ["driver"] if item["owner"] in said(store, ref, "no") else [item["owner"]]
     if now in ("proposed", "open") and item["kind"] != "answer":
         if any(holds(store, part) for part in asked_on(store, ref)):
             return []
         return [person for person in needed(store, ref) if person not in heard(store, ref)] or ["driver"]
-    waiting = ["driver"] if now == "agreed" and item["kind"] != "question" and objections(store, ref) else []
+    settled_so = now in ("agreed", "left out") and item["kind"] != "question"
+    waiting = ["driver"] if settled_so and objections(store, ref) else []
     if item["kind"] == "answer":
-        waiting += ["driver" if person in covered(store, ref) else person for person in active_marks(store, ref)]
+        waiting += looks_again(store, ref)
     return list(dict.fromkeys(waiting))
 
 
 def objections(store: Store, ref: str) -> list[str]:
-    """Rule 8: who says what against an agreed item, in words that nobody who drove has answered since."""
-    against = [(f"{who} says no to it", entry) for who, entry in said(store, ref, "no").items()]
+    """Rule 8: who says what against a settled item, in words that nobody who drove has answered since."""
+    say = "yes" if kind_of(ref) == "aim" and left_out(store, ref) else "no"
+    against = [(f"{who} says {say} to it", entry) for who, entry in said(store, ref, say).items()]
     for other in store.parts(home(ref)):
         words = said(store, other, "yes").items() if other != ref else ()
         against += [(f"{who} says yes to {other}", entry) for who, entry in words]
@@ -604,7 +626,9 @@ def not_ready(store: Store, ref: str) -> list[str]:
     lacks += [] if rests_on(store, ref) else ["it rests on no answer"]
     lacks += [] if epic.get("result") else ["it has no result"]
     lacks += [] if next_of(store, ref) else [held_next(store, ref) or "it has no next step"]
-    if epic["owner"] not in said(store, ref, "yes"):
+    if epic["owner"] in said(store, ref, "no"):
+        lacks.append(f"{epic['owner']} says no to owning it")
+    elif epic["owner"] not in said(store, ref, "yes"):
         lacks.append(f"{epic['owner']} has not said yes to it as it reads now")
     return lacks
 
@@ -633,9 +657,11 @@ def gaps(store: Store) -> list[str]:
     found += [f"{ref}: nothing rests on this answer" for ref in agreed["answer"] if ref not in carried]
     for ref in store.refs("epic"):
         lost = [answer for answer in rests_on(store, ref) if answer not in agreed["answer"]]
-        if (link := work[ref].get("tracker")) and lost and work[ref]["status"] != "done":
-            again = f"Its tasks go back with /sy:plan <this room's link> {ref} (in the tracker: {quoted(link)})"
-            found.append(f"{ref}: it is in the tracker and rests on {', '.join(lost)}, not agreed now. {again}")
+        link, now = work[ref].get("tracker"), work[ref]["status"]
+        if lost and now != "done" and (link or now == "building"):
+            is_at, there = ("in the tracker", f" (in the tracker: {quoted(link)})") if link else (now, "")
+            again = f"Its tasks go back with /sy:plan <this room's link> {ref}{there}"
+            found.append(f"{ref}: it is {is_at} and rests on {', '.join(lost)}, not agreed now. {again}")
     return found
 
 
@@ -652,18 +678,40 @@ def _needed_elsewhere(store: Store, epic: str) -> str:
     return f", and {'; '.join(found)}: move what is still needed to another epic" if found else ""
 
 
+def _needs_of_others(store: Store, epic: str) -> list[str]:
+    """The steps of other epics that the next step needs and that are not done, a sentence each."""
+    step = named_next(store, epic)[0]
+    needs = [one for one in store.items[step].get("needs", []) if one in store.refs("step")] if step else []
+    return [
+        f"its next step {step} needs {_titles(store, [one])} of {home(one)}, which is not done"
+        for one in needs
+        if home(one) != epic and store.items[home(one)]["status"] != "done"
+    ]
+
+
 def why(store: Store, ref: str) -> str:
     """One sentence on the state, where a reader needs it, with people by their keys."""
     kind, now, made = store.items[ref]["kind"], state(store, ref), decision(store, ref)
     if now == "not ready":
         return "; ".join(not_ready(store, ref))
     if kind == "epic":
-        return "" if now == "done" else held_next(store, ref)
-    if (made and made[1] == ref) or (now == "agreed" and kind != "question"):
-        decided = [f"{made[0]} decided: {made[2]['to']}"] if made and made[1] == ref else []
-        return "; ".join([*decided, *(objections(store, ref) if now == "agreed" else [])])
+        notes = [] if now == "done" else [held_next(store, ref)]
+        notes += _needs_of_others(store, ref) if now in ("ready", "building") else []
+        for answer in rests_on(store, ref) if now == "ready" else []:
+            if causes := causes_of(marks(store, answer)):
+                again = f"{answer} is marked look again because of {', '.join(causes)}"
+                notes.append(f"{again}: /sy:spec will ask about it")
+        return "; ".join(filter(None, notes))
+    # A decision can count and settle nothing: the goal is still open, or somebody is needed whom it does not cover.
+    if made and made[1] == ref and made[2]["to"] == now:
+        return "; ".join([f"{made[0]} decided: {now}", *objections(store, ref)])
+    if now == "agreed" and kind != "question":
+        return "; ".join(objections(store, ref))
     if now == "left out":
-        return "Everybody needed said no to it, or who brought it did and nobody else said yes"
+        nobody = "Everybody needed said no to it, or who brought it did and nobody else said yes"
+        return "; ".join([nobody, *objections(store, ref)])
+    if kind == "question" and not needed(store, ref):
+        return "it needs an owner, or somebody in `affects`"
     ready = [part for part in ([ref] if kind == "answer" else store.parts(ref)) if holds(store, part)]
     return goal_holds_back(store, ready[0]) if now in ("open", "proposed") and ready else ""
 
@@ -678,12 +726,14 @@ def derive(store: Store) -> Json:
             "waits_on": waits_on(store, ref),
             "yes": [*yes],
             "no": [*said(store, ref, "no")],
-            "without": [who for who in covered(store, ref) if who not in yes],
+            "without": without(store, ref),
             "look": causes_of(active_marks(store, ref)) if kind_of(ref) == "answer" else [],
             "why": why(store, ref),
         }
         if kind_of(ref) in ("aim", "question"):
             made = newest_decision(store, ref)
+            if made and made[2]["to"] == "open" and items[ref]["state"] in ("agreed", "left out"):
+                made = None
             items[ref] |= {"decided": made[2]["rev"], "decided_by": made[0]} if made else NOT_DECIDED
         if kind_of(ref) in ("question", "epic"):
             items[ref]["owner"] = owner_of(store, ref)
@@ -1545,7 +1595,7 @@ def _turn(store: Store, ref: str, found: Json, on: str) -> str:
     if found["waits_on"] != ["driver"] or found["state"] not in ("open", "proposed") or kind_of(ref) == "answer":
         return f"waits on {store.names(found['waits_on'])}" if found["waits_on"] else ""
     if not needed(store, ref):
-        return "it needs an owner: nobody who is here is asked for a yes"
+        return ""
     drivers = drive_now(store, on)
     can = f"{' or '.join(map(store.name, drivers)) or 'the driver'}, who drives, can decide now"
     return "; ".join([f"everybody was heard: {can}", *spoke_before(store, ref, drivers)])
@@ -1742,11 +1792,12 @@ def doubts(store: Store, ref: str) -> list[str]:
     item = store.items.get(ref)
     if item is None or item.get("removed"):
         return ["the room has no such item" if item is None else "it is removed"]
-    now, marked = state(store, ref), active_marks(store, ref)
+    now, looks = state(store, ref), looks_again(store, ref)
     found = [] if now == "agreed" else [f"its state is {now}, not agreed"]
-    if marked:
-        names = ", ".join(store.people[key]["name"] for key in marked)
-        found.append(f"it is marked look again because of {', '.join(causes_of(marked))}, for {names}")
+    if looks:
+        names = ", ".join("the driver" if key == "driver" else store.people[key]["name"] for key in looks)
+        causes = ", ".join(causes_of(active_marks(store, ref)))
+        found.append(f"it is marked look again because of {causes}, for {names}")
     return found
 
 
@@ -1881,8 +1932,9 @@ def _settled_answer(store: Store, ref: str) -> list[str]:
     if yes := said(store, ref, "yes"):
         parts += ["#### Yes", "\n".join(f"- {when(who, entry)}" for who, entry in yes.items())]
     if made := agrees(store, ref):
-        without = [f"- Without {store.people[key]['name']}, decided by {when(*made)}" for key in made[1]["for"]]
-        parts += ["#### Decided", "\n".join(without or [f"- Decided by {when(*made)}"])]
+        names = [store.people[key]["name"] for key in without(store, ref)]
+        lines = [f"- Without {name}, decided by {when(*made)}" for name in names]
+        parts += ["#### Decided", "\n".join(lines or [f"- Decided by {when(*made)}"])]
     return parts
 
 

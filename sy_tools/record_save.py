@@ -1,8 +1,7 @@
 """Saves one checked record as a comment, so that no text is lost, none is posted twice and no clash goes unnamed.
 
-`save` reads the ticket's thread, takes the ticket's lock on this machine, checks what it was given, looks for an
-earlier save whose answer was lost, compares the version, keeps a copy, posts, and judges what then stands. A tracker
-has no lock of its own, so two machines can still save one version at once: that is found and named, never settled.
+A tracker has no lock of its own, so two machines can still save one version at once: that is found and named, never
+settled.
 
 It names no tracker: the adapter is an argument. The caller lends what every comment shares: the scrub, and how two
 halves become one checked body.
@@ -75,10 +74,12 @@ class Request(NamedTuple):
 
     @property
     def digest(self) -> str:
+        """The whole call as a hash: equal only for the same call made again."""
         return hashlib.sha256(json.dumps(self, sort_keys=True, default=str).encode()).hexdigest()
 
     @property
     def kind(self) -> records.Kind | None:
+        """The kind that `record` names, or None when there is no such kind."""
         name = self.record.get("kind")
         return records.KINDS.get(name) if isinstance(name, str) else None
 
@@ -133,12 +134,22 @@ async def save(
         except records.Faults as exc:
             raise NotSaved(_corrections(exc.each, _old_form(request, thread["comments"], own))) from None
         before = _before(adapter, folder, call, copies, thread)
-        if before.saved and before.found:
-            return {**_standing(before.saved.at, before.found, thread, folder), "already_saved": True}
+        if before.saved and (found := before.found):
+            # By its `write` too: `_records` leaves out a second comment of the same save.
+            stands = [
+                comment
+                for comment in thread["comments"]
+                if str(comment["id"]) == before.saved.comment or (found.write and found.write in str(comment["body"]))
+            ]
+            answer = _standing(before.saved.at, found, thread, folder)
+            return {**_exposed(answer, stands, thread["issue"], clean), "already_saved": True}
         kept = before.kept
         # A post that the tracker confirmed is not sent again, even while no read shows it.
         if kept and before.stands:
-            return {**_judged(kept, thread, adapter, folder), "already_saved": True}
+            # Until a read shows the comment, the copy says what it holds.
+            stands = _ours(kept, thread["comments"], adapter) or [{**(kept.posted or {}), "body": kept.body}]
+            answer = _judged(kept, thread, adapter, folder)
+            return {**_exposed(answer, stands, thread["issue"], clean), "already_saved": True}
         if (kept or before.saved) and thread["comments_truncated"]:
             raise NotKnown(
                 "Nothing was posted now, but this save was sent before, and the read of the ticket's comments was cut, "
@@ -155,7 +166,10 @@ async def save(
                     f"Nothing was posted: the copy that every save keeps could not be written. {exc}"
                 ) from None
         kept = await _posted(adapter, issue, kept, folder, first=first)
-        return _judged(kept, await _read_back(adapter, issue, thread["issue"]), adapter, folder)
+        after = await _read_back(adapter, issue, thread["issue"])
+        # An earlier try at this save may show only now, with a text that was not yet cleaned of the credential.
+        stands = _ours(kept, after["comments"], adapter)
+        return _exposed(_judged(kept, after, adapter, folder), stands, thread["issue"], clean)
 
 
 def prepare(request: Request, on: str, clean: Clean) -> Ready:
@@ -250,7 +264,7 @@ async def _read_back(adapter: TrackerAdapter, issue: str, on: str) -> dict[str, 
 
 def _said(exc: Exception) -> str:
     # Only an adapter's own error is written to be shown.
-    return str(exc).rstrip(".") if isinstance(exc, TrackerError) else type(exc).__name__
+    return records.shown(str(exc).rstrip("."), records.LONG) if isinstance(exc, TrackerError) else type(exc).__name__
 
 
 def _folder(on: str) -> Path:
@@ -436,7 +450,7 @@ def _stale(kind: str, base: object, standing: records.Standing | None, own: set[
     if standing is None:
         return f"The ticket has no {kind}, and {gave}. Leave `base_version` out for the first one."
     listed = ", ".join(
-        f"comment {comment['id']} by {comment['author'] or 'an unknown author'} at {comment['created']}"
+        f"{records.who(comment['id'], comment['author'])} at {records.shown(comment['created'])}"
         for comment in standing.comments
     )
     stands = f"The newest {kind} on the ticket is v{standing.version} ({listed}), and {gave}."
@@ -465,7 +479,7 @@ def _by_hand(offer: str, kind: records.Kind, mark: records.Mark | None = None) -
     if kind.by_hand is None:
         return ""
     heading = kind.heading(*mark) if mark else ""
-    if not kind.match(heading):
+    if not kind.match(heading) or records.shown(heading, records.LONG) != heading:
         heading = kind.title.format(version="<N>", name="<id>")
     # Without a record the next step has the text alone, so each field has to stand in it.
     return (
@@ -540,15 +554,35 @@ def _judged(kept: _Kept, thread: dict[str, Any], adapter: TrackerAdapter, folder
         assert written is not None  # `finish` read it before it was kept
         why = f"reading it back failed: {thread['failed']}" if "failed" in thread else "no read shows it yet"
         warning = (
-            f"The tracker took the comment ({at['comment_id']}), but {why}. Make the same call again before you go on: "
-            f"it looks again and posts nothing twice. If it never shows, look at {at['url']}; if it is gone there, "
-            f"delete {kept.path(folder)} and make the call again."
+            f"The tracker took the comment ({records.shown(at['comment_id'])}), but {why}. Make the same call again "
+            "before you go on: it looks again and posts nothing twice. If it never shows, look at "
+            f"{_url(at)}; if it is gone there, delete {kept.path(folder)} and make the call again."
         )
         return _answer(at, written, "unconfirmed", [warning], thread)
     if found.state == "checked":
         _Saved(kept.call, found.comment, at).store(folder)
         kept.path(folder).unlink(missing_ok=True)
     return _standing(at, found, thread, folder, kept)
+
+
+def _url(comment: Mapping[str, Any]) -> str:
+    return records.shown(comment["url"], records.LONG)
+
+
+def _exposed(answer: dict[str, Any], stands: list[dict[str, Any]], on: str, clean: Clean) -> dict[str, Any]:
+    """`answer`, with a first warning when a comment of this save shows a credential that `clean` takes out by now."""
+    urls = [
+        _url(comment)
+        for comment in stands
+        if any(clean(text, on) != text for text in (str(comment["body"]), records.unescaped(str(comment["body"]))))
+    ]
+    if not urls:
+        return answer
+    warning = (
+        f"A credential that `scrub` names stands in {', '.join(urls)}, posted before this process knew it. Tell the "
+        "person now to take it out there and to replace it."
+    )
+    return {**answer, "warnings": [warning, *answer.get("warnings", [])]}
 
 
 def _records(thread: Mapping[str, Any]) -> list[records.Found]:
@@ -560,11 +594,11 @@ def _standing(
 ) -> dict[str, Any]:
     """The answer for a save whose comment a read shows as `found`, with its copy where one is still kept."""
     if found.state == "clash":
-        warning = f"{found.warning}. Yours is comment {found.comment}. Tell the person before you go on."
+        warning = f"{found.warning}. Yours is comment {records.shown(found.comment)}. Tell the person before you go on."
         return _answer(at, found, "clash", [warning], thread)
     if found.state != "checked":
         again = f"with `base_version: {found.version}`" if found.version else "with a word changed"
-        why = found.warning or "it was cut above its data, or text was added below it"
+        why = found.warning or "it was cut above its data"
         where = f" The text you gave is kept in {kept.path(folder)}." if kept else ""
         warning = (
             f"The comment stands, but its data does not count: {why}. The next step works from its text, so read that. "
@@ -588,9 +622,10 @@ def _unseen(found: records.Found, thread: dict[str, Any], folder: Path) -> list[
             continue
         if other.version == found.version:
             said.append(
-                f"This machine saved another v{found.version} before, comment {copy.posted['comment_id']}, and no read "
-                f"shows it yet. None of them is chosen: when {copy.posted['url']} shows it, agree on one, then save "
-                f"the next version on it. If it is gone there, delete {copy.path(folder)}."
+                f"This machine saved another v{found.version} before, comment "
+                f"{records.shown(copy.posted['comment_id'])}, and no read shows it yet. None of them is chosen: when "
+                f"{_url(copy.posted)} shows it, agree on one, then save the next version on it. If it is gone there, "
+                f"delete {copy.path(folder)}."
             )
     return said
 

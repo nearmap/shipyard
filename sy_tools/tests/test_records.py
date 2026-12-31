@@ -15,6 +15,7 @@ from sy_tools import records, server
 SHA = "5e1f0c9d2b7a4836a1c0e9f8d7b6a5c4d3e2f1a0"
 MVP_SHA = "0123456789abcdef0123456789abcdef01234567"
 BAIL_ID = "MY_PROJ-12-v3-GATE-r2"
+BAIL_URL = "https://tracker.example/browse/MY_PROJ-12?focusedCommentId=40"
 
 SPEC: dict[str, Any] = {
     "plan_base_sha": SHA,
@@ -92,7 +93,7 @@ COPIED_FROM = "copied from comment 1 by Ana"
 
 def _record(fields: dict[str, Any] = SPEC, *, base: int | None = 4, on: str = "MY_PROJ-12", **more: Any) -> Any:
     kind = "spec" if "checks" in fields else "bail"
-    given: dict[str, Any] = {"kind": kind, "fields": fields, "sources": [{"what": "bail", "ref": BAIL_ID}]}
+    given: dict[str, Any] = {"kind": kind, "fields": fields, "sources": [{"what": "bail", "ref": BAIL_URL}]}
     if kind == "spec":
         given |= {"base_version": base, "approved_by": "Ana O'Neil"}
     replaces = more.pop("replaces", [{"version": base, "comment": "40"}] if kind == "spec" and base else [])
@@ -189,7 +190,7 @@ def test_a_spec_prints_each_field_under_its_label_and_ends_with_its_data():
         "program": "1.65.0",
         "for": "Ana",
         "approved": {"by": "Ana O'Neil", "at": "2026-01-02T03:04:05Z"},
-        "sources": [{"what": "bail", "ref": BAIL_ID}],
+        "sources": [{"what": "bail", "ref": BAIL_URL}],
         "write": "w-1",
         "body": {**SPEC, "approach": "spec", "checks": [SPEC["checks"][0], {**SPEC["checks"][1], "lens": None}]},
     }
@@ -365,14 +366,27 @@ def test_a_bail_from_before_the_branch_names_neither_branch_nor_head():
     assert "\n  branch: null\n  pr: 7\n  head_sha: null\n" in _body(record, detail="")
 
 
-@pytest.mark.parametrize("ref", ["v3", "the third version", "comment 40"])
-def test_a_source_is_a_comments_id_or_a_url_when_written_and_any_line_when_read(ref):
+@pytest.mark.parametrize(
+    "ref",
+    [
+        *("v3", "the third version", "comment 40", "40", "IC_kwDO1", BAIL_ID, "PROJ-1", "answers", "scratch/gate.md"),
+        *("ftp://a.example/x", "file:///etc/x", "//a.example/x", "a.example/x", "https://", "https:///x"),
+        *("https://?x", f"{BAIL_URL} and v3", f"see {BAIL_URL}", "javascript:https://a.example"),
+    ],
+)
+def test_a_source_is_a_url_when_written_and_any_line_when_read(ref):
     given = {"kind": "bail", "fields": BAIL, "sources": [{"what": "room answers", "ref": ref}]}
     with pytest.raises(ValueError) as raised:
         records.draft(given, str)
-    assert str(raised.value) == "sources.0.ref: must be a comment's id, or the URL of anything else"
+    assert str(raised.value) == "sources.0.ref: must be a URL with http or https"
     stored = _data(_record(BAIL), lambda data: data["sources"][0].update(ref=ref))
     assert _read(_under(f"# Bail to spec — {BAIL_ID}", stored)).state == "checked"
+
+
+@pytest.mark.parametrize("ref", [BAIL_URL, "http://localhost:8080", "HTTPS://a.example/o/r/issues/1#comment-10002"])
+def test_the_url_of_a_source_is_kept_as_given(ref):
+    given = {"kind": "bail", "fields": BAIL, "sources": [{"what": "bail", "ref": ref}]}
+    assert records.draft(given, str).sources[0].ref == ref
 
 
 def test_every_fault_is_in_one_message():
@@ -469,9 +483,10 @@ def test_clean_sees_every_text_value_and_its_result_is_what_stands_and_what_is_c
         return text.replace('p"w', "<REDACTED:X_TOKEN>")
 
     fields = {**SPEC, "docs": ['uses p"w here']}
-    given = {"kind": "spec", "fields": fields, "approved_by": "Ana", "sources": [{"what": "answers", "ref": "r1"}]}
+    given = {"kind": "spec", "fields": fields, "approved_by": "Ana", "sources": [{"what": "answers", "ref": BAIL_URL}]}
     assert records.draft(given, clean).fields.model_dump()["docs"] == ["uses <REDACTED:X_TOKEN> here"]
-    assert {'uses p"w here', "Ana", "answers", "r1", SHA, BAIL_ID, "mvp/fast_path", "cheap", "test_rows"} <= set(seen)
+    texts = {'uses p"w here', "Ana", "answers", BAIL_URL, SHA, BAIL_ID, "mvp/fast_path", "cheap", "test_rows"}
+    assert texts <= set(seen)
     with pytest.raises(ValueError, match=r"^approved_by: must be one person's name") as raised:
         records.draft({**given, "approved_by": 'p"w'}, clean)
     assert 'p"w' not in str(raised.value)
@@ -563,12 +578,23 @@ def test_the_words_markdown_would_change_are_in_back_ticks_and_code_stays_as_giv
     assert records._inline(text) == "(`some_name`), `a_b *c*` and `2*3` or `` `odd ``, plain (text)."
 
 
-def test_a_word_against_a_code_span_stays_as_given_so_that_their_marks_do_not_join():
-    assert records._inline("`docs/`road_map.md, x_`y` and a_b") == "`docs/`road_map.md, x_`y` and `a_b`"
+@pytest.mark.parametrize(
+    ("text", "printed"),
+    [
+        ("`docs/`road_map.md, x_`y` and a_b", "`docs/road_map.md`, `x_y` and `a_b`"),
+        ("`bench.sh`<baseline> passes", "`bench.sh<baseline>` passes"),
+        ("(`src/`*.py) and `docs/`*.md change", "(`src/*.py`) and `docs/*.md` change"),
+        ("`run it`<now>, `` `x ``*, ` y `*", "`run it<now>`, `` `x* ``, `y*`"),
+        ("(`a_b`), `c`s and x`<y>`z", "(`a_b`), `c`s and x`<y>`z"),
+    ],
+)
+def test_a_code_span_and_the_marks_that_touch_it_become_one_code_span(text, printed):
+    assert records._inline(text) == printed
 
 
 def test_a_long_run_of_marks_in_a_text_takes_no_time():
     start = time.monotonic()
+    assert records._inline("` " + "x" * 100_000 + "`*").endswith("x*`")
     assert records._inline("." * 100_000 + "a_" + "." * 100_000 + "x").startswith("`...")
     assert time.monotonic() - start < 1
 
@@ -597,7 +623,7 @@ def test_the_form_says_once_what_holds_for_every_field_and_writes_a_plain_object
     assert "\n- `reference` ({`branch`: word, `sha`: full SHA} or null): " in spec
     assert "\n- `profile` ({`start`: word, `build`: word, `gate`: word, `effort`: word}): " in spec
     assert "\n- `findings` (list of {`id`: text, `root_cause_key`: text})\n" in bail
-    assert "\n- `sources` (list of {`what`: text, `ref`: comment id or URL}; default []): " in bail
+    assert "\n- `sources` (list of {`what`: text, `ref`: URL}; default []): " in bail
 
 
 def test_the_file_that_the_ship_agents_take_a_bails_kind_from_lists_every_kind():
@@ -687,6 +713,36 @@ def test_a_block_with_text_below_it_that_does_not_fit_is_an_example_and_the_last
     assert (found.state, found.warning) == ("old", None)
     assert _read(plan.replace("\n\n/sy:ship X", "")).state != "old", "the last block is the comment's own"
     assert _read(_body(_record()) + "\nA person's line below it.").state == "checked"
+
+
+@pytest.mark.parametrize(
+    "below", ["\n\nA line of a person.", "\n\n/sy:ship X\n\n</details>\n"], ids=["after", "inside"]
+)
+@pytest.mark.parametrize("fields", [SPEC, BAIL], ids=["spec", "bail"])
+def test_text_below_a_saved_record_never_hides_what_is_wrong_with_it(fields, below):
+    """Whichever character of the data is lost, and whatever is changed: only what no save made is an example."""
+    record = _record(fields)
+    heading = "# Execution Plan v5" if fields is SPEC else f"# Bail to spec — {BAIL_ID}"
+    data = records.block(record)
+    write = data.index('"write"')
+    texts = [
+        data[:at] + data[at + 1 :]
+        for at in range(len("```json\n"), len(data) - len("```"))
+        if not write <= at < write + len('"write"')
+    ]
+    changes = (
+        _set("form", to=2),
+        _set("body", to=[]),
+        _set("version", to=7),
+        _set("name", to="x"),
+        _set("kind", to="x"),
+    )
+    states = set()
+    for text in (*texts, *(_data(record, change) for change in changes)):
+        alone = _read(f"{heading}\n\nWhy.\n\n{text}")
+        assert _read(f"{heading}\n\nWhy.\n\n{text}{below}") == alone, text
+        states.add(alone.state)
+    assert {"broken", "copied", "newer"} <= states
 
 
 def test_a_record_shown_inside_a_longer_fence_is_no_data():
@@ -864,6 +920,13 @@ def test_a_record_of_another_ticket_is_copied():
     (found,) = records.index([_comment("1", _body(_record()))], "OTHER-3")
     assert found.state == "copied"
     assert found.warning == "written for MY_PROJ-12, this ticket is OTHER-3: moved or copied"
+
+
+def test_a_copied_record_names_two_long_references_whole():
+    """Two issues of one repository differ only in the number, which stands last."""
+    on = f"https://tracker.example/{'o' * 39}/{'r' * 100}/issues/"
+    (found,) = records.index([_comment("1", _body(_record(on=f"{on}1")))], f"{on}2")
+    assert found.warning == f"written for {on}1, this ticket is {on}2: moved or copied"
 
 
 def test_one_save_posted_twice_is_one_record_and_its_oldest_comment_stands_for_it():

@@ -80,7 +80,7 @@ When review finds a real conflict between the code and what the plan mandated, a
 
 Every shipped task leaves three comments on its ticket: a `# Ship retrospective` to read, and two JSON logs, `# Claude Code usage` and `# Claude Code ship metrics`.
 
-A plan, and the note a build leaves when it goes back to its spec, end with a small block of data that Shipyard writes and checks, so the next session does not have to guess from the text. You can ignore it, and it approves nothing. If you edit such a comment, keep its last lines: your text counts and the data no longer does. If two people save the same version at once, both comments stay: agree on one, then save the next version.
+A plan, and the note a build leaves when it goes back to its spec, end with a small block of data that Shipyard writes and checks, so the next session does not have to guess from the text. You can ignore it, and it approves nothing. If you edit such a comment, stay above that block: your text counts and the data no longer does. If two people save the same version at once, both comments stay: agree on one, then save the next version.
 
 ## Hand a run to a colleague
 

@@ -92,7 +92,7 @@ def full_run_state(text: str) -> dict[str, Any]:
             }
         ],
         "dont_reread": [text],
-        "tracker_record": "1001",
+        "tracker_record": "https://example.com/c/1001",
     }
 
 
@@ -430,7 +430,7 @@ def test_only_the_named_fields_of_a_run_state_pass():
         "ship": None,
         "draft": {"id": "att-1", "filename": "T-1-context-v1-draft.md"},
     }
-    assert made.sources == [{"what": "tracker record", "ref": "1001"}]
+    assert made.sources == [{"what": "tracker record", "ref": "https://example.com/c/1001"}]
     assert "unknown" not in json.dumps([made.fields, made.sources])
     assert made.left_out == sorted(
         [
@@ -547,8 +547,9 @@ def test_a_branch_that_holds_an_accounts_name_is_still_named():
     assert made.fields["open_threads"] == ["Changes asked for at the pre-gate checkpoint: ask (account)"]
 
 
-def test_a_tracker_record_that_is_no_id_or_address_is_left_out():
-    for record, ref in (("https://example.com/c/1", "https://example.com/c/1"), ("#12", "#12"), ("the note", None)):
+def test_a_tracker_record_that_is_no_address_is_left_out():
+    address = "https://example.com/c/1"
+    for record, ref in ((address, address), ("#12", None), ("1001", None), ("the note", None)):
         made = project(source({**full_run_state("x"), "tracker_record": record}))
         assert [entry["ref"] for entry in made.sources] == ([ref] if ref else [])
         assert ("tracker_record" in made.left_out) is (ref is None)

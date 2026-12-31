@@ -469,8 +469,8 @@ async def post_comment(
     Both halves are credential-scrubbed before the write and `scrub` names what it redacted, so a
     caller needing the posted text verbatim must read it back.
 
-    With `record`, the tool also writes the heading, each field's line and the data. Go on only with
-    `state: checked`; else do what `warnings` or the refusal says.
+    With `record`, the tool also writes the heading, each field's line and the data. Do what `warnings` or a
+    refusal says before you go on.
     """
     _refuse_other_tools_kind(record, human)
     if record is not None:
@@ -556,14 +556,14 @@ def _finished(
         if (line := records.left_open(half))
     }:
         faults += [
-            f"`{name}` hides what stands below its line `{line[:80]}`: end that HTML, or take it out"
+            f"`{name}` hides what stands below its line `{records.shown(line)}`: end that HTML, or take it out"
             for name, line in hidden.items()
         ]
     elif not reads_back(human, agent_detail):
         # With the half that holds the cause replaced, the rest reads back.
         name, half = ("agent_detail", agent_detail) if reads_back(human, "x") else ("human", human)
         opened = records.SWALLOWS_BELOW.search(half)
-        line = half[opened.start() :].strip().partition("\n")[0][:80] if opened else ""
+        line = records.shown(half[opened.start() :].strip().partition("\n")[0]) if opened else ""
         cause = (
             f"its line `{line}`" if line else "its `</details>`" if "</details>" in half else "a code fence left open"
         )

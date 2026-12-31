@@ -330,13 +330,15 @@ def project(
 
 
 def _sources(make: _Make, given: object) -> list[dict[str, str]]:
-    """The `tracker_record` of a run state, when it is an id or a web address and a record can name it as its source."""
-    record = make.line(given) or ""
-    if re.fullmatch(r"https?://\S+|(?=\S*\d)#?[\w-]+", record):
-        with contextlib.suppress(ValueError):  # such as `v3`, which says no comment
-            return [records.GivenSource(what="tracker record", ref=record).model_dump()]
-    make.left |= {"tracker_record"} if record else set()
-    return []
+    """The `tracker_record` of a run state, when it is a web address: a record takes nothing else as its source."""
+    record = make.line(given)
+    if record is None:
+        return []
+    try:
+        return [records.GivenSource(what="tracker record", ref=record).model_dump()]
+    except ValueError:
+        make.left.add("tracker_record")
+        return []
 
 
 class _Make:

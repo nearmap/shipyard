@@ -2,14 +2,15 @@
    Usage: node room_page_run.js <script>..., in the order in which the page loads them, with { store, cached, steps, clipboard }
    as JSON on stdin. As in a browser, a script that is broken does not stop the next one; the last one has to run.
    A step: ['go', address], ['store', store, cached], ['focus', region, name, value, nth], ['click', region, name, value, nth],
-   ['wait', milliseconds], ['type', text], which fills in the search box, or ['fail'].
+   ['wait', milliseconds], ['press', key], ['type', text], which fills in the search box, or ['fail'].
    `clipboard` is 'takes', 'refuses', or left out for a browser that has none.
    It prints a list: what the page holds once it is open, then after each step. The window is as wide as a phone, where the
-   page draws lists; it does not run the graphs, the layout or the styles. */
+   page draws lists. With `size`, [width, height], it is a wide one with a map of that size: a node is 100 high, or what
+   `heights` says of its id. The styles are not run. */
 'use strict';
 const fs = require('fs'), vm = require('vm');
 
-let { store, cached = false, steps, clipboard } = JSON.parse(fs.readFileSync(0, 'utf8')), hash = '', now = 0;
+let { store, cached = false, steps, clipboard, size, heights = {} } = JSON.parse(fs.readFileSync(0, 'utf8')), hash = '', now = 0;
 const byId = {}, listeners = {}, timers = [], follows = [], copied = [], selected = [];
 
 class Element {
@@ -30,10 +31,26 @@ class Element {
   scrollIntoView() {}
 }
 
+/* What the map draws on: the nodes in their order, the signs and the lines. */
+class Box extends Element {
+  constructor(tag = 'div') { super('', { localName: tag, nodes: [], parts: {}, classes: new Set(), style: { setProperty() {} }, clientWidth: size?.[0], clientHeight: size?.[1] }); }
+  get className() { return [...(this.classes || [])].join(' '); }
+  set className(text) { this.classes = new Set(text.split(' ').filter(Boolean)); }
+  get classList() { const { classes } = this; return { add: name => classes.add(name), remove: name => classes.delete(name), toggle: (name, on) => { if (on) classes.add(name); else classes.delete(name); } }; }
+  get offsetWidth() { return 180; }
+  get offsetHeight() { return this.classes.has('column') ? 20 : heights[this.dataset.id] || 100; }
+  append(node) { this.nodes.push(node); }
+  appendChild(node) { return this.parts[`.${node.className}`] = node; }
+  matches(selector) { return selector === '.cut' && this.classes.has('cut'); }
+  querySelectorAll(selector) { return selector === '.node' ? this.nodes : []; }
+  querySelector(selector) { return selector === '.signs' ? this.parts[selector] || null : this.parts[selector] ||= new Box(); }
+}
+
 const listen = (type, run) => { (listeners[type] ||= []).push(run); };
 const document = {
   body: new Element('body'), activeElement: null, addEventListener: listen,
-  getElementById: id => byId[id] ||= new Element(id),
+  createElement: tag => new Box(tag),
+  getElementById: id => byId[id] ||= id === 'view' && size ? Object.assign(new Box(), { id }) : new Element(id),
   querySelectorAll(selector) { const [, id, data] = /^#(\w+) \[(data-.*)\]$/.exec(selector) || []; return id ? this.getElementById(id).all(data) : []; },
   querySelector(selector) { return this.querySelectorAll(selector)[0] || null; },
 };
@@ -68,6 +85,7 @@ const STEPS = {
     listeners.click.forEach(run => run({ target, preventDefault() {} }));
   },
   wait,
+  press(key) { listeners.keydown.forEach(run => run({ key, target: byId.view, preventDefault() {} })); },
   type(text) { byId.find.value = text; byId.find.listeners.input(); },
   fail() { follows.forEach(({ failed }) => failed({ code: 'revoked' })); },
 };
@@ -76,10 +94,11 @@ const seen = () => ({
   ...Object.fromEntries(['message', 'title', 'sub', 'head', 'view', 'panel', 'hits'].map(id => [id, byId[id]?.innerHTML || ''])),
   news: byId.news?.textContent || '', notice: byId.news?.className === 'notice', focus: document.activeElement.nth ?? null,
   copied: [...copied], selected: [...selected],
+  ...size && { shown: byId.view.parts['.world']?.nodes.filter(node => !node.matches('.cut')).map(node => node.dataset.id), signs: byId.view.parts['.viewport']?.parts['.signs']?.innerHTML },
 });
 
 const page = {
-  document, innerWidth: 400, CSS: { escape: String }, setTimeout: setTimer, clearTimeout: clearTimer, setInterval() {}, addEventListener: listen, scrollTo() {},
+  document, innerWidth: size?.[0] ?? 400, innerHeight: size?.[1], CSS: { escape: String }, setTimeout: setTimer, clearTimeout: clearTimer, setInterval() {}, addEventListener: listen, scrollTo() {},
   location: { get hash() { return hash; }, set hash(value) { hash = `#${value}`; } },
   console: { error(error) { console.error(error); process.exitCode = 1; } },
   claude: { use: async () => db },

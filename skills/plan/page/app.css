@@ -12,8 +12,9 @@
 .ref,.whole,a[data-go]{display:inline-block;max-width:100%} /* goes to the next line whole, and breaks only when it is longer than one */
 .run{display:flex;gap:8px;align-items:stretch;margin-top:10px}
 .run code{flex:1;min-width:0;padding:10px;border:1px solid var(--edge)}
+.run .button{flex:none} /* `main` is also the class of the page's wide column */
 .go-on{margin-top:8px;font-size:14px;color:var(--muted)}
-.go-on code{color:var(--text)}
+.go-on code{display:inline-block;max-width:100%;color:var(--text)}
 .go-on .link{margin-left:6px}
 .small{margin-top:4px;font-size:13px}
 .held{color:var(--held)}

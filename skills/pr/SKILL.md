@@ -36,7 +36,7 @@ Base on real diff/log. The mutable description is the PR's human-attention secti
 
 The description ends with a session trailer as its last paragraph, appended by the shell rather than typed: `printf '\nClaude-Code-Session-Id: %s\n' "$CLAUDE_CODE_SESSION_ID" >> <body file>`. When the PR ships a plan, the plan heading's `Approach:` line goes into that paragraph first, copied verbatim. A refresh keeps every existing `Claude-Code-Session-Id:` line and appends this session's only when it is missing.
 
-**Acceptance criteria/evidence never live only in the mutable description.** `/sy:ship` posts them as a dedicated PR comment so promotion/refresh cannot erase them.
+**Acceptance criteria/evidence never live only in the mutable description.** `/sy:ship` posts them in the PR record, so promotion/refresh cannot erase them.
 
 What belongs in which of those two, and how hard to cut each, is `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/context-economy.md`; `/sy:tighten` is the pass that applies it, and the description goes through it — destination a PR description — before it is written.
 

@@ -103,7 +103,7 @@ When the dispatch prompt carries `RE-ENTRY: <bail id or plan-revised>`, the plan
 3. set the Task `in-progress` via the `tracker` skill, as § Fresh run step 8 does;
 4. stamp, in one `ship_state_update`: `plan_base_sha` and `pregate_checkpoint_channel` from the new plan, `pregate_checkpoint_cleared_sha: null`, `pregate_checkpoint_gate_dispatched: false`, `head_sha` as pushed, `standards_sources` from the standards resolve (the opening list's step 4), and `reentry_pending: null`.
 
-`RE-ENTRY: takeover` does none of that: a colleague's branch and PR, which the prompt's `ship` names, go on here, and no state file exists yet. Run § Fresh run without step 5, with § Stacked run when stacked. Step 2 expects that branch and PR, step 6 makes the worktree from `origin/<branch>`, and step 7 stamps `branch`, `pr` and `head_sha` from them. The review starts from nothing: neither the working context nor an old coverage comment fills any other field.
+`RE-ENTRY: takeover` does none of that: a colleague's branch and PR, which the prompt's `ship` names, go on here, and no state file exists yet. Run § Fresh run without step 5, with § Stacked run when stacked. Step 2 expects that branch and PR, step 6 makes the worktree from `origin/<branch>`, and step 7 stamps `branch`, `pr` and `head_sha` from them. The review starts from nothing: neither the working context nor an old review comment fills any other field.
 
 Return `done` with the state brief.
 

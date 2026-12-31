@@ -6,7 +6,7 @@
 
 - HEAD equals the CI-green SHA and the reviewed SHA, and the stopping rule holds (§ Stopping rule);
 - every existing review thread, automated (when requested) and human, is addressed;
-- acceptance evidence is its own PR comment, never only the mutable description;
+- acceptance evidence is in that head's PR record (§ Promote), never only the mutable description;
 - the PR is promoted and the Task is `in-review` (§ Promote).
 
 **Delegates**, each added to `agents_used`: `sy:gate` for the verdict, one per review scope; triage (§ Dispositions); `sy:slice` for any non-trivial fix; and, per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/model-dispatch.md` § Skill delegates, `/sy:ci` for CI diagnosis and `/sy:pr` for the reviewer request, the review wait and long thread reads, so bulk output stays out of your context. Every PR comment goes through `pr_comment`, which marks its session.
@@ -23,9 +23,9 @@ REVIEW_MODEL_FALLBACK       = the `model_fallback` that same call reports
 REVIEW_DELTA_EFFORT         = the value `get_config {"key": "ship.gate.delta_effort"}` reports
 ```
 
-When the ship profile states a `GATE` model, pass it as that call's `model`. Pass the model and effort on the `sy:gate` call and record them as `review_model_requested` and `review_effort`. Only `REVIEW_DELTA_EFFORT` (§ Later rounds) goes below the floor.
+When the ship profile states a `GATE` model, pass it as that call's `model`. Pass the model and effort on the `sy:gate` call and record them as `review_model_requested` and `review_effort`.
 
-When the model is unavailable, re-dispatch once at `REVIEW_MODEL_FALLBACK` and note the substitution in the coverage comment. When it is null or cannot run either, return `blocked` with the pinned SHAs: never promote unreviewed or hand the verdict to the parent.
+When the model is unavailable, re-dispatch once at `REVIEW_MODEL_FALLBACK` and note the substitution in the round's `verdict` and the PR record. When it is null or cannot run either, return `blocked` with the pinned SHAs: never promote unreviewed or hand the verdict to the parent.
 
 ## Pin scope
 
@@ -55,33 +55,7 @@ When `stacked_on_pr` is set, run § Stack rebase first and use its pin.
 
 When code changes, finish or cancel the stale review, fix, push, and open a new scope: every new commit invalidates CI and review coverage. A fix with no commit (a PR-description edit, a thread reply) moves no head and opens no scope.
 
-Persist:
-
-```text
-HEAD_SHA=<current PR head>
-CI_GREEN_SHA=<successful CI SHA>
-REVIEW_BASE_SHA=<reviewed base>
-REV_REVIEWED_SHA=<reviewed head>
-TARGET_SHA=<target branch SHA at review pin>
-REVIEW_MODEL_REQUESTED=<Agent model override>
-```
-
-Post the coverage comment in exactly this layout; the blank lines around each tag make the block parse as Markdown.
-
-````
-<details>
-
-<summary>Review coverage</summary>
-
-```text
-REVIEW_BASE_SHA: <sha>
-REVIEWED_SHA: <sha>
-REVIEW_MODEL_REQUESTED: <model>
-REVIEW_EFFORT: <REVIEW_EFFORT>
-```
-
-</details>
-````
+Persist `HEAD_SHA`, `CI_GREEN_SHA`, `REV_REVIEWED_SHA` (the reviewed head), `REVIEW_BASE_SHA`, `TARGET_SHA` and `REVIEW_MODEL_REQUESTED`.
 
 ## Net-new agent-facing text
 
@@ -153,7 +127,7 @@ This checkpoint is durable before the return; its SHA is pre-fix, so the return'
 **Repository reviewer's report.** When a pass returned a `REPO_REVIEW_REPORT` path, post it as one standalone `pr_comment` before any `sy:gate-triage` call or fix: it records what the reviewer said, not what was decided. Which form depends on `gh repo view <the PR's base repository> --json visibility -q .visibility`:
 
 - `PRIVATE` or `INTERNAL`: the file itself.
-- `PUBLIC`, or no answer: a summary you write from the file. `body` says for a human how many findings there are at each severity and what each means; `agent_detail` lists each finding's severity and `file:line`, and `REVIEWED_SHA`. Both are public, so neither names an internal tool, skill, ticket, local path or a gap in live settings. A finding that cannot be told without one is counted, not described. The file stays in local scratch.
+- `PUBLIC`, or no answer: a summary you write from the file. `body` counts for a human the findings at each severity and says what each means; `agent_detail` lists each finding's severity and `file:line`, and `REVIEWED_SHA`. Both are public, so neither names an internal tool, skill, ticket, local path or a gap in live settings. A finding that cannot be told without one is counted, not described. The file stays in local scratch.
 
 Either comment names its `REVIEWED_SHA`, and a re-dispatch in the same scope checks for it before posting. Retry a failed post once, then return `blocked` naming the path.
 
@@ -166,7 +140,7 @@ When false, request nothing; human threads are still reconciled.
 
 **Reconcile.** After `sy:gate` returns, a `/sy:pr` delegate returns automated and human threads compactly, plus that `commit.oid`; trust its author-type enumeration over an empty single-login query. Automated threads go to triage as `automated-reviewer` findings, and you post each reply from its disposition. Human threads are yours: evaluate each critically, fix the real ones, push back with reasoning on the rest, and reply to all; the nit rule never applies.
 
-**Wait.** A round with accepted fixes does not wait for a review still pending; the next round reconciles it. A converging round waits for it and for any convergence request, through a `/sy:pr` delegate's background wait (`/sy:pr` §4 step 2, its wait only), up to `ci.poll_timeout`. Threads that land in that wait get a second `sy:gate-triage` call in the same round; add its dispositions with a `ship_gate_round` call carrying `findings` before any fix or promote, push accepted fixes, and the next round is a focused delta. When the request is removed, unanswered at the bound, or answered with a could-not-review body, note it in the coverage comment and go on: `sy:gate` is the reviewer of record.
+**Wait.** A round with accepted fixes does not wait for a review still pending; the next round reconciles it. A converging round waits for it and for any convergence request, through a `/sy:pr` delegate's background wait (`/sy:pr` §4 step 2, its wait only), up to `ci.poll_timeout`. Threads that land in that wait get a second `sy:gate-triage` call in the same round; add its dispositions with a `ship_gate_round` call carrying `findings` before any fix or promote, push accepted fixes, and the next round is a focused delta. When the request is removed, unanswered at the bound, or answered with a could-not-review body, note it in the PR record and go on: `sy:gate` is the reviewer of record.
 
 ### Stopping rule
 
@@ -203,4 +177,12 @@ A plain focused delta runs `sy:gate` at `REVIEW_DELTA_EFFORT` when non-null, rec
 
 ### Promote
 
-When every other **Done** item holds, promote through `/sy:pr`, then `set-status` the Task to `in-review` directly: the parent already ran the `tracker` skill's preamble, and this is your only tracker write. Request no review at promotion and wait for none a ruleset triggers then; `${CLAUDE_PLUGIN_ROOT}/skills/ship/references/merge-accounting.md` § Revalidate step 2 reconciles what that leaves. A later code change re-establishes CI and review on resume. Return `done` with the coverage SHAs and `agents_used`.
+When the first two **Done** items hold, post the PR record: `pr_comment` with the `record` that `record_check {"record": {"kind": "pr"}}` lists. `body`: what was reviewed and what stays open. `agent_detail`: this block, then any substitution a round's `verdict` names. On a public repository, § Review threads' `PUBLIC` rule binds all of it.
+
+```text
+REVIEW_BASE_SHA: <sha>
+REVIEW_MODEL_REQUESTED: <model>
+REVIEW_EFFORT: <effort>
+```
+
+Then promote through `/sy:pr`, then `set-status` the Task to `in-review` directly: the parent already ran the `tracker` skill's preamble, and this is your only tracker write. Request no review at promotion and wait for none a ruleset triggers then; `${CLAUDE_PLUGIN_ROOT}/skills/ship/references/merge-accounting.md` § Revalidate step 2 reconciles what that leaves.

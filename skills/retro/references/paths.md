@@ -39,6 +39,6 @@ Every path, Shipyard's or a person's own, should end in these formats. The secon
 | Bail | data | Why a build stopped, what it makes wrong in the plan, the fixes that wait, and the branch and PR it leaves. | The next plan version starts from it and does not find the reason again. |
 | Findings and rulings | text | Each review finding, and what was decided about it and why. | A finding is settled once, and the next round knows it. |
 | Escalation | planned | Options, a recommendation and the evidence. Only the owner decides. | An agent asks when nothing written answers the question. It never guesses. |
-| PR record | text | The intent record (what and why, written from the code when there is no spec), the proof for each acceptance check, and what the reviewer should look at. | A reviewer reads the why first, then the proof. |
+| PR record | text, partly data | The intent record (what and why, written from the code when there is no spec), the proof for each acceptance check, and what the reviewer should look at. | A reviewer reads the why first, then the proof. |
 | Run and retro records | text, partly data | Per run: time, tokens, cost, review rounds, bails and interventions. Per retro: each change as a hypothesis, with its metric and status. PR outcomes are read from the forge, not from transcripts. | Approaches are compared by outcome. We keep only changes that moved their metric. |
 | Outcome check | planned | After release, whether the result named in the context pack changed. | It shows whether the work made a difference. |

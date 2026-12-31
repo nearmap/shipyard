@@ -10,7 +10,7 @@ Distinct from BUILD's leaked-token content-QA grep (`${CLAUDE_PLUGIN_ROOT}/skill
 
 ## 1. Human retrospective comment
 
-Post it last: its `sources` name the plan, each bail, and the logs of § 2 and § 3. `post-comment` with the `record` that `record_check {"record": {"kind": "run"}}` lists; code writes the heading and its `Approach:` line. Its `human` part is clear prose:
+Post it last: its `sources` name the plan, each bail, the PR record, and the logs of § 2 and § 3. `post-comment` with the `record` that `record_check {"record": {"kind": "run"}}` lists; code writes the heading and its `Approach:` line. Its `human` part is clear prose:
 
 - shipped vs plan, and why it diverged;
 - what the plan missed;

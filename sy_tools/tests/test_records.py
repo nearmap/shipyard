@@ -672,10 +672,12 @@ def test_the_file_that_the_ship_agents_take_a_bails_kind_from_lists_every_kind()
     assert len(kinds) == 7 and all(f"`{kind}`" in text for kind in kinds)
 
 
-def test_the_file_that_the_gate_takes_the_coverage_comment_from_names_its_four_labels():
+def test_the_file_that_the_gate_takes_the_pr_record_from_and_the_code_name_its_four_labels():
     text = (Path(records.__file__).parents[1] / "skills/ship/references/immutable-gate.md").read_text(encoding="utf-8")
-    for label in ("REVIEW_BASE_SHA", "REVIEWED_SHA", "REVIEW_MODEL_REQUESTED", "REVIEW_EFFORT"):
+    for label in ("REVIEW_BASE_SHA", "REVIEW_MODEL_REQUESTED", "REVIEW_EFFORT"):
         assert f"\n{label}: <" in text, label
+    printed = records.KINDS["pr"].printed(records.PrBody(reviewed_sha=SHA, checks=[]))
+    assert printed.startswith(f"- REVIEWED_SHA: `{SHA}`\n"), "code writes the fourth"
 
 
 @pytest.mark.parametrize(

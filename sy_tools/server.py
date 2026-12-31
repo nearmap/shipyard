@@ -845,21 +845,18 @@ async def pr_comment(
         dict[str, Any] | None,
         BeforeValidator(_json_object),
         Field(
-            description="Saves the comment as the checked PR record, never as a reply: "
-            '`{"kind": "pr", "fields", "sources"}`. `body` is its `human`.'
+            description='Saves the comment as the checked PR record: `{"kind": "pr", "fields", "sources"}`. '
+            "`body` is its `human`."
         ),
     ] = None,
 ) -> dict[str, Any]:
     """Post a comment on a pull request, marked as written by an agent in the named session.
 
-    The tool appends `<!-- shipyard:agent session=<id> -->` as the body's last line, so every agent comment
-    carries the session that wrote it; a body already holding that marker is refused. The body is
-    credential-scrubbed first, `agent_detail` included, and the stored body is read back and must equal the
-    one sent. The tool writes the boundary between the two, as `post-comment` does. A correction
-    is a new comment, never an edit of a posted one.
+    The tool appends `<!-- shipyard:agent session=<id> -->` as the last line, and refuses a text that already
+    holds one. It scrubs credentials from both parts, writes the boundary between them as `post-comment` does, and
+    reads the stored comment back. A correction is a new comment, never an edit of a posted one.
 
-    With `record`, the tool also writes the heading, each field's line and the data. Go on only with
-    `state: checked`; else do what `warnings` or the refusal says.
+    With `record`, go on only with `state: checked`; else do what `warnings` or the refusal says.
     """
     if record is not None:
         if reply_to is not None:

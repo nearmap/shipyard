@@ -1366,6 +1366,13 @@ def test_a_note_that_is_there_already_is_not_written_twice(shed: Room) -> None:
     ]
 
 
+def test_a_source_that_loses_words_is_named(shed: Room) -> None:
+    kept = shed.turn("P1", change("F1", source="a visit; PROJ-7/Q1a"))
+    assert "its source no longer says" not in kept
+    printed = shed.turn("P1", change("F1", source="a second visit"))
+    assert 'F1: its source no longer says "a visit; PROJ-7/Q1a"\n' in printed
+
+
 def test_a_note_of_somebody_nobody_invited_says_that_the_driver_invites_them(shed: Room) -> None:
     for who in ("Cal", "P3"):
         printed = shed.refused("P2", change("F1", notes=[{"who": who, "words": "One is broken"}]))
@@ -2133,12 +2140,134 @@ def test_an_answer_that_is_set_aside_has_no_doubt_about_a_mark(shed: Room) -> No
     assert answer["doubts"] == ["its state is set aside, not agreed"]
 
 
+def changed_under(shed: Room, ref: str = "Q1a") -> Any:
+    printed = json.loads(shed.run("records", shed.work / shed.read(), ref)[1])
+    return next(item for item in printed["items"] if item["ref"] == ref).get("changed_under")
+
+
+def test_records_show_what_changed_under_a_marked_answer(shed: Room) -> None:
+    for person in ("P1", "P2"):
+        shed.turn(person, yes("Q1a"))
+    assert changed_under(shed) is None
+    shed.turn("P2", change("F1", source="a call"))
+    shed.turn("P2", change("F1", source="a second visit", note="Ana came too"))
+    visits = {"F1": {"was": {"source": "a visit"}, "now": {"source": "a second visit"}}}
+    assert changed_under(shed) == visits
+    # Neither a catch-up nor that the change was his own hides the old words from Ben.
+    shed.turn("P2", {"did": "Read what is new"})
+    assert changed_under(shed) == visits
+    # Ana looked, and what Ben saw still counts.
+    shed.turn("P1", yes("Q1a"))
+    assert changed_under(shed) == visits
+    shed.turn("P2", yes("Q1a"))
+    assert changed_under(shed) is None
+
+
+def test_records_show_a_mark_for_what_an_answer_names_or_what_somebody_marked(shed: Room) -> None:
+    for person in ("P1", "P2"):
+        shed.turn(person, yes("Q1a"))
+    new = {"as": "f", "kind": "fact", "title": "Two screens are broken"}
+    shed.turn("P1", {"add": [new]} | change("Q1a", **{"for": [], "against": ["F2", "f"]}))
+    shed.turn("P1", {"look": [{"ref": "Q1a", "because": "G1"}]})
+    assert changed_under(shed) == {
+        "G1": "it reads as it did at rev 4, which they saw",
+        "F1": {"was": {"Q1a names it in": "for"}, "now": {"Q1a names it in": "neither list"}},
+        "F2": {"was": {"Q1a names it in": "neither list"}, "now": {"Q1a names it in": "against"}},
+        "F3": {
+            "was": "not in the room",
+            "now": {"title": "Two screens are broken", "status": "to find", "Q1a names it in": "against"},
+        },
+    }
+
+
+def test_records_without_the_log_say_that_the_old_words_are_not_known(shed: Room) -> None:
+    for person, changes in (("P1", yes("Q1a")), ("P1", change("F1", source="a call"))):
+        shed.turn(person, changes)
+    saved = room_stand_in.read(shed.store, shed.work / "lists")
+    del saved["log"]
+    assert shed.run("read", "--out", shed.work / "r90", *room_stand_in.arguments(saved))[0] == 0
+    printed = json.loads(shed.run("records", shed.work / "r90", "Q1a")[1])
+    [answer] = [item for item in printed["items"] if item["ref"] == "Q1a"]
+    assert answer["changed_under"] == (
+        "not known: this read has no log. List `log` too, every page, and read again with --log"
+    )
+
+
+@pytest.mark.parametrize(
+    ("changes", "changed"),
+    [
+        (change("Q1a", cost="A day"), {"Q1a": "its words changed at rev 8"}),
+        (change("Q1", text="Three lists"), {"Q1a": "the words of its question Q1 changed at rev 8"}),
+        (decide("Q1", "open"), {"Q1a": "the words of its question Q1 changed at rev 8"}),
+        (change("Q1a", removed=True), {"Q1a": "it was removed at rev 8"}),
+        (decide("Q1b"), {"Q1a": "it was set aside at rev 8: Q1b is agreed instead"}),
+        (change("E1a", done_when="A loan shows"), {"E1a": "it changed at rev 8"}),
+        (change("E1a", title="Read it"), {"E1a": "its words changed at rev 8"}),
+        (
+            change("F1", source="a visit; PROJ-7/Q1a"),
+            {"Q1a": "F1, a checked fact that it names, is new or changed at rev 8"},
+        ),
+        (change("F1", removed=True), {"Q1a": "F1, a checked fact that it names, was removed at rev 8"}),
+        (change("F1", status="to find"), None),
+        (change("E1", tracker="https://tracker.example/7"), None),
+        (no("Q1a"), None),
+    ],
+)
+def test_records_name_what_changed_since_a_plan_was_written(
+    shed: Room, changes: Json, changed: dict[str, str] | None
+) -> None:
+    an_epic(shed)
+    shed.turn("P1", changes)
+    read = shed.work / shed.read()
+    printed = json.loads(shed.run("records", read, "Q1a", "E1a", "--since", "7")[1])
+    assert printed["changed"] == (changed or "nothing: none of Q1a, E1a changed after rev 7")
+    printed = json.loads(shed.run("records", read, "Q1a", "E1a", "--since", "8")[1])
+    assert printed["changed"] == "nothing: none of Q1a, E1a changed after rev 8"
+    assert "changed" not in json.loads(shed.run("records", read, "Q1a")[1])
+
+
+def test_records_since_a_rev_name_what_is_not_there(shed: Room) -> None:
+    read = shed.work / shed.read()
+    printed = json.loads(shed.run("records", read, "Q9a", "Q1a", "--since", "4")[1])
+    assert printed["changed"] == {"Q9a": "the room has no such item"}
+    code, says = shed.run("records", read, "Q1a", "--since", "5")
+    assert (code, "--since 5 is newer than this read, which is of rev 4: read the room again" in says) == (1, True)
+
+
+def test_records_answer_for_the_ids_of_builds(shed: Room) -> None:
+    shed.turn("P1", change("F1", source="a visit, PROJ-7/Q1a, https://tracker.example/PROJ-9."))
+    shed.turn("P1", change("Q1b", against=["F1"]))
+    shed.turn("P1", change("F2", source="PROJ-70; PROJ-8-v2-GATE-r1."))
+    ids = ("PROJ-7/Q1a", "PROJ-8-v2-GATE-r1", "PROJ-7", "PROJ-7/Q1", "PROJ-8", "ROJ-70")
+    code, printed = shed.run("records", shed.work / shed.read(), "Q1a", "--builds", *ids)
+    screen = {"ref": "F1", "title": "Each branch has a screen", "state": "checked", "named_by": ["Q1a", "Q1b"]}
+    weekly = {"ref": "F2", "title": "One branch changes its tools every week", "state": "to find", "named_by": []}
+    assert (code, json.loads(printed)["builds"]) == (
+        0,
+        {
+            "PROJ-7/Q1a": [screen],
+            "PROJ-8-v2-GATE-r1": [weekly],
+            "PROJ-7": "not in the room",
+            "PROJ-7/Q1": "not in the room",
+            "PROJ-8": "not in the room",
+            "ROJ-70": "not in the room",
+        },
+    )
+
+
 def test_records_name_the_answer_that_won_and_the_answers_of_a_question(shed: Room) -> None:
     shed.turn("P1", decide("Q1a"))
     printed = json.loads(shed.run("records", shed.work / shed.read(), "Q1b")[1])
     items = {item["ref"]: item for item in printed["items"]}
     assert (items["Q1b"]["state"], items["Q1b"]["why"]) == ("set aside", "Q1a is agreed instead")
     assert items["Q1"]["answers"] == {"Q1a": "agreed", "Q1b": "set aside"}
+
+
+def test_a_stored_field_never_stands_for_one_that_code_works_out(shed: Room) -> None:
+    before = shed.run("records", shed.work / shed.read(), "Q1b", "F1")[1]
+    shed.put("items/Q1b", shed.doc("items/Q1b") | {"ref": "Q1a", "changed_under": "nothing"})
+    shed.put("items/F1", shed.doc("items/F1") | {"doubts": ["it is wrong"], "why": "x", "said": [], "answers": {}})
+    assert shed.run("records", shed.work / shed.read(), "Q1b", "F1")[1] == before
 
 
 def test_records_bring_what_an_epic_rests_on_with_names_and_doubts(
@@ -2221,7 +2350,9 @@ def test_new_refuses_what_a_join_would_and_says_what_to_do(shed: Room, tmp_path:
     assert (code, "is there already: name a new folder" in printed) == (1, True)
 
 
-@pytest.mark.parametrize("arguments", [[], ["E1", "--save", "x"], ["Q1a", "--save", "x", "--link", "y"], ["../E1"]])
+@pytest.mark.parametrize(
+    "arguments", [[], ["E1", "--save", "x"], ["Q1a", "--save", "x", "--link", "y"], ["../E1"], ["E1", "--builds", " "]]
+)
 def test_wrong_arguments_are_exit_2(tmp_path: Path, arguments: list[str]) -> None:
     with pytest.raises(SystemExit) as stopped:
         room.main(["records", str(tmp_path), *arguments])
@@ -2272,6 +2403,22 @@ def test_an_epic_whose_next_step_needs_one_of_another_epic_says_so_until_that_is
     assert shed.doc("room/derived")["items"]["E2"]["why"] == needs
     shed.turn("P2", change("E1", status="done"))
     assert shed.doc("room/derived")["items"]["E2"]["why"] == ""
+
+
+def test_records_name_the_steps_of_other_epics_that_a_step_needs_until_those_are_done(shed: Room) -> None:
+    second_epic(shed)
+    shed.turn("P1", {"add": [{"as": "s", "kind": "step", "epic": "E2", "title": "S"}]})
+    shed.turn("P1", change("E2a", needs=["E1a", "E2b"]))
+
+    def step() -> tuple[Any, list[str]]:
+        printed = json.loads(shed.run("records", shed.work / shed.read(), "E2")[1])
+        items = {item["ref"]: item for item in printed["items"]}
+        return items["E2a"].get("needs_from_epics_not_done"), [*items]
+
+    waits = {"ref": "E1a", "title": "Read the list", "epic": "E1", "epic_state": "not ready"}
+    assert step() == ([waits], ["Q1", "Q1a", "F1", "E2", "E2a", "E2b"])
+    shed.turn("P2", change("E1", status="done"))
+    assert step()[0] is None
 
 
 def test_an_epic_under_way_says_what_holds_its_next_step(shed: Room) -> None:

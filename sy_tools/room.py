@@ -22,10 +22,12 @@ starts at the folder the command is run from):
       What others changed since this person's last batch, and what waits on them. Needs a read with --log.
   room batch <read> <changes.json> --whoami FILE --out <dir>
       The documents of one batch and `manifest.json`, whose `files` and `idempotencyKey` go into one write.
-  room records <read> REF ... [--save FILE --link URL]
+  room records <read> REF ... [--since N] [--builds ID...] [--save FILE --link URL]
       The items, what they rest on and what each person said there, as JSON. `counts` is false on words that no longer
       count, and `rev` is the read that the person was shown. An answer that nothing speaks against has no `doubts`.
-      With one epic, --save also writes its answers as markdown.
+      `changed_under` has the old and new fields behind a mark. --since: which of the items a plan written at rev N
+      has to read again. --builds: the facts whose `source` has that id. With one epic, --save also writes its answers
+      as markdown.
 
 Exit 0 when done, 1 when something is refused (nothing is written) or `check` finds a problem, 2 on bad arguments or a
 file that cannot be read. Gaps, and notes on a yes document that is ignored, are only reported.
@@ -1879,6 +1881,13 @@ def changed_states(old: Store, new: Store, on: str) -> list[str]:
     return lines or ["No state changed."]
 
 
+def lost_sources(old: Store, new: Store) -> list[str]:
+    """Each fact whose `source` this batch takes text out of, which may be the id of a build."""
+    was = {ref: old.items[ref]["source"] for ref in new.refs("fact") if ref in old.items}
+    lost = {ref: text for ref, text in was.items() if text not in new.items[ref]["source"]}
+    return [f"{ref}: its source no longer says {quoted(text)}" for ref, text in lost.items()]
+
+
 # ---- records, for a plan ----
 
 
@@ -1896,8 +1905,12 @@ def doubts(store: Store, ref: str) -> list[str]:
     return found
 
 
-def records(store: Store, asked: list[str]) -> Json:
-    """The items asked for and what they rest on, with people by their names."""
+def records(store: Store, asked: list[str], since_rev: int | None = None, builds: Iterable[str] = ()) -> Json:
+    """The items asked for and what they rest on, with people by their names.
+
+    `changed` says which of those asked for a plan written at `since_rev` has to read again, and `builds` which facts
+    hold what those builds found.
+    """
     wanted = dict.fromkeys(asked)
     waiting = list(asked)
     while waiting:
@@ -1911,7 +1924,88 @@ def records(store: Store, asked: list[str]) -> Json:
         wanted |= dict.fromkeys(brings)
     derived = derive(store)["items"]
     items = [_record(store, ref, derived.get(ref)) for ref in sorted(wanted, key=_order)]
-    return {"checked_to": store.rev, "items": items}
+    found: Json = {"checked_to": store.rev}
+    if since_rev is not None:
+        changed = {ref: "; ".join(why) for ref in asked if (why := _changed_after(store, ref, since_rev))}
+        found["changed"] = changed or f"nothing: none of {', '.join(asked)} changed after rev {since_rev}"
+    if ids := [*builds]:
+        found["builds"] = {one: _facts_of(store, one) or "not in the room" for one in ids}
+    return found | {"items": items}
+
+
+def _changed_after(store: Store, ref: str, rev: int) -> list[str]:
+    """Why a plan that was written from the item as it was at this rev has to read it again, a phrase each."""
+    item = store.items.get(ref)
+    if item is None:
+        return ["the room has no such item"]
+    if item.get("removed"):
+        return [f"it was removed at rev {item['at']}"] if item["at"] > rev else []
+    found = [f"its words changed at rev {item['words']}"] if item["words"] > rev else []
+    if item["kind"] == "answer" and (words := store.items[home(ref)]["words"]) > rev:
+        found.append(f"the words of its question {home(ref)} changed at rev {words}")
+    if item["kind"] == "step" and item["at"] > max(rev, item["words"]):
+        found.append(f"it changed at rev {item['at']}")
+    if item["kind"] == "answer" and state(store, ref) == "set aside":
+        won = _winner(store, ref)
+        if (at := store.marks["agreed"][won]) > rev:
+            found.append(f"it was set aside at rev {at}: {won} is agreed instead")
+    for one in dict.fromkeys(named for key in ("for", "against", "needs") for named in item.get(key, [])):
+        fact = store.items.get(one, {})
+        if fact.get("status") == "checked" and fact["at"] > rev:
+            what = "was removed" if fact.get("removed") else "is new or changed"
+            found.append(f"{one}, a checked fact that it names, {what} at rev {fact['at']}")
+    return found
+
+
+def _winner(store: Store, ref: str) -> str:
+    """The agreed answer that set this one aside."""
+    return next(one for one in store.parts(home(ref)) if _is_agreed(store, one))
+
+
+def _facts_of(store: Store, build: str) -> list[Json]:
+    """The facts whose `source` holds the id of this build as a whole: `PROJ-7` is not in `PROJ-70` or `PROJ-7/Q3b`."""
+    whole = re.compile(rf"(?<![\w/#-]){re.escape(build)}(?![\w/#-]|\.\w)")
+    answers = {ref: store.items[ref] for ref in store.refs("answer")}
+    return [
+        {
+            "ref": ref,
+            "title": store.items[ref]["title"],
+            "state": store.items[ref]["status"],
+            "named_by": [answer for answer, one in answers.items() if ref in (*one["for"], *one["against"])],
+        }
+        for ref in store.refs("fact")
+        if whole.search(store.items[ref]["source"])
+    ]
+
+
+def _changed_under(store: Store, ref: str, marked: Collection[str]) -> Json | str:
+    """What changed behind each mark of an answer, from what the first of these people to look saw until now."""
+    if store.log is None:
+        return "not known: this read has no log. List `log` too, every page, and read again with --log"
+    saw = [yeses(store, ref), covered(store, ref)]
+    seen = min(max(one.get(person, -1) for one in saw) for person in marked)
+    later = [entry for _, entry in sorted(store.log.items()) if entry["rev"] > seen]
+    added = {one for entry in later for one in entry["added"]}
+
+    def shown(cause: str, items: Mapping[str, Json]) -> Json:
+        item, answer = items.get(cause, {}), items[ref]
+        fields = {key: item.get(key) or None for key in (*COMMON, *FIELDS[kind_of(cause) or "word"], "removed")}
+        lists = {key: answer[key] for key in ("for", "against") if isinstance(answer.get(key), list)}
+        where = next((key for key, refs in lists.items() if cause in refs), "neither list")
+        return _with_names(store, fields) | {f"{ref} names it in": where}
+
+    then = store.items | {one: item for entry in reversed(later) for one, item in entry["was"].items()}
+    found: Json = {}
+    for cause in causes_of(active_marks(store, ref)):
+        old, new = shown(cause, then), shown(cause, store.items)
+        moved = [key for key in new if old[key] != new[key]]
+        if cause in added:
+            found[cause] = {"was": "not in the room", "now": {key: one for key, one in new.items() if one}}
+        elif moved:
+            found[cause] = {"was": {key: old[key] for key in moved}, "now": {key: new[key] for key in moved}}
+        else:
+            found[cause] = f"it reads as it did at rev {seen}, which they saw"
+    return found
 
 
 def words_on(store: Store, ref: str) -> list[Json]:
@@ -1935,12 +2029,30 @@ def words_on(store: Store, ref: str) -> list[Json]:
     return [told for _, told in sorted(found, key=lambda one: one[0])]
 
 
+def _names(store: Store) -> dict[str, str]:
+    return {key: person["name"] for key, person in store.people.items()} | {"driver": "the driver"}
+
+
+def _with_names(store: Store, fields: Json) -> Json:
+    """The fields of an item, with names in place of the keys of people."""
+
+    def name(one: Any) -> Any:
+        return names.get(one, one) if isinstance(one, str) else one
+
+    names, told = _names(store), {}
+    for key in ("owner", "by", "affects", "waits_on", "without"):
+        if value := fields.get(key):
+            told[key] = [*map(name, value)] if isinstance(value, list) else name(value)
+    return fields | told
+
+
 def _record(store: Store, ref: str, found: Json | None) -> Json:
     item = store.items.get(ref)
     if item is None:
         return {"ref": ref, "kind": kind_of(ref), "doubts": doubts(store, ref)}
-    names = {key: person["name"] for key, person in store.people.items()} | {"driver": "the driver"}
-    record: Json = {"ref": ref} | {key: value for key, value in item.items() if key not in BY_CODE}
+    names = _names(store)
+    own = {"kind", *COMMON, *MAY_BE_ABSENT, *FIELDS[item["kind"]]}
+    record: Json = {"ref": ref} | {key: value for key, value in item.items() if key in own}
     record["state"] = "removed" if item.get("removed") else item.get("status")
     if found:
         record |= {key: value for key, value in found.items() if key not in ("yes", "no", "decided", "decided_by")}
@@ -1951,18 +2063,31 @@ def _record(store: Store, ref: str, found: Json | None) -> Json:
     if item["kind"] == "epic":
         record["next"] = next_of(store, ref)
     if record["state"] == "set aside":
-        record["why"] = f"{next(one for one in store.parts(home(ref)) if _is_agreed(store, one))} is agreed instead"
+        record["why"] = f"{_winner(store, ref)} is agreed instead"
     if item["kind"] == "question":
         record["answers"] = {answer: state(store, answer) for answer in store.parts(ref)}
-    for key in ("owner", "by", "affects", "waits_on", "without"):
-        if record.get(key):
-            people = record[key]
-            record[key] = [names[one] for one in people] if isinstance(people, list) else names[people]
+    record = _with_names(store, record)
     if record.get("notes"):
         record["notes"] = [
             note | {key: names[note[key]] for key in ("who", "by") if key in note} for note in record["notes"]
         ]
-    return record | ({"doubts": doubts(store, ref)} if item["kind"] == "answer" else {})
+    if item["kind"] == "step" and (steps := _steps_to_wait_for(store, ref)):
+        record["needs_from_epics_not_done"] = steps
+    if item["kind"] == "answer":
+        record["doubts"] = doubts(store, ref)
+        if found and (marked := active_marks(store, ref)):
+            record["changed_under"] = _changed_under(store, ref, marked)
+    return record
+
+
+def _steps_to_wait_for(store: Store, step: str) -> list[Json]:
+    """The steps of other epics that this one needs, while those epics are not done."""
+    needs = [one for one in store.items[step]["needs"] if one in store.refs("step") and home(one) != home(step)]
+    return [
+        {"ref": one, "title": store.items[one]["title"], "epic": home(one), "epic_state": state(store, home(one))}
+        for one in needs
+        if state(store, home(one)) != "done"
+    ]
 
 
 def settled(store: Store, epic: str, link: str, day: str) -> str:
@@ -2127,19 +2252,22 @@ def _batch(args: argparse.Namespace) -> int:
     print(f"rev {entry['rev']} by {new.name(entry['who'])}: {', '.join(entry['changed']) or 'no item changed'}")
     invited = [key for key in new.people if key not in old.people]
     print("".join(f"{new.name(key)} is {key} from now on\n" for key in invited), end="")
+    print("".join(f"{one}\n" for one in lost_sources(old, new)), end="")
     print("\n".join([*changed_states(old, new, today()), *show_gaps(new, old)]))
     return 0
 
 
 def _records(args: argparse.Namespace) -> int:
     store, asked = load(args.read), list(dict.fromkeys(args.refs))
+    if args.since is not None and args.since > store.rev:
+        raise Refused(f"--since {args.since} is newer than this read, which is of rev {store.rev}: read the room again")
     if args.save:
         epic = store.items.get(asked[0], {})
         if not epic or epic.get("removed") or not rests_on(store, asked[0]):
             raise Refused(f"{asked[0]} is no epic of this room that rests on an answer, so there is nothing to save")
         args.save.parent.mkdir(parents=True, exist_ok=True)
         atomic_write(args.save, settled(store, asked[0], args.link, today()))
-    print(quoted(records(store, asked)))
+    print(quoted(records(store, asked, args.since, args.builds)))
     return 0
 
 
@@ -2161,6 +2289,12 @@ def _reference(text: str) -> str:
     if kind_of(text) is None:
         raise argparse.ArgumentTypeError(f"not a reference: {quoted(text)}")
     return text
+
+
+def _build(text: str) -> str:
+    if not text.strip():
+        raise argparse.ArgumentTypeError("an id of a build is not empty")
+    return text.strip()
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -2195,6 +2329,8 @@ def _parser() -> argparse.ArgumentParser:
     batch.add_argument("--out", type=_path, required=True)
     items = command("records", _records, "print items for a plan, and save an epic's answers")
     items.add_argument("refs", nargs="+", type=_reference, metavar="REF")
+    items.add_argument("--since", type=int, metavar="N", help="the rev that a plan was written from")
+    items.add_argument("--builds", type=_build, nargs="+", default=[], metavar="ID", help="which facts hold this id")
     items.add_argument("--save", type=_path, metavar="FILE")
     items.add_argument("--link", metavar="URL")
     return parser

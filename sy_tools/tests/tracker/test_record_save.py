@@ -859,7 +859,7 @@ FREE_TEXT = [
     lambda text: (spec(reviewer_orientation=text), HUMAN, DETAIL),
     lambda text: (spec(docs=[text]), HUMAN, DETAIL),
     lambda text: (spec(checks=[{**CHECK, "check": text}]), HUMAN, DETAIL),
-    lambda text: ({**spec(), "sources": [{"what": "room", "ref": text}]}, HUMAN, DETAIL),
+    lambda text: ({**spec(), "sources": [{"what": "room answers", "ref": text}]}, HUMAN, DETAIL),
     lambda text: (bail(reason=text), HUMAN, ""),
     lambda text: (bail(owner_options=[text]), HUMAN, ""),
     lambda text: (spec(), text, DETAIL),

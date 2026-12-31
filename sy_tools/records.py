@@ -295,6 +295,10 @@ def _bullet(label: str, value: str) -> str:
     return f"- {label}: {value}"
 
 
+def _titled(title: str, bullets: list[str]) -> str:
+    return f"{title}:\n\n" + "\n".join(bullets) if bullets else f"{title}: none"
+
+
 # --- Execution plan -------------------------------------------------------------------------------------------------
 
 
@@ -395,10 +399,13 @@ def _spec_printed(body: SpecBody) -> str:
     criteria = [
         f"- {_inline(c.id)} ({c.kind}): {flow(c.check, c.evidence)}" for c in body.checks if c.kind != "obligation"
     ]
-    parts = ["\n".join(top)]
-    for title, lines in (("verification obligations", obligations), ("tests and acceptance criteria", criteria)):
-        parts.append(f"{title}:\n\n" + "\n".join(lines) if lines else f"{title}: none")
-    return "\n\n".join(parts)
+    return "\n\n".join(
+        [
+            "\n".join(top),
+            _titled("verification obligations", obligations),
+            _titled("tests and acceptance criteria", criteria),
+        ]
+    )
 
 
 def _spec_lines(record: Record) -> list[str]:
@@ -657,6 +664,186 @@ def context_human(body: ContextBody) -> str:
     return "\n".join([*_items(body.goal or NOT_RECORDED, "Goal"), *_items(body.next or NOT_RECORDED, "Next")])
 
 
+# --- What a build, a spike and a report leave behind ------------------------------------------------------------------
+
+Url = Annotated[Line, _Shape(re.compile(r"https?://\S+").fullmatch, "a URL", "URL")]
+
+
+class RoomFinding(Strict):
+    answer: Id
+    what: Line
+
+
+RoomFindings = Annotated[
+    list[RoomFinding],
+    Field(description="What goes against an answer of the task's room; `answer` is `<task>/<answer>`"),
+]
+
+
+def _room_findings(found: list[RoomFinding]) -> str:
+    return _titled("room findings", [_bullet(_code(one.answer), _inline(one.what)) for one in found])
+
+
+class RunDecision(Strict):
+    decision: Line
+    why: Line
+    by: Literal["person", "agent"] | None
+
+
+class RunBody(Strict):
+    """What a later plan and the trail take from a finished build; the lessons are text."""
+
+    approach: Approach = Field(description="The plan's, or `unknown`")
+    pr: Url | None
+    reviewed_sha: Sha | None = Field(description="The PR head that the review covers")
+    room_findings: RoomFindings
+    decisions: list[RunDecision] = Field(
+        description="Each accepted deviation, `needs-decision` you resolved, memory refutation and pre-gate-checkpoint "
+        "outcome; `by` null when not recorded"
+    )
+
+
+def _run_printed(body: RunBody) -> str:
+    decisions = [f"- {_inline(one.decision)}: {_inline(one.why)} ({_SETTLED[one.by]})" for one in body.decisions]
+    return f"{_room_findings(body.room_findings)}\n\n{_titled('decisions', decisions)}"
+
+
+def _run_lines(record: Record) -> list[str]:
+    return [f"Approach: {cast(RunBody, record.body).approach}"]
+
+
+class PrCheck(Strict):
+    id: Id
+    result: Literal["passed", "failed", "not run"]
+    evidence: Line
+
+
+class PrBody(Strict):
+    """What the review covered and how each check of the plan came out, on the PR itself."""
+
+    reviewed_sha: Sha
+    checks: list[PrCheck] = Field(description="Each check of the plan, by its id there")
+
+
+def _pr_printed(body: PrBody) -> str:
+    checks = [_bullet(f"{_inline(one.id)} ({one.result})", _inline(one.evidence)) for one in body.checks]
+    return f"{_bullet('REVIEWED_SHA', _code(body.reviewed_sha))}\n\n{_titled('checks', checks)}"
+
+
+class SpikeBody(Strict):
+    """Where a spike's proof is, and what it found against a room; the verdict itself is text."""
+
+    artifact: Line | None = Field(description="Its path or link")
+    room_findings: RoomFindings
+
+
+def _spike_printed(body: SpikeBody) -> str:
+    artifact = _bullet("artifact", _inline(body.artifact) if body.artifact else "none")
+    return f"{artifact}\n\n{_room_findings(body.room_findings)}"
+
+
+class ReportBody(Strict):
+    """Beside a report ledger's own block, which holds the state: only what that block cannot say."""
+
+    follows: Line | None
+
+
+# --- An MVP ----------------------------------------------------------------------------------------------------------
+
+
+class NoFields(Strict):
+    """The body of a kind that is text, and that only who approved it and what it came from make a record."""
+
+
+def _nothing(body: BaseModel) -> str:
+    return ""
+
+
+class OwnerDecision(Strict):
+    decision: Line
+    why: Line
+
+
+class Hold(Strict):
+    target: Line
+    since: Line
+    side_effect: Line
+
+
+class Bug(Strict):
+    ticket: Id
+    symptom: Line
+
+
+class MvpLedgerBody(Strict):
+    """The whole state of an MVP at one entry. The lists stand in this data alone, and not in the text."""
+
+    follows: Line | None = Field(description="The id of the entry you read and build on; null for the first")
+    change: Literal["rule", "decision", "deploy", "hold", "bug", "harvest"]
+    rules: list[Line] = Field(description="Every live rule, verbatim, the brief's included")
+    decisions: list[OwnerDecision] = Field(description="Every one so far: a scope drop, a bug waiver")
+    hold: Hold | None = Field(description="`side_effect` as in the brief")
+    bugs: list[Bug]
+    harvest: Sha | None = Field(description="The reference SHA")
+    read_on_resume: list[Line] = Field(description="Files with this MVP's rules, beyond the ticket")
+
+
+def _ledger_printed(body: MvpLedgerBody) -> str:
+    held = "none"
+    if (hold := body.hold) is not None:
+        held = f"{_inline(hold.target)}; since: {_inline(hold.since)}; side_effect: {_inline(hold.side_effect)}"
+    return "\n".join(
+        [
+            _bullet("change", body.change),
+            _bullet("hold", held),
+            _bullet("harvest", _code(body.harvest) if body.harvest else "none"),
+            _bullet("rules, decisions, bugs, `read_on_resume`", "in the data below"),
+        ]
+    )
+
+
+class Shortcut(Strict):
+    commits: Annotated[list[Token], Field(min_length=1)]
+    what: Line
+
+
+class MvpReferenceBody(Strict):
+    """What a Task cut from an MVP is ported from."""
+
+    branch: Token
+    sha: Sha
+    shortcuts: list[Shortcut] = Field(description="Those this Task owns")
+    mvp: Id = Field(description="The MVP ticket")
+
+
+def _reference_printed(body: MvpReferenceBody) -> str:
+    shortcuts = [f"- {_inline(one.what)} ({', '.join(map(_code, one.commits))})" for one in body.shortcuts]
+    top = [_bullet("branch", _code(body.branch)), _bullet("reference SHA", _code(body.sha))]
+    return "\n".join(top) + f"\n\n{_titled('shortcuts', shortcuts)}"
+
+
+def _reference_lines(record: Record) -> list[str]:
+    return ["Approach: mvp"]
+
+
+class MvpManifestBody(Strict):
+    """Which Tasks and groups own an MVP's surface; the rows are text."""
+
+    reference_sha: Sha
+    tasks: list[Id] = Field(description="Every Task that owns a row")
+    groups: list[Line] = Field(description="Every named group that owns a row, no Task yet")
+
+
+def _manifest_printed(body: MvpManifestBody) -> str:
+    return "\n".join(
+        [
+            _bullet("reference SHA", _code(body.reference_sha)),
+            _bullet("tasks", ", ".join(map(_inline, body.tasks)) or "none"),
+            _bullet("groups", "; ".join(map(_inline, body.groups)) or "none"),
+        ]
+    )
+
+
 # --- The kinds ------------------------------------------------------------------------------------------------------
 
 
@@ -711,6 +898,22 @@ class Kind:
     """The tool that saves it."""
     needs_detail: bool = False
     """Whether the fields alone are too little for the next step, so that the agent writes a half of its own."""
+    in_data_only: str | None = None
+    """What stands in the data and not in the text, so that a reader of the text has to look there too."""
+    carries: str | None = None
+    """For a ledger, whose entry says in `follows` which one it was built on: what that one hands to the next."""
+
+    @property
+    def single(self) -> bool:
+        """Whether nothing tells two of this kind on one ticket apart, so that the newest is the current one."""
+        return not self.versioned and self.name_field is None
+
+    @property
+    def fallback(self) -> str:
+        """What a reader does when the data does not count."""
+        if self.in_data_only is None:
+            return "read its text"
+        return f"its {self.in_data_only} stand only in its data: read them there and confirm them with the person"
 
     def named(self, body: Any) -> str | None:
         return getattr(body, self.name_field) if self.name_field else None
@@ -734,6 +937,19 @@ class Kind:
             return Mark(int(groups["version"]) if groups.get("version") else None, groups.get("name"))
         except ValueError:  # more digits than `int` takes: no version that anybody wrote
             return None
+
+
+def _single(name: str, title: str, model: type[BaseModel], printed: Callable[[Any], str], **more: Any) -> Kind:
+    """A kind whose heading is its title alone. A deeper heading is a person's own, and never opens one."""
+    return Kind(
+        name=name,
+        model=model,
+        title=f"# {title}",
+        strict=re.compile(rf"#[ \t]+{title}[ \t]*"),
+        loose=re.compile(rf"#[ \t]+{title}\b"),
+        printed=printed,
+        **more,
+    )
 
 
 KINDS: dict[str, Kind] = {
@@ -781,6 +997,38 @@ KINDS: dict[str, Kind] = {
             versioned=True,
             tool="share_context",
         ),
+        _single("run", "Ship retrospective", RunBody, _run_printed, lines=_run_lines),
+        _single("spike", "Spike verdict", SpikeBody, _spike_printed),
+        _single("mvp-brief", "MVP brief", NoFields, _nothing, by_hand=None, approvable=True),
+        _single(
+            "mvp-ledger",
+            "MVP ledger",
+            MvpLedgerBody,
+            _ledger_printed,
+            in_data_only="rules and decisions",
+            carries="rules, decisions, hold and harvest",
+        ),
+        _single("mvp-reference", "MVP reference", MvpReferenceBody, _reference_printed, lines=_reference_lines),
+        _single(
+            "mvp-manifest",
+            "MVP coverage manifest",
+            MvpManifestBody,
+            _manifest_printed,
+            approvable=True,
+            needs_detail=True,
+        ),
+        _single("report", "Report ledger", ReportBody, _nothing, by_hand=None, tool="report-ledger", carries="state"),
+        Kind(
+            name="pr",
+            model=PrBody,
+            title="# Review and acceptance — {name}",
+            strict=re.compile(r"#[ \t]+Review and acceptance[ \t]+[—\u2013-][ \t]+`?(?P<name>[^\s`]+)`?[ \t]*"),
+            loose=re.compile(r"#[ \t]+Review and acceptance\b"),
+            printed=_pr_printed,
+            name_field="reviewed_sha",
+            by_hand=None,
+            tool="pr_comment",
+        ),
     )
 }
 
@@ -816,10 +1064,39 @@ class Faults(ValueError):
         self.each = each
 
 
+SOURCES = (
+    "room answers",
+    "roadmap",
+    "spec",
+    "bail",
+    "working context",
+    "pr",
+    "pr record",
+    "run record",
+    "findings",
+    "usage log",
+    "metrics log",
+    "artifact",
+    "spike verdict",
+    "report ledger",
+    "mvp brief",
+    "mvp reference",
+    "mvp manifest",
+    "other",
+)
+"""What a record can come from. A `roadmap` is an epic's plan, and a `spec` a Task's execution plan."""
+
+SourceWord = Annotated[
+    Line,
+    # `share_context` names the last tracker record of a run so: its state does not say what that is.
+    _Shape({*SOURCES, "tracker record"}.__contains__, f"one of {', '.join(SOURCES)}", "text"),
+]
+
+
 class GivenSource(Strict):
     """A `Source` as a writer gives it. What stands on a ticket already is held to less, so that it stays readable."""
 
-    what: Line
+    what: SourceWord
     ref: SourceRef
 
 
@@ -832,7 +1109,9 @@ class Draft(Strict):
         default=None, description="The version you read and build on, when the ticket has one"
     )
     approved_by: Person | None = Field(default=None, description="The person who approved it in this session")
-    sources: list[GivenSource] = Field(default=[], description="What it came from")
+    sources: list[GivenSource] = Field(
+        default=[], description=f"What it came from; `what` is one of {', '.join(SOURCES)}"
+    )
 
     @property
     def version(self) -> int | None:
@@ -911,9 +1190,18 @@ def mark_of(given: object) -> Mark | None:
     if kind.versioned:
         base = given.get("base_version")
         return Mark(version=(base or 0) + 1) if base is None or type(base) is int else None
+    if kind.single:
+        return Mark()
     fields = given.get("fields")
     named = fields.get(kind.name_field) if isinstance(fields, Mapping) else None
     return Mark(name=named.strip()) if isinstance(named, str) else None
+
+
+def advice(checked: Draft) -> list[str]:
+    """What fits the form and is likely to be missed later, for the one who saves it."""
+    if checked.kind == "run" and all(source.what != "spec" for source in checked.sources):
+        return ["`sources` names no `spec`, so nobody gets from this run to the plan it built."]
+    return []
 
 
 def new_record(
@@ -1023,7 +1311,9 @@ def form_text(kind: str) -> str:
     return "\n".join(
         [
             f"Heading, which code writes: {owner.title.format(version='<N>', name='<id>')}",
-            "`fields`, all required but those with a default; one line for each text; [] or null for none:",
+            "`fields`, all required but those with a default; one line for each text; [] or null for none:"
+            if owner.model.model_fields
+            else "`fields`: none",
             *_form_lines(fields, fields.get("$defs", {})),
             "Beside `kind` and `fields`:",
             *_form_lines(around, around.get("$defs", {})),
@@ -1128,20 +1418,21 @@ def _judged(kind: Kind, mark: Mark, data: dict[str, Any]) -> Found:
     found = Found(kind.name, *mark, state="broken", write=write if isinstance(write, str) and write else None)
     form, owner = data.get("form"), data.get("kind")
     if not data:
-        return replace(found, warning="its data block is damaged or cut: read its text")
+        return replace(found, warning=f"its data block is damaged or cut: {kind.fallback}")
     if isinstance(owner, str) and owner != kind.name:
         return replace(found, state="copied", warning=f"its data is a {shown(owner)}'s, under this heading")
     if type(form) is int and form > kind.form:
         return replace(
             found,
             state="newer",
-            warning=f"written in form {shown(form)}, and this Shipyard knows form {kind.form}: read its text, and "
+            warning=f"written in form {shown(form)}, and this Shipyard knows form {kind.form}: {kind.fallback}, and "
             "update Shipyard",
         )
     record, faults = _fitting(kind, data)
     if record is None:
         named = "; ".join(faults[:3]) + (f"; and {len(faults) - 3} more" if len(faults) > 3 else "")
-        return replace(found, warning=f"its data does not fit the form of a {kind.name}: {named}. Read its text")
+        then = kind.fallback[:1].upper() + kind.fallback[1:]
+        return replace(found, warning=f"its data does not fit the form of a {kind.name}: {named}. {then}")
     written = Mark(record.version, record.name)
     if written != mark:
         return replace(
@@ -1258,6 +1549,67 @@ def highest(comments: Iterable[Comment], kind: str) -> Standing | None:
     return Standing(max(at), at[max(at)]) if at else None
 
 
+def _entries(comments: Iterable[Comment], kind: str) -> list[Comment]:
+    """Every comment that opens with the kind's heading, oldest first. One save that was posted twice counts once."""
+    owner, kept, saves = _known(kind), [], set()
+    for comment in _ordered(comments):
+        body = _text(comment, "body")
+        if owner.opens(_first_line(body)) is None:
+            continue
+        read = parse(body)
+        save = (read.write, _lf(body).strip()) if read and read.write else None
+        if save and save in saves:
+            continue
+        saves.add(save)
+        kept.append(comment)
+    return kept
+
+
+def newest(comments: Iterable[Comment], kind: str) -> Comment | None:
+    """The current comment of a kind without version and name: the last one under its heading, whatever its form.
+
+    The last release writes no data, and `# MVP ledger: hold released` is an entry too. So the one that stands below
+    such a comment is out of date, however good its data is.
+    """
+    return next(reversed(_entries(comments, kind)), None)
+
+
+def passed_over(
+    comments: Iterable[Comment], kind: str, follows: str | None, before: str | None = None
+) -> list[Comment]:
+    """The entries of a ledger that one built on the comment `follows` leaves out: all that came after that.
+
+    `before` is that one's own comment, once it stands.
+    """
+    entries = _entries(comments, kind)
+    ids = [_text(entry, "id") for entry in entries]
+    until = ids.index(before) if before in ids else len(ids)
+    return entries[ids.index(follows) + 1 if follows in ids[:until] else 0 : until]
+
+
+def left_out(comments: Iterable[Comment], read: Found) -> list[Comment]:
+    """The entries that a ledger's entry `read` did not see, as its own data says; none when that does not count."""
+    if KINDS[read.kind].carries is None or read.record is None or not usable(read):
+        return []
+    follows = cast(ReportBody | MvpLedgerBody, read.record.body).follows
+    return passed_over(comments, read.kind, follows, read.comment)
+
+
+def current(comments: Iterable[Comment], on: str) -> list[Found]:
+    """As `index`, with only the `newest` of a kind without version and name. It says when that left an entry out."""
+    comments = list(comments)
+    latest = {name: newest(comments, name) for name, kind in KINDS.items() if kind.single}
+    found = []
+    for read in index(comments, on):
+        if read.kind in latest and read.comment != _text(latest[read.kind] or {}, "id"):
+            continue
+        for entry in left_out(comments, read)[-1:]:
+            who = _comment_by(_text(entry, "id"), _text(entry, "author"))
+            read = replace(read, warning=f"{who} stands before it, and it was not built on that: read both")
+        found.append(read)
+    return found
+
+
 def index(comments: Iterable[Comment], on: str) -> list[Found]:
     """Every record in a ticket's thread, oldest first, judged against the thread and the ticket `on`.
 
@@ -1309,13 +1661,17 @@ def one_save(comments: list[Comment]) -> Comment | None:
 
 def line(found: Found) -> str:
     """One line on a record of a ticket: what it is, its state, whose comment it is, and what is wrong with it."""
-    says = f"{found.kind} {Mark(found.version, found.name)}: {found.state}, {_who(found)}"
+    says = f"{' '.join(filter(None, (found.kind, str(Mark(found.version, found.name)))))}: {found.state}, {_who(found)}"
     says = f"{says}. {found.warning}" if found.warning else says
     return f"{says}. Read it with `context_file`" if found.kind == "context" else says
 
 
 def _who(found: Found) -> str:
-    return f"comment {shown(found.comment or '(no id)')} by {shown(found.author or 'an unknown author')}"
+    return _comment_by(found.comment, found.author)
+
+
+def _comment_by(comment: str, author: str) -> str:
+    return f"comment {shown(comment or '(no id)')} by {shown(author or 'an unknown author')}"
 
 
 def _clashes(found: list[Found]) -> dict[tuple[str, int | None], str]:
@@ -1356,6 +1712,6 @@ def _clashes(found: list[Found]) -> dict[tuple[str, int | None], str]:
 def _warned(read: Found, clash: str | None) -> Found:
     warnings = [clash, read.warning]
     if read.edited and read.state != "old":
-        warnings.append("edited after it was saved, so its data does not count: read its text")
+        warnings.append(f"edited after it was saved, so its data does not count: {KINDS[read.kind].fallback}")
     warning = ". ".join(text for text in warnings if text) or None
     return replace(read, state="clash" if clash else read.state, warning=warning)

@@ -86,6 +86,65 @@ SHIP_RUN: dict[str, Any] = {
     "unmerged_slices": ["s2", "s3"],
     "bail": BAIL_ID,
 }
+PR_URL = "https://example.com/o/some_repo/pull/7"
+FOUND = [{"answer": "PROJ-7/Q3b", "what": "the index has no `site_id`"}]
+AFTER: dict[str, tuple[str, dict[str, Any]]] = {
+    "run": (
+        "# Ship retrospective",
+        {
+            "approach": "doit",
+            "pr": PR_URL,
+            "reviewed_sha": SHA,
+            "room_findings": FOUND,
+            "decisions": [
+                {"decision": "keep old_name", "why": "two callers", "by": "person"},
+                {"decision": "one more test", "why": "a gap", "by": "agent"},
+                {"decision": "no cache", "why": "speed", "by": None},
+            ],
+        },
+    ),
+    "spike": ("# Spike verdict", {"artifact": "scratch/q_1/README.md", "room_findings": []}),
+    "report": ("# Report ledger", {"follows": "10004"}),
+    "mvp-brief": ("# MVP brief", {}),
+    "mvp-ledger": (
+        "# MVP ledger",
+        {
+            "follows": "10004",
+            "change": "hold",
+            "rules": ["Answers come from the live index."],
+            "decisions": [{"decision": "Drop the export", "why": "nobody asked for it"}],
+            "hold": {"target": "test_site", "since": "2026-01-02", "side_effect": "its users see the new page"},
+            "bugs": [{"ticket": "PROJ-9", "symptom": "the list is empty on a phone"}],
+            "harvest": None,
+            "read_on_resume": ["docs/search.md"],
+        },
+    ),
+    "mvp-reference": (
+        "# MVP reference",
+        {
+            "branch": "PROJ-1/search_page",
+            "sha": MVP_SHA,
+            "shortcuts": [{"commits": ["a1b2c3d", "e4f5a6b"], "what": "a fake index -> the live one"}],
+            "mvp": "PROJ-1",
+        },
+    ),
+    "mvp-manifest": (
+        "# MVP coverage manifest",
+        {"reference_sha": MVP_SHA, "tasks": ["PROJ-2", "PROJ-3"], "groups": ["the admin pages"]},
+    ),
+    "pr": (
+        f"# Review and acceptance — {SHA}",
+        {
+            "reviewed_sha": SHA,
+            "checks": [
+                {"id": "AC1", "result": "passed", "evidence": "test_rows"},
+                {"id": "AC2", "result": "not run", "evidence": "needs the live site"},
+            ],
+        },
+    ),
+}
+"""The kinds that stand after a build, a spike, a report and an MVP: the heading of each and fields for all of it."""
+SINGLE = [kind for kind in AFTER if kind != "pr"]
 OLD_PLAN = "# Execution Plan v{}\n\nSupersedes: v1\nApproach: spec\n\nWhy."
 COPIED_FROM = "copied from comment 1 by Ana"
 
@@ -117,6 +176,13 @@ def _context(**change: Any) -> Any:
         program="1.65.0",
         for_=for_,
         approved_at="",
+    )
+
+
+def _after(kind: str, *, write: str = "w-1", on: str = "PROJ-1", **change: Any) -> Any:
+    given = {"kind": kind, "fields": {**AFTER[kind][1], **change}}
+    return records.new_record(
+        records.draft(given, lambda text: text), on=on, write=write, program="1.65.0", for_="Ana", approved_at=""
     )
 
 
@@ -469,9 +535,9 @@ def test_clean_sees_every_text_value_and_its_result_is_what_stands_and_what_is_c
         return text.replace('p"w', "<REDACTED:X_TOKEN>")
 
     fields = {**SPEC, "docs": ['uses p"w here']}
-    given = {"kind": "spec", "fields": fields, "approved_by": "Ana", "sources": [{"what": "answers", "ref": "r1"}]}
+    given = {"kind": "spec", "fields": fields, "approved_by": "Ana", "sources": [{"what": "other", "ref": "r1"}]}
     assert records.draft(given, clean).fields.model_dump()["docs"] == ["uses <REDACTED:X_TOKEN> here"]
-    assert {'uses p"w here', "Ana", "answers", "r1", SHA, BAIL_ID, "mvp/fast_path", "cheap", "test_rows"} <= set(seen)
+    assert {'uses p"w here', "Ana", "other", "r1", SHA, BAIL_ID, "mvp/fast_path", "cheap", "test_rows"} <= set(seen)
     with pytest.raises(ValueError, match=r"^approved_by: must be one person's name") as raised:
         records.draft({**given, "approved_by": 'p"w'}, clean)
     assert 'p"w' not in str(raised.value)
@@ -633,6 +699,182 @@ def test_html_that_nothing_ends_is_found_by_its_first_line_and_html_that_ends_or
     assert records.left_open(text) == records.left_open(text.replace("\n", "\r\n")) == line
 
 
+# --- The kinds after a build, a spike, a report and an MVP: writing -------------------------------------------------
+
+PRINTED = {
+    "run": "room findings:\n\n- `PROJ-7/Q3b`: the index has no `site_id`\n\ndecisions:\n\n"
+    "- keep `old_name`: two callers (settled by a person)\n- one more test: a gap (settled by the agent)\n"
+    "- no cache: speed (who settled it is not recorded)",
+    "spike": "- artifact: `scratch/q_1/README.md`\n\nroom findings: none",
+    "report": "",
+    "mvp-brief": "",
+    "mvp-ledger": "- change: hold\n- hold: `test_site`; since: 2026-01-02; side_effect: its users see the new page\n"
+    "- harvest: none\n- rules, decisions, bugs, `read_on_resume`: in the data below",
+    "mvp-reference": f"- branch: `PROJ-1/search_page`\n- reference SHA: `{MVP_SHA}`\n\nshortcuts:\n\n"
+    "- a fake index `->` the live one (`a1b2c3d`, `e4f5a6b`)",
+    "mvp-manifest": f"- reference SHA: `{MVP_SHA}`\n- tasks: PROJ-2, PROJ-3\n- groups: the admin pages",
+    "pr": f"- REVIEWED_SHA: `{SHA}`\n\nchecks:\n\n- AC1 (passed): `test_rows`\n- AC2 (not run): needs the live site",
+}
+APPROACH = {"run": "\n\nApproach: doit", "mvp-reference": "\n\nApproach: mvp"}
+
+
+@pytest.mark.parametrize("kind", AFTER)
+def test_each_of_the_later_kinds_prints_what_the_last_release_wrote_by_hand_and_ends_with_its_data(kind):
+    heading, fields = AFTER[kind]
+    halves = records.compose(_after(kind), "Why.", "More.")
+    assert halves.human == f"{heading}{APPROACH.get(kind, '')}\n\nWhy."
+    text, data = halves.agent_detail.split("```json\n")
+    assert text == "\n\n".join(filter(None, [PRINTED[kind], "More."])) + "\n\n"
+    given = json.loads(data.removesuffix("\n```"))
+    assert (given["kind"], given["version"], given["name"]) == (kind, None, SHA if kind == "pr" else None)
+    assert given["body"] == fields, "the data keeps every value as given"
+
+
+def test_what_the_later_kinds_hold_nothing_of_is_printed_as_none():
+    def text(kind: str, **change: Any) -> str:
+        return records.compose(_after(kind, **change), "Why.", "").agent_detail.split("```json")[0].strip()
+
+    assert text("run", room_findings=[], decisions=[]) == "room findings: none\n\ndecisions: none"
+    assert text("spike", artifact=None) == "- artifact: none\n\nroom findings: none"
+    assert "\n- hold: none\n- harvest: `" in text("mvp-ledger", change="harvest", hold=None, harvest=SHA)
+    assert text("mvp-reference", shortcuts=[]).endswith("\n\nshortcuts: none")
+    assert text("mvp-manifest", tasks=[], groups=[]).endswith("\n- tasks: none\n- groups: none")
+    assert text("pr", checks=[]).endswith("\n\nchecks: none")
+
+
+@pytest.mark.parametrize("kind", ["mvp-brief", "mvp-manifest"])
+def test_a_brief_and_a_manifest_say_who_approved_them(kind):
+    checked = records.draft({"kind": kind, "fields": AFTER[kind][1], "approved_by": "Ana"}, str)
+    made = records.new_record(checked, on="PROJ-1", write="w-1", program="1", for_=None, approved_at="2026-01-02")
+    assert records.compose(made, "Why.", "").human == (
+        f"{AFTER[kind][0]}\n\nApproved by Ana, as the agent reports.\n\nWhy."
+    )
+
+
+BROKEN: dict[str, tuple[dict[str, Any], set[str]]] = {
+    "run": (
+        {
+            "approach": "a b",
+            "pr": "7",
+            "reviewed_sha": SHA[:7],
+            "room_findings": [{"answer": "the third", "what": "a\nb"}],
+            "decisions": [{"decision": "x", "by": "Ana"}],
+        },
+        {
+            "approach",
+            "pr",
+            "reviewed_sha",
+            "room_findings.0.answer",
+            "room_findings.0.what",
+            "decisions.0.why",
+            "decisions.0.by",
+        },
+    ),
+    "spike": ({"artifact": "a\nb", "room_findings": None}, {"artifact", "room_findings"}),
+    "report": ({"follows": "a\nb", "phase": "PLAN"}, {"follows", "phase"}),
+    "mvp-brief": ({"scope": "a page"}, {"scope"}),
+    "mvp-ledger": (
+        {
+            "change": "bail",
+            "rules": "one",
+            "decisions": [{"decision": "x"}],
+            "hold": {"target": "x", "since": None},
+            "bugs": [{"ticket": "a b", "symptom": "x"}],
+            "harvest": "none",
+            "read_on_resume": None,
+            "deploys": [],
+        },
+        {
+            "follows",
+            "change",
+            "rules",
+            "decisions.0.why",
+            "hold.since",
+            "hold.side_effect",
+            "bugs.0.ticket",
+            "harvest",
+            "read_on_resume",
+            "deploys",
+        },
+    ),
+    "mvp-reference": (
+        {"branch": "a b", "sha": "HEAD", "shortcuts": [{"commits": [], "what": "x"}, "none"]},
+        {"branch", "sha", "shortcuts.0.commits", "shortcuts.1", "mvp"},
+    ),
+    "mvp-manifest": (
+        {"reference_sha": "", "tasks": ["a b"], "rows": []},
+        {"reference_sha", "tasks.0", "groups", "rows"},
+    ),
+    "pr": (
+        {"reviewed_sha": "x", "checks": [{"id": "AC 1", "result": "ok"}]},
+        {"reviewed_sha", "checks.0.id", "checks.0.result", "checks.0.evidence"},
+    ),
+}
+
+
+@pytest.mark.parametrize("kind", AFTER)
+def test_a_broken_one_of_the_later_kinds_is_refused_with_every_fault(kind):
+    fields, paths = BROKEN[kind]
+    with pytest.raises(records.Faults) as raised:
+        records.draft({"kind": kind, "fields": fields, "base_version": 1, "sources": [{"what": "x"}]}, str)
+    named = {fault.split(": ")[0] for fault in raised.value.each}
+    assert named == {f"fields.{path}" for path in paths} | {"base_version", "sources.0.what", "sources.0.ref"}
+
+
+@pytest.mark.parametrize("word", ["", "tracker comment", "Spec", "a\nb"])
+def test_what_a_source_is_comes_from_a_fixed_set_when_written_and_is_any_line_when_read(word):
+    given = {"kind": "spike", "fields": AFTER["spike"][1], "sources": [{"what": word, "ref": PR_URL}]}
+    with pytest.raises(records.Faults) as raised:
+        records.draft(given, str)
+    assert raised.value.each[0].startswith("sources.0.what: ")
+    for good in ("room answers", "spike verdict", "metrics log", "other"):
+        records.draft({**given, "sources": [{"what": good, "ref": PR_URL}]}, str)
+    source = {"what": "tracker comment", "ref": PR_URL}
+    stored = _data(_after("spike"), lambda data: data.update(sources=[source]))
+    assert _read(_under("# Spike verdict", stored)).state == "checked", "a record that stands stays readable"
+
+
+def test_a_source_word_that_is_not_in_the_set_is_answered_with_the_set():
+    with pytest.raises(records.Faults, match=r"^sources\.0\.what: must be one of room answers, roadmap, spec, bail,"):
+        records.draft({"kind": "mvp-brief", "sources": [{"what": "plan", "ref": PR_URL}]}, str)
+
+
+def test_a_finished_run_that_names_no_plan_is_told_so_and_no_other_kind_is():
+    def told(kind: str, *words: str) -> list[str]:
+        sources = [{"what": word, "ref": PR_URL} for word in words]
+        return records.advice(records.draft({"kind": kind, "fields": AFTER[kind][1], "sources": sources}, str))
+
+    assert len(told("run")) == len(told("run", "bail", "usage log")) == 1 and "`spec`" in told("run")[0]
+    assert told("run", "bail", "spec") == told("spike") == told("mvp-manifest") == []
+
+
+@pytest.mark.parametrize("kind", AFTER)
+def test_the_form_of_a_later_kind_names_each_field_and_what_a_source_can_be(kind):
+    form = records.form_text(kind)
+    for name in AFTER[kind][1]:
+        assert f"\n- `{name}` (" in form, name
+    assert ("\n`fields`: none\n" in form) is (kind == "mvp-brief")
+    assert "`what` is one of room answers, roadmap, spec, " in form
+    assert ("`approved_by`" in form) is (kind in ("mvp-brief", "mvp-manifest"))
+
+
+@pytest.mark.parametrize("text", HOSTILE)
+@pytest.mark.parametrize("kind", AFTER)
+def test_hostile_text_in_any_field_of_a_later_kind_reads_back_as_the_same_record(kind, text):
+    def with_text(value: Any, key: str = "") -> Any:
+        if isinstance(value, dict):
+            return {name: with_text(inner, name) for name, inner in value.items()}
+        if isinstance(value, list):
+            return [with_text(inner, key) for inner in value]
+        free = ("what", "decision", "why", "artifact", "rules", "target", "since", "side_effect", "symptom")
+        free += ("read_on_resume", "groups", "evidence", "follows")
+        return text if key in free else value
+
+    record = _after(kind, **with_text(AFTER[kind][1]))
+    found = _read(_body(record, detail=""))
+    assert (found.state, found.record) == ("checked", record)
+
+
 # --- Reading one comment --------------------------------------------------------------------------------------------
 
 
@@ -752,6 +994,37 @@ def test_data_that_does_not_fit_is_broken(change):
 def test_a_bail_whose_data_names_another_id_than_its_body_or_claims_an_approval_is_broken():
     for change in (_set("name", to="X-1"), _set("approved", to={"by": "Ana", "at": "x"}), _set("version", to=1)):
         assert _read(_under(f"# Bail to spec — {BAIL_ID}", _data(_record(BAIL), change))).state == "broken"
+
+
+@pytest.mark.parametrize("kind", AFTER)
+@pytest.mark.parametrize("newline", ["\n", "\r\n"])
+def test_each_of_the_later_kinds_reads_back_whole_and_its_form_of_the_last_release_says_nothing(kind, newline):
+    record, heading = _after(kind), AFTER[kind][0]
+    found = _read(_body(record).replace("\n", newline))
+    assert (found.kind, found.state, found.record, found.warning) == (kind, "checked", record, None)
+    old = _read(server._two_part("human", f"{heading}\n\nApproach: unknown\n\nWhy.", '```json\n{"a": 1}\n```'))
+    assert (old.kind, old.state, old.warning) == (kind, "old", None)
+
+
+@pytest.mark.parametrize("kind", AFTER)
+def test_a_later_kind_with_a_fault_in_its_data_is_broken_and_never_raises(kind):
+    heading = AFTER[kind][0]
+    for change in (_set("body", to=None), _set("name", to="x"), _set("version", to=1), _set("write", to=None)):
+        assert _read(_under(heading, _data(_after(kind), change))).state == "broken"
+    assert _read(_under(heading, _data(_after("spike" if kind != "spike" else "run")))).state == "copied"
+
+
+@pytest.mark.parametrize("change", [_set("body", "rules", to="x"), dict.clear, _set("form", to=2)])
+def test_a_ledger_whose_data_does_not_count_says_that_its_rules_stand_only_there(change):
+    """Its text has no rules, so a reader who is sent to the text alone would go on without any."""
+    ledger = _data(_after("mvp-ledger"), change).replace("{}", '{"schema": "shipyard.record.v1", }')
+    found = _read(_under("# MVP ledger", ledger))
+    assert found.state in ("broken", "newer") and "ead its text" not in str(found.warning)
+    says = "ts rules and decisions stand only in its data: read them there and confirm them with the person"
+    assert says in str(found.warning)
+    edited = _comment("1", _body(_after("mvp-ledger")), edited=True)
+    (read,) = records.current([edited], "PROJ-1")
+    assert not records.usable(read) and says in str(read.warning)
 
 
 def _schema_only(rest: str) -> str:
@@ -982,6 +1255,66 @@ def test_two_bails_of_one_id_do_not_clash():
     assert [f.state for f in records.index(comments, "MY_PROJ-12")] == ["checked", "checked"]
 
 
+@pytest.mark.parametrize("kind", SINGLE)
+def test_of_a_kind_without_version_and_name_the_newest_comment_is_current_whatever_its_form(kind):
+    heading = AFTER[kind][0]
+    checked = [_comment(str(n), _body(_after(kind, write=f"w-{n}")), n) for n in (1, 2)]
+    if kind in ("report", "mvp-ledger"):
+        checked[1]["body"] = _body(_after(kind, write="w-2", follows="1"))
+    assert [read.comment for read in records.current(checked, "PROJ-1")] == ["2"]
+    assert [read.comment for read in records.index(checked, "PROJ-1")] == ["1", "2"], "each of them still stands"
+
+    for old in (f"{heading}\n\nReleased.", f"{heading}: hold released\n\nBy hand."):
+        thread = [*checked, _comment("3", old, 3)]
+        current = records.newest(thread, kind)
+        assert current and current["id"] == "3"
+        assert [read for read in records.current(thread, "PROJ-1") if read.state != "old"] == []
+
+    for other in (f"#{heading} looks good", f"{heading}ish", "A note.", f"Quoted:\n\n{heading}"):
+        current = records.newest([*checked, _comment("3", other, 3)], kind)
+        assert current and current["id"] == "2", other
+    assert records.newest([], kind) is None
+
+
+def test_a_later_kind_without_a_name_is_listed_with_no_empty_place():
+    (read,) = records.current([_comment("1", _body(_after("spike")))], "PROJ-1")
+    assert records.line(read) == "spike: checked, comment 1 by Ana"
+
+
+def test_kinds_with_a_version_or_a_name_are_all_listed():
+    comments = [_comment("1", _body(_record())), _comment("2", _body(_record(base=5, write="w-2")), 1)]
+    comments += [_comment(str(n), _body(_record({**BAIL}, write=f"w-{n}")), n) for n in (3, 4)]
+    assert [read.comment for read in records.current(comments, "MY_PROJ-12")] == ["1", "2", "3", "4"]
+
+
+@pytest.mark.parametrize("kind", ["report", "mvp-ledger"])
+def test_a_ledger_that_was_not_built_on_the_entry_before_it_says_so_until_a_later_entry_stands(kind):
+    def entry(id: str, follows: str | None, minute: int, author: str = "Ana") -> dict[str, Any]:
+        return _comment(id, _body(_after(kind, write=f"w-{id}", follows=follows)), minute, author=author)
+
+    def warning(*thread: dict[str, Any]) -> str | None:
+        (read,) = records.current(thread, "PROJ-1")
+        assert read.state == "checked" and records.usable(read), "the data itself is right"
+        return read.warning
+
+    first, theirs = entry("1", None, 1), entry("2", "1", 2, "Ben")
+    says = "comment 2 by Ben stands before it, and it was not built on that: read both"
+    assert warning(first) is warning(first, theirs) is None
+    assert warning(first, theirs, entry("3", "1", 3)) == says
+    assert warning(first, theirs, entry("3", None, 3)) == says
+    assert warning(first, theirs, entry("3", "1", 3), entry("4", "3", 4)) is None
+    by_the_release = _comment("2", f"{AFTER[kind][0]}: by hand\n\nWhy.", 2, author="Ben")
+    assert warning(first, by_the_release, entry("3", "1", 3)) == says
+    assert warning(first, by_the_release, entry("3", "2", 3)) is None
+    assert warning(entry("3", "1", 3)) is None, "on a page that was cut, what it follows cannot be seen"
+
+
+def test_an_entry_of_a_ledger_that_was_posted_twice_is_no_entry_that_was_left_out():
+    body = _body(_after("mvp-ledger", follows=None))
+    (read,) = records.current([_comment("1", body), _comment("2", body, 1)], "PROJ-1")
+    assert (read.comment, read.warning) == ("1", None)
+
+
 def test_a_thread_of_junk_never_raises():
     junk: list[Any] = [
         None,
@@ -994,6 +1327,7 @@ def test_a_thread_of_junk_never_raises():
     ]
     found = records.index(junk, "MY_PROJ-12")
     assert [f.state for f in found] == ["clash", "clash"]
+    assert records.current(junk, "MY_PROJ-12") == found and records.newest(junk, "run") is None
     assert "comment (no id) by an unknown author" in str(found[0].warning)
 
 

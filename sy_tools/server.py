@@ -503,9 +503,7 @@ def _refuse_other_tools_kind(record: dict[str, Any] | None, human: str) -> None:
     for kind in records.KINDS.values():
         named = kind.opens(first) is not None if record is None else record.get("kind") == kind.name
         if named and kind.tool != "post-comment":
-            raise ToolError(
-                f"Nothing was posted: only `{kind.tool}` saves a {kind.name}, from the run's own state. Call that."
-            )
+            raise ToolError(f"Nothing was posted: only `{kind.tool}` saves a {kind.name}. Call that.")
 
 
 async def _post_record(issue: str, request: record_save.Request) -> dict[str, Any]:
@@ -572,13 +570,15 @@ def _finished(
             "line of its own, not on a list line, close it with its own marker, indented at least as far, and take raw "
             "HTML out"
         )
+    kind = records.KINDS[record.kind]
+    twice = "" if kind.in_data_only else "Each field counts twice, as text and as data. "
     checks = (
         lambda: _validate_machine_log(body),
         lambda: _validate_body_size(
             body,
             adapter.body_limit,
-            is_plan=records.KINDS[record.kind].versioned,
-            remedy="Each field counts twice, as text and as data. Shorten `human` or a field.",
+            is_plan=kind.versioned,
+            remedy=f"{twice}Shorten `human` or a field.",
         ),
     )
     for check in checks:
@@ -586,7 +586,7 @@ def _finished(
             check()
         except ToolError as exc:
             faults.append(str(exc))
-    return record_save.Finished(body, faults, leaks)
+    return record_save.Finished(body, faults, leaks, len(body) > adapter.body_limit)
 
 
 @tool("record_check", writes=False)
@@ -631,6 +631,7 @@ async def record_check(
         "errors": finished.faults,
         "length": len(finished.body),
         "limit": adapter.body_limit,
+        **({"warnings": told} if (told := records.advice(ready.draft)) else {}),
     }
     if finished.leaks:  # the text holds a credential, so it goes to no file
         return {**checked, "scrub": scrub.report()}

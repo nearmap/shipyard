@@ -17,6 +17,7 @@ from datetime import UTC, datetime
 import hashlib
 import json
 from pathlib import Path
+import re
 import subprocess
 import time
 from typing import Any, NamedTuple
@@ -60,6 +61,7 @@ class Finished(NamedTuple):
     faults: list[str]
     leaks: bool = False
     """Whether a credential stands across the finished text, where no single value holds it."""
+    too_long: bool = False
 
 
 Finish = Callable[[records.Record, str, str], Finished]
@@ -132,6 +134,7 @@ async def save(
             ready = prepare(request, thread["issue"], clean)
         except records.Faults as exc:
             raise NotSaved(_corrections(exc.each, _old_form(request, thread["comments"], own))) from None
+        ready = _follows_as_read(ready, thread["comments"])
         before = _before(adapter, folder, call, copies, thread)
         if before.saved and before.found:
             return {**_standing(before.saved.at, before.found, thread, folder), "already_saved": True}
@@ -144,6 +147,12 @@ async def save(
                 "Nothing was posted now, but this save was sent before, and the read of the ticket's comments was cut, "
                 f"so whether it stands is unresolved. Look at the ticket's newest comments. {AGAIN}"
             )
+        missed = _missed(ready.draft, thread)
+        if kept and missed:
+            raise NotKnown(
+                f"Nothing was posted now. This entry was sent before, no read shows it, and {missed} Make that entry "
+                "from the newest one, with its id as `follows`."
+            )
         standing, first = _base(ready.draft, thread["comments"], own), kept is None
         if kept is None or not _still_right(kept, ready.draft, thread["issue"], clean):
             write = kept.write if kept else write
@@ -155,7 +164,38 @@ async def save(
                     f"Nothing was posted: the copy that every save keeps could not be written. {exc}"
                 ) from None
         kept = await _posted(adapter, issue, kept, folder, first=first)
-        return _judged(kept, await _read_back(adapter, issue, thread["issue"]), adapter, folder)
+        answer = _judged(kept, await _read_back(adapter, issue, thread["issue"]), adapter, folder)
+        # A read that shows the entry says itself what that left out.
+        told = [*records.advice(ready.draft), *([missed] if missed and answer["state"] == "unconfirmed" else [])]
+        if thread["comments_truncated"] and records.KINDS[ready.draft.kind].carries:
+            told.append("The read of the ticket's comments was cut, so an entry that you did not see may not be named.")
+        return {**answer, "warnings": [*answer.get("warnings", []), *told]} if told else answer
+
+
+def _follows_as_read(ready: Ready, comments: list[dict[str, Any]]) -> Ready:
+    """`ready` with the entry it `follows` under the id that a read gives it: on some trackers a post gives another."""
+    follows = str(getattr(ready.draft.fields, "follows", None) or "")
+    for comment in comments if follows else []:
+        if follows == comment["id"] or re.search(rf"(?:^|\W){re.escape(follows)}$", str(comment.get("url") or "")):
+            fields = ready.draft.fields.model_copy(update={"follows": comment["id"]})
+            return ready._replace(draft=ready.draft.model_copy(update={"fields": fields}))
+    return ready
+
+
+def _missed(draft: records.Draft, thread: Mapping[str, Any]) -> str | None:
+    """What to say of each entry of a ledger that came after the one `draft` was built on, or None."""
+    if records.KINDS[draft.kind].carries is None:
+        return None
+    follows = getattr(draft.fields, "follows", None)
+    return _take_over(draft.kind, records.passed_over(thread["comments"], draft.kind, follows))
+
+
+def _take_over(kind: str, entries: list[records.Comment]) -> str | None:
+    if not entries:
+        return None
+    added = ", ".join(f"{records.shown(e['author'] or 'an unknown author')} added {e['id']}" for e in entries[-5:])
+    its = "its" if len(entries) == 1 else "their"
+    return f"{added} after the entry you read: carry {its} {records.KINDS[kind].carries} over in a next entry."
 
 
 def prepare(request: Request, on: str, clean: Clean) -> Ready:
@@ -171,7 +211,7 @@ def prepare(request: Request, on: str, clean: Clean) -> Ready:
     if not human.strip():
         faults.append("human: is empty, and a person reads this part")
     if kind and kind.needs_detail and not request.agent_detail.strip():
-        faults.append(f"agent_detail: is empty, and the fields of a {kind.name} do not say what to do")
+        faults.append(f"agent_detail: is empty, and the next step needs more than the fields of a {kind.name}")
     human, agent_detail = clean(human, ""), clean(request.agent_detail, "")
     try:
         draft = records.draft(request.record, lambda text: clean(text, on))
@@ -499,7 +539,9 @@ async def _composed(
     except records.Faults as exc:
         raise NotSaved(_corrections(exc.each)) from None
     if finished.faults:
-        offer = _old_form(request, thread["comments"], set()) if finished.leaks else ""
+        # The entry that releases a hold must never be stuck, so a ledger that is too long may go without its data.
+        stuck = finished.leaks or (finished.too_long and records.KINDS[record.kind].carries)
+        offer = _old_form(request, thread["comments"], set()) if stuck else ""
         raise NotSaved(_corrections(finished.faults, offer))
     return _Kept(record.write, record.kind, call, finished.body)
 
@@ -566,12 +608,14 @@ def _standing(
         again = f"with `base_version: {found.version}`" if found.version else "with a word changed"
         why = found.warning or "it was cut above its data, or text was added below it"
         where = f" The text you gave is kept in {kept.path(folder)}." if kept else ""
-        warning = (
-            f"The comment stands, but its data does not count: {why}. The next step works from its text, so read that. "
-            f"If it is not whole, save it again {again}.{where}"
-        )
+        # The text of such a kind is never whole without its data.
+        by_text = not records.KINDS[found.kind].in_data_only
+        then = "The next step works from its text, so read that. If it is not whole, save" if by_text else "Save"
+        warning = f"The comment stands, but its data does not count: {why}. {then} it again {again}.{where}"
         return _answer(at, found, "broken", [warning], thread)
     warnings = [f"The comment was {found.warning}."] if found.warning else []
+    if missed := _take_over(found.kind, records.left_out(thread["comments"], found)):
+        warnings.append(missed)
     unseen = _unseen(found, thread, folder)
     return _answer(at, found, "clash" if unseen else "checked", unseen + warnings, thread)
 
@@ -598,7 +642,7 @@ def _unseen(found: records.Found, thread: dict[str, Any], folder: Path) -> list[
 def _answer(
     at: dict[str, Any], found: records.Found, state: str, warnings: list[str], thread: dict[str, Any]
 ) -> dict[str, Any]:
-    version = {"version": found.version} if found.version else {"name": found.name}
+    version = {"version": found.version} if found.version else {"name": found.name} if found.name else {}
     newest = records.highest(thread["comments"], found.kind)
     if found.version and newest and newest.version > found.version:
         warnings = [*warnings, f"v{newest.version} stands above it by now: read that before you go on."]

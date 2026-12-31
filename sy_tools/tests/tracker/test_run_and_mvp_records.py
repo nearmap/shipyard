@@ -3,11 +3,15 @@
 from __future__ import annotations
 
 import json
+import subprocess
+import sys
 from typing import Any
 
 import pytest
 
-from sy_tools import server
+from sy_tools import records, server
+from sy_tools.tests.test_records import AFTER, PR_URL
+from sy_tools.tests.tracker.test_mixed_versions import RELEASE, release
 from sy_tools.tests.tracker.test_stand_in import StandIn, new_ticket, stand_in, use_config
 
 SHA = "5e1f0c9d2b7a4836a1c0e9f8d7b6a5c4d3e2f1a0"
@@ -160,3 +164,306 @@ async def test_a_report_ledger_is_read_beside_a_block_of_another_shape(held, at)
     result = await server.report_ledger(issue, "Building.", {"phase": "BUILD", "layers": {"bias": 1}})
     assert result["phase"] == "BUILD"
     assert '"decision": "a"' in await read_by(issue, "# Report ledger")
+
+
+# ---- with a record: saved by `post-comment`, read by the next step -------------------------------------------------
+
+POSTED = [kind for kind in AFTER if records.KINDS[kind].tool == "post-comment"]
+ROWS = "- `app/search.py`: PROJ-2"
+LIMIT_SAYS = "characters and the limit is"
+
+
+def of(kind: str, *sources: str, **change: Any) -> dict[str, Any]:
+    """A `record` argument with every field; a ledger's follows nothing unless `change` says so."""
+    fields = {**AFTER[kind][1], **({"follows": None} if kind == "mvp-ledger" else {}), **change}
+    return {"kind": kind, "fields": fields, "sources": [{"what": word, "ref": PR_URL} for word in sources]}
+
+
+async def save(issue: str, record: dict[str, Any], human: str = "Why.", detail: str = ROWS) -> dict[str, Any]:
+    return await server.post_comment(issue, human, detail, record)
+
+
+async def refused(issue: str, record: dict[str, Any], human: str = "Why.", detail: str = ROWS) -> str:
+    with pytest.raises(server.ToolError) as raised:
+        await server.post_comment(issue, human, detail, record)
+    return str(raised.value)
+
+
+async def listed(issue: str) -> list[str]:
+    return (await server.get_issue(issue)).get("records", [])
+
+
+async def ids(held: StandIn, issue: str) -> list[str]:
+    """The id that a read gives each comment, oldest first."""
+    return [comment["id"] for comment in (await held.read_comments(issue))["comments"]]
+
+
+@both_flavours
+@pytest.mark.parametrize("kind", POSTED)
+async def test_each_kind_is_saved_and_the_next_step_gets_its_fields(held, kind):
+    issue = await new_ticket(held)
+    heading, fields = AFTER[kind]
+
+    saved = await save(issue, of(kind, "spec", **({"follows": None} if kind == "mvp-ledger" else {})))
+
+    assert (saved["kind"], saved["state"]) == (kind, "checked") and "warnings" not in saved, saved
+    assert "name" not in saved and "version" not in saved, "nothing is said of what the kind has not"
+    body = await read_by(issue, heading)
+    assert body.startswith(f"{heading}\n\n") and ROWS in body
+    data = json.loads(body.split("```json\n")[1].split("\n```")[0])
+    assert data["body"] == ({**fields, "follows": None} if kind == "mvp-ledger" else fields)
+    (comment,) = await ids(held, issue)
+    assert await listed(issue) == [f"{kind}: checked, comment {comment} by First Person"]
+
+
+BROKEN: dict[str, tuple[dict[str, Any], list[str]]] = {
+    "run": (of("run", reviewed_sha="HEAD", pr=7), ["fields.reviewed_sha: must be a full", "fields.pr: "]),
+    "spike": (of("spike", colour="red", artifact=3), ["fields.colour: is not a field", "fields.artifact: "]),
+    "mvp-brief": (of("mvp-brief", "plan", scope="a page"), ["fields.scope: is not a field", "sources.0.what: must be"]),
+    "mvp-ledger": (
+        of("mvp-ledger", hold={"since": "x", "side_effect": "y"}, rules=None),
+        ["fields.hold.target: is missing", "fields.rules: "],
+    ),
+    "mvp-reference": (of("mvp-reference", sha="", mvp="a b"), ["fields.sha: ", "fields.mvp: must be an id"]),
+    "mvp-manifest": (of("mvp-manifest", tasks=["a b"], groups=1), ["fields.tasks.0: must be", "fields.groups: "]),
+}
+
+
+@both_flavours
+@pytest.mark.parametrize("kind", POSTED)
+async def test_a_broken_one_is_refused_with_every_fault_and_nothing_is_posted(held, kind):
+    issue = await new_ticket(held)
+    record, says = BROKEN[kind]
+    heading = AFTER[kind][0]
+
+    message = await refused(issue, record, f"#{heading}: more\n\nWhy.")
+    assert message.startswith("Nothing was posted.") and [part for part in says if part not in message] == [], message
+    checked = await server.record_check(record, issue, "Why.", ROWS)
+    assert checked["valid"] is False and len(checked["errors"]) == len(says), checked
+
+    words = await refused(issue, record, f"{heading}: more\n\nWhy.")
+    assert "human: opens with" in words, "words after the heading would be lost, so they are named"
+    if kind != "mvp-brief":  # a brief has no field, so nothing of it can be missing
+        assert message.endswith(f"Then post without `record`, with `{heading}` as the first line of `human`.")
+    assert await held.read_comments(issue) == {"issue": issue, "comments": [], "comments_truncated": False}
+
+
+@both_flavours
+@pytest.mark.parametrize("kind", POSTED)
+async def test_a_comment_in_the_form_of_the_last_release_above_a_checked_one_is_the_current_one(held, kind):
+    issue = await new_ticket(held)
+    heading = AFTER[kind][0]
+    await save(issue, of(kind, "spec"))
+    assert len(await listed(issue)) == 1
+
+    await held.as_user("Second Person").post_comment(issue, server._two_part("human", f"{heading}: again\n\nX.", "y"))
+
+    assert await listed(issue) == [], "the checked one is out of date, and nothing is wrong with the newest"
+    current = records.newest((await held.read_comments(issue))["comments"], kind)
+    assert current and current["author"] == "Second Person"
+    assert "\n\nX." in await read_by(issue, heading)
+
+
+@both_flavours
+async def test_a_kind_that_another_tool_saves_is_refused_and_that_tool_is_named(held):
+    issue = await new_ticket(held)
+    for kind, tool in (("report", "report-ledger"), ("pr", "pr_comment")):
+        given = {"kind": kind, "fields": AFTER[kind][1]}
+        for message in (await refused(issue, given), await refused(issue, None, f"{AFTER[kind][0]}\n\nWhy.")):  # ty: ignore[invalid-argument-type]
+            assert message.startswith(f"Nothing was posted: only `{tool}` saves"), message
+        with pytest.raises(server.ToolError, match=f"only `{tool}` saves"):
+            await server.record_check({"kind": kind})
+    assert await ids(held, issue) == []
+
+
+@both_flavours
+async def test_a_run_that_names_no_plan_is_saved_and_told_so(held):
+    issue = await new_ticket(held)
+    checked = await server.record_check(of("run", "usage log"), issue, "Why.", ROWS)
+    assert checked["valid"] is True and "`spec`" in checked["warnings"][0], checked
+    assert "warnings" not in await server.record_check(of("run", "spec"), issue, "Why.", ROWS)
+    saved = await save(issue, of("run", "usage log"))
+    assert (saved["state"], saved["warnings"]) == ("checked", checked["warnings"])
+
+
+@both_flavours
+async def test_a_manifest_needs_its_rows(held):
+    assert "agent_detail: is empty" in await refused(await new_ticket(held), of("mvp-manifest"), detail=" ")
+
+
+# ---- two sessions on one MVP ---------------------------------------------------------------------------------------
+
+
+@both_flavours
+async def test_an_entry_from_an_old_read_is_saved_and_names_the_one_it_did_not_see(held):
+    issue = await new_ticket(held)
+    await save(issue, of("mvp-ledger"))
+    theirs = held.as_user("Second Person")
+    (first,) = await ids(held, issue)
+    await theirs.post_comment(issue, server._two_part("human", "# MVP ledger: a rule\n\nX.", LEDGER))
+    second = (await ids(held, issue))[-1]
+
+    stale = await save(issue, of("mvp-ledger", follows=first))
+
+    says = "added {} after the entry you read: carry its rules, decisions, hold and harvest over in a next entry."
+    assert (stale["state"], stale["warnings"]) == ("checked", [f"Second Person {says.format(second)}"]), stale
+    third = (await ids(held, issue))[-1]
+    between = f"comment {second} by Second Person stands before it, and it was not built on that: read both"
+    assert await listed(issue) == [f"mvp-ledger: checked, comment {third} by First Person. {between}"]
+
+    blind = await save(issue, of("mvp-ledger"), "No read at all.")
+    assert "their rules, decisions, hold and harvest" in blind["warnings"][0], blind
+    assert all(f"added {comment}" in blind["warnings"][0] for comment in (first, second, third))
+
+    last = (await ids(held, issue))[-1]
+    assert "warnings" not in await save(issue, of("mvp-ledger", follows=last), "Carried over.")
+    assert "stands before" not in str(await listed(issue)), "a later entry ends the warning"
+
+
+@both_flavours
+async def test_the_entry_it_follows_can_be_named_as_the_save_of_it_named_it(held):
+    """On one of the trackers the answer to a post and a later read give a comment different ids."""
+    issue = await new_ticket(held)
+    saved = await save(issue, of("mvp-ledger"))
+    for n, name in enumerate((saved["comment_id"], saved["url"])):
+        answer = await save(issue, of("mvp-ledger", follows=name), f"Entry {n}.")
+        assert ("warnings" in answer) is (n == 1), "the second one skips the first"
+        stored = records.parse((await held.read_comments(issue))["comments"][-1]["body"])
+        assert stored and stored.record
+        assert stored.record.model_dump()["body"]["follows"] == (await ids(held, issue))[0]
+
+
+@both_flavours
+@pytest.mark.parametrize("arrived", [True, False], ids=["it had arrived", "it had not"])
+async def test_a_lost_entry_is_not_put_on_top_of_a_colleagues_newer_one(held, arrived):
+    issue = await new_ticket(held)
+    await save(issue, of("mvp-ledger"))
+    (first,) = await ids(held, issue)
+    mine = of("mvp-ledger", follows=first)
+    (held.lose_reply if arrived else held.fail_post)()
+    await refused(issue, mine)
+    await held.as_user("Second Person").post_comment(issue, todays("# MVP ledger"))
+    before = await ids(held, issue)
+
+    if arrived:
+        again = await save(issue, mine)
+        assert (again["state"], again["already_saved"]) == ("checked", True), again
+    else:
+        message = await refused(issue, mine)
+        assert message.startswith("Nothing was posted now."), message
+        assert f"Second Person added {before[-1]} after" in message and "as `follows`" in message, message
+    assert await ids(held, issue) == before
+
+
+@both_flavours
+async def test_a_lost_entry_with_nothing_new_since_is_posted_by_the_same_call(held):
+    issue = await new_ticket(held)
+    await save(issue, of("mvp-ledger"))
+    mine = of("mvp-ledger", follows=(await ids(held, issue))[0])
+    held.fail_post()
+    await refused(issue, mine)
+    again = await save(issue, mine)
+    assert again["state"] == "checked" and "warnings" not in again
+    assert len(await ids(held, issue)) == 2
+
+
+@both_flavours
+async def test_what_an_entry_did_not_see_is_said_even_when_no_read_shows_the_entry_yet(held):
+    issue = await new_ticket(held)
+    await save(issue, of("mvp-ledger"))
+    held.delay_comment(2)
+    saved = await save(issue, of("mvp-ledger"), "Again.")
+    assert saved["state"] == "unconfirmed" and "First Person added" in saved["warnings"][-1], saved
+
+
+@both_flavours
+async def test_on_a_cut_thread_an_entry_is_saved_and_told_what_was_not_seen(held, monkeypatch):
+    issue = await new_ticket(held)
+    whole = held.read_comments
+
+    async def cut(issue: str) -> dict:
+        return {**await whole(issue), "comments_truncated": True}
+
+    monkeypatch.setattr(held, "read_comments", cut)
+    saved = await save(issue, of("mvp-ledger"))
+    assert saved["state"] == "checked" and "was cut" in saved["warnings"][0], saved
+
+
+@both_flavours
+async def test_a_ledger_that_is_too_long_may_go_in_the_old_form_and_another_kind_may_not(held):
+    """A hold that cannot be released would keep people off the target for good."""
+    issue = await new_ticket(held)
+    message = await refused(issue, of("mvp-ledger", rules=["x" * 70_000]))
+    assert LIMIT_SAYS in message and "counts twice" not in message, message
+    assert message.endswith("Then post without `record`, with `# MVP ledger` as the first line of `human`.")
+    other = await refused(issue, of("spike", artifact="x" * 70_000))
+    assert LIMIT_SAYS in other and "counts twice" in other and "without `record`" not in other, other
+
+
+@both_flavours
+async def test_a_ledger_that_was_edited_or_cut_sends_the_reader_to_the_rules_in_its_data(held):
+    issue = await new_ticket(held)
+    saved = await save(issue, of("mvp-ledger"))
+    (body,) = [comment["body"] for comment in (await held.read_comments(issue))["comments"]]
+    held.edit_comment(issue, saved["comment_id"], body.replace("Why.", "Changed."))
+    says = "its rules and decisions stand only in its data: read them there and confirm them with the person"
+    assert says in (await listed(issue))[0]
+
+    held.cut_comment(len(body) - 60)
+    cut = await save(issue, of("mvp-ledger"), "Another.")
+    assert cut["state"] == "broken" and says in cut["warnings"][0], cut
+    assert "works from its text" not in cut["warnings"][0], "its text has no rules"
+
+
+# ---- release 1.64.0 on the same ticket -----------------------------------------------------------------------------
+
+READS = """
+import json, sys
+from pathlib import Path
+from sy_tools import server, tracker
+
+assert Path(tracker.__file__).is_relative_to(Path.cwd()), tracker.__file__
+given = json.load(sys.stdin)
+comments = [{"body": body} for body in given["bodies"]]
+found = {heading: tracker.latest_comment(comments, heading)["comments"] for heading in given["headings"]}
+state = server._ledger_snapshot(found["# Report ledger"][0]["body"])
+print(json.dumps({"found": found, "phase": state and state.phase}))
+"""
+
+
+@release
+@both_flavours
+async def test_release_1_64_0_finds_each_new_comment_and_what_it_looks_for_in_it(held):
+    issue = await new_ticket(held)
+    bodies = {}
+    for kind in POSTED:
+        await save(issue, of(kind, "spec"))
+        bodies[AFTER[kind][0]] = (await held.read_comments(issue))["comments"][-1]["body"]
+    # As the tool that saves it will: the record below the ledger's own block.
+    await server.report_ledger(issue, "The brief.", first_ledger())
+    ledger = (await held.read_comments(issue))["comments"][-1]["body"]
+    made = records.new_record(
+        records.draft({"kind": "report", "fields": {"follows": None}}, str),
+        on=issue,
+        write="w-1",
+        program="1.65.0",
+        for_="Ana",
+        approved_at="",
+    )
+    own = ledger[ledger.index("```json\n") : ledger.rindex("\n```") + 4]
+    ledger = server._two_part("human", *records.compose(made, "The brief.", own))
+    bodies["# Report ledger"] = held.as_read(ledger)
+    given = {"bodies": [*bodies.values()][::-1], "headings": [*bodies]}
+
+    done = subprocess.run(
+        [sys.executable, "-c", READS], cwd=RELEASE, input=json.dumps(given), capture_output=True, text=True, timeout=60
+    )
+
+    assert done.returncode == 0, done.stderr
+    read = json.loads(done.stdout)
+    assert {heading: found[0]["body"] for heading, found in read["found"].items()} == bodies
+    assert read["phase"] == "INTAKE", "the ledger's own block stands beside the record"
+    assert "\n\nApproach: doit\n\n" in bodies["# Ship retrospective"]
+    assert "\n\nApproach: mvp\n\n" in bodies["# MVP reference"]
+    for says in ("- change: hold\n", "- hold: ", "- harvest: none\n", "Answers come from the live index."):
+        assert says in bodies["# MVP ledger"], says

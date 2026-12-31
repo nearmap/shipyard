@@ -592,14 +592,35 @@ def test_parts_with_nothing_in_them_are_left_out(command: Command) -> None:
     [
         ("/sy:report SHOP-4 a*b", "`/sy:report SHOP-4 a*b`"),
         ("/sy:report SHOP-4 <why>", r"/sy:report SHOP-4 \<why>"),
-        ("/sy:report SHOP-4 `why`", "/sy:report SHOP-4 `why`"),
+        ("/sy:report SHOP-4 `why`", "`` /sy:report SHOP-4 `why` ``"),
     ],
 )
-def test_a_command_is_a_code_span_only_when_that_leaves_it_as_it_is(
-    command: Command, command_text: str, line: str
-) -> None:
+def test_a_command_is_a_code_span_unless_it_needs_an_escape(command: Command, command_text: str, line: str) -> None:
     found = lists(command.checkpoint(small({"SHOP-4": {"next": command_text}})))
     assert found["Active, or can start now"]["SHOP-4"]["Next"] == line
+
+
+@pytest.mark.parametrize(
+    "end",
+    [
+        "why",
+        "`why`",
+        "`a*b` and ``c``",
+        "a*b* _c_ `d`",
+        "a\\`b`",
+        "<why>",
+        "[<why>](x) `a*b*` _c_",
+        r"\<b> \*c",
+        "```why``` &lt; ~~a~~",
+    ],
+)
+def test_a_command_can_be_copied_whole_from_a_tracker_with_rich_text(command: Command, end: str) -> None:
+    def said(node: Json) -> str:
+        return node.get("text", "") + "".join(map(said, node.get("content", [])))
+
+    wanted = f"/sy:report SHOP-4 {end}"
+    text = said(to_adf(command.checkpoint(small({"SHOP-4": {"next": wanted}}))))
+    assert f"Next: {wanted}" in text
 
 
 def test_what_has_no_ticket_here_is_whole_in_the_checkpoint(command: Command) -> None:

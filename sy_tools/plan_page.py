@@ -70,7 +70,7 @@ from typing import Any
 from .atomic import atomic_write
 from .command_input import Refused, given_path, is_date, quoted, read_json, read_text
 from .page_files import joined
-from .plain_text import plain_line
+from .plain_text import one_line, plain_line
 
 PAGE = Path(__file__).resolve().parents[1] / "skills" / "plan" / "page"
 DONE, NOT_CUT, IN_REVIEW, BACKLOG = "done", "not cut yet", "in-review", "backlog"
@@ -497,16 +497,21 @@ def _elsewhere(work: Work) -> str:
     return f"- {_named([work.id])}, {plain_line(work.title)}: {work.state}{link}"
 
 
+def _command(text: str) -> str:
+    """A command that a person can copy whole from the tracker."""
+    line = one_line(text)
+    if "``" in line or plain_line(line) != line:  # A code span would show the escapes that this needs.
+        return re.sub(r"[\\`*_~\[&<]", r"\\\g<0>", line)
+    return f"`` {line} ``" if "`" in line else f"`{line}`"
+
+
 def _lines(plan: Plan, task: Work) -> str:
-    command = plain_line(task.next)
-    # Inside a code span an escape would be read as part of the command.
-    safe = command == task.next and "`" not in command
     said = {
         "State": task.state,
         "Builds on" if plan.builds_on(task) else "Waits for": _named(plan.open_blockers(task)),
         "Held until": plain_line(task.held),
         "Question": plain_line(task.question),
-        "Next": f"`{command}`" if command and safe else command,
+        "Next": _command(task.next) if task.next else "",
         "Person": plain_line(task.person),
         "Report" if task.kind in ("spike", "report") else "PR": f"<{task.pr}>" if task.pr else "",
     }

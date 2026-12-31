@@ -1,15 +1,23 @@
-"""The room page's three files, read as text: what they load, what they run, and that no kind of item lacks a panel."""
+"""The room page's three files: read as text, for what they load and hold, and run by node, for what the page says."""
 
 from __future__ import annotations
 
+import html
+import json
+import os
 from pathlib import Path
 import re
+import shutil
+import subprocess
+from typing import Any
 
 import pytest
 
 PAGE = Path(__file__).resolve().parents[2] / "skills" / "colab" / "page"
+RUN = Path(__file__).with_name("room_page_run.js")
 FILES = ("index.html", "app.css", "app.js")
 KINDS = {"goal", "aim", "question", "answer", "fact", "axiom", "epic", "step", "word", "later"}
+PEOPLE = {"P1": "Ana", "P2": "Ben", "P3": "Cal"}
 
 
 def text(name: str) -> str:
@@ -22,6 +30,54 @@ def keys(name: str) -> set[str]:
     body = re.search(rf"const {name} = \{{(.*?)\}};", text("app.js"), re.DOTALL)
     assert body, f"app.js has no {name}"
     return set(re.findall(r"(?:^ *|, )(\w+):", body[1].strip() if "\n" not in body[1] else body[1], re.MULTILINE))
+
+
+def store(items: dict[str, Any], derived: dict[str, Any], yes: dict[str, Any] | None = None) -> dict[str, Any]:
+    """An invented room of Ana, who drives, Ben and Cal, as its database holds it."""
+    people = {key: {"name": name, "uid": f"u-{name}", "on": "2026-03-10", "left": None} for key, name in PEOPLE.items()}
+    main = {
+        "form": 1,
+        "rev": 9,
+        "goal": "Tools are easy to borrow",
+        "goal_agreed": 2,
+        "people": people,
+        "drove": [{"who": "P1", "from": 1, "to": None, "until": None}],
+        "counts": {"items": len(items), "log": 0},
+        "last": {"items": 0, "sum": 0},
+    }
+    room = {"main": main, "derived": {"rev": 9, "items": derived, "gaps": []}}
+    return {"room": room, "items": items, "yes": yes or {}, "log": {}}
+
+
+def run(room: dict[str, Any], *steps: tuple, cached: bool = False) -> list[dict[str, Any]]:
+    """What the page holds once it is open, and after each step; room_page_run.js says what a step can be."""
+    node = shutil.which("node")
+    if node is None:
+        missing = "node is not on the PATH: the room page's script was not run"
+        if os.environ.get("CI"):
+            pytest.fail(missing)
+        pytest.skip(missing)
+    given = json.dumps({"store": room, "cached": cached, "steps": steps})
+    done = subprocess.run(
+        [node, str(RUN), str(PAGE / "app.js")], input=given, capture_output=True, encoding="utf-8", timeout=30
+    )
+    assert done.returncode == 0, done.stderr
+    return json.loads(done.stdout)
+
+
+def panel(room: dict[str, Any], ref: str) -> str:
+    """The panel of one item."""
+    return run(room, ("go", ref))[1]["panel"]
+
+
+def words(markup: str) -> str:
+    """The text that a person reads in some markup."""
+    return " ".join(html.unescape(re.sub(r"<[^>]*>", " ", markup)).split())
+
+
+def tags(markup: str) -> list[str]:
+    """The words of each state tag in a panel's header, after the tag that names the kind."""
+    return re.findall(r'<span class="tag [^"]*">([^<]*)</span>', markup.partition("</header>")[0])
 
 
 def test_the_page_is_exactly_its_three_files():
@@ -50,10 +106,64 @@ def test_markup_enters_the_page_in_one_place():
     assert re.search(r"function put\(.*?const text = show\(content\);.*?innerHTML = text;", script, re.DOTALL)
 
 
+def test_a_hostile_title_is_text_in_every_place():
+    evil = """<img src=x onerror=run()>"' & more"""
+    items = {"G1": {"kind": "aim", "title": evil}, "Q1": {"kind": "question", "title": evil, "serves": ["G1"]}}
+    for seen in run(store(items, {"G1": {"state": "proposed"}, "Q1": {"state": "open"}}), ("go", "G1"), ("go", "map")):
+        drawn = seen["view"] + seen["panel"]
+        assert "&#60;img src=x onerror=run()&#62;&#34;&#39; &#38; more" in drawn
+        assert "<img" not in drawn
+
+
 def test_each_kind_has_a_name_a_panel_and_a_view():
     assert keys("KINDS") == KINDS
     assert {key for key in keys("PANELS") if key in KINDS} == KINDS
     assert keys("HOME") == KINDS
+
+
+def test_the_start_view_says_who_drives_and_what_waits_on_whom():
+    items = {
+        "G1": {"kind": "aim", "title": "Within a day"},
+        "E1": {"kind": "epic", "title": "The shed", "serves": ["G1"]},
+    }
+    derived = {"G1": {"state": "proposed", "waits_on": ["P2"], "yes": ["P1"]}, "E1": {"state": "ready", "owner": "P3"}}
+    seen = run(store(items, derived))[0]
+    text = words(seen["view"])
+    assert words(seen["sub"]) == "Ana drives."
+    assert "Tools are easy to borrow Next: 1 epic is ready · 1 aim waits on Ben" in text
+    assert "G1 Within a day Proposed Yes from Ana. Waits on Ben: not heard yet. Reached by E1 ." in text
+
+
+@pytest.mark.parametrize(
+    ("ref", "kind", "state", "shown"),
+    [
+        ("G1", "aim", "left out", ["Left out"]),
+        ("Q1", "question", "open", ["Open"]),
+        ("Q1a", "answer", "set aside", ["Set aside"]),
+        ("F1", "fact", "to find", ["To find"]),
+        ("A1", "axiom", "held", ["✓ We take this as given"]),
+        ("E1", "epic", "not ready", ["Not ready"]),
+        ("E1a", "step", "", []),
+        ("W1", "word", "", []),
+        ("L1", "later", "", []),
+    ],
+)
+def test_a_panel_shows_the_state_that_the_room_holds(ref, kind, state, shown):
+    markup = panel(store({ref: {"kind": kind, "title": "A thing"}}, {ref: {"state": state}}), ref)
+    assert tags(markup) == shown
+    assert f"{ref} " in words(markup)
+
+
+def test_a_yes_and_a_no_stand_under_the_right_name():
+    items = {"Q1": {"kind": "question", "title": "Where?"}, "Q1a": {"kind": "answer", "title": "The shed"}}
+    derived = {"Q1": {"state": "open"}, "Q1a": {"state": "proposed", "yes": ["P1"], "no": ["P2"]}}
+    yes = {
+        "u-Ana": {"who": "P1", "said": {"Q1a": {"say": "yes", "words": "Fine", "rev": 3}}},
+        "u-Ben": {"who": "P2", "said": {"Q1a": {"say": "no", "words": "Too wet", "rev": 4}}},
+    }
+    _, answers, opened = run(store(items, derived, yes), ("go", "answers"), ("go", "Q1a"))
+    assert "Yes from Ana No from Ben" in words(answers["view"])
+    assert re.findall(r"<b>(\w+ said \w+\.)</b>", opened["panel"]) == ["Ana said yes.", "Ben said no."]
 
 
 def test_the_page_draws_form_one_and_nothing_newer():

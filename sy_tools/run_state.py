@@ -14,6 +14,7 @@ Commands:
 from __future__ import annotations
 
 # A hook on bare `python`: stdlib only, hence JSON state and `ship_scalars` over a YAML library.
+from collections.abc import Mapping
 from datetime import UTC, datetime
 import json
 import os
@@ -30,6 +31,8 @@ from .guards.actor import event_agent, shipyard_skill
 FILENAME = "run-state.json"
 DECIDED_BY = "decided-by.json"
 """Who settled each decision, beside the state: release 1.64.0 refuses a state file with a key inside a decision."""
+DRAFT = "plan-draft.md"
+"""The plan that a spec run saved for its sign-off, beside the state."""
 SETTLERS = ("person", "agent")
 SHIP_FILENAME = "ship-state.yaml"
 TEXT_FIELDS = ("workflow", "resume_command", "goal", "next", "tracker_record")
@@ -77,8 +80,19 @@ _SHIP_QUESTION = re.compile(r"^pending_question:\n(?:- | +\S)", re.MULTILINE)
 _TOP_KEY = re.compile(r"([A-Za-z_][\w-]*):(?:\s+(.*))?$")
 
 
-def write(directory: Path, ticket: str, fields: dict[str, Any]) -> dict[str, Any]:
+def other_repo(state: Mapping[str, Any] | None) -> str | None:
+    """The repository a run-state was written for, when it is not this one: two can have a ticket of one name."""
+    repo = (state or {}).get("repo")
+    return None if repo in (None, config.repo_name()) else str(repo)
+
+
+def write(
+    directory: Path, ticket: str, fields: dict[str, Any], *, set_aside: list[str] | None = None
+) -> dict[str, Any]:
     """Merge `fields` into the run-state in `directory`, creating it, and return the whole state written.
+
+    A state of another repository is no base: it is renamed with the files that go with it, and `set_aside` gets the new
+    names.
 
     `decisions` only appends: an entry already recorded is skipped, and a write never drops one. Every other
     field a write names, a list included, replaces the stored value whole. A write that does not name
@@ -93,6 +107,8 @@ def write(directory: Path, ticket: str, fields: dict[str, Any]) -> dict[str, Any
     _check(fields)
     path = directory / FILENAME
     loaded = load(path) if path.is_file() else {}
+    whose = other_repo(loaded)
+    loaded = {} if whose else loaded
     stamp = datetime.now(UTC).isoformat(timespec="seconds")
     decisions = list(loaded.get("decisions") or [])
     decisions += [d for d in fields.get("decisions", []) if d not in decisions]
@@ -113,6 +129,10 @@ def write(directory: Path, ticket: str, fields: dict[str, Any]) -> dict[str, Any
     if fields.get("pending_question") is None:
         merged.pop("pending_question", None)
     state = {key: merged[key] for key in ORDER if key in merged}
+    if whose:
+        moved = _set_aside(directory, whose)
+        if set_aside is not None:
+            set_aside += moved
     if settled:
         # First: a row for a decision that is not in the state does no harm, and the other way round loses who.
         known = {**decided_by(directory), **settled}
@@ -120,6 +140,17 @@ def write(directory: Path, ticket: str, fields: dict[str, Any]) -> dict[str, Any
         atomic_write(directory / DECIDED_BY, json.dumps(rows, indent=2, ensure_ascii=False) + "\n")
     atomic_write(path, json.dumps(state, indent=2, ensure_ascii=False) + "\n")
     return state
+
+
+def _set_aside(directory: Path, repo: str) -> list[str]:
+    """Rename what a run of `repo` left in `directory`, so that nothing of it reads as this run's; the new names."""
+    lead = f"of-{re.sub(r'[^A-Za-z0-9_-]+', '-', repo)[:60]}-{datetime.now(UTC):%Y%m%dT%H%M%S%fZ}"
+    moved = []
+    for name in (DECIDED_BY, DRAFT, FILENAME):  # the state last: until it is gone, the next write goes on from here
+        if (directory / name).is_file():
+            (directory / name).rename(directory / f"{lead}-{name}")
+            moved.append(f"{lead}-{name}")
+    return moved
 
 
 def load(path: Path) -> dict[str, Any]:

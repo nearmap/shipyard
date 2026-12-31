@@ -84,13 +84,13 @@ A plan, and the note a build leaves when it goes back to its spec, end with a sm
 
 ## Hand a run to a colleague
 
-`/sy:afk share` posts what the run knows on its ticket: the goal, the decisions and who settled each, what is done or ruled out, the open questions and the next step. It never asks or waits. The reply shows the posted text and its link, or why nothing was posted.
+`/sy:afk share` posts what the run knows on its ticket: the goal, the decisions and who settled each, what is done or ruled out, the open questions and the next step. It never asks or waits. The reply shows the text and link, or why nothing was posted.
 
-- **What stays on your machine:** transcripts. Cut from the text are local paths, e-mail addresses, ids, and credentials that your environment holds or that have a well-known shape. Any other private word or password is not, so read what was posted.
+- **What stays on your machine:** transcripts. Cut from the text are local paths, e-mail addresses, ids, and credentials that this session's environment holds, of a well-known shape, or written as a value beside a credential's name. Nothing else private is cut, so read what was posted.
 - **A drafted plan** goes along as an attachment. On GitHub that is a secret gist, which anybody with the link can open.
-- **An issue in a public repository** gets nothing until you type `/sy:afk share public` for that ticket.
+- **An issue in a public repository** gets nothing until you type `/sy:afk share public` for it.
 
-Your colleague, on this Shipyard version or newer, types `/sy:spec <task>` or `/sy:ship <task>`. Their Claude asks them whether to carry on. A ship keeps its branch and PR, and its review starts from nothing. They are told what you had not pushed, and what was still running: stop that first. When you come back, your Claude asks you too.
+Your colleague, on this version or newer, types `/sy:spec <task>` or `/sy:ship <task>`. Their Claude asks them whether to carry on. A ship keeps its branch and PR, and its review starts anew. They are told what you had not pushed, and what was still running: stop that first. When you come back, your Claude asks you too.
 
 [One permission](configuration.md#let-a-share-post-while-you-are-away) keeps Claude Code from waiting for you before it posts.
 

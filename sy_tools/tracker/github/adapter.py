@@ -289,7 +289,7 @@ class GithubAdapter:
         return {"issue": url, "comments": _comments(data), "comments_truncated": False}
 
     def _sync_is_public(self, issue: str) -> bool | None:
-        """Read the issue's URL, then the visibility of the repository in it."""
+        """None when it is not known."""
         try:
             # Asked for even when `issue` is a URL: only GitHub's answer says where a transferred issue is now.
             url = str(_view(issue, "url").get("url") or "")

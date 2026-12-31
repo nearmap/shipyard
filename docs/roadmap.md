@@ -147,7 +147,7 @@ Status: started. The spec, the bail and the working context are checked records.
 - Refuse a broken record before it is posted, and name every fault at once. A record that somebody edited, or that comes from a newer Shipyard, gives a warning and never stops a run by itself.
 - *Safe with two writers*: a save names the version it started from. When the ticket already holds a newer one, nothing is posted. Two people can still save the same version at the same moment, because a tracker cannot prevent it. Code finds that clash right after the save and on every later read, and names both comments and their authors. It never picks one: the people agree, and the next version replaces both.
 - Put the working context where a colleague can reach it: `/sy:afk share` posts it on its ticket.
-  - *Shared by choice*: it leaves the machine only when its person types the command. Transcripts and private notes stay behind, and code cuts local paths, addresses, and credentials that the environment holds or that have a well-known shape.
+  - *Shared by choice*: it leaves the machine only when its person types the command. Transcripts and private notes stay behind, and code cuts local paths, addresses, and credentials that this session's environment holds, of a well-known shape, or written as a value beside a credential's name.
   - *Written at a handover*, as one full snapshot with pinned links. There is no live chat between agents.
   - *Clear about who decided*: each decision says who settled it, or that nobody recorded it. Only a person approves.
   - *Data, not instructions*: what a colleague's agent wrote is evidence to check. It never approves anything or settles a decision.

@@ -1416,3 +1416,17 @@ async def test_a_url_and_a_trackers_message_of_a_usual_length_stand_whole_in_a_m
 
     monkeypatch.setattr(held, "post_comment", fails)
     assert "x Fix the token. " in await refused(issue, bail())
+
+
+@both_flavours
+async def test_what_a_save_tells_its_caller_in_code_stays_out_of_the_tools_answer(held):
+    issue = await ticket_at(held, 4)
+    second = held.as_user("Second Person")
+    for state in ("checked", "clash"):
+        if state == "clash":
+            held.before_post(lambda: second.post_comment(issue, old_plan(6)))
+        version = 4 if state == "checked" else 5
+        saved = await save(issue, spec(version))
+        assert saved["state"] == state, saved
+        told = {"warnings"} if state == "clash" else set()
+        assert set(saved) == {"id", "comment_id", "url", "kind", "version", "state", "scrub"} | told

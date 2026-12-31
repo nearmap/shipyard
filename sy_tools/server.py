@@ -43,7 +43,7 @@ from anyio import to_thread
 import jsonschema
 from mcp.server import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError as MCPToolError
-from pydantic import AliasChoices, BeforeValidator, Field, ValidationError
+from pydantic import AliasChoices, BeforeValidator, Field, ValidationError, WithJsonSchema
 import yaml
 
 from . import (
@@ -516,7 +516,8 @@ async def _post_record(issue: str, request: record_save.Request) -> dict[str, An
         )
     except record_save.NotSaved as exc:
         raise ToolError(str(exc)) from None
-    return {**saved, "scrub": scrub.report()}
+    kept = {key: value for key, value in saved.items() if key not in record_save.FOR_CODE}
+    return {**kept, "scrub": scrub.report()}
 
 
 def _finished(
@@ -654,14 +655,24 @@ def _spared_later(scrub: _Scrub, issue: str) -> list[str]:
     ]
 
 
+def _entries_of(*keys: str) -> WithJsonSchema:
+    """The schema of a list of entries with `keys`. It only tells: the list takes any entry."""
+    entry = {"type": "object", "properties": {key: {} for key in keys}, "required": [keys[0]]}
+    return WithJsonSchema({"anyOf": [{"type": "array", "items": entry}, {"type": "null"}]})
+
+
 @tool("share_context", writes=True)
 async def share_context(
     issue: Annotated[str, Field(description="The run's ticket, as the tracker gave it out; empty when it has none.")],
     workflow: Annotated[str, Field(description="The skill this session drives: `ship` once begun; or empty.")] = "",
-    ruled_out: Annotated[list[Any] | None, Field(description="`[{option, why}]`.")] = None,
-    findings: Annotated[list[Any] | None, Field(description="`[{text, link}]`.")] = None,
+    ruled_out: Annotated[
+        list[Any] | None, _entries_of("option", "why"), Field(description="`[{option, why}]`.")
+    ] = None,
+    findings: Annotated[list[Any] | None, _entries_of("text", "link"), Field(description="`[{text, link}]`.")] = None,
     questions: Annotated[
-        list[Any] | None, Field(description="Those the state file lacks: `[{question, options, context, owner}]`.")
+        list[Any] | None,
+        _entries_of("question", "options", "context", "owner"),
+        Field(description="Those the state file lacks: `[{question, options, context, owner}]`."),
     ] = None,
     public: Annotated[bool, Field(description="Whether the person typed `public`.")] = False,
 ) -> dict[str, Any]:
@@ -2015,9 +2026,17 @@ def run_state(
         path = directory / run_states.FILENAME
         with locked(path):
             before = run_states.load(path) if path.is_file() else None
+            whose = run_states.other_repo(before)
+            before = None if whose else before
             if not fields:
-                return {"path": str(path), "state": before}
-            ack = {"path": str(path), "updated_at": run_states.write(directory, ticket, fields)["updated_at"]}
+                note = {"note": f"The state there is of another repository, {whose}: it is not yours."} if whose else {}
+                return {"path": str(path), "state": before, **note}
+            moved: list[str] = []
+            written = run_states.write(directory, ticket, fields, set_aside=moved)
+            ack: dict[str, Any] = {"path": str(path), "updated_at": written["updated_at"]}
+            if moved:
+                ack["set_aside"] = moved
+                ack["note"] = f"They are of another repository, {whose}. Rename a `plan-draft.md` of your own back."
             dropped = (before or {}).get("pending_question") if "pending_question" not in fields else None
             return {**ack, "cleared_question": dropped} if dropped else ack
     except (ValueError, config.ConfigError) as exc:

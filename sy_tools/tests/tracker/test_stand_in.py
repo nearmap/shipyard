@@ -50,6 +50,7 @@ from sy_tools.tracker.jira import adf
 
 DEFAULT_USER = "tester"
 SITE = "https://example.atlassian.net"
+EDITED_AT = "2099-01-01T00:00:00.000+0000"
 PROJECT = "PROJ"
 REPO = "https://github.com/octocat/repo"
 
@@ -178,7 +179,7 @@ class StandIn(ABC):
     async def read_comments(self, issue: str) -> dict:
         """The whole thread, oldest first, each comment with its url and whether it was edited.
 
-        `issue` in the answer is the ticket's own reference, equal to the `id` of `get_issue`.
+        `issue` in the answer is the ticket's own reference, equal to the `ref` of `get_issue`.
         """
         self._check_read(issue)
         with self._state() as state:
@@ -194,7 +195,8 @@ class StandIn(ABC):
                 }
                 for comment in self._visible(record)
             ]
-        return {"issue": self._echo(issue, number), "comments": comments, "comments_truncated": False}
+            ref = self._issue(state, issue, number, [])["ref"]
+        return {"issue": ref, "comments": comments, "comments_truncated": False}
 
     def as_read(self, body: str) -> str:
         """The text that a later read gives back for `body`."""
@@ -562,7 +564,7 @@ class RichStandIn(StandIn):
         return f"{PROJECT}-{number}"
 
     def _number(self, ref: str) -> str:
-        match = re.fullmatch(rf"{PROJECT}-(\d+)", ref)
+        match = re.fullmatch(rf"{PROJECT}-(\d+)", ref, re.IGNORECASE)
         if match is None:
             raise self._missing(ref)
         return match.group(1)
@@ -611,6 +613,7 @@ class RichStandIn(StandIn):
                 "id": comment["id"],
                 "author": {"displayName": comment["author"]},
                 "created": comment["created"],
+                "updated": EDITED_AT if comment["edited"] else comment["created"],
                 "body": self._text(comment),
             }
             for comment in thread[::-1][: jira.COMMENT_PAGE]
@@ -619,6 +622,7 @@ class RichStandIn(StandIn):
         children = self._children(state, number)
         return {
             **jira._summary(SITE, issue, fields),
+            "ref": self._ref(number),
             "body": self._markdown(state["issues"][number]["body"]),
             "children": [self._ref(child) for child in children[: jira.RESULT_CEILING]],
             "children_truncated": len(children) > jira.RESULT_CEILING,
@@ -775,12 +779,14 @@ class MarkdownStandIn(StandIn):
                 "id": self._read_id(comment),
                 "author": {"login": comment["author"]},
                 "createdAt": comment["created"],
+                "includesCreatedEdit": comment["edited"],
                 "body": self._text(comment),
             }
             for comment in thread
         ]
         return {
             **self._summary(state, number),
+            "ref": self._url(number),
             "body": state["issues"][number]["body"],
             "children": children,
             "children_truncated": children_truncated,
@@ -812,10 +818,14 @@ class MarkdownStandIn(StandIn):
 
     def _missing(self, issue: str) -> TrackerError:
         detail = f"GraphQL: Could not resolve to an issue or pull request with the number of {self._number(issue)}."
-        return github._GhFailure(f"gh issue view {issue} failed: {detail}")
+        failure = github._GhFailure(f"gh issue view {issue} failed: {detail}")
+        failure.refused = True
+        return failure
 
     def _too_long(self, limit: int) -> TrackerError:
-        return github._GhFailure(f"gh issue failed: GraphQL: Body is too long (maximum is {limit} characters)")
+        failure = github._GhFailure(f"gh issue failed: GraphQL: Body is too long (maximum is {limit} characters)")
+        failure.refused = True
+        return failure
 
     def _timeout(self, method: str, issue: str | None) -> TrackerError:
         verb = "comment" if method == "POST" else "view" if issue else "list"
@@ -964,6 +974,22 @@ async def test_read_comments_gives_the_ids_and_the_reference_of_get_issue(held, 
     assert [c["author"] for c in thread["comments"]] == ["First Person", "Second Person"]
     assert [c["edited"] for c in thread["comments"]] == [False, False]
     assert set(thread["comments"][0]) == {"id", "url", "author", "created", "edited", "body"}
+
+    held.edit_comment(issue, posted[1]["comment_id"], "two, by hand")
+    for answer in (await held.read_comments(issue), await held.get_issue(issue)):
+        assert {c["author"]: c["edited"] for c in answer["comments"]} == {"First Person": False, "Second Person": True}
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("flavour", ["rich"])
+async def test_a_rich_ticket_named_in_small_letters_is_the_same_ticket(held):
+    issue = await new_ticket(held)
+    await held.post_comment(issue.lower(), "hello")
+
+    thread, read = await held.read_comments(issue.lower()), await held.get_issue(issue.lower())
+
+    assert (thread["issue"], read["ref"], read["id"]) == (issue, issue, issue.lower())
+    assert [c["body"] for c in thread["comments"]] == ["hello\n"]
 
 
 @pytest.mark.anyio

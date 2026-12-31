@@ -171,7 +171,8 @@ GITHUB_CALLS = [
 def _shape(value: object) -> object:
     """A value's keys and types all the way down; a list is the set of its entries' shapes."""
     if isinstance(value, dict):
-        return {key: _shape(member) for key, member in value.items()}
+        # `edited` is null where the tracker did not say, which depends on the answer and not on the adapter.
+        return {key: "edited" if key == "edited" else _shape(member) for key, member in value.items()}
     if isinstance(value, list):
         shapes: list[object] = []
         for member in map(_shape, value):

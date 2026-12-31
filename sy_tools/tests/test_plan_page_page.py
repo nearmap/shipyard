@@ -598,6 +598,13 @@ def test_a_task_that_has_the_focus_in_the_list_is_seen_on_the_map(run) -> None:
     assert seen["on"] == "LEND-11" and "LEND-11" in seen["shown"]
 
 
+def test_no_line_ends_at_a_card_that_is_not_shown(run, files) -> None:
+    fitted, dragged = run(chain(), ("go", "map"), ("drag", -40, 0), size=[1000, 700])[1:]
+    assert fitted["lines"] == [list(pair) for pair in pairwise(tasks_on(fitted))]
+    assert len(dragged["lines"]) == 9
+    assert ".world :is(.node,.edges path).cut{opacity:0" in files["app.css"]
+
+
 def test_the_browser_does_not_scroll_the_map_under_its_own_place(files) -> None:
     assert ".viewport{overflow:clip}" in files["app.css"]
 

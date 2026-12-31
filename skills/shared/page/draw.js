@@ -286,7 +286,9 @@ function showSides(room) {
     const part = Math.max(0, Math.min(right, width) - Math.max(left, 0)) * Math.max(0, Math.min(down, height) - Math.max(up, 0));
     return { id, element, side, part, task: !!open, high: (side === 'above' || side === 'below') && p.h * k > height - top - bottom };
   }), whole = found.find(one => one.task && !one.side);
-  for (const { element, side, high } of found) element.classList.toggle('cut', !!(room && whole && side && !high));
+  const hidden = found.filter(({ side, high }) => room && whole && side && !high).map(one => one.id);
+  for (const { element, id } of found) element.classList.toggle('cut', hidden.includes(id));
+  for (const line of world().querySelectorAll('.edges path')) line.classList.toggle('cut', [line.dataset.from, line.dataset.to].some(id => hidden.includes(id)));
   const ids = some => some.map(one => one.id);
   seen = ids(found.filter(one => one.part).sort((a, b) => b.part - a.part));
   read = ids(found.filter(one => !one.side));

@@ -1900,7 +1900,7 @@ def doubts(store: Store, ref: str) -> list[str]:
 
 
 def records(store: Store, asked: list[str], since_rev: int | None = None, builds: Iterable[str] = ()) -> Json:
-    """The items asked for and what they rest on, with people by their names.
+    """The items asked for and what they rest on, with people by their names, and the present driver with their id.
 
     `changed` says which of those asked for a plan written at `since_rev` has to read again, and `builds` which facts
     hold what those builds found.
@@ -1918,7 +1918,8 @@ def records(store: Store, asked: list[str], since_rev: int | None = None, builds
         wanted |= dict.fromkeys(brings)
     derived = derive(store)["items"]
     items = [_record(store, ref, derived.get(ref)) for ref in sorted(wanted, key=_order)]
-    found: Json = {"checked_to": store.rev}
+    now = store.people.get(driver(store) or "")
+    found: Json = {"checked_to": store.rev, "driver": now and {"name": now["name"], "id": now["uid"]}}
     if since_rev is not None:
         changed = {ref: "; ".join(why) for ref in asked if (why := _changed_after(store, ref, since_rev))}
         found["changed"] = changed or f"nothing: none of {', '.join(asked)} changed after rev {since_rev}"

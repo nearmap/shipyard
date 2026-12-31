@@ -1,4 +1,4 @@
-"""What a run knew, taken from its state files for a colleague: the file that is read, the fields that go, the cleaning.
+"""What a run knew, taken from its state files for a colleague: the file that is read and the fields that go.
 
 A state file takes any key, and its free text holds paths and ids of this machine. So `project` passes on named fields
 only, and every text goes through three steps in one order: the credential scrub, then `clean`, then, over the finished
@@ -26,13 +26,10 @@ from typing import Any
 import yaml
 
 from . import accounts, config, records, run_state, ship_events, ticket_session
-from .ship_metrics import SCHEMA_ID as METRICS_ID
+from .cleaning import Places, Scrub, shareable
 
 MEASURE_SECONDS = 20.0
 """How long all of `measure`'s git calls may take together."""
-
-Scrub = Callable[[str], str]
-"""A text without the credentials this process holds."""
 
 
 # --- The source -----------------------------------------------------------------------------------------------------
@@ -80,12 +77,14 @@ def choose(directory: Path, workflow: str, repo: str) -> Source:
         files = [ship if driven == "ship" else run]
     else:
         files = sorted((path for path in (ship, run) if path.is_file()), key=_written, reverse=True)
+    passed = []
     for path in files:
         if not path.is_file():
             continue
         text = _bytes(path)
         state = _parsed(text, path)
         if _foreign(path, state, repo):
+            passed.append(path.name)
             continue
         read = [text]
         earlier = None
@@ -103,8 +102,9 @@ def choose(directory: Path, workflow: str, repo: str) -> Source:
         named = "ship" if path == ship else _known_workflow(state.get("workflow"))
         stamp = None if path == ship else state.get("updated_at")
         return Source(path, named, _moment(stamp, path), _digest(read), state, earlier, settled)
+    other = f"; {' and '.join(passed)} is of another repository, or of a worktree that is gone" if passed else ""
     wanted = f"a {driven} run" if driven else "a run"
-    raise NoState(f"there is no state file of {wanted} on this ticket in this repository")
+    raise NoState(f"there is no state file of {wanted} on this ticket in this repository{other}")
 
 
 def _bytes(path: Path) -> bytes:
@@ -132,11 +132,9 @@ def _written(path: Path) -> int:
 
 
 def _foreign(path: Path, state: Mapping[str, Any], repo: str) -> bool:
-    if path.name == run_state.FILENAME:
-        return state.get("repo") != repo
-    worktree = _directory(state.get("worktree"))
-    # A ship whose worktree is gone names no repository; its state still says what it knew.
-    return worktree is not None and config.repo_name(worktree) != repo
+    worktree = None if path.name == run_state.FILENAME else _directory(state.get("worktree"))
+    # Without a worktree the state's own `repo` counts. One of 1.64.0 has none, and what nobody can place is not ours.
+    return (config.repo_name(worktree) if worktree else state.get("repo")) != repo
 
 
 def _moment(stamp: object, path: Path) -> str:
@@ -162,23 +160,7 @@ def _known_workflow(name: object) -> str | None:
     return bare if known else None
 
 
-# --- Cleaning -------------------------------------------------------------------------------------------------------
-
-
-@dataclass(frozen=True)
-class Places:
-    """The names that belong to this machine, for `clean`."""
-
-    repo: tuple[str, ...] = ()
-    """Checkouts of the repository: a path below one becomes relative."""
-    scratch: tuple[str, ...] = ()
-    """Folders for working files: of a path below one, the file's name stays."""
-    private: tuple[str, ...] = ()
-    """Any other folder a path must not show."""
-    ids: tuple[str, ...] = ()
-    """Session ids."""
-    accounts: tuple[str, ...] = ()
-    """Worker account names."""
+# --- The places to clean out ----------------------------------------------------------------------------------------
 
 
 def places(source: Source) -> Places:
@@ -235,183 +217,6 @@ def _folders(paths: Iterable[str]) -> tuple[str, ...]:
             continue
         kept |= {str(way): None for way in spelled if len(way.parts) > 1}
     return tuple(kept)
-
-
-_PATH = "(local path)"
-_EMAIL = "(e-mail address)"
-_SESSION = "(session id)"
-_ID = "(id)"
-_ACCOUNT = "(account)"
-_FAR = "(only on the first machine)"
-
-_S = r"(?:\\?/)+"
-"""A path's separator, also doubled or as JSON may escape it."""
-_AT = r"(?:(?<![A-Za-z0-9./~\\])|(?<=(?<![\w-])-[A-Za-z])|(?<=\\[nrt]))"
-"""Where a path may start: not inside another path or word, though after an option like `-I` or a written `\\n`."""
-_IN_PATH = r"[^\s'\"`<>|),;\]\u201c\u201d\u2018\u2019\u00ab\u00bb]"
-_REST = rf"(?:\\ |{_IN_PATH})*"
-"""The rest of a path: up to a space that is not escaped, a quote or a closing mark."""
-_SPACED = r"(?:[^\s/\\'\"`]+(?: [A-Z][\w.-]*){1,3}(?=[/\\]))?"
-"""A folder named after a person, `Ana Smith`: capital words up to the next separator."""
-_PRIVATE = "|".join(
-    (
-        rf"{_AT}(?:{_S}(?:var|usr|export|System{_S}Volumes{_S}Data)|{_S}[A-Za-z](?={_S}Users))?"
-        rf"{_S}(?:home|Users){_S}(?=[^\s'\"`<>|),;]){_SPACED}",
-        rf"{_AT}\.\.(?:{_S}\.\.){{2,}}{_S}(?:home|Users){_S}",
-        rf"{_AT}{_S}(?:root|tmp)(?![\w-]|\.\w)",
-        rf"{_AT}{_S}(?:mnt|Volumes){_S}{_SPACED}",
-        rf"{_AT}{_S}(?:private|var{_S}folders){_S}",
-        rf"(?<![\w~/.\\])~(?:[A-Za-z_][\w.-]*)?{_S}",
-        rf"\$(?:HOME|\{{HOME\}}){_S}",
-        rf"(?<![A-Za-z0-9])[A-Za-z]:[\\/]+(?:Users[\\/]+)?{_SPACED}",
-        rf"(?<![\\\w.$-])(?:\\+[\w.$-]+){{0,20}}\\+(?:home|Users)\\+{_SPACED}",
-    )
-)
-"""How a path opens that says something of its machine, whoever it belongs to."""
-_FILE_LINK = r"\b[Ff][Ii][Ll][Ee]://"
-_URL = re.compile(rf"(https?://(?:(?![),;:\]}}(]+(?:{_FILE_LINK}|{_PRIVATE}|/(?!/)))[^\s<>\"'`|])+)", re.IGNORECASE)
-"""A web address, which stays whole. It ends where a mark is followed by what may be a path of this machine."""
-
-
-def _whole(opening: str) -> re.Pattern[str]:
-    """A path that opens like `opening`, up to its end, which in quotes is the closing quote."""
-    return re.compile(rf"(?<=\")(?:{opening})[^\"\n]*(?=\")|(?<=')(?:{opening})[^'\n]*(?=')|(?:{opening}){_REST}")
-
-
-_LINK = _whole(rf"{_FILE_LINK}|\b[A-Za-z][A-Za-z0-9+.-]{{0,20}}://(?=[^\s'\"`]{{0,500}}?/(?:home|Users|root)/)")
-_LOCAL = _whole(_PRIVATE)
-_MAIL = re.compile(r"(?<![\w.+%-])(?!git@)[\w.+%-]+(?:'[\w.+%-]+){0,3}@[\w-]+(?:\.[\w-]+)*\.[A-Za-z]{2,}")
-_UUID = re.compile(r"(?<![0-9A-Fa-f])[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}(?![0-9A-Fa-f])")
-_SENTENCE_END = re.compile(r"[.:!?]+$")
-
-_ORDINARY = (
-    "account agent alternate another archive backup batch builder client cloud company default desktop docker extra "
-    "first fourth general group heavy house laptop large local mobile office other personal plain primary private "
-    "product public queue remote research review reviewer runner sandbox second secondary server shared shipyard small "
-    "spare staff standard studio third tools worker workers"
-)
-_PLAIN_WORDS = frozenset(_ORDINARY.split())
-"""Account names that ordinary text uses too. No list is complete: a name outside it is cut wherever it stands."""
-
-
-def clean(text: str, places: Places) -> tuple[str, int]:
-    """`text` without what belongs to one machine or person, and how many places changed. It never refuses.
-
-    A path in a checkout becomes relative, one in a scratch folder keeps its file's name, and any other path of a
-    known kind, an e-mail address, a session id, a UUID and an account name become a marker. Web addresses, `/sy:…`
-    commands and other paths such as `/api/v2` stay. Scrub credentials before this, never after it alone.
-    """
-    changed = 0
-
-    def swap(pattern: re.Pattern[str], make: str | Callable[[re.Match[str]], str], part: str) -> str:
-        nonlocal changed
-        part, times = pattern.subn(make if callable(make) else lambda match: make, part)
-        changed += times
-        return part
-
-    known, names = _known_places(places), _account_names(places.accounts)
-    ids = _literal(places.ids)
-    parts = _URL.split(text)
-    for at in range(0, len(parts), 2):  # every other part is a web address
-        part = parts[at]
-        if known:
-            part = swap(known[0], functools.partial(_placed, known[1]), part)
-        for pattern in (_LINK, _LOCAL):
-            part = swap(pattern, _hidden, part)
-        part = swap(ids, _SESSION, part) if ids else part
-        part = swap(_UUID, _ID, part)
-        part = swap(_MAIL, _EMAIL, part)
-        parts[at] = swap(names, _ACCOUNT, part) if names else part
-    return "".join(parts), changed
-
-
-def _hidden(match: re.Match[str]) -> str:
-    end = _SENTENCE_END.search(match[0])
-    return _PATH + (end[0] if end else "")
-
-
-def _placed(kinds: list[str], match: re.Match[str]) -> str:
-    """What stands for a path below a known folder, by the kind of that folder."""
-    at = next(at for at in range(len(kinds)) if match[f"root{at}"] is not None)
-    if kinds[at] == "private":
-        return _hidden(match)
-    if kinds[at] == "repo":
-        below = match[0].endswith("/") and re.match(_IN_PATH, match.string[match.end() :])
-        return "" if below else "(the repository)"
-    rest = match[f"rest{at}"] or ""
-    end = _SENTENCE_END.search(rest)
-    name = rest.removesuffix(end[0] if end else "").rstrip("\\/").rpartition("/")[2]
-    line = match.string[: match.start()].rpartition("\n")[2]
-    tick = "" if line.count("`") % 2 else "`"  # inside a code span already
-    return f"{tick}{name or 'scratch folder'}{tick} {_FAR}{end[0] if end else ''}"
-
-
-@functools.lru_cache(maxsize=8)
-def _known_places(places: Places) -> tuple[re.Pattern[str], list[str]] | None:
-    """One pattern for every known folder, in each way it is written, and the kind of each in the pattern's order."""
-    kinds: dict[str, str] = {}
-    home = str(Path.home())
-    for kind in ("private", "scratch", "repo"):  # a folder of two kinds is the last one
-        for folder in getattr(places, kind):
-            kinds[folder] = kind
-            if home != "/" and folder.startswith(f"{home}/"):
-                for short in ("~", "$HOME", "${HOME}"):
-                    kinds[f"{short}{folder.removeprefix(home)}"] = kind
-    if not kinds:
-        return None
-    options = []
-    # The longest first: a worktree inside the scratch folder is a checkout.
-    ordered = sorted(kinds, key=len, reverse=True)
-    for at, folder in enumerate(ordered):
-        name = _S.join(re.escape(step) for step in folder.split("/"))
-        # A name that only starts like the folder's is another folder, and so is a path that climbs out of it.
-        root = rf"(?P<root{at}>{name})(?![\w-]|\.\w|{_S}\.\.)"
-        # Below a checkout the rest stays in the text, where a second path may follow in it.
-        options.append(rf"{root}(?:{_S})?" if kinds[folder] == "repo" else rf"{root}(?P<rest{at}>{_S}{_REST})?")
-    link = r"\b[a-z][a-z0-9+.-]{0,20}://[^\s'\"`]{0,500}?"
-    pattern = re.compile(rf"(?:{link}|{_AT})(?:{'|'.join(options)})", re.IGNORECASE)
-    return pattern, [kinds[folder] for folder in ordered]
-
-
-@functools.lru_cache(maxsize=8)
-def _account_names(names: tuple[str, ...]) -> re.Pattern[str] | None:
-    """Every account name as a whole word; a short or ordinary one only where the text says that it is an account."""
-    options = []
-    for name in sorted(filter(None, map(str.strip, names)), key=len, reverse=True):
-        word = rf"(?<![\w-]){re.escape(name)}(?![\w-])"
-        letters = sum(char.isalpha() for char in name)
-        if letters < 5 or name.casefold() in _PLAIN_WORDS:
-            options += [
-                rf"(?<=\baccount ){word}",
-                rf"(?<=\baccount: ){word}",
-                rf"(?<=\baccount[=:]){word}",
-                rf"(?<=\baccount [\"'`]){word}",
-                rf"{word}(?=[\"'`]? accounts?\b)",
-            ]
-        else:
-            options.append(word)
-    return re.compile("|".join(options), re.IGNORECASE) if options else None
-
-
-@functools.lru_cache(maxsize=8)
-def _literal(values: tuple[str, ...]) -> re.Pattern[str] | None:
-    return re.compile("|".join(map(re.escape, sorted(values, key=len, reverse=True)))) if values else None
-
-
-_COLOURS = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
-_BREAKS = re.compile("\r\n?|[\x0b\x0c\x85\u2028\u2029]")
-_CONTROLS = re.compile("[\x00-\x08\x0e-\x1f\x7f-\x9f\ud800-\udfff]")
-
-
-def shareable(text: str, *, scrub: Scrub, places: Places) -> tuple[str, int]:
-    """`text` as it may leave the machine, such as the copy of a plan's draft, and how many places `clean` changed.
-
-    It scrubs, then cleans, then scrubs once more. Lines and layout stay.
-    """
-    plain = _CONTROLS.sub("\ufffd", _BREAKS.sub("\n", _COLOURS.sub("", scrub(text))))
-    cleaned, changed = clean(plain, places)
-    # `post-comment` takes the literal id for a machine log and refuses the comment.
-    return scrub(cleaned).replace(METRICS_ID, "the ship metrics log"), changed
 
 
 # --- The shared fields ----------------------------------------------------------------------------------------------
@@ -517,20 +322,22 @@ def project(
         + _questions(make, list(questions), "questions", owner=True),
         "ruled_out": make.rows(list(ruled_out), "ruled_out", "option", "why"),
         "findings": make.rows(list(findings), "findings", "text", "link", flat=True),
-        "ship": _ship(make, state, measured or {}) if ship else None,
+        "ship": _ship(make, state, measured or {}, places) if ship else None,
         "draft": {"id": draft["id"], "filename": draft["filename"]} if draft else None,
     }
     return Projection(fields, _sources(make, state.get("tracker_record")), make.changed, sorted(make.left))
 
 
 def _sources(make: _Make, given: object) -> list[dict[str, str]]:
-    """The `tracker_record` of a run state, when it is an id or a web address and a record can name it as its source."""
-    record = make.line(given) or ""
-    if re.fullmatch(r"https?://\S+|(?=\S*\d)#?[\w-]+", record):
-        with contextlib.suppress(ValueError):  # such as `v3`, which says no comment
-            return [records.GivenSource(what="tracker record", ref=record).model_dump()]
-    make.left |= {"tracker_record"} if record else set()
-    return []
+    """The `tracker_record` of a run state, when it is a web address: a record takes nothing else as its source."""
+    record = make.line(given)
+    if record is None:
+        return []
+    try:
+        return [records.GivenSource(what="tracker record", ref=record).model_dump()]
+    except ValueError:
+        make.left.add("tracker_record")
+        return []
 
 
 class _Make:
@@ -546,20 +353,23 @@ class _Make:
         taken = set(known)
         self.left |= {f"{at}{key}" for key, value in given.items() if key not in taken and value}
 
-    def text(self, value: object, name: str = "") -> str | None:
-        """`value` as text, or None when it is empty or is no text; the second is left out under `name`."""
+    def text(self, value: object, name: str = "", places: Places | None = None) -> str | None:
+        """`value` as text, or None when it is empty or is no text; the second is left out under `name`.
+
+        `places` takes the place of the run's own.
+        """
         if value is None:
             return None
         if isinstance(value, bool | dict | list):
             self.left |= {name} if name else set()
             return None
-        made, changed = shareable(str(value), scrub=self._scrub, places=self._places)
+        made, changed = shareable(str(value), scrub=self._scrub, places=places or self._places)
         self.changed += changed
         return made.strip() or None
 
-    def line(self, value: object, name: str = "") -> str | None:
+    def line(self, value: object, name: str = "", places: Places | None = None) -> str | None:
         """As `text`, on one line."""
-        text = self.text(value, name)
+        text = self.text(value, name, places)
         return " ".join(text.split()) if text else None
 
     def rows(
@@ -641,12 +451,12 @@ def _questions(make: _Make, given: object, name: str, *, owner: bool) -> list[di
     return made
 
 
-def _ship(make: _Make, state: Mapping[str, Any], measured: Mapping[str, Any]) -> dict[str, Any]:
+def _ship(make: _Make, state: Mapping[str, Any], measured: Mapping[str, Any], places: Places) -> dict[str, Any]:
     bail, phase, version = state.get("bail"), state.get("phase_active"), state.get("plan_version")
     open_bail = None
     if bail and state.get("bail_resolved_by") is None:
         open_bail = make.line(bail.get("id") if isinstance(bail, Mapping) else None) or records.NOT_RECORDED
-    branch = make.line(state.get("branch"), "branch")
+    branch = make.line(state.get("branch"), "branch", places.for_branch)
     # A branch name that cleaning changed names nothing on origin.
     if branch is not None and (branch != state.get("branch") or re.search(r"[\s`]", branch)):
         branch = None

@@ -43,7 +43,7 @@ from anyio import to_thread
 import jsonschema
 from mcp.server import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError as MCPToolError
-from pydantic import AliasChoices, BeforeValidator, Field, ValidationError
+from pydantic import AliasChoices, BeforeValidator, Field, ValidationError, WithJsonSchema
 import yaml
 
 from . import (
@@ -470,8 +470,8 @@ async def post_comment(
     Both halves are credential-scrubbed before the write and `scrub` names what it redacted, so a
     caller needing the posted text verbatim must read it back.
 
-    With `record`, the tool also writes the heading, each field's line and the data. Go on only with
-    `state: checked`; else do what `warnings` or the refusal says.
+    With `record`, the tool also writes the heading, each field's line and the data. Do what `warnings` or a
+    refusal says before you go on.
     """
     _refuse_other_tools_kind(record, human, "post-comment")
     if record is not None:
@@ -517,7 +517,11 @@ async def _post_record(
         )
     except record_save.NotSaved as exc:
         raise ToolError(str(exc)) from None
-    return {**saved, "scrub": scrub.report()}
+    return {**_for_agent(saved), "scrub": scrub.report()}
+
+
+def _for_agent(saved: dict[str, Any]) -> dict[str, Any]:
+    return {key: value for key, value in saved.items() if key not in record_save.FOR_CODE}
 
 
 def _finished(
@@ -557,14 +561,14 @@ def _finished(
         if (line := records.left_open(half))
     }:
         faults += [
-            f"`{name}` hides what stands below its line `{line[:80]}`: end that HTML, or take it out"
+            f"`{name}` hides what stands below its line `{records.shown(line)}`: end that HTML, or take it out"
             for name, line in hidden.items()
         ]
     elif not reads_back(human, agent_detail):
         # With the half that holds the cause replaced, the rest reads back.
         name, half = ("agent_detail", agent_detail) if reads_back(human, "x") else ("human", human)
         opened = records.SWALLOWS_BELOW.search(half)
-        line = half[opened.start() :].strip().partition("\n")[0][:80] if opened else ""
+        line = records.shown(half[opened.start() :].strip().partition("\n")[0]) if opened else ""
         cause = (
             f"its line `{line}`" if line else "its `</details>`" if "</details>" in half else "a code fence left open"
         )
@@ -661,14 +665,24 @@ def _spared_later(scrub: _Scrub, issue: str) -> list[str]:
     ]
 
 
+def _entries_of(*keys: str) -> WithJsonSchema:
+    """The schema of a list of entries with `keys`. It only tells: the list takes any entry."""
+    entry = {"type": "object", "properties": {key: {} for key in keys}, "required": [keys[0]]}
+    return WithJsonSchema({"anyOf": [{"type": "array", "items": entry}, {"type": "null"}]})
+
+
 @tool("share_context", writes=True)
 async def share_context(
     issue: Annotated[str, Field(description="The run's ticket, as the tracker gave it out; empty when it has none.")],
     workflow: Annotated[str, Field(description="The skill this session drives: `ship` once begun; or empty.")] = "",
-    ruled_out: Annotated[list[Any] | None, Field(description="`[{option, why}]`.")] = None,
-    findings: Annotated[list[Any] | None, Field(description="`[{text, link}]`.")] = None,
+    ruled_out: Annotated[
+        list[Any] | None, _entries_of("option", "why"), Field(description="`[{option, why}]`.")
+    ] = None,
+    findings: Annotated[list[Any] | None, _entries_of("text", "link"), Field(description="`[{text, link}]`.")] = None,
     questions: Annotated[
-        list[Any] | None, Field(description="Those the state file lacks: `[{question, options, context, owner}]`.")
+        list[Any] | None,
+        _entries_of("question", "options", "context", "owner"),
+        Field(description="Those the state file lacks: `[{question, options, context, owner}]`."),
     ] = None,
     public: Annotated[bool, Field(description="Whether the person typed `public`.")] = False,
 ) -> dict[str, Any]:
@@ -776,16 +790,23 @@ async def report_ledger(
 ) -> dict[str, Any]:
     """Post an analysis run's next `# Report ledger` entry: `human`, then the newest entry's state with `fields` merged.
 
-    Go on only with `state: checked`; else do what `warnings` or the refusal says.
+    Do what `warnings` or a refusal says before you go on.
     """
     _required(issue=issue, human=human)
     adapter, scrub = tracker.adapter(), _Scrub()
     entry: report_ledgers.ReportLedgerV1 | None = None
     missed: list[records.Comment] = []
+    on = issue
+    # Every word that code writes into an entry: a credential that equals one is no text of the caller's.
+    words = report_ledgers.WORDS + json.dumps(records.Record.model_json_schema()) + _ledger_alone("", "")
+
+    def clean(text: str, on: str) -> str:
+        return scrub.clean(text, on + words)
 
     def onto(thread: Mapping[str, Any], stands: bool) -> record_save.Request:
-        nonlocal entry, missed
-        base = report_ledgers.base(thread["comments"], thread["issue"], _Scrub().clean)
+        nonlocal entry, missed, on
+        on = thread["issue"]
+        base = report_ledgers.base(thread["comments"], on, _Scrub().clean)
         if stands:
             entry = base.stored
             return record_save.Request(_ledger_record(None), human, "")
@@ -803,21 +824,23 @@ async def report_ledger(
             adapter,
             issue,
             record_save.Request({"kind": report_ledgers.KIND, "fields": fields}, human, ""),
-            clean=lambda text, on: scrub.clean(text, on + report_ledgers.WORDS),
+            clean=clean,
             finish=partial(_finished_entry, adapter),
             onto=onto,
         )
     except record_save.NotSaved as exc:
         raise ToolError(str(exc)) from None
     if missed:
-        named = ", ".join(f"{one['id']} by {records.shown(one['author'] or 'an unknown author')}" for one in missed)
+        named = ", ".join(records.who(one["id"], one["author"]).removeprefix("comment ") for one in missed)
         warning = (
             f"The entry that this one builds on was made without {named}. This one has the decisions from there. "
             "Compare the other fields, and give what is missing in a next entry."
         )
-        saved = {**saved, "warnings": [*saved.get("warnings", []), warning]}
+        saved = record_save.warned(saved, last=[("passed_over", warning)])
+        # An earlier try at another entry can be among them, sent before this process knew a credential in it.
+        saved = record_save.exposed(saved, missed, on, clean)
     recorded = entry.model_dump(include={"version", "phase", "layers", "sign_off"}) if entry else {}
-    return {**saved, "scrub": scrub.report(), **recorded}
+    return {**_for_agent(saved), "scrub": scrub.report(), **recorded}
 
 
 def _ledger_record(newest: records.Comment | None) -> dict[str, Any]:
@@ -836,8 +859,8 @@ def _next_entry(
         lead = "Nothing was posted."
         if base.newest and unread:
             lead += (
-                f" The newest ledger entry (comment {base.newest['id']}) holds no valid snapshot: give every field, "
-                "copied from that entry."
+                f" The newest ledger entry (comment {records.shown(base.newest['id'])}) holds no valid snapshot: give "
+                "every field, copied from that entry."
             )
         raise ToolError(f"{lead} {exc}") from None
 
@@ -916,7 +939,7 @@ async def pr_comment(
     holds one. It scrubs credentials from both parts, writes the boundary between them as `post-comment` does, and
     reads the stored comment back. A correction is a new comment, never an edit of a posted one.
 
-    With `record`, go on only with `state: checked`; else do what `warnings` or the refusal says.
+    With `record`, do what `warnings` or a refusal says before you go on.
     """
     if record is not None:
         if reply_to is not None:
@@ -2111,9 +2134,17 @@ def run_state(
         path = directory / run_states.FILENAME
         with locked(path):
             before = run_states.load(path) if path.is_file() else None
+            whose = run_states.other_repo(before)
+            before = None if whose else before
             if not fields:
-                return {"path": str(path), "state": before}
-            ack = {"path": str(path), "updated_at": run_states.write(directory, ticket, fields)["updated_at"]}
+                note = {"note": f"The state there is of another repository, {whose}: it is not yours."} if whose else {}
+                return {"path": str(path), "state": before, **note}
+            moved: list[str] = []
+            written = run_states.write(directory, ticket, fields, set_aside=moved)
+            ack: dict[str, Any] = {"path": str(path), "updated_at": written["updated_at"]}
+            if moved:
+                ack["set_aside"] = moved
+                ack["note"] = f"They are of another repository, {whose}. Rename a `plan-draft.md` of your own back."
             dropped = (before or {}).get("pending_question") if "pending_question" not in fields else None
             return {**ack, "cleared_question": dropped} if dropped else ack
     except (ValueError, config.ConfigError) as exc:

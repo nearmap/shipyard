@@ -299,7 +299,7 @@ async def test_a_broken_one_is_refused_with_every_fault_at_once_and_nothing_is_p
         "fields.checks.0.id: must be an id",
         "fields.checks.0.result: ",
         "sources.0.what: must be one of",
-        "sources.0.ref: must be a comment's id",
+        "sources.0.ref: must be a URL with http or https",
     ]
     detail = "CI: green\nlog: /home/ana/ci.log"
     message = await refused(record, " ", detail)
@@ -390,6 +390,8 @@ NOT_LOCAL = [
     "https://ci.example.test/home/ana/runs/7",
     "sy_tools/tests/pr/test_record.py::test_rows",
     "run 0b6c2f8e-5a1d-4f7e-9c3b-2d8e1a4f6b70, ops@example.com, 3/4 and ~2 s",
+    "db_password='north/south-9' at https://ana:n0rth/x@db.example.test/a",
+    "a `(local path)` was cut here",
 ]
 
 
@@ -398,7 +400,7 @@ def here(text: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> str:
     folders = {"{repo}": tmp_path / "srv" / "checkout", "{scratch}": tmp_path / "srv" / "work"}
     for name, folder in folders.items():
         if name in text:
-            monkeypatch.setattr(pr_record.working_context, "_LOCAL", re.compile("(?!)"))
+            monkeypatch.setattr(pr_record.cleaning, "_LOCAL", re.compile("(?!)"))
             monkeypatch.setattr(pr_record.config, "resolved_root", lambda: folders["{repo}"])
             monkeypatch.setattr(pr_record.config, "main_checkout", lambda: folders["{repo}"])
             monkeypatch.setattr(pr_record.config, "get", lambda key: str(folders["{scratch}"]))
@@ -473,6 +475,23 @@ async def test_a_refusal_by_the_host_is_told_apart_from_a_lost_reply(host, tmp_p
     host.lost = ["gh: Bad Gateway (HTTP 502)"]
     assert (await refused(pr_record_of())).startswith("It is not known whether the comment was posted.")
     assert (await save(pr_record_of()))["state"] == "checked" and len(host.comments) == 1
+
+
+@pytest.mark.parametrize("ends", ["", "after"], ids=["it was confirmed", "the reply was lost"])
+async def test_a_credential_that_came_after_the_comment_stood_is_named_with_its_url(host, monkeypatch, ends):
+    host.lost = [ends] if ends else []
+    said = f"{SAID} It used hunter2hunter2."
+    if ends:
+        await refused(pr_record_of(), said)
+    else:
+        assert "warnings" not in await save(pr_record_of(), said)
+    monkeypatch.setenv("SY_TEST_TOKEN", "hunter2hunter2")
+
+    for _ in range(2):
+        again = await save(pr_record_of(), said)
+        assert again["already_saved"] is True and len(host.comments) == 1, again
+        assert again["warnings"][0].startswith(f"A credential that `scrub` names stands in {PR}#issuecomment-900, ")
+        assert "causes" not in again and "read_id" not in again, "these are for code"
 
 
 async def test_a_comment_that_no_read_shows_yet_is_not_posted_again(host):

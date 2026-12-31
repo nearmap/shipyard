@@ -649,7 +649,7 @@ class RichStandIn(StandIn):
             "children_truncated": len(children) > jira.RESULT_CEILING,
             "dependencies": jira._linked(fields["issuelinks"], jira.BLOCKER_SIDE, "issuelinks"),
             "links": jira._links(fields["issuelinks"], "issuelinks"),
-            "comments": comments,
+            "comments": jira._with_urls(SITE, self._ref(number), comments),
             "comments_truncated": truncated,
         }
 
@@ -810,6 +810,7 @@ class MarkdownStandIn(StandIn):
         comments = [
             {
                 "id": self._read_id(comment),
+                "url": self._posted(number, comment)["url"],
                 "author": {"login": comment["author"]},
                 "createdAt": comment["created"],
                 "includesCreatedEdit": comment["edited"],
@@ -1002,7 +1003,7 @@ async def test_read_comments_gives_the_ids_and_the_reference_of_get_issue(held, 
     thread, read = await held.read_comments(issue), await held.get_issue(issue)
 
     assert thread["issue"] == read["id"] == issue
-    assert {c["id"] for c in thread["comments"]} == {c["id"] for c in read["comments"]}
+    assert {(c["id"], c["url"]) for c in thread["comments"]} == {(c["id"], c["url"]) for c in read["comments"]}
     assert [c["url"] for c in thread["comments"]] == [p["url"] for p in posted]
     assert [c["author"] for c in thread["comments"]] == ["First Person", "Second Person"]
     assert [c["edited"] for c in thread["comments"]] == [False, False]

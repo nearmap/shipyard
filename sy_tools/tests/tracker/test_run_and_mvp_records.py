@@ -287,6 +287,21 @@ async def test_a_run_that_names_no_plan_is_saved_and_told_so(held):
 
 
 @both_flavours
+async def test_a_credential_that_a_comment_shows_is_said_before_all_else(held, monkeypatch):
+    issue = await new_ticket(held)
+    record, human = of("run", "usage log"), "It used hunter2hunter2."
+    held.delay_comment(1)
+    held.lose_reply()
+    with pytest.raises(server.ToolError):
+        await server.post_comment(issue, human, ROWS, record)
+    monkeypatch.setenv("SY_TEST_TOKEN", "hunter2hunter2")
+
+    credential, plan = (await server.post_comment(issue, human, ROWS, record))["warnings"]
+
+    assert credential.startswith("A credential that `scrub` names stands in ") and "names no `spec`" in plan
+
+
+@both_flavours
 async def test_a_manifest_needs_its_rows(held):
     assert "agent_detail: is empty" in await refused(await new_ticket(held), of("mvp-manifest"), detail=" ")
 

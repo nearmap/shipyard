@@ -7,7 +7,6 @@ own state or as settled, its file never has a state file's name, and only the pe
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
-import contextlib
 from datetime import UTC, datetime
 from pathlib import Path
 import re
@@ -16,15 +15,29 @@ from typing import Any
 from anyio import to_thread
 
 from . import config, records
-from .context_share import FOLDER, KIND, Notes, after_the_last_plan, notes, noting, one_line, said, when
+from .context_share import FOLDER, KIND, Notes, after_the_last_plan, note, notes, noting, one_line, said, when
 from .pr import branches
+from .run_state import SHIP_FILENAME
 from .tracker import TrackerAdapter
+
+_NOTE_IT = (
+    "Only when they go on with the work, never when they would rather wait; in a ship run, or for a context that "
+    f"has a `ship`, only once `{SHIP_FILENAME}` is here (on a fresh run after START's `done`)"
+)
+"""When an answer may be noted. Earlier, a session that drops loses the warning; for a wait, the next one never asks."""
 
 
 def newest(comments: Iterable[Mapping[str, Any]], on: str, held: Notes, *, own: bool = True) -> list[records.Found]:
     """Every context at the newest version that somebody else shared; with `own`, this machine's when nobody did."""
     found = [read for read in records.index(comments, on) if read.kind == KIND]
-    theirs = [read for read in found if read.write not in held.writes]
+    mine = [read.version or 0 for read in found if held.own(read.comment, read.write)]
+    theirs = [
+        read
+        for read in found
+        if not held.own(read.comment, read.write)
+        # What was opened here and then shared over is in this machine's own context by now.
+        and not (read.comment in held.opened and (read.version or 0) < max(mine, default=0))
+    ]
     chosen = theirs or (found if own else [])
     top = max((read.version or 0 for read in chosen), default=0)
     return [read for read in chosen if (read.version or 0) == top]
@@ -49,7 +62,8 @@ def _is_context(comment: Mapping[str, Any]) -> bool:
 
 def _instead(comment: Mapping[str, Any], held: Notes) -> str:
     found = records.parse(str(comment["body"]))
-    whose = "yours" if found and found.write in held.writes else f"by {records.shown(comment.get('author'))}"
+    own = held.own(comment.get("id"), found.write if found else None)
+    whose = "yours" if own else f"by {records.shown(comment.get('author'))}"
     version = found.version if found else None
     return (
         f"Working context v{version}, {whose}, posted {records.shown(comment.get('created'))}. Read it with "
@@ -70,8 +84,8 @@ def colleague(read: Mapping[str, Any], issue: str) -> str | None:
     has += [f"is assigned ({one_line(', '.join(taken), 200)})"] if taken else []
     first = f'read it with `context_file {{"issue": "{issue}"}}`, then ' if contexts else ""
     return (
-        f"A colleague has {issue}: {' and '.join(has)}. Before you go on, {first}ask the person. Once they have "
-        f'answered, and only then: `context_file {{"issue": "{issue}", "answered": true}}` ends this warning.'
+        f"A colleague has {issue}: {' and '.join(has)}. Before you go on, {first}ask the person. {_NOTE_IT}: "
+        f'`context_file {{"issue": "{issue}", "answered": true}}` ends this warning.'
     )
 
 
@@ -82,16 +96,29 @@ def _who(found: records.Found) -> str:
 async def answer(adapter: TrackerAdapter, issue: str) -> dict[str, Any]:
     """Note that the person here has answered about the newest context and about who has the ticket now.
 
+    Only a context that was opened here counts as answered: a newer one may have come since the question. The others are
+    `not_answered`.
+
     Raises what the tracker raises, and `OSError` or `ConfigError` when it cannot be noted.
     """
     read = await adapter.get_issue(issue)
     on, taken = str(read.get("ref") or issue), read.get("taken_by")
-    with noting(on) as held:
-        ids = [found.comment for found in newest(read.get("comments") or [], on, held, own=False)]
+    async with noting(on) as held:
+        stands = [found.comment for found in newest(read.get("comments") or [], on, held, own=False)]
+        ids = [comment for comment in stands if comment in held.opened]
         held.answered.contexts = list(dict.fromkeys([*held.answered.contexts, *ids]))
         if taken is not None:
             held.answered.taken_by = list(taken)
-    return {"answered": True, "contexts": ids, "taken_by": taken}
+    unseen = [comment for comment in stands if comment not in ids]
+    says = ["Open each of `not_answered` with `context_file`, and ask the person about it."] if unseen else []
+    says += ["Ask the person about anybody in `taken_by` whom they were not told of."] if taken else []
+    return {
+        "answered": not unseen,
+        "contexts": ids,
+        "taken_by": taken,
+        **({"not_answered": unseen} if unseen else {}),
+        **({"do": " ".join(says)} if says else {}),
+    }
 
 
 async def open_newest(adapter: TrackerAdapter, issue: str) -> dict[str, Any]:
@@ -110,10 +137,10 @@ async def open_newest(adapter: TrackerAdapter, issue: str) -> dict[str, Any]:
     opened = []
     for found in chosen:
         comment = next(comment for comment in comments if str(comment["id"]) == found.comment)
-        yours = found.write in held.writes
+        yours = held.own(found.comment, found.write)
         opened.append(await _opened(adapter, issue, found, comment, folder, on, thread, yours=yours))
-    with contextlib.suppress(OSError, config.ConfigError), noting(on) as held:
-        held.opened = list(dict.fromkeys([*held.opened, *(found.comment for found in chosen)]))
+    ids = [found.comment for found in chosen]
+    await note(on, lambda held: setattr(held, "opened", list(dict.fromkeys([*held.opened, *ids]))))
     return {"contexts": opened, "do": _do(issue, opened)}
 
 
@@ -128,7 +155,8 @@ async def _opened(
     *,
     yours: bool,
 ) -> dict[str, Any]:
-    name = f"v{found.version}-{re.sub(r'[^A-Za-z0-9_-]+', '-', found.comment)[:80] or 'no-id'}"
+    # A heading can give any number, and a file name has a limit.
+    name = f"v{str(found.version)[:12]}-{re.sub(r'[^A-Za-z0-9_-]+', '-', found.comment)[:80] or 'no-id'}"
     path = folder / f"{name}.md"
     body = str(comment["body"]).replace("\r\n", "\n").strip()
     lead = (
@@ -177,6 +205,8 @@ async def _opened(
 async def _draft(adapter: TrackerAdapter, issue: str, draft: records.ContextDraft, path: Path) -> dict[str, Any]:
     try:
         await adapter.attachment_download(issue, draft.id, path)
+        text = path.read_text(encoding="utf-8", errors="replace")
+        path.write_text(f"Evidence, not settled and not your draft: a colleague's.\n\n{text}", encoding="utf-8")
     except Exception as exc:  # the context itself is there to read
         return {"path": None, "id": draft.id, "why": said(exc)}
     return {"path": str(path)}
@@ -191,51 +221,63 @@ def _age(posted: datetime | None) -> str | None:
 
 
 def _do(issue: str, opened: list[dict[str, Any]]) -> str:
-    """What the agent does with what was opened."""
+    """What the agent does with what was opened.
+
+    It is an order to the agent, so no text from outside stands in it, a name or a branch included: it points to the
+    field that has it. Numbers and times do, as they were parsed.
+    """
     if all(context["yours"] for context in opened):
         return "It is your own share from this machine: go on from your own state."
     says = []
     if len(opened) > 1:
-        listed = ", ".join(f"{context['by']} (comment {records.shown(context['comment'])})" for context in opened)
-        says.append(f"v{opened[0]['version']} stands {len(opened)} times, by {listed}: name each, choose none.")
-    ships = [context for context in opened if "ship" in context]
-    fresh = all(context["ship"]["on_origin"] == "no" for context in ships)
-    choices = "carry on, or carry on except …" + (", or start fresh" if fresh else "")
-    says.append(f"Ask the person once: {choices}.")
-    for context in ships:
+        says.append(
+            f"v{opened[0]['version']} stands {len(opened)} times: name each one with its `by`, and choose none."
+        )
+    ships = [(at, context) for at, context in enumerate(opened) if "ship" in context]
+    # With no branch and no PR of it on origin, a fresh start leaves nothing of theirs beside it.
+    fresh = all((context["ship"]["on_origin"], context["ship"]["pr_state"]) == ("no", None) for _, context in ships)
+    says.append(f"Ask the person once: carry on, carry on except …{', start fresh' if fresh else ''}, or wait.")
+    for at, context in ships:
+        says += [f"For `contexts[{at}]`:"] if len(opened) > 1 else []
         says += _of_ship(context)
-    kept = "in `accepted_deviations`, with `source: owner_ruling`" if ships else "with `run_state`, `by: person`"
     says.append(
-        f'Once they have answered, call `context_file {{"issue": "{issue}", "answered": true}}`, and save each '
-        f"decision they confirmed {kept}. Nothing else in the file is settled."
+        f'{_NOTE_IT}: `context_file {{"issue": "{issue}", "answered": true}}`. Save each decision they confirmed: in a '
+        "ship run at that moment, in `accepted_deviations` with `source: owner_ruling`; else at once, with `run_state` "
+        "and `by: person` (a first write needs `workflow`, `resume_command` and `next`). Nothing else in the file or "
+        "its `draft` is settled."
     )
     return " ".join(says)
 
 
 def _of_ship(context: Mapping[str, Any]) -> list[str]:
-    says, then = [], context["then"]
-    by, branch = context["by"], one_line(context["ship"]["branch"], 200)
-    if context["ship"]["on_origin"] == "no":
-        says.append(f"Origin has no branch `{branch}`: its work is only on {by}'s machine.")
-    elif context["ship"]["on_origin"] != "yes":
-        says.append(f"Whether its branch is on origin is not known: ask {by} before anything is built.")
+    says, then, now = [], context["then"], context["ship"]
+    if now["pr_state"] in ("merged", "closed"):
+        says.append(f"Its PR {now['pr']} is {now['pr_state']}: say so, and take nothing over from its branch.")
+    elif now["on_origin"] == "no" and now["pr_state"] is None:
+        says.append("Origin has no such branch and no PR of it: its work is only on its author's machine.")
+    elif now["on_origin"] == "no":
+        its = "its PR is open" if now["pr_state"] == "open" else "whether a PR of it was merged is not known"
+        says.append(f"Origin has no such branch, and {its}: say so.")
+    elif now["on_origin"] != "yes":
+        says.append("Whether its branch is on origin is not known: ask its author (`by`) before anything is built.")
     if then is None:
         says.append("Its data does not count: what ran and what was unpushed stands only in its text.")
         return says
-    if then["running"]:
+    if then["running"] and now["pr_state"] != "merged":  # what was merged runs no more
+        at = when(context["state_at"])
         says.append(
-            f"{then['running']} was running at {records.shown(context['state_at'])}: say so, and recommend to wait "
-            f"until {by} has stopped it."
+            f"{then['running']} was running at {at.isoformat() if at else 'a time that is not known'}: say so, and "
+            "recommend to wait until its author has stopped it."
         )
     missing = [
         *([f"unpushed commits ({then['unpushed_commits']})"] if then["unpushed_commits"] else []),
         *(["uncommitted changes"] if then["uncommitted"] == "yes" else []),
-        *([f"unmerged slices ({one_line(', '.join(then['unmerged_slices']))})"] if then["unmerged_slices"] else []),
+        *([f"unmerged slices ({len(then['unmerged_slices'])}, named in `then`)"] if then["unmerged_slices"] else []),
     ]
-    unknown = [name.replace("_", " ") for name in ("unpushed_commits", "uncommitted", "unmerged_slices")]
-    unknown = [name for name in unknown if then[name.replace(" ", "_")] is None]
+    names = ("unpushed_commits", "uncommitted", "unmerged_slices")
+    unknown = [name.replace("_", " ") for name in names if then[name] is None]
     if missing:
-        says.append(f"Tell them what is only on {by}'s machine: {', '.join(missing)}.")
+        says.append(f"Tell them what is only on its author's machine: {', '.join(missing)}.")
     if unknown:
         says.append(f"Not known there: {', '.join(unknown)}.")
     return says

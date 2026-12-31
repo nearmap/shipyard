@@ -1,4 +1,4 @@
-"""Where a branch stands on origin now, and the open pull request that goes with it. Reads only, and never raises.
+"""Where a branch stands on origin now, and the pull request that goes with it. Reads only, and never raises.
 
 `NOT_KNOWN` stands for each answer that could not be had: a fetch that failed is never read as "there is no branch".
 """
@@ -15,8 +15,9 @@ from .. import config
 
 TIMEOUT_SECONDS = 30
 NOT_KNOWN = "not known"
+LIMIT = 100
 
-_FIELDS = "number,title,headRefName,headRefOid,baseRefName,isCrossRepository"
+_FIELDS = "number,title,state,headRefName,headRefOid,baseRefName,isCrossRepository"
 
 
 class _Unknown(Exception):
@@ -24,12 +25,14 @@ class _Unknown(Exception):
 
 
 def standing(branch: str | None, key: str) -> dict[str, Any]:
-    """`{branch, on_origin, head, pr, stacked_on_pr}` of `branch`; without a name, of the one open PR for `key`.
+    """What stands on origin of `branch`; without a name, of the one open PR for `key`, the ticket's key or number.
 
-    `on_origin` is `yes`, `no`, which only origin itself says, or `NOT_KNOWN`. `pr` is the open PR's number and
-    `stacked_on_pr` that of the PR below it, each null when there is none. `key` is the ticket's key or number.
+    `on_origin` is `yes`, `no`, which only origin itself says, or `NOT_KNOWN`; `head` is the branch's commit there.
+    `pr` is the number of its open PR, else of the newest one that was merged or closed and that the branch has not
+    moved past. `pr_state` is `open`, `merged` or `closed`, and `base` the branch that the PR goes into.
+    `stacked_on_pr` is the PR of `base` while that one has not landed. Each is null when there is none.
     """
-    unknown = dict.fromkeys(("branch", "on_origin", "head", "pr", "stacked_on_pr"), NOT_KNOWN)
+    unknown = dict.fromkeys(("branch", "on_origin", "head", "pr", "pr_state", "base", "stacked_on_pr"), NOT_KNOWN)
     if branch is None:
         try:
             named = [pull for pull in _pulls("--search", key) if _is_for(pull, key)]
@@ -46,10 +49,15 @@ def standing(branch: str | None, key: str) -> dict[str, Any]:
         pass
     try:
         pull = _pull_of(branch)
+        # A name can be used again: what was pushed after a PR had ended is new work, not that PR's.
+        if pull and pull["state"] != "OPEN" and found["on_origin"] == "yes" and pull["headRefOid"] != found["head"]:
+            pull = None
         found["pr"] = pull["number"] if pull else None
-        base = pull["baseRefName"] if pull else None
+        found["pr_state"] = pull["state"].lower() if pull else None
+        found["base"] = base = pull["baseRefName"] if pull else None
         below = _pull_of(base) if base and base != config.get("default_branch") else None
-        found["stacked_on_pr"] = below["number"] if below else None
+        # One that was closed stays named: its commits are in this branch and never landed.
+        found["stacked_on_pr"] = below["number"] if below and below["state"] != "MERGED" else None
     except (_Unknown, config.ConfigError):
         pass
     return found
@@ -77,17 +85,24 @@ def _head(branch: str) -> str | None:
 
 
 def _pull_of(branch: str) -> dict[str, Any] | None:
-    pulls = _pulls(f"--head={branch}")
-    if len(pulls) > 1:
+    """The branch's open pull request, else its newest: a merge can delete the branch, and then only the PR tells."""
+    pulls = _pulls(f"--head={branch}", state="all")
+    still_open = [pull for pull in pulls if pull["state"] == "OPEN"]
+    if len(still_open) > 1:
         raise _Unknown
-    return pulls[0] if pulls else None
+    counted = still_open or pulls
+    return max(counted, key=lambda pull: pull["number"]) if counted else None
 
 
-def _pulls(*which: str) -> list[dict[str, Any]]:
-    """The open pull requests from this repository's own branches."""
-    listed = _run(["gh", "pr", "list", "--state", "open", "--limit", "100", "--json", _FIELDS, *which])
+def _pulls(*which: str, state: str = "open") -> list[dict[str, Any]]:
+    """The pull requests from this repository's own branches, all of them or no answer."""
+    listed = _run(["gh", "pr", "list", "--state", state, "--limit", str(LIMIT), "--json", _FIELDS, *which])
     try:
-        return [pull for pull in json.loads(listed) if not pull["isCrossRepository"]]
+        pulls = json.loads(listed)
+        # `gh` counts forks in its limit too, so a full list may lack the one that matters.
+        if len(pulls) >= LIMIT:
+            raise _Unknown
+        return [pull for pull in pulls if not pull["isCrossRepository"]]
     except (ValueError, TypeError, KeyError):
         raise _Unknown from None
 

@@ -68,11 +68,18 @@ Preflight (above) runs once, first, ahead of this classification — including o
 
 The plan is materialised in that same step, fresh and resume alike: the parent calls `plan_file` on the Task and names the file's absolute path in every worker's dispatch prompt, since no worker holds a tracker read. The parent's own context never takes on the plan text.
 
-When its `warnings` say that a colleague has the Task, the person answers before any dispatch. When they would rather wait, or `context_file` gives `on_origin: not known`, stop and note no answer. When they carry on and no state file is here, this is a fresh run. With `on_origin: yes` it is a takeover: START's prompt also carries `RE-ENTRY: takeover` and that `ship`, and BUILD, told so, follows. START writes the state file, so note the answer and save the decisions they confirmed only after its `done`.
+When its `warnings` say that a colleague has the Task, the person answers once, before any dispatch; an answer from this session counts. When they would rather wait, stop and note nothing. When they carry on and a state file is here, resume. With none, the first line that fits `context_file`'s `ship` decides:
+
+- `pr_state: merged` or `closed`: a fresh run, with nothing to take over;
+- `on_origin: yes`: a takeover, a fresh run on their branch. START's prompt also carries `RE-ENTRY: takeover`, that `ship` and the context's `comment`, and BUILD, told so, follows;
+- `on_origin: not known`: stop and note nothing until the colleague has said where their work is. A branch makes it a takeover, none a fresh run;
+- anything else: a fresh run.
+
+Note the answer and save the decisions they confirmed once a state file is here: on a fresh run, after START's `done`. A resume with `taken_over_from` set and a null `phase_checkpoint` goes to BUILD, told so too.
 
 On a fresh run START stamps the returned `path`/`comment_id`/`version` into state as `plan_path`/`plan_comment_id`/`plan_version` (`references/start-resume.md`). On a resume the parent compares what `plan_file` just returned against what state already carries: unchanged, dispatch as the classification below decides, unless `reentry_pending` is set or an unresolved `bail` is recorded, both routed by `references/bail-reentry.md` § Planned re-entry; changed, the plan was revised and the run re-enters per `references/bail-reentry.md` § Planned re-entry — never resumed against a `phase_checkpoint` built from the plan that got superseded. State carrying none of the three fields is a file written before they existed and reads as `null`, which is nothing recorded rather than a mismatch; this step supplies them.
 
-On resume the parent also loads `ship-state.yaml` here and drains it before dispatching whichever phase the classification lands on: any `memory_refutations` still listed are pending, not history, so the parent applies each via `memory_refute` and clears the list from state — the same drain rule as an in-flight worker return (§ Worker contract). The HANDOFF retro does not backstop it.
+On resume the parent also loads `ship-state.yaml` here and drains it before dispatching whichever phase the classification lands on: any `memory_refutations` still listed are pending, not history, so the parent applies each via `memory_refute` and clears the list from state — the same drain rule as an in-flight worker return (§ Worker contract).
 
 Also on resume, the parent clears a stale `phase_active` and adopts any uncommitted or unpushed work in the recorded worktrees into the continuation brief, never discarding it. On a fresh run it runs stack detection before START. Before GATE's first dispatch on a head, unless `pregate_checkpoint_gate_dispatched` is `true`, it compares `pregate_checkpoint_cleared_sha` with `head_sha` (§ Pre-gate checkpoint); a set `pregate_checkpoint_request_text` routes any resume to BUILD instead. Before every GATE dispatch and on every resume, after the pre-gate comparison, it reconciles state against ground truth: when they disagree, ground truth wins. All are in `references/resume-checks.md`.
 

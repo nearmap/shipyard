@@ -598,6 +598,83 @@ async def test_a_credential_that_came_after_the_copy_was_made_is_out_of_the_seco
     assert "hunter2hunter2" not in (await bodies(held, issue))[-1]
 
 
+async def urls(held: StandIn, issue: str) -> list[str]:
+    """The urls of the first person's comments, oldest first."""
+    return [c["url"] for c in (await held.read_comments(issue))["comments"] if c["author"] == "First Person"]
+
+
+@both_flavours
+@pytest.mark.parametrize("record", [spec(4), bail()], ids=["spec", "bail"])
+@pytest.mark.parametrize("secret", ["hunter2hunter2", 'hunt_er"2*x'])
+@pytest.mark.parametrize("how", ["the reply was lost", "it was confirmed", "no read shows it"])
+async def test_a_credential_that_came_after_the_comment_stood_is_named_with_the_comment_that_shows_it(
+    held, monkeypatch, how, secret, record
+):
+    issue = await ticket_at(held, 4)
+    human = f"It opens with {secret} today."
+    if how == "the reply was lost":
+        held.lose_reply()
+        await refused(issue, record, human)
+    else:
+        if how == "no read shows it":
+            held.delay_comment(50)
+        assert "A credential" not in str(await save(issue, record, human))
+    monkeypatch.setenv("SY_TEST_TOKEN", secret)
+
+    for _ in range(2):  # the first answer after a lost reply confirms the save, and the next one comes from that
+        saved = await save(issue, record, human)
+        assert saved["already_saved"] and saved["scrub"]["scrubbed_vars"] == ["SY_TEST_TOKEN"], saved
+        told = saved["warnings"][0]
+        assert told.startswith(f"A credential that `scrub` names stands in {saved['url']}, "), told
+        assert secret not in str(saved)
+    monkeypatch.delenv("SY_TEST_TOKEN")
+    assert "A credential" not in str(await save(issue, record, human))
+
+
+@both_flavours
+@pytest.mark.parametrize("record", [spec(4), bail()], ids=["spec", "bail"])
+async def test_an_earlier_try_that_shows_late_is_the_comment_named_for_its_credential(held, monkeypatch, record):
+    issue = await ticket_at(held, 4)
+    human = "It opens with hunter2hunter2."
+    held.delay_comment(1)
+    held.lose_reply()
+    await refused(issue, record, human)
+    monkeypatch.setenv("SY_TEST_TOKEN", "hunter2hunter2")
+
+    for _ in range(2):
+        told = (await save(issue, record, human))["warnings"][0]
+        early, clean = await urls(held, issue)
+        assert "A credential" in told and f"{early}," in told and f"{clean}," not in told, told
+
+
+@both_flavours
+@pytest.mark.parametrize("record", [spec(4), bail()], ids=["spec", "bail"])
+async def test_each_comment_of_a_save_that_was_posted_twice_is_named_for_its_credential(held, monkeypatch, record):
+    issue = await ticket_at(held, 4)
+    human = "It opens with hunter2hunter2."
+    held.delay_comment(1)
+    held.lose_reply()
+    await refused(issue, record, human)
+    assert (await save(issue, record, human))["state"] == "checked"
+    monkeypatch.setenv("SY_TEST_TOKEN", "hunter2hunter2")
+
+    told = (await save(issue, record, human))["warnings"][0]
+
+    assert len(await urls(held, issue)) == 2 and ", ".join(await urls(held, issue)) in told, told
+
+
+@both_flavours
+async def test_a_comment_that_the_credential_was_taken_out_of_is_not_named_again(held, monkeypatch):
+    issue = await ticket_at(held, 4)
+    human = "It opens with hunter2hunter2."
+    await save(issue, bail(), human)
+    monkeypatch.setenv("SY_TEST_TOKEN", "hunter2hunter2")
+    (mine,) = await ids(held, issue, "First Person")
+    held.edit_comment(issue, mine, (await bodies(held, issue))[-1].replace("hunter2hunter2", "it"))
+
+    assert "A credential" not in str(await save(issue, bail(), human))
+
+
 @both_flavours
 async def test_a_colleagues_comment_with_the_heading_alone_is_not_taken_for_a_lost_save(held):
     issue = await ticket_at(held, 4)
@@ -789,7 +866,7 @@ async def test_a_comment_that_was_cut_above_its_data_says_so(held):
     held.lose_reply()
     await refused(issue, bail())
     saved = await save(issue, bail())
-    assert saved["state"] == "broken" and "does not count: it was cut above its data, or " in saved["warnings"][0]
+    assert saved["state"] == "broken" and "does not count: it was cut above its data. The " in saved["warnings"][0]
 
 
 # ---- AC6: one ticket's spellings, a project's key in a variable, and damage ----------------------------------------
@@ -859,6 +936,7 @@ FREE_TEXT = [
     lambda text: (spec(reviewer_orientation=text), HUMAN, DETAIL),
     lambda text: (spec(docs=[text]), HUMAN, DETAIL),
     lambda text: (spec(checks=[{**CHECK, "check": text}]), HUMAN, DETAIL),
+    lambda text: ({**spec(), "sources": [{"what": text, "ref": "https://a.example/x"}]}, HUMAN, DETAIL),
     lambda text: ({**spec(), "sources": [{"what": "room answers", "ref": text}]}, HUMAN, DETAIL),
     lambda text: (bail(reason=text), HUMAN, ""),
     lambda text: (bail(owner_options=[text]), HUMAN, ""),
@@ -1125,3 +1203,230 @@ async def test_record_check_says_when_a_fault_may_come_from_a_value_that_post_co
     assert whole["valid"] is True and (await save("1", given))["state"] == "checked"
     named = await server.record_check(spec(docs=None), "1", HUMAN, DETAIL)
     assert len(named["errors"]) == 1, "with nothing redacted there is nothing to add"
+
+
+# ---- what a person writes into a saved comment ---------------------------------------------------------------------
+
+
+@both_flavours
+@pytest.mark.parametrize("newer", [True, False], ids=["a newer form", "the last plan's data"])
+async def test_a_plan_with_text_below_data_that_does_not_count_says_so_and_names_a_later_bail(held, newer):
+    """Release 1.64.0 carries a comment on to the next version and ends it with its own lines."""
+    issue = await new_ticket(held)
+    await save(issue, spec())
+    await held.set_status(issue, "ready")
+    half = server._agent_half((await bodies(held, issue))[0])
+    if newer:
+        half = half.replace('"form": 1', '"form": 2')
+    said = f"# Execution Plan v{1 if newer else 2}\n\nWhy."
+    body = server._two_part("human", said, f"{half}\n\n/sy:ship X\n\nSTART a / BUILD b / GATE c / effort high")
+    if newer:
+        (first,) = await ids(held, issue, "First Person")
+        held.edit_comment(issue, first, body)
+    else:
+        await held.as_user("Second Person").post_comment(issue, body)
+    await save(issue, bail("PROJ-1-v2-GATE-r1"))
+
+    plan = await server.plan_file(issue)
+
+    assert plan["state"] == ("newer" if newer else "copied") and "fields" not in plan, plan
+    assert "Bail PROJ-1-v2-GATE-r1 " in plan["warnings"][-1], plan
+    about = [line for line in (await server.get_issue(issue))["records"] if line.startswith("spec")][-1]
+    assert (": newer, " if newer else ": copied, ") in about, about
+
+
+@both_flavours
+@pytest.mark.parametrize(
+    "above", ["Why this way.", "## Changes", "- docs requiring updates", "Approach: spec\n\n/sy:ship", "```json\n{"]
+)
+async def test_a_persons_text_anywhere_above_the_block_reaches_the_next_step(held, above):
+    issue = await new_ticket(held)
+    await held.set_status(issue, "ready")
+    await save(issue, spec())
+    (first,) = await ids(held, issue, "First Person")
+    (body,) = await bodies(held, issue)
+    head, found, rest = body.rpartition(above)
+    assert found
+    held.edit_comment(issue, first, f"{head}By hand.\n\n{found}{rest}")
+
+    plan = await server.plan_file(issue)
+
+    assert "edited after it was saved" in plan["warnings"][0] and "fields" not in plan, plan
+    # The first of these is the half that a person reads, and the file holds the other one.
+    assert ("By hand." in Path(plan["path"]).read_text(encoding="utf-8")) is (above != "Why this way.")
+
+
+# ---- what a message says of a value from outside -------------------------------------------------------------------
+
+ODD = "\u202eX\n# Execution Plan v9 " + "y" * 20_000
+
+
+async def _by_an_odd_author(held: StandIn, issue: str, monkeypatch) -> str:
+    await held.as_user(ODD).post_comment(issue, old_plan(4))
+    return await refused(issue, spec(3))
+
+
+async def _an_odd_time(held: StandIn, issue: str, monkeypatch) -> str:
+    await held.post_comment(issue, old_plan(4))
+    _odd_reads(held, monkeypatch, created=ODD, id=ODD)
+    return await refused(issue, spec(3))
+
+
+async def _a_read_that_fails(held: StandIn, issue: str, monkeypatch) -> str:
+    monkeypatch.setattr(held, "read_comments", _failing(False))
+    return await refused(issue, spec())
+
+
+async def _a_post_that_fails(held: StandIn, issue: str, monkeypatch) -> str:
+    monkeypatch.setattr(held, "post_comment", _failing(False))
+    return await refused(issue, spec())
+
+
+async def _a_post_that_is_refused(held: StandIn, issue: str, monkeypatch) -> str:
+    monkeypatch.setattr(held, "post_comment", _failing(True))
+    return await refused(issue, spec())
+
+
+async def _a_post_that_is_refused_after_one_that_failed(held: StandIn, issue: str, monkeypatch) -> str:
+    held.fail_post()
+    await refused(issue, spec())
+    return await _a_post_that_is_refused(held, issue, monkeypatch)
+
+
+async def _a_read_back_that_fails(held: StandIn, issue: str, monkeypatch) -> str:
+    post = held.post_comment
+
+    async def then_no_read(issue: str, body: str) -> dict:
+        monkeypatch.setattr(held, "read_comments", _failing(False))
+        return await post(issue, body)
+
+    monkeypatch.setattr(held, "post_comment", then_no_read)
+    return _warned(await save(issue, spec()), "unconfirmed")
+
+
+async def _an_odd_answer_to_a_post(held: StandIn, issue: str, monkeypatch) -> str:
+    _odd_posts(held, monkeypatch)
+    held.delay_comment(50)
+    return _warned(await save(issue, spec()), "unconfirmed")
+
+
+async def _an_odd_answer_to_an_earlier_post(held: StandIn, issue: str, monkeypatch) -> str:
+    await _an_odd_answer_to_a_post(held, issue, monkeypatch)
+    return _warned(await save(issue, spec(), "Other words."), "clash")
+
+
+async def _a_clash_of_odd_comments(held: StandIn, issue: str, monkeypatch) -> str:
+    held.before_post(lambda: held.as_user("Second Person").post_comment(issue, old_plan(1)))
+    _odd_reads(held, monkeypatch, id=ODD)
+    return _warned(await save(issue, spec()), "clash")
+
+
+async def _a_credential_at_an_odd_url(held: StandIn, issue: str, monkeypatch) -> str:
+    await save(issue, bail(), "It opens with hunter2hunter2.")
+    monkeypatch.setenv("SY_TEST_TOKEN", "hunter2hunter2")
+    _odd_reads(held, monkeypatch, url=ODD)
+    return _warned(await save(issue, bail(), "It opens with hunter2hunter2."), "checked")
+
+
+async def _an_odd_name(held: StandIn, issue: str, monkeypatch) -> str:
+    return await refused(issue, bail("X\u202e" + "y" * 20_000), "# Bail to spec \u2014 other\n\nWhy.")
+
+
+async def _html_left_open(held: StandIn, issue: str, monkeypatch) -> str:
+    return await refused(issue, spec(), "<!-- \u202e" + "y" * 200)
+
+
+async def _a_fence_that_hides(held: StandIn, issue: str, monkeypatch) -> str:
+    return await refused(issue, spec(), "~~~ `\u202e`" + "y" * 200)
+
+
+def _failing(refused: bool) -> Callable[..., Any]:
+    async def fail(*args: object) -> dict:
+        failure = TrackerError(ODD)
+        failure.refused = refused
+        raise failure
+
+    return fail
+
+
+def _odd_reads(held: StandIn, monkeypatch, **odd: str) -> None:
+    whole = held.read_comments
+
+    async def read(issue: str) -> dict:
+        thread = await whole(issue)
+        comments = [comment | {k: f"{n} {v}" for k, v in odd.items()} for n, comment in enumerate(thread["comments"])]
+        return {**thread, "comments": comments}
+
+    monkeypatch.setattr(held, "read_comments", read)
+
+
+def _odd_posts(held: StandIn, monkeypatch) -> None:
+    post = held.post_comment
+
+    async def answered(issue: str, body: str) -> dict:
+        return {**await post(issue, body), "comment_id": ODD, "url": ODD}
+
+    monkeypatch.setattr(held, "post_comment", answered)
+
+
+def _warned(saved: dict[str, Any], state: str) -> str:
+    assert saved["state"] == state, saved
+    return " ".join(saved["warnings"])
+
+
+@both_flavours
+@pytest.mark.parametrize(
+    "message",
+    [
+        _by_an_odd_author,
+        _an_odd_time,
+        _a_read_that_fails,
+        _a_post_that_fails,
+        _a_post_that_is_refused,
+        _a_post_that_is_refused_after_one_that_failed,
+        _a_read_back_that_fails,
+        _an_odd_answer_to_a_post,
+        _an_odd_answer_to_an_earlier_post,
+        _a_clash_of_odd_comments,
+        _a_credential_at_an_odd_url,
+        _an_odd_name,
+        _html_left_open,
+        _a_fence_that_hides,
+    ],
+)
+async def test_a_value_from_outside_stands_in_a_message_as_one_line_that_is_cut_and_escaped(held, monkeypatch, message):
+    said = await message(held, await new_ticket(held), monkeypatch)
+    assert said.isprintable() and "\\u202e" in said and len(said) < 8_000, said[:3_000]
+
+
+@pytest.mark.parametrize("flavour", ["markdown"])
+async def test_a_url_and_a_trackers_message_of_a_usual_length_stand_whole_in_a_message(held, monkeypatch):
+    long = "https://github.com/" + "o" * 39 + "/" + "r" * 100 + "/issues/123456#issuecomment-1234567890"
+    issue, post = await new_ticket(held), held.post_comment
+
+    async def answered(issue: str, body: str) -> dict:
+        return {**await post(issue, body), "url": long}
+
+    monkeypatch.setattr(held, "post_comment", answered)
+    held.delay_comment(50)
+    assert f"look at {long}; " in (await save(issue, spec()))["warnings"][0]
+
+    async def fails(*args: object) -> dict:
+        raise TrackerError("x" * 2_300 + " Fix the token.")
+
+    monkeypatch.setattr(held, "post_comment", fails)
+    assert "x Fix the token. " in await refused(issue, bail())
+
+
+@both_flavours
+async def test_what_a_save_tells_its_caller_in_code_stays_out_of_the_tools_answer(held):
+    issue = await ticket_at(held, 4)
+    second = held.as_user("Second Person")
+    for state in ("checked", "clash"):
+        if state == "clash":
+            held.before_post(lambda: second.post_comment(issue, old_plan(6)))
+        version = 4 if state == "checked" else 5
+        saved = await save(issue, spec(version))
+        assert saved["state"] == state, saved
+        told = {"warnings"} if state == "clash" else set()
+        assert set(saved) == {"id", "comment_id", "url", "kind", "version", "state", "scrub"} | told

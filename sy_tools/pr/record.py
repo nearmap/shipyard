@@ -13,7 +13,7 @@ from typing import Any
 
 from anyio import to_thread
 
-from .. import config, record_save, records, working_context
+from .. import cleaning, config, record_save, records
 from . import comment
 
 _PUBLIC = {"public": True, "private": False, "internal": False}
@@ -74,7 +74,8 @@ def _read(pr_url: str) -> dict[str, Any]:
     on = str(pull["html_url"])
     # Its own name for the pull request, however the caller spelled it: the kept copy and the lock go by it.
     if not comment.PR_URL.fullmatch(on):
-        raise comment.CommentError(f"the code host names the pull request {records.shown(on)}, which is no URL of one")
+        named = records.shown(on, records.LONG)
+        raise comment.CommentError(f"the code host names the pull request {named}, which is no URL of one")
     held = comment.listed(at["host"], f"{base}/issues/{at['n']}/comments?per_page=100")
     return {
         "issue": on,
@@ -139,17 +140,13 @@ def _within(value: Any, name: str) -> Iterator[tuple[str, str]]:
             yield from _within(inner, f"{name}.{records.shown(key)}" if name else records.shown(key))
 
 
-def _this_machine() -> working_context.Places:
+def _this_machine() -> cleaning.Places:
     folders = [config.resolved_root(), config.main_checkout()]
     folders += [Path(str(config.get(key))) for key in ("scratch.dir", "worktree.root")]
     spelled = {str(way) for folder in folders for way in (folder, folder.resolve()) if len(way.parts) > 1}
-    return working_context.Places(private=tuple(sorted(spelled)))
+    return cleaning.Places(private=tuple(sorted(spelled)))
 
 
-def _has_path(text: str, places: working_context.Places) -> bool:
-    """Whether `working_context.clean` takes a path out of `text`.
-
-    It takes out ids and addresses too, which may stand here. Only a path has a separator to lose.
-    """
-    cleaned, _ = working_context.clean(text, places)
-    return any(cleaned.count(mark) < text.count(mark) for mark in "/\\")
+def _has_path(text: str, places: cleaning.Places) -> bool:
+    """Whether `cleaning.clean` takes a path out of `text`. It takes out more than that, which may stand here."""
+    return cleaning.clean(text, places)[0].count(cleaning.LOCAL_PATH) > text.count(cleaning.LOCAL_PATH)

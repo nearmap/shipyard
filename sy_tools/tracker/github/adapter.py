@@ -286,10 +286,10 @@ class GithubAdapter:
         url = str(data.get("url") or "")
         if not url:
             raise TrackerError(f"gh issue view {issue} returned no issue; treat the read as failed.")
-        return {"issue": url, "comments": _comments(data, with_url=True), "comments_truncated": False}
+        return {"issue": url, "comments": _comments(data), "comments_truncated": False}
 
     def _sync_is_public(self, issue: str) -> bool | None:
-        """Read the issue's URL, then the visibility of the repository in it."""
+        """None when it is not known."""
         try:
             # Asked for even when `issue` is a URL: only GitHub's answer says where a transferred issue is now.
             url = str(_view(issue, "url").get("url") or "")
@@ -1093,8 +1093,8 @@ def _names(logins: list[str], target: str) -> bool:
     return target.strip().lower() in (login.strip().lower() for login in logins)
 
 
-def _comments(data: dict[str, Any], *, with_url: bool = False) -> list[dict[str, Any]]:
-    """`gh`'s comment list, reduced to the fields the canonical shape carries, with each `url` if asked for.
+def _comments(data: dict[str, Any]) -> list[dict[str, Any]]:
+    """`gh`'s comment list, reduced to the fields the canonical shape carries.
 
     A shape this cannot read fails the read rather than shortening it — an entry that is not a comment
     object here, and via `_read_list` a `comments` field that is not a list at all — the refusal jira's
@@ -1114,7 +1114,7 @@ def _comments(data: dict[str, Any], *, with_url: bool = False) -> list[dict[str,
         thread.append(
             {
                 "id": str(comment.get("id") or ""),
-                **({"url": str(comment.get("url") or "")} if with_url else {}),
+                "url": str(comment.get("url") or ""),
                 "author": _login(comment.get("author"), index),
                 "created": str(comment.get("createdAt") or ""),
                 "edited": edited if isinstance(edited, bool) else None,
@@ -1622,9 +1622,10 @@ def _gh(args: list[str]) -> str:
             "check CLAUDE_PROJECT_DIR and the .shipyard/ layers it points at."
         )
     given = None
-    if args[-2:-1] == ["--body"] and len(args[-1].encode(errors="replace")) > ARGUMENT_BYTES:
-        args, given = [*args[:-2], "--body-file", "-"], args[-1]
     try:
+        # Not `errors="replace"`: text that stdin cannot take has to fail here, before `gh` runs.
+        if args[-2:-1] == ["--body"] and len(args[-1].encode()) > ARGUMENT_BYTES:
+            args, given = [*args[:-2], "--body-file", "-"], args[-1]
         # The timeout bounds a `gh` that never returns and with it the worker thread the verb offloaded;
         # DEVNULL because a child inherits the stdin carrying this server's JSON-RPC frames and would eat one.
         proc = subprocess.run(
@@ -1643,6 +1644,10 @@ def _gh(args: list[str]) -> str:
         if exc.errno in NOT_STARTED:
             raise _not_started(f"gh could not be started: {exc.strerror}.") from None
         raise
+    except UnicodeDecodeError:  # a `ValueError` too, but one that only a `gh` that ran can cause
+        raise TrackerError(
+            f"gh {_shown(args)} ran, but what it printed is not UTF-8 text, so what it did is not known."
+        ) from None
     except ValueError as exc:  # an argument that no process can take, such as one with a NUL character
         raise _not_started(f"gh could not be started: {exc}.") from None
     except subprocess.TimeoutExpired:

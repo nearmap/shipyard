@@ -506,3 +506,50 @@ def test_a_damaged_note_of_who_settled_a_decision_says_nothing_and_stops_nothing
     assert run_state.decided_by(scratch / "PROJ-1") == {}
     server.run_state("PROJ-1", {"decisions": [{"decision": "a queue", "why": "load", "by": "person"}]})
     assert run_state.decided_by(scratch / "PROJ-1") == {("a queue", "load"): "person"}
+
+
+def _left_by(repo: str | None, directory: Path) -> dict[str, bytes]:
+    """What a run of `repo` left: its state, who settled its decision, and its draft."""
+    state: dict[str, object] = {"workflow": "spec", "resume_command": "/sy:spec 5", "next": "x", "goal": "theirs"}
+    state |= {"decisions": [{"decision": "d", "why": "w"}], **({"repo": repo} if repo else {})}
+    texts = {
+        run_state.FILENAME: json.dumps(state),
+        run_state.DECIDED_BY: json.dumps([{"decision": "d", "why": "w", "by": "person"}]),
+        run_state.DRAFT: "# Theirs",
+    }
+    for name, text in texts.items():
+        (directory / name).write_text(text, encoding="utf-8")
+    return {name: text.encode() for name, text in texts.items()}
+
+
+def test_a_set_aside_that_stopped_half_way_is_finished_by_the_next_write(scratch, checkout, monkeypatch):
+    left = _left_by("other", config.scratch_dir("5"))
+    rename, fields = Path.rename, {"workflow": "spec", "resume_command": "/sy:spec 5", "next": "go"}
+
+    def fails_at_the_state(path: Path, to: Path) -> Path:
+        if path.name == run_state.FILENAME:
+            raise OSError(28, "No space left on device")
+        return rename(path, to)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "rename", fails_at_the_state)
+        with pytest.raises(OSError, match="No space"):
+            server.run_state("5", fields)
+    assert server.run_state("5")["state"] is None, "it is still theirs"
+
+    done = server.run_state("5", fields)
+
+    assert [name.rpartition("Z-")[2] for name in done["set_aside"]] == [run_state.FILENAME]
+    kept = {path.name.rpartition("Z-")[2]: path.read_bytes() for path in config.scratch_dir("5").glob("of-other-*")}
+    assert kept == left, "nothing of theirs is lost"
+    state = server.run_state("5")["state"]
+    assert "goal" not in state and "decisions" not in state
+
+
+@pytest.mark.parametrize("repo", [None, "ours"])
+def test_a_state_of_this_repository_or_of_none_is_merged_and_nothing_is_moved(scratch, checkout, repo):
+    left = _left_by(config.repo_name() if repo else None, config.scratch_dir("5"))
+    assert "set_aside" not in server.run_state("5", {"next": "go"})
+    state = server.run_state("5")["state"]
+    assert (state["goal"], state["repo"]) == ("theirs", config.repo_name())
+    assert (config.scratch_dir("5") / run_state.DRAFT).read_bytes() == left[run_state.DRAFT]

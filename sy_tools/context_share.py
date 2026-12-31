@@ -11,7 +11,7 @@ folder: the next share looks for that comment first. `record_save` does the post
 from __future__ import annotations
 
 import bisect
-from collections.abc import Awaitable, Callable, Generator, Iterable, Mapping
+from collections.abc import AsyncGenerator, Awaitable, Callable, Iterable, Mapping
 import contextlib
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -28,17 +28,22 @@ from pydantic import BaseModel
 
 from . import config, record_save, records, session_versions, working_context
 from .atomic import atomic_write
-from .state_lock import locked
+from .cleaning import Places, shareable
+from .run_state import DRAFT
+from .state_lock import StillHeld, waiting
 from .tracker import TrackerAdapter
 
 KIND = "context"
 FOLDER = "contexts"
 NOTES = "shared-context.json"
-DRAFT = "plan-draft.md"
+LOCK_WAIT = 5.0
+"""How long one note waits for another session's, in seconds."""
 MANY_COMMENTS = 40
 """From here on the answer warns: a reader that sees only a ticket's newest comments may soon miss the context."""
 TRIES = 3
 """How often one share starts again because another save took its version."""
+ADDED = ("ruled_out", "findings", "questions")
+"""The lists that the agent gives."""
 _PLACEHOLDER = "0" * 40
 """Stands for the draft's id while the text is checked: no tracker gives a longer one."""
 
@@ -51,11 +56,14 @@ class Save(BaseModel):
 
     write: str
     state: str
-    """A hash of the state files and the draft it was made from: not of what the agent added, which it words anew."""
+    """A hash of what it was made from: the state files, the draft and the measured work. Not of what the agent added,
+    which it words anew."""
     content: str
     """A hash of all that it says."""
     awaited: bool = True
     """Whether nobody has seen yet that it stands."""
+    comment: str = ""
+    """Its comment's id as a read gives it, once one showed it. A comment that was cut has this and no `write`."""
 
 
 class Attached(BaseModel):
@@ -76,6 +84,8 @@ class Answered(BaseModel):
 class Notes(BaseModel):
     """What `shared-context.json` holds for one ticket."""
 
+    on: str = ""
+    """The tracker's own reference, in the folder of another way to write the ticket: every note stands under that."""
     saves: list[Save] = []
     draft: Attached | None = None
     public: bool = False
@@ -88,6 +98,17 @@ class Notes(BaseModel):
         """The `write` of every context shared from this machine."""
         return {save.write for save in self.saves}
 
+    def drop(self, write: str) -> None:
+        self.saves = [save for save in self.saves if save.write != write]
+
+    def change(self, write: str, **fields: Any) -> None:
+        """Set `fields` of the save `write`."""
+        self.saves = [save.model_copy(update=fields) if save.write == write else save for save in self.saves]
+
+    def own(self, comment: object, write: str | None) -> bool:
+        """Whether the context in `comment`, whose data names `write`, was shared from this machine."""
+        return write in self.writes or str(comment) in {save.comment for save in self.saves if save.comment}
+
 
 def notes(on: str) -> Notes:
     """The notes on the ticket `on`, the tracker's own reference. A file that cannot be read notes nothing."""
@@ -98,14 +119,22 @@ def notes(on: str) -> Notes:
         return Notes()
 
 
-@contextlib.contextmanager
-def noting(on: str) -> Generator[Notes]:
-    """The notes under their lock, saved when the block ends. Raises `OSError` or `ConfigError`."""
+@contextlib.asynccontextmanager
+async def noting(on: str) -> AsyncGenerator[Notes]:
+    """The notes under their lock, saved when the block ends. Raises `ConfigError`, or `OSError`, also for a lock that
+    another session holds for more than `LOCK_WAIT`."""
     path = config.scratch_dir(on) / NOTES
-    with locked(path):
+    async with waiting(path.with_name(f"{path.name}.lock"), LOCK_WAIT):
         held = notes(on)
         yield held
         atomic_write(path, held.model_dump_json(indent=1))
+
+
+async def note(on: str, change: Callable[[Notes], None]) -> None:
+    """Make `change` to the notes where that can be done: what it notes is worth less than the caller's own answer."""
+    with contextlib.suppress(OSError, config.ConfigError):
+        async with noting(on) as held:
+            change(held)
 
 
 # --- What the readers use too ----------------------------------------------------------------------------------------
@@ -117,9 +146,11 @@ def one_line(value: object, limit: int = 300) -> str:
 
 
 def said(exc: Exception) -> str:
-    """What an error says, when it was written to be shown, else its type."""
-    shown = isinstance(exc, ToolError | config.ConfigError | ValueError)
-    return one_line(exc).rstrip(".") if shown else type(exc).__name__
+    """What an error says, when it was written to be shown, else its type. Not what a save's caller should do."""
+    if isinstance(exc, record_save.NotSaved):
+        return one_line(exc.what, records.LONG).rstrip(".")
+    shown = isinstance(exc, ToolError | config.ConfigError | ValueError | StillHeld)
+    return one_line(exc, records.LONG).rstrip(".") if shown else type(exc).__name__
 
 
 def after_the_last_plan(comments: Iterable[Mapping[str, Any]], moment: datetime | None) -> bool:
@@ -218,7 +249,7 @@ class _Share:
         self, adapter: TrackerAdapter, issue: str, clean: record_save.Clean, finish: record_save.Finish
     ) -> None:
         self._adapter, self._issue, self._clean, self._finish = adapter, issue, clean, finish
-        self._places = working_context.Places()
+        self._places = Places()
         self._kept: Path | None = None
         self._unsure = False
         """Whether a comment of this share, from now or from an earlier try, may stand without being seen."""
@@ -237,7 +268,8 @@ class _Share:
         if not self._issue:
             raise _Ended("this run has no ticket", "Type it again once the run has one.")
         made = await to_thread.run_sync(self._made, workflow, added)
-        self._unsure = _awaited(notes(self._issue), made)
+        # No read has said yet what the tracker calls this ticket, but an earlier one here may have.
+        self._unsure = _awaited(notes(notes(self._issue).on or self._issue), made)
         try:
             await check()
         except Exception as exc:
@@ -258,22 +290,27 @@ class _Share:
             raise _Ended(str(exc), "Type it again once the run has saved its state.") from None
         except (ValueError, config.ConfigError) as exc:
             raise _Ended(said(exc), "Mend that, then type it again.") from None
+        measured = working_context.measure(source.state) if source.is_ship else None
         projection = working_context.project(
             source,
             self._issue,
             scrub=self._scrub,
             places=places,
-            measured=working_context.measure(source.state) if source.is_ship else None,
+            measured=measured,
             ruled_out=ruled_out,
             findings=findings,
             questions=questions,
         )
         self._places = places
-        draft = self._draft(directory / DRAFT)
+        # A draft says nothing of its repository: only a run state of this one beside it does.
+        ours = source.earlier is not None or not source.is_ship
+        draft = self._draft(directory / DRAFT) if ours else None
         copied = draft.digest if draft else ""
         content = json.dumps([projection.fields, projection.sources], sort_keys=True)
         self._keep(directory / FOLDER, projection)
-        return _Made(projection, draft, _hash(source.digest, copied), _hash(content, copied))
+        # A ship's commits go on while its state file stands still.
+        state = _hash(source.digest, copied, json.dumps(measured, sort_keys=True))
+        return _Made(projection, draft, state, _hash(content, copied))
 
     def _scrub(self, text: str) -> str:
         return self._clean(text, "")
@@ -284,7 +321,7 @@ class _Share:
             text = path.read_text(encoding="utf-8", errors="replace")
         except OSError:
             return None
-        copy, cleaned = working_context.shareable(text, scrub=self._scrub, places=self._places)
+        copy, cleaned = shareable(text, scrub=self._scrub, places=self._places)
         return _Copy(copy, cleaned, written) if copy.strip() else None
 
     def _keep(self, folder: Path, projection: working_context.Projection) -> None:
@@ -304,9 +341,10 @@ class _Share:
         except Exception as exc:
             raise _Ended(f"the ticket cannot be read, so nothing was posted now: {said(exc)}") from None
         on, comments = thread["issue"], thread["comments"]
+        if on != self._issue and notes(self._issue).on != on:
+            await note(self._issue, lambda held: setattr(held, "on", on))
         if public:
-            with contextlib.suppress(OSError, config.ConfigError), noting(on) as held:
-                held.public = True
+            await note(on, lambda held: setattr(held, "public", True))
         held = notes(on)
         self._unsure = _awaited(held, made)
         if thread["comments_truncated"]:
@@ -324,16 +362,20 @@ class _Share:
     ) -> dict[str, Any] | None:
         """The answer of an earlier share that says the same, posting it when it never arrived; else None."""
         on, base = thread["issue"], standing.version if standing else 0
+        there = {str(comment["id"]) for comment in thread["comments"]}
         for save in reversed(held.saves):
             if save.content != made.content if not save.awaited else save.state != made.state:
                 continue
+            if save.comment and save.comment not in there:
+                continue  # it was read here before, and this read was not cut: somebody deleted it
             was = record_save.earlier(self._adapter, thread, save.write)
             read = records.parse(was.body) if was else None
             record = read.record if read else None
+            older = [_OLDER] if save.content != made.content else []
             if was and was.stands:
                 self._unsure = True
                 saved = await self._save(on, made.given(standing), made.projection.human, save.write)
-                return self._shared(made, thread, saved, record, again=True, body=was.body)
+                return self._shared(made, thread, saved, record, warnings=older, again=True, body=was.body)
             if record is None or record.version != base + 1:
                 continue
             await self._allowed(may)
@@ -343,22 +385,24 @@ class _Share:
             body = _body(record)
             given = {**made.given(standing), "fields": body.model_dump(by_alias=True)}
             saved = await self._save(on, given, records.context_human(body), save.write)
-            return self._shared(made, thread, saved, record)
+            return self._shared(made, thread, saved, record, warnings=older)
         return None
 
     def _still_clean(self, record: records.Record) -> bool:
         """Whether nothing in a text from before is a credential or a private place that this machine knows of now."""
 
-        def clean(value: object) -> bool:
+        def clean(value: object, places: Places) -> bool:
             if isinstance(value, Mapping):
-                return all(map(clean, value.values()))
+                return all(clean(inner, places) for inner in value.values())
             if isinstance(value, list):
-                return all(map(clean, value))
+                return all(clean(inner, places) for inner in value)
             if not isinstance(value, str):
                 return True
-            return working_context.shareable(value, scrub=self._scrub, places=self._places)[0].strip() == value.strip()
+            return shareable(value, scrub=self._scrub, places=places)[0].strip() == value.strip()
 
-        return clean(record.model_dump(by_alias=True, include={"body", "sources"}))
+        held = record.model_dump(by_alias=True, include={"body", "sources"})
+        branch = (held["body"]["ship"] or {}).pop("branch", None)
+        return clean(held, self._places) and clean(branch, self._places.for_branch)
 
     async def _allowed(self, may: bool) -> None:
         if may or (public := await self._adapter.is_public(self._issue)) is False:
@@ -386,10 +430,10 @@ class _Share:
             raise _Ended(f"its text cannot be posted: {said(exc)}") from None
         fields = record.body.model_dump(by_alias=True)
         try:
-            with noting(on) as held:
+            async with noting(on) as held:
                 for save in held.saves:
                     save.awaited = False  # it is found by its text or given up: this share says something else
-                held.saves = [save for save in held.saves if save.write != write]
+                held.drop(write)
                 held.saves.append(Save(write=write, state=made.state, content=made.content))
         except (OSError, config.ConfigError) as exc:
             raise _Ended(f"the note that comes before a post could not be written: {said(exc)}") from None
@@ -399,17 +443,14 @@ class _Share:
                 attached = await self._attached(copy, name, on)
             except Exception as exc:  # the context is worth sharing without it
                 warnings.append(f"The plan's draft is not attached: {said(exc)}.")
-                with contextlib.suppress(OSError, config.ConfigError), noting(on) as held:
-                    for save in held.saves:
-                        save.content = "" if save.write == write else save.content  # the next share still has it to add
+                await note(on, lambda held: held.change(write, content=""))  # the next share still has it to add
         fields["draft"] = {"id": attached.id, "filename": attached.filename} if attached else None
         record = _with_body(record, fields)
         try:
             saved = await self._save(on, {**given, "fields": fields}, human, write)
         except (_Ended, record_save.Stale):
             if not self._unsure:
-                with contextlib.suppress(OSError, config.ConfigError), noting(on) as held:
-                    held.saves = [save for save in held.saves if save.write != write]
+                await note(on, lambda held: held.drop(write))
             raise
         if shortened:
             warnings.append(f"Left out, as the comment was too long: {' and '.join(shortened)}.")
@@ -459,8 +500,7 @@ class _Share:
         path.write_text(copy.text, encoding="utf-8")
         evidence = await self._adapter.attach_artifact(self._issue, path)
         made = Attached(text=copy.digest, id=evidence["id"], filename=name, by_link=bool(evidence.get("by_link")))
-        with contextlib.suppress(OSError, config.ConfigError), noting(on) as held:
-            held.draft = made
+        await note(on, lambda held: setattr(held, "draft", made))
         return made
 
     async def _save(self, on: str, given: dict[str, Any], human: str, write: str) -> dict[str, Any]:
@@ -471,20 +511,15 @@ class _Share:
                 self._adapter, self._issue, request, clean=self._clean, finish=self._finish, write=write
             )
         except record_save.NotKnown as exc:
-            raise _Ended(_told(exc)) from None
+            raise _Ended(said(exc)) from None
         except record_save.NotSaved as exc:
             self._unsure = before
             if isinstance(exc, record_save.Stale):
                 raise
-            raise _Ended(_told(exc)) from None
-        if saved["state"] != "unconfirmed":
-            self._seen(on, write)
+            raise _Ended(said(exc)) from None
+        if "read_id" in saved:
+            await note(on, lambda held: held.change(write, awaited=False, comment=saved["read_id"]))
         return saved
-
-    def _seen(self, on: str, write: str) -> None:
-        with contextlib.suppress(OSError, config.ConfigError), noting(on) as held:
-            for save in held.saves:
-                save.awaited = save.awaited and save.write != write
 
     def _shared(
         self,
@@ -499,17 +534,19 @@ class _Share:
         body: str = "",
     ) -> dict[str, Any]:
         """The answer when a comment stands. `body` is its text, for one whose `record` cannot be read."""
-        held, cleaned, warned = notes(thread["issue"]), made.projection.cleaned, [*warnings, *_state_warnings(saved)]
+        held, cleaned, warned = notes(thread["issue"]), made.projection.cleaned, [*_state_warnings(saved), *warnings]
         written = {str(comment["id"]): comment for comment in thread["comments"]}
         for replaced in record.replaces if record else []:
             comment = written.get(replaced.comment)
-            if comment and replaced.comment not in held.opened and _write(comment) not in held.writes:
+            if comment and replaced.comment not in held.opened and not held.own(replaced.comment, _write(comment)):
                 who = f"{records.shown(comment['author'])} (comment {records.shown(comment['id'])})"
                 warned.append(f"It replaces v{replaced.version} by {who}, which was never opened here.")
         if record and (draft := _body(record).draft):
             cleaned += made.draft.cleaned if made.draft else 0
             if held.draft and held.draft.id == draft.id and held.draft.by_link:
                 warned.append(f"Anybody with the link can open the attached draft, {draft.filename}.")
+        if lost := [name for name in made.projection.left_out if name.partition(".")[0] in ADDED]:
+            warned.append(f"Not posted, as an entry takes no such key or value: {one_line(', '.join(lost))}.")
         count = comments or len(thread["comments"])
         if count >= MANY_COMMENTS:
             warned.append(f"The ticket has {count} comments, and some readers see only the newest 50: send the link.")
@@ -518,12 +555,15 @@ class _Share:
             **({"already_shared": True} if again else {}),
             "version": saved["version"],
             "url": saved["url"],
-            "text": _text(record) if record else body,
+            "text": self._scrub(_text(record) if record else body),
             "cleaned": cleaned,
             "left_out": made.projection.left_out,
             "needs": f"Shipyard {session_versions.plugin_version(config.plugin_root())} or newer",
             **({"warnings": warned} if warned else {}),
         }
+
+
+_OLDER = "It is the text of the earlier try, without what was added or worded anew since. Type it again to post that."
 
 
 def _awaited(held: Notes, made: _Made) -> bool:
@@ -536,26 +576,16 @@ def _write(comment: Mapping[str, Any]) -> str | None:
 
 
 def _state_warnings(saved: Mapping[str, Any]) -> list[str]:
-    if saved["state"] == "unconfirmed":
-        return ["The tracker took the comment, but no read shows it yet. It is not sent a second time."]
-    if saved["state"] == "broken":
-        return ["The comment stands, but its data came back damaged: a colleague has only its text."]
-    warnings = list(saved.get("warnings", []))
-    if saved["state"] == "clash":
+    """The save's warnings, in a share's own words where one asks for something that nobody may be there to do."""
+    others = " ".join(saved.get("others", []))
+    own = {
+        "unconfirmed": "The tracker took the comment, but no read shows it yet. It is not sent a second time.",
+        "broken": "The comment stands, but its data came back damaged: a colleague has only its text.",
         # A plan has to be settled at once. A context does not: the next person opens each one.
-        others = [text.partition(_SETTLE)[0] for text in warnings if _SETTLE in text]
-        named = f"It is not the only v{saved['version']}. {' '.join(others)} A colleague is shown each of them."
-        return [named, *(text for text in warnings if _SETTLE not in text)]
-    return warnings
-
-
-_SETTLE = " None of them is chosen"
-"""Where a clash's own words turn to what somebody has to do about it."""
-
-
-def _told(exc: record_save.NotSaved) -> str:
-    text = str(exc).replace(record_save.AGAIN, "").partition(" The text is kept in ")[0]
-    return one_line(text).rstrip(". ")
+        "clash": f"It is not the only v{saved['version']}. {others} A colleague is shown each of them.",
+    }
+    pairs = zip(saved.get("causes", []), saved.get("warnings", []), strict=True)
+    return list(dict.fromkeys(own.get(cause, text) for cause, text in pairs))
 
 
 def _body(record: records.Record) -> records.ContextBody:

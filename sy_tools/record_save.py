@@ -121,19 +121,25 @@ async def save(
             ready = prepare(request, thread["issue"], clean)
         except records.Faults as exc:
             raise NotSaved(_corrections(exc.each, _old_form(request, thread["comments"], own))) from None
+        if saved := _saved_before(folder, request.digest):
+            found = next((read for read in _records(thread) if read.comment == saved.comment), None)
+            if found:
+                return {**_standing(saved.at, found, thread, folder), "already_saved": True}
         same = [copy for copy in copies if copy.digest == request.digest]
         kept = next((copy for copy in same if _ours(copy, thread["comments"], adapter)), next(iter(same), None))
         # A post that the tracker confirmed is not sent again, even while no read shows it.
         if kept and (kept.posted or _ours(kept, thread["comments"], adapter)):
             return {**_judged(kept, thread, adapter, folder), "already_saved": True}
-        if kept and thread["comments_truncated"]:
+        if (kept or saved) and thread["comments_truncated"]:
             raise NotSaved(
                 "Nothing was posted now, but this save was sent before, and the read of the ticket's comments was cut, "
                 f"so whether it stands is unresolved. Look at the ticket's newest comments. {AGAIN}"
             )
         standing = _base(ready.draft, thread["comments"], own)
-        if kept is None:
-            kept = await _composed(request, ready, thread, standing, clean, finish)
+        # This process may hold a credential by now that it did not hold when the copy was made.
+        if kept is None or clean(kept.body, thread["issue"]) != kept.body:
+            write = kept.write if kept else None
+            kept = await _composed(request, ready, thread, standing, clean, finish, write)
             try:
                 kept.store(folder)
             except OSError as exc:
@@ -169,11 +175,11 @@ def prepare(request: Request, on: str, clean: Clean) -> Ready:
 
 
 async def record_for(
-    draft: records.Draft, on: str, replaces: Iterable[tuple[int, str]], clean: Clean
+    draft: records.Draft, on: str, replaces: Iterable[tuple[int, str]], clean: Clean, write: str | None = None
 ) -> records.Record:
     """The record that `draft` becomes in a save made now, over the `(version, comment)` pairs it `replaces`.
 
-    Raises `records.Faults`.
+    `write` is the id of an earlier try at this same save, if there was one. Raises `records.Faults`.
     """
     person = await to_thread.run_sync(_git_user)
     # `Claude` is a session's own git identity, and a record names a person or nobody.
@@ -181,7 +187,7 @@ async def record_for(
     return records.new_record(
         draft,
         on=on,
-        write=uuid.uuid4().hex,
+        write=write or uuid.uuid4().hex,
         program=session_versions.plugin_version(config.plugin_root()),
         for_=person if named else None,
         approved_at=datetime.now(UTC).isoformat(timespec="seconds"),
@@ -215,7 +221,8 @@ async def _read(adapter: TrackerAdapter, issue: str, kind: records.Kind | None) 
     if thread["comments_truncated"] and kind and kind.versioned:
         raise NotSaved(
             "Nothing was posted: the read of the ticket's comments was cut, so which version is the newest is "
-            f"unresolved. {AGAIN}"
+            f"unresolved. {AGAIN} If the person has looked at the ticket and names its newest version, you can save "
+            f"the next one without the data. {_by_hand(kind, kind.title.format(version='<N>', name='<id>'))}"
         )
     return thread
 
@@ -257,7 +264,7 @@ async def _locked(folder: Path, since: int) -> AsyncGenerator[bool]:
         handle = (folder / ".lock").open("a+")
     except OSError as exc:
         raise NotSaved(f"Nothing was posted: the ticket's lock file could not be opened. {exc}") from None
-    with handle:
+    try:
         waited = False
         until = time.monotonic() + LOCK_WAIT
         while True:
@@ -280,28 +287,71 @@ async def _locked(folder: Path, since: int) -> AsyncGenerator[bool]:
             # A save that ended between the read and the lock was not waited for, and the read missed its comment.
             yield waited or (ended.isdigit() and int(ended) >= since)
         finally:
-            handle.truncate(0)
-            handle.write(str(time.time_ns()))
+            # On a full disk the save's own answer counts, and this time does not.
+            with contextlib.suppress(OSError):
+                handle.truncate(0)
+                handle.write(str(time.time_ns()))
+                handle.flush()
+    finally:
+        with contextlib.suppress(OSError):
+            handle.close()
 
 
 def _copies(folder: Path) -> list[_Kept]:
     copies = []
     for path in sorted(folder.glob("*.json")):
         try:
-            copies.append(_Kept(**json.loads(path.read_text(encoding="utf-8"))))
+            copy = _Kept(**json.loads(path.read_text(encoding="utf-8")))
         except (OSError, ValueError, TypeError):  # not a copy this version can read: never a reason to stop
             continue
+        texts = (copy.write, copy.kind, copy.digest, copy.body)
+        if all(isinstance(text, str) for text in texts) and _answered(copy.posted) and records.parse(copy.body):
+            copies.append(copy)
     return copies
 
 
+def _answered(posted: object) -> bool:
+    """Whether a file's `posted` is what a tracker answers to a post, or null."""
+    return posted is None or (isinstance(posted, dict) and {"comment_id", "url"} <= posted.keys())
+
+
+@dataclass(frozen=True)
+class _Saved:
+    """What stays of a copy whose comment stood alone and whole: enough to know the same call again, and no text."""
+
+    digest: str
+    comment: str
+    """The comment's id as a read gives it."""
+    at: dict[str, Any]
+    """What the tracker answered to the post."""
+
+    def store(self, folder: Path) -> None:
+        with contextlib.suppress(OSError):
+            (folder / "saved").mkdir(exist_ok=True)
+            atomic_write(folder / "saved" / f"{self.digest}.json", json.dumps(asdict(self)))
+
+
+def _saved_before(folder: Path, digest: str) -> _Saved | None:
+    """What an earlier save of this same call left, when it was confirmed."""
+    try:
+        saved = _Saved(**json.loads((folder / "saved" / f"{digest}.json").read_text(encoding="utf-8")))
+    except (OSError, ValueError, TypeError):
+        return None
+    return saved if saved.at and _answered(saved.at) else None
+
+
 def _ours(kept: _Kept, comments: list[dict[str, Any]], adapter: TrackerAdapter) -> list[dict[str, Any]]:
-    """The comments that are this save: under its heading, with its `write`, or with a cut-off part of its text."""
+    """The comments that are this save: under its heading, with its `write`, or with a cut-off part of its text.
+
+    The heading alone is no such part, as anybody can post that.
+    """
     whole = adapter.as_read(kept.body).strip()
     heading = whole.partition("\n")[0]
     ours = []
     for comment in comments:
         text = str(comment["body"]).replace("\r\n", "\n").strip()
-        if text.partition("\n")[0] == heading and (kept.write in text or whole.startswith(text)):
+        first, below, _ = text.partition("\n")
+        if first == heading and (kept.write in text or (below and whole.startswith(text))):
             ours.append(comment)
     return ours
 
@@ -345,7 +395,15 @@ def _old_form(request: Request, comments: list[dict[str, Any]], own: set[str]) -
     heading = kind.heading(*mark) if mark else ""
     if not kind.match(heading):
         heading = kind.title.format(version="<N>", name="<id>")
-    return f"If you cannot give the fields, post without `record`, with `{heading}` as the first line of `human`."
+    return f"If you cannot give the fields, save it without the data. {_by_hand(kind, heading)}"
+
+
+def _by_hand(kind: records.Kind, heading: str) -> str:
+    # Without a record the next step has the text alone, so each field has to stand in it.
+    return (
+        f"Put every field into `agent_detail`: {kind.by_hand}. Then post without `record`, with `{heading}` as the "
+        "first line of `human`."
+    )
 
 
 def _corrections(faults: list[str], offer: str = "") -> str:
@@ -363,10 +421,11 @@ async def _composed(
     standing: records.Standing | None,
     clean: Clean,
     finish: Finish,
+    write: str | None,
 ) -> _Kept:
     replaces = [(standing.version, comment["id"]) for comment in standing.comments] if standing else []
     try:
-        record = await record_for(ready.draft, thread["issue"], replaces, clean)
+        record = await record_for(ready.draft, thread["issue"], replaces, clean, write)
         finished = finish(record, ready.human, ready.agent_detail)
     except records.Faults as exc:
         raise NotSaved(_corrections(exc.each)) from None
@@ -405,35 +464,73 @@ def _judged(kept: _Kept, thread: dict[str, Any], adapter: TrackerAdapter, folder
     """What the thread says of this save. The copy goes only when the comment stands alone and whole."""
     ours = _ours(kept, thread["comments"], adapter)
     ids = {comment["id"] for comment in ours}
-    found = next((read for read in records.index(thread["comments"], thread["issue"]) if read.comment in ids), None)
-    written = records.parse(kept.body)
-    assert written is not None  # `finish` read it before it was kept
+    found = next((read for read in _records(thread) if read.comment in ids), None)
     at = kept.posted or {"id": thread["issue"], "comment_id": ours[0]["id"], "url": ours[0]["url"]}
-    version = {"version": written.version} if written.version else {"name": written.name}
-    state, warnings = "checked", []
     if found is None:
-        state = "unconfirmed"
+        written = records.parse(kept.body)
+        assert written is not None  # `finish` read it before it was kept
         why = f"reading it back failed: {thread['failed']}" if "failed" in thread else "no read shows it yet"
-        warnings.append(
+        warning = (
             f"The tracker took the comment ({at['comment_id']}), but {why}. Make the same call again before you go on: "
             f"it looks again and posts nothing twice. If it never shows, look at {at['url']}; if it is gone there, "
             f"delete {kept.path(folder)} and make the call again."
         )
-    elif found.state == "clash":
-        state = "clash"
-        warnings.append(f"{found.warning}. Yours is comment {found.comment}. Tell the person before you go on.")
-    elif found.state != "checked":
-        state = "broken"
-        again = f"with `base_version: {written.version}`" if written.version else "with a word changed"
-        warnings.append(
-            f"The comment stands, but its data does not count: {found.warning}. The next step works from its text, so "
-            f"read that. If it is not whole, save it again {again}. The text you gave is kept in {kept.path(folder)}."
-        )
-    else:
+        return _answer(at, written, "unconfirmed", [warning], thread)
+    if found.state == "checked":
+        _Saved(kept.digest, found.comment, at).store(folder)
         kept.path(folder).unlink(missing_ok=True)
-        if found.warning:
-            warnings.append(f"The comment was {found.warning}.")
-    newest = records.highest(thread["comments"], kept.kind)
-    if written.version and newest and newest.version > written.version:
-        warnings.append(f"v{newest.version} stands above it by now: read that before you go on.")
-    return {**at, "kind": kept.kind, **version, "state": state, **({"warnings": warnings} if warnings else {})}
+    return _standing(at, found, thread, folder, kept)
+
+
+def _records(thread: dict[str, Any]) -> list[records.Found]:
+    return records.index(thread["comments"], thread["issue"])
+
+
+def _standing(
+    at: dict[str, Any], found: records.Found, thread: dict[str, Any], folder: Path, kept: _Kept | None = None
+) -> dict[str, Any]:
+    """The answer for a save whose comment a read shows as `found`, with its copy where one is still kept."""
+    if found.state == "clash":
+        warning = f"{found.warning}. Yours is comment {found.comment}. Tell the person before you go on."
+        return _answer(at, found, "clash", [warning], thread)
+    if found.state != "checked":
+        again = f"with `base_version: {found.version}`" if found.version else "with a word changed"
+        why = found.warning or "it was cut above its data, or text was added below it"
+        where = f" The text you gave is kept in {kept.path(folder)}." if kept else ""
+        warning = (
+            f"The comment stands, but its data does not count: {why}. The next step works from its text, so read that. "
+            f"If it is not whole, save it again {again}.{where}"
+        )
+        return _answer(at, found, "broken", [warning], thread)
+    warnings = [f"The comment was {found.warning}."] if found.warning else []
+    unseen = _unseen(found, thread, folder)
+    return _answer(at, found, "clash" if unseen else "checked", unseen + warnings, thread)
+
+
+def _unseen(found: records.Found, thread: dict[str, Any], folder: Path) -> list[str]:
+    """What to say of each other save of this version that the tracker took from this machine and no read shows."""
+    if found.version is None:
+        return []
+    shown = {read.write for read in _records(thread)}
+    said = []
+    for copy in _copies(folder):
+        other = records.parse(copy.body)
+        if not copy.posted or copy.write in shown or other is None or other.kind != found.kind:
+            continue
+        if other.version == found.version:
+            said.append(
+                f"This machine saved another v{found.version} before, comment {copy.posted['comment_id']}, and no read "
+                f"shows it yet. None of them is chosen: when {copy.posted['url']} shows it, agree on one, then save "
+                f"the next version on it. If it is gone there, delete {copy.path(folder)}."
+            )
+    return said
+
+
+def _answer(
+    at: dict[str, Any], found: records.Found, state: str, warnings: list[str], thread: dict[str, Any]
+) -> dict[str, Any]:
+    version = {"version": found.version} if found.version else {"name": found.name}
+    newest = records.highest(thread["comments"], found.kind)
+    if found.version and newest and newest.version > found.version:
+        warnings = [*warnings, f"v{newest.version} stands above it by now: read that before you go on."]
+    return {**at, "kind": found.kind, **version, "state": state, **({"warnings": warnings} if warnings else {})}

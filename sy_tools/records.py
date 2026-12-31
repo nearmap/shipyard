@@ -498,6 +498,8 @@ class Kind:
     """The field that holds the record's name."""
     form: int = 1
     """The newest form this Shipyard knows. It rises when an older one could no longer read the body right."""
+    by_hand: str = "each on a labelled line of its own"
+    """How the fields stand in `agent_detail` when the comment is posted without a record."""
     versioned: bool = False
     approvable: bool = False
     needs_detail: bool = False
@@ -540,6 +542,11 @@ KINDS: dict[str, Kind] = {
             lines=_spec_lines,
             closing=_spec_closing,
             faults=_spec_faults,
+            by_hand="one bullet for each of `plan base: PLAN_BASE_SHA <sha>`, `resolves bail`, `carried fixes`, "
+            "`standards exceptions`, `docs requiring updates`, `visual-debug obligations`, `pre-gate checkpoint` and, "
+            "where they apply, `reviewer orientation` and `reference`; then the `verification obligations` and `tests "
+            "and acceptance criteria`; last, each its own paragraph, `Approach: <approach>`, `/sy:ship <task>` and "
+            "`START <model> / BUILD <model> / GATE <model> / effort <tier>`",
             versioned=True,
             approvable=True,
             needs_detail=True,
@@ -552,6 +559,7 @@ KINDS: dict[str, Kind] = {
             loose=re.compile(r"#{1,6}[ \t]+Bail to spec\b"),
             printed=_bail_printed,
             faults=_bail_faults,
+            by_hand="a fenced YAML block, `bail:` with every field of the form under its own name",
             name_field="id",
         ),
     )

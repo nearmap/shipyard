@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+import errno
 import json
 import os
 from pathlib import Path
@@ -232,6 +233,35 @@ async def test_the_old_form_is_offered_for_faults_in_the_fields_and_never_on_a_s
     assert ("post without `record`" in message) is ("v4" not in ending and "`base_version: 4`" not in ending)
 
 
+LABELS = (
+    "plan base: PLAN_BASE_SHA",
+    "resolves bail",
+    "carried fixes",
+    "standards exceptions",
+    "docs requiring updates",
+    "visual-debug obligations",
+    "pre-gate checkpoint",
+    "reviewer orientation",
+    "reference",
+    "verification obligations",
+    "tests and acceptance criteria",
+    "Approach: ",
+    "/sy:ship <task>",
+    "START <model> / BUILD <model> / GATE <model> / effort <tier>",
+)
+"""What the next step looks for in a plan without data."""
+
+
+@both_flavours
+async def test_the_offer_to_go_on_without_a_record_says_where_each_field_goes(held):
+    issue = await ticket_at(held, 4)
+    message = await refused(issue, spec(4, colour="red"))
+    assert "Put every field into `agent_detail`: " in message
+    assert [label for label in LABELS if f"`{label}" not in message] == [], message
+    message = await refused(issue, bail(colour="red"))
+    assert "into `agent_detail`: a fenced YAML block, `bail:` with every field" in message, message
+
+
 @both_flavours
 async def test_a_thread_that_cannot_be_read_is_unresolved_and_nothing_is_posted(held):
     issue = await ticket_at(held, 4)
@@ -261,6 +291,23 @@ async def test_a_cut_thread_refuses_a_plan_and_still_takes_a_bail(held, monkeypa
     await refused(issue, bail(), "Other words.")
     message = await refused(issue, bail(), "Other words.")
     assert "this save was sent before" in message and len(await bodies(held, issue)) == 2
+
+
+@both_flavours
+async def test_a_plan_on_a_ticket_whose_thread_never_comes_whole_has_a_way_on(held, monkeypatch):
+    issue = await ticket_at(held, 4)
+    read = {**await held.read_comments(issue), "comments_truncated": True}
+
+    async def cut(issue: str) -> dict:
+        return read
+
+    monkeypatch.setattr(held, "read_comments", cut)
+
+    message = await refused(issue, spec(4))
+
+    assert "If the person has looked at the ticket and names its newest version" in message, message
+    assert "`plan base: PLAN_BASE_SHA <sha>`" in message, message
+    assert message.endswith("post without `record`, with `# Execution Plan v<N>` as the first line of `human`.")
 
 
 # ---- AC4: two writers at one version -------------------------------------------------------------------------------
@@ -412,6 +459,135 @@ async def test_a_save_that_never_gets_the_lock_is_refused_and_leaves_the_event_l
     assert (await save(issue, spec(4)))["state"] == "checked"
 
 
+class FullDisk:
+    """A file handle whose changes no longer fit on the disk."""
+
+    def __init__(self, handle: Any) -> None:
+        self._handle = handle
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._handle, name)
+
+    def truncate(self, size: int) -> None:
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    def close(self) -> None:
+        self._handle.close()
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+
+@both_flavours
+async def test_a_disk_that_fills_up_at_the_end_of_a_save_hides_neither_an_id_nor_the_kept_text(held, monkeypatch):
+    issue = await ticket_at(held, 4)
+    real = Path.open
+    lock = lambda path, *args, **more: (  # noqa: E731
+        FullDisk(real(path, *args, **more)) if path.name == ".lock" else real(path, *args, **more)
+    )
+    monkeypatch.setattr(Path, "open", lock)
+
+    held.fail_post()
+    message = await refused(issue, spec(4))
+
+    assert message.startswith("It is not known whether") and "The text is kept in " in message, message
+    saved = await save(issue, bail())
+    assert saved["state"] == "checked" and saved["comment_id"], saved
+
+
+@both_flavours
+async def test_the_same_call_after_a_confirmed_save_answers_with_it_and_posts_nothing(held, tmp_path):
+    issue = await ticket_at(held, 4)
+    for record in (spec(4), bail()):
+        first = await save(issue, record)
+        again = await save(issue, record)
+        assert again == {**first, "already_saved": True, "scrub": again["scrub"]}
+    assert len(await bodies(held, issue)) == 3 and copies(tmp_path) == []
+    left = [path.read_text(encoding="utf-8") for path in tmp_path.rglob("records/saved/*")]
+    assert len(left) == 2 and HUMAN not in "".join(left), "no text of a saved comment stays on disk"
+
+
+@both_flavours
+async def test_the_same_call_says_what_became_of_the_comment_since_it_was_saved(held, monkeypatch):
+    issue = await ticket_at(held, 4)
+    await save(issue, spec(4))
+    await held.as_user("Second Person").post_comment(issue, old_plan(6))
+    (first,) = await ids(held, issue, "First Person")
+
+    (above,) = (await save(issue, spec(4)))["warnings"]
+    held.edit_comment(issue, first, _cut_block((await bodies(held, issue))[1]))
+    cut = await save(issue, spec(4))
+
+    assert above == "v6 stands above it by now: read that before you go on."
+    assert (cut["state"], cut["already_saved"]) == ("broken", True) and "damaged or cut" in cut["warnings"][0], cut
+    whole = held.read_comments
+
+    async def without_it(issue: str) -> dict:
+        read = await whole(issue)
+        return {**read, "comments": [c for c in read["comments"] if c["id"] != first]}
+
+    monkeypatch.setattr(held, "read_comments", without_it)
+    assert "The newest spec on the ticket is v6" in await refused(issue, spec(4)), "one that is gone counts no more"
+
+
+@both_flavours
+async def test_the_same_call_is_not_sent_again_when_a_cut_read_misses_the_comment_it_saved(held, monkeypatch):
+    issue = await ticket_at(held, 4)
+    read = {**await held.read_comments(issue), "comments_truncated": True}
+    await save(issue, bail())
+
+    async def cut(issue: str) -> dict:
+        return read
+
+    with monkeypatch.context() as patch:
+        patch.setattr(held, "read_comments", cut)
+        message = await refused(issue, bail())
+
+    assert "this save was sent before" in message and "unresolved" in message, message
+    assert len(await bodies(held, issue)) == 2
+
+
+@both_flavours
+async def test_a_credential_that_came_after_the_copy_was_made_is_out_of_the_second_try(held, monkeypatch):
+    issue = await ticket_at(held, 4)
+    human = "It opens with hunter2hunter2."
+    held.fail_post()
+    await refused(issue, spec(4), human)
+    monkeypatch.setenv("SY_TEST_TOKEN", "hunter2hunter2")
+
+    saved = await save(issue, spec(4), human)
+
+    assert saved["state"] == "checked" and saved["scrub"]["scrubbed_vars"] == ["SY_TEST_TOKEN"], saved
+    assert "hunter2hunter2" not in (await bodies(held, issue))[-1]
+
+
+@both_flavours
+async def test_a_colleagues_comment_with_the_heading_alone_is_not_taken_for_a_lost_save(held):
+    issue = await ticket_at(held, 4)
+    held.fail_post()
+    await refused(issue, bail())
+    await held.as_user("Second Person").post_comment(issue, f"# Bail to spec — {BAIL_ID}")
+
+    saved = await save(issue, bail())
+
+    assert saved["state"] == "checked" and "already_saved" not in saved, saved
+
+
+@both_flavours
+@pytest.mark.parametrize("damage", [{"body": None}, {"body": "no record"}, {"posted": {}}, {"write": 7}], ids=str)
+async def test_a_damaged_copy_stops_no_save(held, tmp_path, damage):
+    issue = await ticket_at(held, 4)
+    held.fail_post()
+    await refused(issue, bail())
+    (copy,) = copies(tmp_path)
+    copy.write_text(json.dumps(json.loads(copy.read_text(encoding="utf-8")) | damage), encoding="utf-8")
+
+    for record in (spec(4), bail()):
+        saved = await save(issue, record)
+        assert saved["state"] == "checked", saved
+        (left,) = [p for p in tmp_path.rglob("records/saved/*.json") if saved["comment_id"] in p.read_text("utf-8")]
+        left.write_text(json.dumps(json.loads(left.read_text(encoding="utf-8")) | {"at": None}), encoding="utf-8")
+    assert "already_saved" not in await save(issue, bail())
+
+
 @both_flavours
 @pytest.mark.parametrize("record", [spec(4), bail()], ids=["spec", "bail"])
 @pytest.mark.parametrize("arrived", [True, False], ids=["it had arrived", "it had not"])
@@ -504,6 +680,25 @@ async def test_a_comment_that_does_not_show_yet_is_unconfirmed_and_is_not_posted
 
 
 @both_flavours
+async def test_another_save_of_this_version_that_was_posted_and_does_not_show_yet_is_named_as_a_clash(held, tmp_path):
+    issue = await ticket_at(held, 4)
+    held.delay_comment(50)
+    first = await save(issue, spec(4))
+    held.clear_faults()
+    assert first["state"] == "unconfirmed"
+
+    for _ in range(2):  # the second time from what the confirmed save left
+        second = await save(issue, spec(4), "Other words.")
+        assert second["state"] == "clash" and second["comment_id"] != first["comment_id"], second
+        (copy,) = copies(tmp_path)
+        for part in (f"comment {first['comment_id']}, ", first["url"], "None of them is chosen", str(copy)):
+            assert part in second["warnings"][0], second
+    assert (await save(issue, bail()))["state"] == "checked", "a bail has no version to clash at"
+    copy.unlink()
+    assert (await save(issue, spec(4), "Other words."))["state"] == "checked"
+
+
+@both_flavours
 async def test_a_read_back_that_fails_is_unconfirmed_and_says_why(held, monkeypatch):
     issue = await ticket_at(held, 4)
     held.before_post(lambda: held.fail_reads())
@@ -546,6 +741,16 @@ async def test_a_comment_the_tracker_cut_is_broken_and_its_whole_text_stays_on_d
         assert DETAIL in json.loads(copy.read_text())["body"]
     assert len(await bodies(held, issue)) == 2
     assert record["kind"] == "bail" or "`base_version: 5`" in saved["warnings"][0]
+
+
+@both_flavours
+async def test_a_comment_that_was_cut_above_its_data_says_so(held):
+    issue = await ticket_at(held, 4)
+    held.cut_comment(60)
+    held.lose_reply()
+    await refused(issue, bail())
+    saved = await save(issue, bail())
+    assert saved["state"] == "broken" and "does not count: it was cut above its data, or " in saved["warnings"][0]
 
 
 # ---- AC6: one ticket's spellings, a project's key in a variable, and damage ----------------------------------------

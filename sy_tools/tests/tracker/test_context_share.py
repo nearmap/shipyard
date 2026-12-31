@@ -1007,10 +1007,10 @@ async def test_a_long_thread_asks_for_the_link_to_be_sent(people):
 async def test_post_comment_names_only_the_kinds_that_it_saves(people):
     async with mcp.Client(server.mcp) as client:
         (tool,) = [tool for tool in (await client.list_tools()).tools if tool.name == "post-comment"]
-    kinds = "spec, bail, run, spike, mvp-brief, mvp-ledger, mvp-reference, mvp-manifest"
+    kinds = "spec, bail, run, spike, mvp-brief, mvp-ledger, mvp-reference, mvp-manifest, plan"
     assert f"`kind` is one of {kinds}, and" in json.dumps(tool.input_schema)
     with pytest.raises(server.ToolError, match=rf"^kind: must be one of {kinds}$"):
-        await server.record_check(record={"kind": "plan"})
+        await server.record_check(record={"kind": "roadmap"})
 
 
 @both_flavours

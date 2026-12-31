@@ -26,7 +26,7 @@ import uuid
 import anyio
 from anyio import to_thread
 
-from . import config, records, session_versions
+from . import config, plan_record, records, session_versions
 from .atomic import atomic_write
 from .tracker import TrackerError
 
@@ -274,13 +274,16 @@ def prepare(request: Request, on: str, clean: Clean, refuse: Refuse = nothing) -
     """What the caller gave for a record of the ticket `on`, scrubbed and checked. Raises `records.Faults`."""
     kind, mark, human = request.kind, records.mark_of(request.record), request.human
     faults = refuse(request)
+    if kind and kind.name == plan_record.KIND:
+        record, human, wrong = plan_record.checked(request.record, human, on, lambda text: clean(text, on))
+        request, faults = request._replace(record=record), faults + wrong
     if kind and mark:
         try:
             # Before the scrub: a credential that is a part of the ticket's reference would change this line's id.
             human = records.without_heading(human, kind.name, *mark)
         except ValueError as exc:
             faults.append(str(exc))
-    if not human.strip():
+    if not human.strip() and not (kind and kind.speaks):
         faults.append("human: is empty, and a person reads this part")
     if kind and kind.needs_detail and not request.agent_detail.strip():
         faults.append(f"agent_detail: is empty, and the next step needs more than the fields of a {kind.name}")
@@ -566,12 +569,20 @@ def _stale(kind: str, base: object, standing: records.Standing | None, own: set[
         for comment in standing.comments
     )
     stands = f"The newest {kind} on the ticket is v{standing.version} ({listed}), and {gave}."
+    said = f" and `checkpoint: {standing.version + 1}` in the plan file" if records.KINDS[kind].numbered else ""
     if any(comment["id"] in own for comment in standing.comments):
         return (
             f"{stands} It is your own earlier save from this machine, which was not confirmed. If its text is right, "
-            f"nothing is left to do. To change it, save again with `base_version: {standing.version}`."
+            f"nothing is left to do. To change it, save again with `base_version: {standing.version}`{said}."
         )
-    return f"{stands} Read it, then save on it with `base_version: {standing.version}`."
+    return f"{stands} Read it, then save on it with `base_version: {standing.version}`{said}."
+
+
+def without_data(request: Request) -> str:
+    """How to post a record that is too long with its data, for a kind that may go without; else empty."""
+    if request.kind is None or request.kind.large is None:
+        return ""
+    return _by_hand("If it cannot be shorter, save it without the data.", request.kind, records.mark_of(request.record))
 
 
 def _old_form(request: Request, comments: list[dict[str, Any]], own: set[str]) -> str:
@@ -628,6 +639,7 @@ async def _composed(
         # The entry that releases a hold must never be stuck, so a ledger that is too long may go without its data.
         stuck = finished.leaks or (finished.too_long and records.KINDS[record.kind].carries)
         offer = _old_form(request, thread["comments"], set()) if stuck else ""
+        offer = offer or (without_data(request) if finished.too_long else "")
         raise NotSaved(_corrections(finished.faults, offer))
     return _Kept(record.write, record.kind, call, finished.body)
 

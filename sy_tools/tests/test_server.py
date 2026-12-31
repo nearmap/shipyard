@@ -52,6 +52,7 @@ TOOL_NAMES = {
     "memory_remove",
     "report_problem",
     "memory_search",
+    "plan_data",
     "plan_file",
     "post-comment",
     "post-log",
@@ -640,7 +641,7 @@ async def test_record_check_with_a_kind_alone_gives_every_field_of_its_form(kind
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("record", [{}, {"kind": "plan"}, {"kind": ["spec"]}])
+@pytest.mark.parametrize("record", [{}, {"kind": "roadmap"}, {"kind": ["spec"]}])
 async def test_record_check_names_the_kinds_for_one_it_does_not_know(record):
     with pytest.raises(server.ToolError, match=r"spec.*bail"):
         await server.record_check(record)

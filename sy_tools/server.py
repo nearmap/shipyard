@@ -55,6 +55,7 @@ from . import (
     context_share,
     dispatch_check,
     memory,
+    plan_record,
     problems,
     record_save,
     records,
@@ -478,7 +479,9 @@ async def post_comment(
     _refuse_other_tools_kind(record, human, "post-comment")
     if record is not None:
         _required(issue=issue)
-        return await _post_record(tracker.adapter(), issue, record_save.Request(record, human, agent_detail))
+        given, unread = plan_record.with_plan(record, issue)
+        request = record_save.Request(given, human, agent_detail)
+        return await _post_record(tracker.adapter(), issue, request, lambda _: unread)
     _required(issue=issue, human=human, agent_detail=agent_detail)
     (human, agent_detail), scrub = _scrub_texts(human, agent_detail)
     body = _two_part("human", human, agent_detail)
@@ -582,8 +585,8 @@ def _finished(
         lambda: _validate_body_size(
             body,
             adapter.body_limit,
-            is_plan=kind.versioned,
-            remedy=f"{twice}Shorten `human` or a field.",
+            is_plan=kind.versioned and not kind.large,
+            remedy=kind.large or f"{twice}Shorten `human` or a field.",
         ),
     )
     for check in checks:
@@ -623,9 +626,11 @@ async def record_check(
             raise ToolError(str(exc)) from None
     scrub, on, on_pr = _Scrub(), issue.strip() or "<task>", record.get("kind") == "pr"
     adapter: record_save.Store = pr_records.Store() if on_pr else tracker.adapter()
-    refuse = pr_records.faults if on_pr else record_save.nothing
+    given, unread = plan_record.with_plan(record, issue)
+    refuse = pr_records.faults if on_pr else lambda _: unread
+    request = record_save.Request(given, human, agent_detail)
     try:
-        ready = record_save.prepare(record_save.Request(record, human, agent_detail), on, scrub.clean, refuse)
+        ready = record_save.prepare(request, on, scrub.clean, refuse)
         base = ready.draft.base_version
         made = await record_save.record_for(
             ready.draft, on, [(base, "(named when posted)")] if base else [], scrub.clean
@@ -634,9 +639,10 @@ async def record_check(
     except records.Faults as exc:
         return {"valid": False, "errors": exc.each + _spared_later(scrub, issue), "scrub": scrub.report()}
     told = records.advice(ready.draft) + ([pr_records.MAY_LEAVE_OUT] if on_pr else [])
+    way_out = record_save.without_data(request) if finished.too_long else ""
     checked = {
         "valid": not finished.faults,
-        "errors": finished.faults,
+        "errors": [*finished.faults, *([way_out] if way_out else [])],
         "length": len(finished.body),
         "limit": adapter.body_limit,
         **({"warnings": told} if told else {}),
@@ -1198,6 +1204,19 @@ async def plan_file(issue: IssueId) -> dict[str, Any]:
         result |= about
         warnings += said
     return result | ({"warnings": warnings} if warnings else {})
+
+
+@tool("plan_data", writes=False)
+async def plan_data(issue: IssueId) -> dict[str, Any]:
+    """Write the plan file that an Epic's newest `# Current plan` was posted from, so that a re-plan starts from it.
+
+    With `path` null nothing was written: do what `do` says.
+    """
+    _required(issue=issue)
+    try:
+        return await plan_record.write_newest(tracker.adapter(), issue)
+    except (config.ConfigError, OSError) as exc:
+        raise ToolError(f"the plan of {issue} could not be written to a file: {exc}") from None
 
 
 def _plans(read: dict[str, Any]) -> tuple[list[dict[str, Any]], list[tuple[str, int, dict[str, Any]]]]:

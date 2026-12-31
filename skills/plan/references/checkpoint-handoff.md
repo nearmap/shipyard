@@ -6,7 +6,7 @@ The body holds the North Star, constraints, what is out of scope, a link to the 
 
 ## Checkpoint = the whole current plan
 
-With a `Room:` line, first save its answers per `${CLAUDE_PLUGIN_ROOT}/skills/colab/references/planning.md`. Re-entry reads nothing older than the newest, so carry forward everything still true, never point at an earlier one, and shorten it rather than split it when it is over the size limit. `human` opens with `# Current plan (checkpoint <n>, <date>)`, then holds, in short plain lines, after a `/sy:tighten` pass:
+With a `Room:` line, first save its answers per steps 8 and 9 of `room.md`. Re-entry reads nothing older than the newest, so carry forward everything still true, never point at an earlier one, and shorten it rather than split it when it is over the size limit. `human` opens with `# Current plan (checkpoint <n>, <date>)`, then holds, in short plain lines, after a `/sy:tighten` pass:
 
 - what changed and why: what shipped, and what retrospectives, usage and verdicts taught you;
 - the active set, in order (≤ the resolved `plan.max_active_tasks` cap, per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/config-values.md`): key, outcome, kickoff line;

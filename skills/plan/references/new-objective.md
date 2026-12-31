@@ -1,6 +1,6 @@
 # NEW objective procedure
 
-Given a room link, first follow § Plan of `${CLAUDE_PLUGIN_ROOT}/skills/colab/references/planning.md`; it replaces step 2.
+Given a room link, first follow `room.md`; it replaces step 2.
 
 1. Light scope scan.
 2. Interview backwards from destination: objective/why, done-at-the-top, hard constraints, priorities. One shape-changing question at a time, via `AskUserQuestion` (`${CLAUDE_PLUGIN_ROOT}/skills/shared/references/user-interaction.md`).

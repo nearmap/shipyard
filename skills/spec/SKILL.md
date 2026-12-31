@@ -19,7 +19,7 @@ $ARGUMENTS
 
 ## Claim
 
-Before any research, read an existing Task and, unless `done`, claim it without asking: `assign` with `unless_taken: true`, then move a `backlog` one to `ready-to-spec`. On `taken_by`, first ask through `AskUserQuestion`, naming them: stop, or take it over (`assign` without the flag). When its body has a `Room:` line, next follow § Spec of `../colab/references/planning.md`, from this skill's directory.
+Before any research, read an existing Task and, unless `done`, claim it without asking: `assign` with `unless_taken: true`, then move a `backlog` one to `ready-to-spec`. On `taken_by`, first ask through `AskUserQuestion`, naming them: stop, or take it over (`assign` without the flag). When its body has a `Room:` line, next follow `references/room.md`, with `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/room.md`.
 
 ## Resume a draft
 
@@ -59,7 +59,7 @@ When the Task carries a `# MVP reference` comment it was harvested from an `/sy:
 
 ### Revising after a bail
 
-When the Task carries a `# Bail to spec — <id>` comment whose id no plan version's `resolves bail` names (`${CLAUDE_PLUGIN_ROOT}/skills/ship/references/bail-reentry.md` § The bail record), this run writes the next plan version, starting from that record. Do not re-derive why it stopped. Read the record's `agent_detail`, the verdict and `pending_fixes` files it names, and the branch head, and state the bail's reason in one sentence before any research. Scope research to what the record invalidates. Skip the §1 prior-work search, keep the premise check for the bail's own claim, and re-resolve standards only for rules the bail cites. The §3 debate still runs, over the revised decision and seeded with the record. The revised plan's `/sy:ship` half sets `resolves bail: <bail id>` and `carried fixes`, and keeps the bailed run's branch and PR. Its `PLAN_BASE_SHA` is fresh `origin/<default_branch>`. When the record names a `branch`, its ordered changes are a delta on the record's `head_sha`; when it names none, as for a bail before the branch existed, it is a full plan from `PLAN_BASE_SHA`. When the bail turns out not to need a plan change, the revision still names it in `resolves bail`, and its sign-off says why. Its sign-off summary opens with why the ship bailed and what changed.
+When the Task carries a `# Bail to spec — <id>` comment whose id no plan version's `resolves bail` names, this run writes the next plan version, starting from that record. Do not re-derive why it stopped. Read the record's `agent_detail`, the verdict and `pending_fixes` files it names, and the branch head, and state the bail's reason in one sentence before any research. Scope research to what the record invalidates. Skip the §1 prior-work search, keep the premise check for the bail's own claim, and re-resolve standards only for rules the bail cites. The §3 debate still runs, over the revised decision and seeded with the record. The revised plan's `/sy:ship` half sets `resolves bail: <bail id>` and `carried fixes`, and keeps the bailed run's branch and PR. Its `PLAN_BASE_SHA` is fresh `origin/<default_branch>`. When the record names a `branch`, its ordered changes are a delta on the record's `head_sha`; when it names none, as for a bail before the branch existed, it is a full plan from `PLAN_BASE_SHA`. When the bail turns out not to need a plan change, the revision still names it in `resolves bail`, and its sign-off says why. Its sign-off summary opens with why the ship bailed and what changed.
 
 ## 3. Resolve standards and deep research
 

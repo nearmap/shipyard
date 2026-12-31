@@ -8,6 +8,7 @@ from typing import Any
 
 import pytest
 
+from sy_tools import server
 from sy_tools.pr import comment
 
 SESSION = "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
@@ -67,6 +68,20 @@ def test_a_top_level_post_appends_the_marker_as_the_last_line(gh):
     assert call["body"] == f"Looks good.\n\n<!-- shipyard:agent session={SESSION} -->", call["body"]
     marker = comment.MARKER_RE.search(call["body"])
     assert marker is not None and marker["session"] == SESSION, "readers anchor on the last line"
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("anyio_backend", ["asyncio"])
+async def test_the_marker_stands_below_the_half_for_an_agent_and_without_it_the_half_reads_back(gh, monkeypatch):
+    monkeypatch.setattr(server.config, "adapter_map", dict)
+    await server.pr_comment(PR, "Both checks pass.", SESSION, agent_detail="REVIEWED_SHA: abc")
+    (body,) = [call["body"] for call in gh[0] if "body" in call]
+    marker = comment.MARKER_RE.search(body)
+    assert marker is not None and marker["session"] == SESSION
+    with pytest.raises(server.ToolError):
+        server._agent_half(body)
+    # The empty line above the marker goes with it: what is left ends as the tool wrote it.
+    assert server._agent_half(comment.MARKER_RE.sub("", body).rstrip() + "\n") == "REVIEWED_SHA: abc"
 
 
 def test_a_reply_to_a_comment_on_another_pull_request_is_refused_before_any_post(gh):

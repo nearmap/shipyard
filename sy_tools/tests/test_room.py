@@ -1438,8 +1438,8 @@ def test_a_settled_answer_that_waits_on_the_driver_keeps_its_words(shed: Room) -
 
 def test_a_question_with_nobody_to_ask_says_that_it_needs_an_owner(shed: Room) -> None:
     printed = shed.turn("P1", change("Q1", owner=None, affects=[], notes=[{"who": "P2", "words": "Not mine"}]))
-    assert shed.doc("room/derived")["items"]["Q1"]["why"] == "it needs an owner, or somebody in `affects`"
-    says = 'Q1 "Where the list lives": open; it needs an owner, or somebody in `affects`\n'
+    assert shed.doc("room/derived")["items"]["Q1"]["why"] == "it needs an owner, or somebody whom it affects"
+    says = 'Q1 "Where the list lives": open; it needs an owner, or somebody whom it affects\n'
     assert says in printed and says in shed.run("check", shed.work / shed.read())[1]
     assert "can decide now" not in printed
 

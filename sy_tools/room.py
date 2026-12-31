@@ -714,7 +714,7 @@ def why(store: Store, ref: str) -> str:
         nobody = "Everybody needed said no to it, or who brought it did and nobody else said yes"
         return "; ".join([nobody, *objections(store, ref)])
     if kind == "question" and not needed(store, ref):
-        return "it needs an owner, or somebody in `affects`"
+        return "it needs an owner, or somebody whom it affects"
     ready = [part for part in ([ref] if kind == "answer" else store.parts(ref)) if holds(store, part)]
     return goal_holds_back(store, ready[0]) if now in ("open", "proposed") and ready else ""
 

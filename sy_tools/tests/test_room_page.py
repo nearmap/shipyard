@@ -199,12 +199,12 @@ def test_what_an_item_says_to_agents_stands_apart_from_what_the_page_says():
 
 
 def test_a_question_that_nobody_can_answer_gives_the_reason_of_the_room():
-    why = "it needs an owner, or somebody in `affects`"
+    why = "it needs an owner, or somebody whom it affects"
     derived = {"state": "open", "waits_on": ["driver"], "owner": None, "why": why}
     start, opened = run(store({"Q1": {"kind": "question", "title": "Where?"}}, {"Q1": derived}), ("go", "Q1"))
-    reason = "Waits on Ana: it needs an owner, or somebody in <code>affects</code>."
+    reason = f"Waits on Ana: {why}."
     assert re.findall(r'<div class="callout"><p>(.*?)</p></div>', opened["panel"]) == [reason]
-    assert "<small>Open it needs an owner, or somebody in `affects`</small>" in re.sub(
+    assert "<small>Open it needs an owner, or somebody whom it affects</small>" in re.sub(
         r"<span[^>]*>|</span>", "", start["view"]
     )
 

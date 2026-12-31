@@ -99,10 +99,10 @@ const from = (say, x) => list(derived(x)[say]).length > 0 && `${say === 'no' ? '
 function state(x) {
   if (x.removed) return 'removed';
   if (x.kind !== 'goal') return derived(x).state || x.status || '';
-  const states = all('aim').map(state), proposed = states.filter(now => now === 'proposed').length;
-  if (states.length && states.every(now => now === 'left out')) return 'every aim is left out';
-  if (store.main.goal_agreed == null || !states.length) return 'not agreed yet';
-  return proposed ? `agreed, ${plural(proposed, 'aim')} still proposed` : 'agreed';
+  const aims = all('aim'), proposed = aims.filter(aim => state(aim) === 'proposed'), needed = [...new Set(proposed.flatMap(waitsOn))];
+  if (aims.length && aims.every(aim => state(aim) === 'left out')) return 'every aim is left out';
+  if (store.main.goal_agreed == null || !aims.length) return `not agreed yet${needed.length ? `: waits on ${present(needed)}` : ''}`;
+  return proposed.length ? `the goal is agreed. ${plural(proposed.length, 'new aim')} ${proposed.length === 1 ? 'waits' : 'wait'} for a yes.` : 'agreed';
 }
 const agreedAnswer = question => answersOf(question).find(a => state(a) === 'agreed');
 /* A question has the marks of its agreed answer, and the people who had not said yes to it. */
@@ -131,8 +131,9 @@ function voices(x) {
       out.push({ ...said, line: `${name} said ${say}${stands ? '' : ` to earlier words${asked.includes(who) ? ', asked again' : ''}`}.` });
     }
     if (decided && drove(who)) {
-      const { decided: rev, decided_by: by } = derived(root), stands = decided.rev === rev && who === by, unsaid = stands ? without(x) : list(decided.for);
-      out.push({ ...decided, decision: true, line: `${unsaid.length ? `${names(unsaid)} had not said yes. ` : ''}${name} decided${decided.to === 'agreed' ? '' : `: ${decided.to}`}.${stands ? '' : ' This no longer holds.'}` });
+      const now = derived(root), stands = decided.rev === now.decided && who === now.decided_by, unsaid = without(x);
+      const what = decided.to === 'agreed' ? 'this' : `“${decided.to}”`, over = x.removed ? 'before it was removed' : now.decided != null ? 'before, and a later decision replaced it' : 'for older words, so it no longer counts';
+      out.push({ ...decided, decision: true, line: stands ? `${unsaid.length ? `${names(unsaid)} had not said yes. ` : ''}${name} decided${decided.to === 'agreed' ? '' : `: ${decided.to}`}.` : `${name} decided ${what} ${over}.` });
     }
     if (Array.isArray(data.kept) && drove(who)) out.push(...data.kept.filter(kept => known(kept)?.ref === x.id).map(kept => ({ ...kept, line: `${name} kept it as it is.` })));
   }
@@ -204,13 +205,13 @@ const PANELS = {
     serves(x), cards('Work that uses it', epicsUsing(x.id))],
   answer: x => [x.cost && html`<div class="callout cost"><b>What it costs</b>${prose(x.cost)}</div>`,
     cards('It answers', linked(parent(x.id))), cards('What speaks for it', linked(x.for)), cards('What speaks against it', linked(x.against), 'against'), usedBy(x)],
-  fact: x => [x.source && html`<h3>Source</h3>${prose(x.source)}`, usedBy(x)],
+  fact: x => [x.source && html`<h3>Source</h3>${prose(x.source)}`, usedBy(x), cards('Steps that need it', naming('step', 'needs', x.id))],
   axiom: usedBy,
   epic: x => [x.result && html`<h3>Done when</h3>${prose(x.result)}`, html`<h3>Owner</h3><p>${ownerOf(x)}</p>`,
     cards('Next', nextStep(x)), cards('Steps', stepsOf(x.id)), cards('Uses work from', epicsBefore(x).map(item)), serves(x), rests(x),
     x.tracker && html`<h3>In the tracker</h3><p>${rich(x.tracker)}</p>`],
   step: x => [prose(x.goal), x.done_when && html`<h3>Done when</h3>${prose(x.done_when)}`,
-    cards('First finish', linked(x.needs)), cards('Then this can start', naming('step', 'needs', x.id)), cards('Part of', linked(parent(x.id))), rests(x)],
+    cards('First finish', linked(x.needs).filter(need => need.kind === 'step')), cards('Facts it needs', linked(x.needs).filter(need => need.kind === 'fact')), cards('Then this can start', naming('step', 'needs', x.id)), cards('Part of', linked(parent(x.id))), rests(x)],
   word: () => '',
   later: x => [serves(x), rests(x)],
 };
@@ -253,24 +254,40 @@ function aimCard(x) {
 const leftOut = x => html`<div class="left">${card(x)}${why(x) && html`<p>${rich(why(x))}</p>`}${voices(x).filter(v => v.decision || v.say === 'no').map(quote)}</div>`;
 const change = entry => html`<blockquote><b>${nameOf(entry.who)}</b> <span class="muted">${day(entry.on)}</span><p>${rich(entry.did)}</p>${list(entry.changed).length > 0 && html`<p class="muted">Changed: ${refLinks(list(entry.changed))}</p>`}</blockquote>`;
 
+const onSomebody = () => [...items.values()].filter(x => !x.removed && waitsOn(x).length).sort(byRef);
+
 function waiting() {
-  const on = [...items.values()].filter(x => !x.removed && waitsOn(x).length).sort(byRef);
+  const on = onSomebody();
   return [...new Set(on.flatMap(waitsOn))].sort().map(key => {
     const found = on.filter(x => waitsOn(x).includes(key));
     return fold(`waits-${key}`, `${present([key])}: ${found.length}`, html`<div class="cards">${found.map(x => card(x, because(x)))}</div>`, found.length < 5);
   });
 }
 
+const aimed = epic => linked(epic.serves).some(aim => !aim.removed && state(aim) !== 'left out');
+const readyEpics = () => all('epic', e => state(e) === 'ready' && aimed(e));
+
 function pickUp() {
-  const aimed = e => linked(e.serves).some(aim => !aim.removed && state(aim) !== 'left out');
   const groups = [
-    ['Ready to start: ask the owner', all('epic', e => state(e) === 'ready' && aimed(e)), ownerAndNext],
+    ['Ready to start: ask the owner', readyEpics(), ownerAndNext],
     ['Epics that need an owner', all('epic', e => state(e) === 'pencilled' && aimed(e))],
-    ['Questions that need an owner', all('question', q => !derived(q).owner && state(q) !== 'agreed')],
+    ['Questions that need an owner', all('question', q => !derived(q).owner && state(q) !== 'agreed'), q => q.owner ? ownerOf(q) : 'nobody looks after it yet'],
     ['Facts to find', all('fact', f => state(f) === 'to find')],
   ].filter(([, found]) => found.length);
-  return groups.length ? [html`<p>To take something, give your Claude the link to this page and say “I’ll take ${groups[0][1][0].id}”.</p>`,
+  return groups.length ? [html`<p>To take something, give your Claude the link to this page and say which one.</p>`,
     groups.map(([title, found, note = () => '']) => html`<h4>${title}</h4><div class="cards">${found.map(x => card(x, note(x)))}</div>`)] : html`<p>Nothing is free. Ask the driver who needs help.</p>`;
+}
+
+/* One line for somebody new: what there is to do, each part a link to its section below. */
+function nextLine() {
+  const ready = readyEpics().length, on = onSomebody(), people = [...new Set(on.flatMap(waitsOn))].sort(), changes = new Set(on.flatMap(look)).size;
+  const kind = on.every(x => x.kind === on[0].kind) ? on[0]?.kind : 'item';
+  const found = [
+    ready && ['pickup', `${plural(ready, 'epic')} ${ready === 1 ? 'is' : 'are'} ready`],
+    on.length && ['waits', `${plural(on.length, kind)} ${on.length === 1 ? 'waits' : 'wait'} on ${people.length > 3 ? `${people.length} people` : names(people)}`],
+    changes && ['waits', `${plural(changes, 'change')} to look at`],
+  ].filter(Boolean);
+  return found.length > 0 && html`<p class="next"><b>Next:</b> ${found.map(([section, text], i) => html`${i > 0 && ' · '}<button class="link" data-section="${section}">${text}</button>`)}</p>`;
 }
 
 function whoIsHere() {
@@ -292,7 +309,8 @@ function start() {
   const gaps = list(store.derived?.gaps), [last, ...before] = store.log, held = waiting(), missing = store.main.counts?.items - store.items.length;
   return html`<div class="start">
     ${missing > 0 && html`<p class="notice">${plural(missing, 'item')} of this room could not be shown here.</p>`}
-    <section class="goal"><p>The goal ${tag(item('goal'))}</p><h2 style="--size:${Math.max(20, Math.min(38, Math.round(6400 / item('goal').title.length)))}px">${item('goal').title}</h2>
+    <section class="goal"><p>${!state(item('goal')).startsWith('the goal') && 'The goal '}${tag(item('goal'))}</p><h2 style="--size:${Math.max(20, Math.min(38, Math.round(6400 / item('goal').title.length)))}px">${item('goal').title}</h2>
+      ${nextLine()}
       <p class="muted">The codes: G is an aim, Q a question, E an epic, F a fact. Choose one to read it.</p>
       ${kept.length ? html`<div class="aims">${kept.map(aimCard)}</div>` : html`<p>${out.length ? 'Every aim is left out. The next' : 'No aims yet. The first'} thing to do is to agree what we want to reach.</p>`}
       ${out.length > 0 && fold('out', `Left out of the goal (${out.length})`, out.map(leftOut))}</section>
@@ -301,8 +319,8 @@ function start() {
       <p><button class="link" data-tab="road">See how the epics connect</button></p>` : html`<p>No epics yet.</p>`}</section>
     <div class="two">
       <section><h3>Happening now</h3>${now.length ? html`<div class="cards">${now.map(e => card(e, ownerAndNext(e)))}</div>` : html`<p>No epic is under way.</p>`}
-        <h3>What waits on whom</h3>${held.length ? held : html`<p>Nothing waits on anybody.</p>`}
-        <h3>What can I pick up?</h3>${pickUp()}</section>
+        <h3 id="waits" tabindex="-1">What waits on whom</h3>${held.length ? held : html`<p>Nothing waits on anybody.</p>`}
+        <h3 id="pickup" tabindex="-1">What can I pick up?</h3>${pickUp()}</section>
       <section>${gaps.length > 0 && html`<h3>Gaps in the plan</h3>${bullets(gaps.map(withNames))}`}
         <h3>How this room works</h3>${bullets(RULES)}
         <h3>Who is here</h3><ul>${whoIsHere()}</ul></section>
@@ -405,7 +423,7 @@ const VIEWS = {
 function factGroups() {
   const facts = all('fact').map(fact => ({ fact, uses: answersUsing(fact.id) })).sort((a, b) => b.uses.length - a.uses.length);
   const home = uses => uses.map(a => item(parent(a.id))).find(q => q && !q.removed), under = label => facts.filter(({ uses }) => (home(uses) ? branchOf(home(uses)) : null) === label).map(f => f.fact);
-  return [...branches().map(b => ({ ...b, found: under(b.label) })), { label: 'Not used yet', color: 'var(--edge)', found: under(null) }, { label: 'We take as given', color: 'var(--axiom)', found: all('axiom') }].filter(g => g.found.length);
+  return [...branches().map(b => ({ ...b, found: under(b.label) })), { label: 'Not used by an answer yet', color: 'var(--edge)', found: under(null) }, { label: 'We take as given', color: 'var(--axiom)', found: all('axiom') }].filter(g => g.found.length);
 }
 
 /* ---- layouts: `place` turns measured sizes into positions, `path` draws one edge ---- */
@@ -488,18 +506,18 @@ function put(element, content) {
   element.innerHTML = text;
 }
 
-let camera = { x: 0, y: 0, k: 1 }, positions = null, drawnOn, shown = null;
+let camera = { x: 0, y: 0, k: 1 }, positions = null, graph = null, cut = false, drawnOn, shown = null;
 const viewport = () => $('view').querySelector('.viewport');
 const world = () => $('view').querySelector('.world');
 
-const CANVAS = html`<div class="viewport"><div class="world"><svg class="edges" width="1" height="1"></svg></div><div class="legend"></div>
-  <div class="zoom"><button class="button" data-zoom="1.2" aria-label="Zoom in">+</button><button class="button" data-zoom="0.83" aria-label="Zoom out">−</button><button class="button" data-fit>Fit</button></div></div>`;
+const CANVAS = html`<div class="canvas"><div class="viewport"><div class="world"><svg class="edges" width="1" height="1"></svg></div></div>
+  <div class="foot"><div class="legend"></div><div class="zoom"><button class="button" data-zoom="1.2" aria-label="Zoom in">+</button><button class="button" data-zoom="0.83" aria-label="Zoom out">−</button><button class="button" data-fit>Fit</button></div></div>`;
 
 /* Names only what this drawing holds. */
 function legend({ nodes, edges }) {
   const found = nodes.map(n => item(n.id)).filter(Boolean), kinds = Object.keys(GLYPH).filter(kind => found.some(x => x.kind === kind));
   const dashed = [...new Map(found.filter(unsure).map(x => [x.kind + state(x), x])).values()];
-  return html`<b>Drag to move</b>${kinds.map(kind => html`<span>${icon(kind)}${KINDS[kind]}</span>`)}${dashed.map(x => html`<span>${icon(x.kind, true)}${KINDS[x.kind]}, ${state(x)}</span>`)}${edges.some(e => !e.color) && html`<span><i class="dash"></i>Against</span>`}`;
+  return html`<b>Drag to ${cut ? 'see more' : 'move'}</b>${kinds.map(kind => html`<span>${icon(kind)}${KINDS[kind]}</span>`)}${dashed.map(x => html`<span>${icon(x.kind, true)}${KINDS[x.kind]}, ${state(x)}</span>`)}${edges.some(e => !e.color) && html`<span><i class="dash"></i>Against</span>`}`;
 }
 
 function moveCamera(glide) {
@@ -507,16 +525,18 @@ function moveCamera(glide) {
   world().style.transform = `translate(${camera.x}px,${camera.y}px) scale(${camera.k})`;
 }
 
-const SMALLEST = .66, PAD = 16, FOOT = 58; // below this scale a node cannot be read; the legend stands in the foot
+const SMALLEST = .66, PAD = 16; // below this scale a node cannot be read
 
 /* The box round some nodes, and the scale at which it fits the viewport. */
 function frame(ids) {
   const { clientWidth: width, clientHeight: height } = viewport(), at = ids.map(id => positions[id]).filter(Boolean);
   const left = Math.min(...at.map(p => p.x)), top = Math.min(...at.map(p => p.y)), right = Math.max(...at.map(p => p.x + p.w)), bottom = Math.max(...at.map(p => p.y + p.h));
-  return { width, height, left, top, right, bottom, scale: Math.min((width - 2 * PAD) / (right - left), (height - PAD - FOOT) / (bottom - top)) };
+  const across = (width - 2 * PAD) / (right - left);
+  return { width, height, left, top, right, bottom, across, scale: Math.min(across, (height - 2 * PAD) / (bottom - top)) };
 }
 
-/* Shows some nodes, or else everything. A map too large to read shows the goal with the name, or the nearest node, of each branch. */
+/* Shows some nodes, or else everything. Of a drawing too large to read, a map shows the goal with the name, or the
+   nearest node, of each branch, and columns show as many first ones as can be read. */
 function fit(ids = Object.keys(positions), glide = false, most = 1.1) {
   if (positions.goal && frame(ids).scale < SMALLEST) {
     const parts = branches().map((b, i) => [`branch-${i}`, ...b.questions.map(q => q.id)]), off = id => Math.abs(positions[id].y + positions[id].h / 2);
@@ -524,8 +544,12 @@ function fit(ids = Object.keys(positions), glide = false, most = 1.1) {
     ids = [parts.map(part => part[0]), nearest].map(some => ['goal', ...some]).find(some => frame(some).scale >= SMALLEST);
     if (!ids) [ids, most] = [['goal'], SMALLEST];
   }
-  const { width, height, left, top, right, bottom, scale } = frame(ids), k = Math.min(most, Math.max(SMALLEST, scale));
-  camera = { k, x: Math.max(PAD - left * k, (width - (left + right) * k) / 2), y: Math.max(PAD - top * k, (height - FOOT + PAD - (top + bottom) * k) / 2) };
+  const heads = Object.keys(positions).filter(id => id.startsWith('column-')), tooSmall = heads.length > 0 && frame(ids).scale < SMALLEST;
+  if (tooSmall) ids = heads.map(head => ids.filter(id => positions[id].x <= positions[head].x)).findLast((some, i) => !i || frame(some).across >= SMALLEST);
+  const { width, height, left, top, right, bottom, across, scale } = frame(ids), k = Math.min(most, Math.max(SMALLEST, tooSmall ? Math.min(.9, across) : scale));
+  camera = { k, x: Math.max(PAD - left * k, (width - (left + right) * k) / 2), y: Math.max(PAD - top * k, (height - (top + bottom) * k) / 2) };
+  cut = k > frame(Object.keys(positions)).scale * 1.01;
+  put($('view').querySelector('.legend'), legend(graph));
   moveCamera(glide);
 }
 
@@ -564,9 +588,9 @@ function drawGraph(view, same) {
   const at = view.graph.place(size);
   for (const element of box.querySelectorAll('.node')) element.style.transform = `translate(${at[element.dataset.id].x}px,${at[element.dataset.id].y}px)`;
   put(box.querySelector('.edges'), view.graph.edges.map(e => html`<path data-from="${e.from}" data-to="${e.to}" class="${e.cls}" style="--c:${e.color || 'var(--bad)'}" d="${view.graph.path(e, at)}"/>`));
-  put(viewport().querySelector('.legend'), legend(view.graph));
   positions = at;
-  if (!same) fit();
+  graph = view.graph;
+  if (same) put($('view').querySelector('.legend'), legend(graph)); else fit();
 }
 
 /* Light one node and its neighbours. */
@@ -623,7 +647,7 @@ function reveal(id) {
   if (!element) return;
   if (!box) return element.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   const e = element.getBoundingClientRect();
-  if (e.left >= box.left && e.right <= box.right && e.top >= box.top && e.bottom <= box.bottom - 50) return;
+  if (e.left >= box.left && e.right <= box.right && e.top >= box.top && e.bottom <= box.bottom) return;
   camera.x += box.left + box.width / 2 - (e.left + e.width / 2);
   camera.y += box.top + box.height / 2 - (e.top + e.height / 2);
   moveCamera(true);
@@ -691,6 +715,7 @@ const ACTIONS = {
   close,
   tab: tab => goToTab(tab),
   leftout() { S.folds.out = true; goToTab('start'); $('view').querySelector('[data-fold=out] > summary').focus(); },
+  section(id) { $(id).scrollIntoView(); $(id).focus({ preventScroll: true }); },
   question: id => goToTab('answers', { question: id }),
   reasons: id => goToTab('answers', { question: id, open: small() ? null : S.open }),
   zoom: factor => zoom(+factor, viewport().clientWidth / 2, viewport().clientHeight / 2),
@@ -714,7 +739,7 @@ $('view').addEventListener('wheel', event => {
   camera.y -= event.deltaY;
   moveCamera();
 }, { passive: false });
-$('view').addEventListener('pointerdown', event => { if (positions && !event.button && !event.target.closest('.zoom')) drag = { x: event.clientX, y: event.clientY, from: camera }; });
+$('view').addEventListener('pointerdown', event => { if (positions && !event.button && !event.target.closest('.foot')) drag = { x: event.clientX, y: event.clientY, from: camera }; });
 $('view').addEventListener('pointermove', event => {
   if (!drag || !positions) return;
   const x = event.clientX - drag.x, y = event.clientY - drag.y;

@@ -42,7 +42,7 @@ button{border:0;background:none;padding:0;font:inherit;color:inherit;text-align:
 .kind{display:flex;gap:7px;align-items:flex-start}
 .kind > span,.card > span{min-width:0}
 .ref{font-size:13px;font-weight:700;color:var(--muted)}
-.tag{display:inline-flex;gap:5px;align-items:center;font-size:13px;font-weight:600;color:var(--muted)}
+.tag{overflow-wrap:anywhere;display:inline-flex;gap:5px;align-items:center;font-size:13px;font-weight:600;color:var(--muted)}
 .tag.ok{color:var(--ok)}
 .tag.bad{color:var(--bad)}
 .tag.go{color:var(--accent)}
@@ -86,9 +86,9 @@ blockquote p{margin-top:2px}
 .none{padding:18px}
 .rail{width:236px;flex:none;overflow:auto;padding:12px 10px;background:var(--raised);border-right:1px solid var(--line)}
 .rail h3{margin:14px 8px 4px;font-size:13px;color:var(--muted)}
-.rail button{display:flex;gap:8px;justify-content:space-between;align-items:baseline;width:100%;border-radius:7px;padding:7px 8px;font-size:14px}
+.rail button{display:block;width:100%;border-radius:7px;padding:7px 8px;font-size:14px}
 .rail button[aria-current=true]{background:var(--hover);font-weight:700;box-shadow:inset 3px 0 var(--accent)}
-.rail .tag{flex:none}
+.rail .tag{display:flex}
 .head:empty,.rail:empty,.panel:empty{display:none}
 
 /* the panel */
@@ -109,13 +109,15 @@ blockquote p{margin-top:2px}
 .start{padding:20px clamp(16px,3vw,40px) 60px}
 .start > *{max-width:1240px;margin-inline:auto}
 .start > * + *{margin-top:28px}
-.start h3{font-size:18px;margin-bottom:10px}
+.start h3{scroll-margin-top:12px;font-size:18px;margin-bottom:10px}
 .start h3:not(:first-child){margin-top:22px}
 .start li{max-width:74ch}
 .goal h2{font-size:min(var(--size),max(22px,3.4vw));line-height:1.1;margin:4px 0 18px}
 .notice{background:var(--agent);color:var(--agent-text);padding:10px 14px;border-radius:8px}
 #news.notice{position:fixed;left:50%;bottom:62px;z-index:20;width:max-content;max-width:92vw;transform:translateX(-50%);box-shadow:0 4px 20px #0004}
-.aims{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,290px),1fr));gap:12px}
+.next{margin:0 0 8px;font-size:16px}
+.next .link{display:inline;padding:4px 0}
+.aims{margin-top:16px;display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,290px),1fr));gap:12px}
 .aim{border:1px solid var(--line);border-top:4px solid var(--aim);border-radius:12px;background:var(--card);padding:12px 14px;font-size:14px}
 .aim.done{border-top-color:var(--ok)}
 .aim button{width:100%;font-size:16px;line-height:1.3}
@@ -157,7 +159,8 @@ blockquote p{margin-top:2px}
 .words{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,280px),1fr));gap:12px;padding:16px 18px;align-content:start}
 
 /* the graph */
-.viewport{position:relative;overflow:hidden;cursor:grab;touch-action:none;user-select:none;background:radial-gradient(circle,var(--line) 1px,transparent 1px) 0 0 / 22px 22px}
+.canvas{display:flex;flex-direction:column}
+.viewport{flex:1;min-height:0;position:relative;overflow:hidden;cursor:grab;touch-action:none;user-select:none;background:radial-gradient(circle,var(--line) 1px,transparent 1px) 0 0 / 22px 22px}
 .world{position:absolute;left:0;top:0;transform-origin:0 0}
 .world.glide{transition:transform .35s ease}
 .world .node{position:absolute;left:0;top:0;transition:transform .35s ease,opacity .15s}
@@ -168,8 +171,9 @@ blockquote p{margin-top:2px}
 .lighting .edges path,.lighting .node{opacity:.2}
 .lighting .edges .lit{opacity:1;stroke-width:3.5}
 .lighting .node.lit{opacity:1}
-.zoom{position:absolute;right:12px;bottom:12px;display:flex;gap:6px}
-.legend{position:absolute;left:12px;bottom:12px;display:flex;flex-wrap:wrap;gap:4px 14px;max-width:calc(100% - 210px);padding:7px 11px;font-size:13px;color:var(--muted);background:var(--raised);border:1px solid var(--line);border-radius:8px}
+.foot{display:flex;gap:12px;align-items:center;justify-content:space-between;padding:8px 12px;background:var(--raised);border-top:1px solid var(--line)}
+.zoom{display:flex;flex:none;gap:6px}
+.legend{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:13px;color:var(--muted)}
 .legend span{display:inline-flex;gap:6px;align-items:center}
 .legend b{color:var(--text)}
 .legend .icon{width:14px;height:14px;margin:0}

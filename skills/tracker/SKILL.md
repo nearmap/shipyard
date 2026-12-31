@@ -64,8 +64,9 @@ Core speaks only the contract's canonical verbs, statuses and types. Issue IDs a
 
 ## Durable comment types
 
-- `# Execution Plan vN` — human-readable plan; `N` selects it, and the highest `N` on the item is the plan.
+- `# Execution Plan vN` — the plan, at its highest `N`.
 - `# SEAMS` — oversized-leaf evidence for `/sy:plan`.
+- `# Working context vN` — what a run knew (`share_context`, never `post-comment`); evidence, read with `context_file`.
 - `# Decomposition` — replacement IDs and terminal reason.
 - `# Ship retrospective` — human-readable shipped-vs-plan lessons.
 - `# Claude Code usage` — standalone JSON usage log (`post-log`).

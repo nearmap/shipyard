@@ -1,6 +1,6 @@
 # Recycling a large main-thread context
 
-Shipyard's `context_watch` hook adds a `sy: main-thread context is about <N>k tokens` line when the main thread crosses `context.recycle_tokens`, and again at each `context.band_tokens` step above that, once per session. Act on that line, not your own estimate: only the hook reads real token usage. This applies to every workflow with a `## Recycle` section, which names its boundary, checkpoint and resume command. The checkpoint is the run-state (`run_state`; for `/sy:ship`, `ship-state.yaml`).
+Shipyard's `context_watch` hook adds a `sy: main-thread context is about <N>k tokens` line when the main thread crosses `context.recycle_tokens`, and again at each `context.band_tokens` step above that, once per session. Act on that line, not your own estimate: only the hook reads real token usage. A workflow's `## Recycle` section names its boundary, checkpoint and resume command. The checkpoint is the run-state (`run_state`; for `/sy:ship`, `ship-state.yaml`).
 
 ## Every decision survives a resume
 
@@ -8,7 +8,7 @@ A resume reads only the newest tracker record under a heading, so each such reco
 
 ## After the line: checkpoint before you wait
 
-After that line has appeared, write the workflow's checkpoint at the boundary its Recycle section names. Suggest clearing the session only there.
+After that line, write the checkpoint at that boundary, and suggest clearing the session only there.
 
 ## A pending question is a boundary
 
@@ -18,4 +18,4 @@ Save it in the checkpoint's `pending_question`, with its step and any unposted d
 
 The run-state is the handover: never write a separate handover file. At the boundary, with nothing in flight, say `/clear`, then the resume command.
 
-Before you step away, at any size, run `/sy:afk`.
+Before you step away, at any size, run `/sy:afk`. Its `share`, which only a person types, hands the work to a colleague.

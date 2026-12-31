@@ -19,7 +19,7 @@ $ARGUMENTS
 
 ## Claim
 
-Before any research, read an existing Task and, unless `done`, claim it without asking: `assign` with `unless_taken: true`, then move a `backlog` one to `ready-to-spec`. On `taken_by`, first ask through `AskUserQuestion`, naming them: stop, or take it over (`assign` without the flag). When its body has a `Room:` line, next follow `references/room.md`, with `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/room.md`.
+Before any research, read an existing Task and, unless `done`, claim it without asking: `assign` with `unless_taken: true`, then move a `backlog` one to `ready-to-spec`. On `taken_by`, first ask through `AskUserQuestion`, naming them: stop, or take it over (`assign` without the flag). When a colleague's working context there is newer than this machine's run-state, or no run-state is here, call `context_file` first and ask its question in the same call. When its body has a `Room:` line, next follow `references/room.md`, with `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/room.md`.
 
 ## Resume a draft
 

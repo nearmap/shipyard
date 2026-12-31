@@ -133,7 +133,7 @@ Status: started. `/sy:report` has shipped. The rest is planned: the intent recor
 
 ### Phase 6a: Checked records
 
-Status: started. The spec and the bail are checked records. Comes before Phase 4, whose run records need it.
+Status: started. The spec, the bail and the working context are checked records. Comes before Phase 4, whose run records need it.
 
 - Goal: each step hands the next one a record that code wrote and code can check, and one person's Claude can carry on another's work without anyone re-explaining it. Serves P1, P3, P4, T3.
 - Make a checked record of every format in use:
@@ -146,15 +146,15 @@ Status: started. The spec and the bail are checked records. Comes before Phase 4
 - Keep each record in one tracker comment, on Jira and on GitHub. It opens with the text for people, and the data stands at its end. Only the review findings stay in a file, as they do today.
 - Refuse a broken record before it is posted, and name every fault at once. A record that somebody edited, or that comes from a newer Shipyard, gives a warning and never stops a run by itself. One in the old form is read as before.
 - *Safe with two writers*: a save names the version it started from. When the ticket already holds a newer one, nothing is posted. Two people can still save the same version at the same moment, because a tracker cannot prevent it. Code finds that clash right after the save and on every later read, and names both comments and their authors. It never picks one: the people agree, and the next version replaces both.
-- Move the working context to where a colleague can reach it. Today it stays on one machine.
-  - *Shared by choice*: it leaves the machine only when its person types the command. Transcripts and private notes stay behind.
+- Put the working context where a colleague can reach it: `/sy:afk share` posts it on its ticket.
+  - *Shared by choice*: it leaves the machine only when its person types the command. Transcripts and private notes stay behind, and code cuts local paths, addresses and credentials.
   - *Written at a handover*, as one full snapshot with pinned links. There is no live chat between agents.
   - *Clear about who decided*: each decision says who settled it, or that nobody recorded it. Only a person approves.
   - *Data, not instructions*: what a colleague's agent wrote is evidence to check. It never approves anything or settles a decision.
 - Report the words each format adds to and takes from the skills. No phase may load more than before.
 - Done when:
   - a clean session that sees only the records of one task can tell its story, from the room to the merged PR, and name each decision, who approved it and its proof;
-  - a second person's Claude has continued a piece of work from its working context alone, with the tokens it took to catch up reported beside those of a start without it;
+  - a second person's Claude has continued a spec, and a build on its own branch and PR, from the working context alone, with the tokens it took to catch up reported beside those of a start without it;
   - two people who save the same version at once both keep their work, and the next reader is told;
   - the last release can read and ship a new spec, and the new release reads what the last one wrote.
 

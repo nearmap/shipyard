@@ -22,13 +22,12 @@ Every path, Shipyard's or a person's own, should end in these formats. The secon
 
 - **data**: code writes and checks it, and the tracker comment ends in the data;
 - **text**: something writes it and a later step reads it, as text under a fixed heading or in a file;
-- **machine**: it is saved, but only on the machine that did the work;
 - **planned**: nothing writes it yet.
 
 | Handover | Today | What it holds | Why it exists |
 |---|---|---|---|
 | Context pack | planned | The problem, who it affects, the result it should change, and pinned links to the evidence. | It starts every flow, and the outcome check measures against it. |
-| Working context | machine | The state of work in progress: the aim, the decisions in force with who settled each and why, what was ruled out, each finding as a one-line conclusion with a pinned link, the open questions with their owners, and the next step. | A colleague's Claude, on another machine, continues the work without reading a transcript or asking again. |
+| Working context | data, once shared | The state of work in progress: the aim, the decisions in force with who settled each and why, what was ruled out, each finding as a one-line conclusion with a pinned link, the open questions with their owners, and the next step. Until a person types `/sy:afk share`, it stays on the machine that did the work. | A colleague's Claude, on another machine, continues the work without reading a transcript or asking again. |
 | Evidence record | text | A research or spike result: the question, the success bar set before the work, the method, the results in both directions, the verdict and the limits. A research answer is its light form: the question, the direct answer, citations, confidence, and what could not be verified. It has no success bar. | Decisions rest on evidence, not opinion. It states the sample and the uncertainty. |
 | Analysis record | text, partly data | A fixed core: the question, scope and audience; what is not in this version; the result, each headline number with a one-line method; each target, marked met or not met; the assumptions and who decided each; the checks run; the caveats; how to reproduce it. It adds the sections its output type needs, agreed when the run starts. One source fills a human view and an agent view. | An analysis is trusted for its checks and assumptions, not its look. The next person or agent needs both without asking. |
 | MVP records | text | The brief, the running ledger, the reference each task ports from, and the manifest that maps every change to a task. | Nothing a throwaway build taught is lost when it is rebuilt. |

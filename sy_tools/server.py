@@ -636,7 +636,7 @@ async def record_check(
 @tool("share_context", writes=True)
 async def share_context(
     issue: Annotated[str, Field(description="The run's ticket, as the tracker gave it out; empty when it has none.")],
-    workflow: Annotated[str, Field(description="The skill this session drives, such as `spec`; empty for none.")] = "",
+    workflow: Annotated[str, Field(description="The skill this session drives: `ship` once begun; or empty.")] = "",
     ruled_out: Annotated[list[Any] | None, Field(description="`[{option, why}]`.")] = None,
     findings: Annotated[list[Any] | None, Field(description="`[{text, link}]`.")] = None,
     questions: Annotated[
@@ -649,8 +649,8 @@ async def share_context(
     Call it only when the person's own message is `/sy:afk share` or `/sy:afk share public`. Code takes the rest from
     the state file and cleans it; give the three lists from what you still know, never from a guess.
 
-    It asks nothing and changes no state. On `shared: true`, show the person `text`, `url` and `warnings`. Else say
-    `why`, `next` and `kept` in one line. Then go on with your work.
+    On `shared: true`, show the person `text`, `url` and `warnings`. Else say `why`, `next` and `kept` in one line.
+    Then go on with your work.
     """
     try:
         scrub, adapter = _Scrub(), tracker.adapter()

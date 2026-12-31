@@ -1987,10 +1987,18 @@ def ship_state_update(
     with locked(state):
         loaded = _load_state(state)
         try:
+            if "repo" in fields:
+                here = config.repository()
+                if fields == {"repo": None}:
+                    return {"path": str(state), "set_aside": run_states.disown(state.parent, state.name, loaded)}
+                fields = {**run_states.checked_repo(fields, here), **run_states.stamp(here)}
             written = ship_events.generic_write(loaded, fields)
-        except (ship_events.EventOwnedWrite, ship_events.MalformedField) as exc:
+        except (ValueError, config.ConfigError) as exc:
             raise ToolError(str(exc)) from None
-        atomic_write(state, yaml.safe_dump({**loaded, **written}, sort_keys=False))
+        after = {**loaded, **written}
+        if after.get("worktree") != loaded.get("worktree") and "repo" not in fields:
+            after |= _stamped(after)
+        atomic_write(state, yaml.safe_dump(after, sort_keys=False))
     return {"path": str(state), "fields": list(written)}
 
 
@@ -2025,19 +2033,34 @@ def run_state(
         directory = config.scratch_dir(ticket)
         path = directory / run_states.FILENAME
         with locked(path):
+            here = config.repository()
+            back = run_states.restore(directory, here)
             before = run_states.load(path) if path.is_file() else None
-            whose = run_states.other_repo(before)
-            before = None if whose else before
+            owner, name = run_states.whose(before, here) if before else "ours", (before or {}).get("repo")
+            told = {"note": back} if back else {}
+            if owner != "ours":
+                told = {"note": run_states.way_out(owner, path.name, ticket, here, name)}
             if not fields:
-                note = {"note": f"The state there is of another repository, {whose}: it is not yours."} if whose else {}
-                return {"path": str(path), "state": before, **note}
+                state = None if owner == "other" else before
+                if (state is None or owner == "doubt") and (left := run_states.left_aside(directory, here)):
+                    more = f"Set aside there before, and perhaps of this repository: {', '.join(left)}. Ask the person."
+                    told = {"note": " ".join([*told.values(), more])}
+                return {"path": str(path), "state": state, **told}
+            if before and fields == {"repo": None}:
+                return {"path": str(path), "set_aside": run_states.disown(directory, path.name, before)}
             moved: list[str] = []
             written = run_states.write(directory, ticket, fields, set_aside=moved)
             ack: dict[str, Any] = {"path": str(path), "updated_at": written["updated_at"]}
             if moved:
                 ack["set_aside"] = moved
-                ack["note"] = f"They are of another repository, {whose}. Rename a `plan-draft.md` of your own back."
-            dropped = (before or {}).get("pending_question") if "pending_question" not in fields else None
+                ack["note"] = (
+                    f"They are of another repository, {name}, or of this one before it was renamed or moved: only when "
+                    "the person says so, go on from them. Rename a `plan-draft.md` of your own back."
+                )
+            elif "repo" not in fields:
+                ack |= told
+            kept = "pending_question" in {*fields, *written} or owner == "other"
+            dropped = None if kept else (before or {}).get("pending_question")
             return {**ack, "cleared_question": dropped} if dropped else ack
     except (ValueError, config.ConfigError) as exc:
         raise ToolError(str(exc)) from None
@@ -2179,9 +2202,18 @@ def ship_phase(
     with locked(state):
         loaded = _load_state(state)
         after = {**loaded, **ship_events.phase(loaded, action, phase.strip().upper(), outcome)}
+        after |= {} if loaded.get("repo_id") else _stamped(loaded)
         atomic_write(state, yaml.safe_dump(after, sort_keys=False))
     result = {"path": str(state), "phase_active": after["phase_active"], "illegal": _new_illegal(loaded, after)}
     return result if action == "dispatch" else {**result, "outcome": outcome}
+
+
+def _stamped(state: dict[str, Any]) -> dict[str, str]:
+    """Whose a ship state is, by its worktree: that goes when the run ends, and then only the stamp says it."""
+    try:
+        return run_states.ship_stamp(state)
+    except config.ConfigError:  # git hangs or is gone; a later call can still stamp it
+        return {}
 
 
 def _new_illegal(before: dict[str, Any], after: dict[str, Any]) -> list[str]:

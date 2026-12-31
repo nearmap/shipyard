@@ -15,11 +15,13 @@ from __future__ import annotations
 
 # A hook on bare `python`: stdlib only, hence JSON state and `ship_scalars` over a YAML library.
 from collections.abc import Mapping
+import contextlib
 from datetime import UTC, datetime
 import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 from typing import Any
@@ -43,6 +45,7 @@ ORDER = (
     "workflow",
     "ticket",
     "repo",
+    "repo_id",
     "resume_command",
     "updated_at",
     "goal",
@@ -80,10 +83,110 @@ _SHIP_QUESTION = re.compile(r"^pending_question:\n(?:- | +\S)", re.MULTILINE)
 _TOP_KEY = re.compile(r"([A-Za-z_][\w-]*):(?:\s+(.*))?$")
 
 
-def other_repo(state: Mapping[str, Any] | None) -> str | None:
-    """The repository a run-state was written for, when it is not this one: two can have a ticket of one name."""
-    repo = (state or {}).get("repo")
-    return None if repo in (None, config.repo_name()) else str(repo)
+_MIXED = ":"
+"""The `repo_id` of a state in doubt that was written to: it is nobody's until a person says whose it is."""
+
+
+def stamp(here: config.Repository) -> dict[str, str]:
+    """The fields that name the repository of a state. Release 1.64.0 knows `repo` and drops `repo_id` on a write."""
+    return {"repo": here.name, "repo_id": f"{here.address}:{here.place}"}
+
+
+def whose(state: Mapping[str, Any], here: config.Repository) -> str:
+    """Whether a state belongs to the repository `here`: `ours`, `other`, or `doubt` when its stamp does not tell.
+
+    Every reader and writer of either state file asks this: two repositories can have a ticket and a folder of one name.
+    In doubt a run goes on as in 1.64.0, but nothing of it is shared before a person has said whose it is, as a posted
+    text cannot be taken back.
+    """
+    name, ticket = state.get("repo"), str(state.get("ticket") or state.get("task") or "").strip()
+    address, _, place = str(state.get("repo_id") or "").partition(":")
+    if address and here.address:
+        if address == here.address:
+            return "ours"
+        return "doubt" if place == here.place else "other"  # in the same place its address was changed
+    if place and place == here.place:
+        return "ours"
+    if name is not None and str(name) != here.name:
+        return "other"
+    # Only the name, as 1.64.0 wrote it. It is enough where the ticket's own name says which tracker it is of.
+    return "ours" if name and not state.get("repo_id") and not re.fullmatch(r"#?\d+", ticket) else "doubt"
+
+
+def ship_owner(state: Mapping[str, Any], here: config.Repository) -> str:
+    """As `whose`, for a ship state, where a worktree that is still there says more than a name."""
+    stamped, given = whose(state, here), str(state.get("repo_id") or "")
+    if given and stamped == "ours":  # also when a person has said it, whatever the worktree says
+        return stamped
+    if not (live := ship_stamp(state)):
+        return stamped
+    found = whose({**state, **live}, here)
+    # A run of this repository can have made its worktree where the one of another's run was.
+    return "doubt" if given and found == "ours" and given.partition(":")[2] != here.place else found
+
+
+def ship_stamp(state: Mapping[str, Any]) -> dict[str, str]:
+    """The `stamp` of a ship state by its worktree; {} once that is gone, so that an earlier one stays."""
+    worktree = _worktree(state)
+    return stamp(config.repository(worktree)) if worktree else {}
+
+
+def way_out(owner: str, filename: str, ticket: str, here: config.Repository, name: object = None) -> str:
+    """What to do about the state `filename` that is `other`, of the repository `name`, or in `doubt`."""
+    tool, key = ("ship_state_update", "task") if filename == SHIP_FILENAME else ("run_state", "ticket")
+    call = f"`{tool} {json.dumps({key: ticket, 'fields': {'repo': here.name}}, ensure_ascii=False)}`"
+    if owner == "other":
+        named = f", {name}" if name else ""
+        return (
+            f"{filename} is of another repository{named}: it is not yours. Only when the person says that it is this "
+            f"one, renamed or moved, call {call}."
+        )
+    return (
+        f"Whether {filename} is of this repository is not known: another can have a ticket and a folder of the same "
+        f"name. Ask the person, with its goal and decisions. Yes: call {call}. No: the same with `null`, which sets it "
+        "aside. Until then nothing of it can be shared."
+    )
+
+
+def restore(directory: Path, here: config.Repository) -> str:
+    """Bring this repository's own run state back where another one's run has written; what to tell of it, else empty.
+
+    The other one's is set aside in turn, so of two repositories with a ticket of one name each goes on from its own.
+    """
+    path = directory / FILENAME
+    there = load(path) if path.is_file() else {}
+    if (there and whose(there, here) == "ours") or (own := _own_aside(directory, here)) is None:
+        return ""
+    moved = _set_aside(directory, there.get("repo"))
+    for name in _BESIDE:
+        kept = own[0].with_name(f"{own[0].name.removesuffix(FILENAME)}{name}")
+        if kept.is_file():
+            kept.rename(directory / name)
+    return (
+        f"This repository's own state is back. What a run of another one wrote since is in {moved[-1]}."
+        if moved
+        else ""
+    )
+
+
+def left_aside(directory: Path, here: config.Repository) -> list[str]:
+    """The states set aside in `directory` that can be this repository's, as their stamp does not say another's."""
+    return [aside.name for aside, state in _asides(directory) if whose(state, here) != "other"]
+
+
+def _own_aside(directory: Path, here: config.Repository) -> tuple[Path, dict[str, Any]] | None:
+    """The newest state set aside in `directory` that is of `here` by its full stamp, as nobody is asked about it."""
+    own = [found for found in _asides(directory) if found[1].get("repo_id") and whose(found[1], here) == "ours"]
+    return own[0] if own else None
+
+
+def _asides(directory: Path) -> list[tuple[Path, dict[str, Any]]]:
+    """Every readable run state that was set aside in `directory`, the newest first."""
+    found = []
+    for aside in sorted(directory.glob(f"of-*-{FILENAME}"), key=lambda path: path.stat().st_mtime_ns, reverse=True):
+        with contextlib.suppress(OSError, ValueError):
+            found.append((aside, load(aside)))
+    return found
 
 
 def write(
@@ -92,7 +195,10 @@ def write(
     """Merge `fields` into the run-state in `directory`, creating it, and return the whole state written.
 
     A state of another repository is no base: it is renamed with the files that go with it, and `set_aside` gets the new
-    names.
+    names. A copy of one whose stamp does not say that it is this one's is set aside before the first write to it.
+
+    `repo` is what a person said: this repository's name makes the state its own. One in `doubt` stays so until then,
+    for the other repository too, so that neither takes the other's words for its own.
 
     `decisions` only appends: an entry already recorded is skipped, and a write never drops one. Every other
     field a write names, a list included, replaces the stored value whole. A write that does not name
@@ -100,6 +206,10 @@ def write(
     `/sy:<workflow> <ticket>` resume command, the one form that asks it again. A decision's optional `by` goes to
     `DECIDED_BY`, never into the state: the newest `by` for a decision counts.
     """
+    here = config.repository()
+    said = "repo" in checked_repo(fields, here)
+    fields = {name: value for name, value in fields.items() if name != "repo"}
+    alone = said and not fields
     unknown = sorted(set(fields) - set(CALLER_FIELDS))
     if unknown:
         raise ValueError(f"unknown run-state fields {unknown}; the schema is {list(CALLER_FIELDS)}")
@@ -107,12 +217,19 @@ def write(
     _check(fields)
     path = directory / FILENAME
     loaded = load(path) if path.is_file() else {}
-    whose = other_repo(loaded)
-    loaded = {} if whose else loaded
-    stamp = datetime.now(UTC).isoformat(timespec="seconds")
+    owner, name, was = whose(loaded, here) if loaded else "ours", loaded.get("repo"), loaded.get("repo_id")
+    foreign = owner == "other" and not said
+    copied = not loaded or was == _MIXED or (owner == "ours" and was)
+    loaded = {} if foreign else loaded
+    named = stamp(here)
+    if owner == "doubt" and not said:
+        named["repo_id"] = _MIXED
+    elif owner == "ours" and was and not here.address:
+        named["repo_id"] = was  # its remote was removed, and a second clone still has that address
+    at = datetime.now(UTC).isoformat(timespec="seconds")
     decisions = list(loaded.get("decisions") or [])
     decisions += [d for d in fields.get("decisions", []) if d not in decisions]
-    merged = {**loaded, **fields, "ticket": ticket, "repo": config.repo_name(), "updated_at": stamp}
+    merged = {**loaded, **fields, "ticket": ticket, **named, "updated_at": at}
     missing = [name for name in REQUIRED if not merged.get(name)]
     if missing:
         raise ValueError(f"a run-state needs {missing} before it can be written")
@@ -126,13 +243,15 @@ def write(
             )
     if decisions:
         merged["decisions"] = decisions
-    if fields.get("pending_question") is None:
+    if fields.get("pending_question") is None and not alone:
         merged.pop("pending_question", None)
     state = {key: merged[key] for key in ORDER if key in merged}
-    if whose:
-        moved = _set_aside(directory, whose)
+    if foreign:
+        moved = _set_aside(directory, name)
         if set_aside is not None:
             set_aside += moved
+    elif not copied:
+        _set_aside(directory, name, copy=True)
     if settled:
         # First: a row for a decision that is not in the state does no harm, and the other way round loses who.
         known = {**decided_by(directory), **settled}
@@ -142,14 +261,44 @@ def write(
     return state
 
 
-def _set_aside(directory: Path, repo: str) -> list[str]:
+def checked_repo(fields: dict[str, Any], here: config.Repository) -> dict[str, Any]:
+    """`fields`, refused when they name another repository than `here`: a state is only ever claimed for this one."""
+    if fields.get("repo", here.name) != here.name:
+        raise ValueError(
+            f"'repo' is only ever {here.name!r} here, or null alone: it says whether the state is this one's"
+        )
+    return fields
+
+
+def disown(directory: Path, filename: str, state: dict[str, Any]) -> list[str]:
+    """Set aside a state that a person said is not this repository's, also after an earlier yes; the new names.
+
+    It keeps no stamp, as this repository's own could stand in it by now and nobody could tell the two apart.
+    """
+    ship = filename == SHIP_FILENAME
+    moved = _set_aside(directory, state.get("repo"), names=(SHIP_FILENAME,) if ship else _BESIDE)
+    if not ship:
+        bare = {name: value for name, value in state.items() if name not in ("repo", "repo_id")}
+        atomic_write(directory / moved[-1], json.dumps(bare, indent=2, ensure_ascii=False) + "\n")
+    return moved
+
+
+_BESIDE = (DECIDED_BY, DRAFT, FILENAME)
+"""A run state and what goes with it. The state is last: until it is gone, the next write goes on from here."""
+
+
+def _set_aside(directory: Path, repo: object, *, copy: bool = False, names: tuple[str, ...] = _BESIDE) -> list[str]:
     """Rename what a run of `repo` left in `directory`, so that nothing of it reads as this run's; the new names."""
-    lead = f"of-{re.sub(r'[^A-Za-z0-9_-]+', '-', repo)[:60]}-{datetime.now(UTC):%Y%m%dT%H%M%S%fZ}"
+    lead = f"of-{re.sub(r'[^A-Za-z0-9_-]+', '-', str(repo or 'unknown'))[:60]}-{datetime.now(UTC):%Y%m%dT%H%M%S%fZ}"
     moved = []
-    for name in (DECIDED_BY, DRAFT, FILENAME):  # the state last: until it is gone, the next write goes on from here
+    for name in names:
         if (directory / name).is_file():
-            (directory / name).rename(directory / f"{lead}-{name}")
-            moved.append(f"{lead}-{name}")
+            aside = directory / f"{lead}-{name}"
+            if copy:
+                shutil.copy2(directory / name, aside)
+            else:
+                (directory / name).rename(aside)
+            moved.append(aside.name)
     return moved
 
 
@@ -249,8 +398,8 @@ def ship_scalars(text: str, path: Path) -> dict[str, Any]:
     return found
 
 
-def active(cwd: Path) -> tuple[Path, dict[str, Any]] | None:
-    """The newest state file of the run this checkout's branch ticket drives, else none.
+def active(cwd: Path) -> tuple[Path, dict[str, Any], str] | None:
+    """The newest state file of the run this checkout's branch ticket drives and what `whose` says of it, else none.
 
     The hook's fallback when the session's transcript names no run. Off a ticket branch nothing is active: the
     branch alone cannot tell this session's run from another's.
@@ -259,17 +408,17 @@ def active(cwd: Path) -> tuple[Path, dict[str, Any]] | None:
     if not ticket:
         return None
     root = Path(str(config.get("scratch.dir")))
-    repo = config.repo_name(cwd)
+    here = config.repository(cwd)
     owned = [p for p in (root / ticket / FILENAME, root / ticket / SHIP_FILENAME) if p.is_file()]
     for path in sorted(owned, key=lambda p: p.stat().st_mtime, reverse=True):
         state = load(path)
-        if _repo_of(path, state) == repo:
-            return path, state
+        if owner := _runs_here(path, state, here):
+            return path, state, owner
     return None
 
 
-def resumed(prompt: str, cwd: Path) -> tuple[Path, dict[str, Any]] | None:
-    """The state file with a saved question whose own resume command `prompt` is, else none; creates nothing."""
+def resumed(prompt: str, cwd: Path) -> tuple[Path, dict[str, Any], str] | None:
+    """As `active`, for the state with a saved question whose own resume command `prompt` is; it creates nothing."""
     typed = RUN_COMMAND.match(prompt)
     directory = config.scratch_path(typed.group(2)) if typed else None
     if typed is None or directory is None:
@@ -282,8 +431,8 @@ def resumed(prompt: str, cwd: Path) -> tuple[Path, dict[str, Any]] | None:
         own = RUN_COMMAND.match(str(command))
         if own is None or own.groups() != typed.groups() or not _question_lines(path, state):
             continue
-        if _repo_of(path, state) == config.repo_name(cwd):
-            return path, state
+        if owner := _runs_here(path, state, config.repository(cwd)):
+            return path, state, owner
     return None
 
 
@@ -413,7 +562,10 @@ def main() -> int:
             found = _own_run(own)
         else:
             found = active(cwd)
-        text = block(*found) if found else ""
+        text = block(found[0], found[1]) if found else ""
+        if found and found[2] == "doubt":
+            ticket = str(found[1].get("ticket") or found[1].get("task") or found[0].parent.name)
+            text = f"sy: {way_out('doubt', found[0].name, ticket, config.repository(cwd))}\n{text}"
     except (ValueError, OSError, config.ConfigError) as exc:
         # Exit 1 blocks neither a session start nor a prompt; stderr reaches the user, who can fix the file.
         print(f"sy run_state: cannot read the active run's state: {exc}", file=sys.stderr)
@@ -539,11 +691,17 @@ def _branch_ticket(cwd: Path) -> str | None:
     return head if TICKET.fullmatch(head) else None
 
 
-def _own_run(path: Path) -> tuple[Path, dict[str, Any]] | None:
+def _own_run(path: Path) -> tuple[Path, dict[str, Any], str] | None:
     if not path.is_file():
         return None
     state = load(path)
-    return None if path.name == SHIP_FILENAME and _repo_of(path, state) is None else (path, state)
+    if path.name == SHIP_FILENAME:
+        return (path, state, "ours") if _worktree(state) else None
+    if state.get("repo_id") and whose(state, here := config.repository()) == "other":
+        # Another repository's run has written there since.
+        aside = _own_aside(path.parent, here)
+        return (*aside, "ours") if aside else None
+    return path, state, "ours"
 
 
 def _paired(record: dict[str, Any], pending: dict[str, str]) -> Path | None:
@@ -582,14 +740,25 @@ def _result_path(result: dict[str, Any]) -> Path | None:
     return path if path and path.name in (FILENAME, SHIP_FILENAME) else None
 
 
-def _repo_of(path: Path, state: dict[str, Any]) -> str | None:
+def _runs_here(path: Path, state: dict[str, Any], here: config.Repository) -> str | None:
+    """What `whose` says of a run that this checkout can resume; None for any other."""
     if path.name == FILENAME:
         if not state.get("repo"):
             raise ValueError(f"{path} names no repo; it was not written by the run_state tool")
-        return str(state["repo"])
-    worktree = Path(str(state.get("worktree") or ""))
-    # A finished ship removes its worktree, and a ship state with none is no run this checkout can resume.
-    return config.repo_name(worktree) if worktree.is_absolute() and worktree.is_dir() else None
+        owner = whose(state, here)
+    else:
+        # A finished ship removes its worktree, and a ship state with none is no run this checkout can resume.
+        owner = ship_owner(state, here) if _worktree(state) else "other"
+    return None if owner == "other" else owner
+
+
+def _worktree(state: Mapping[str, Any]) -> Path | None:
+    """The worktree of a ship state, while it is there."""
+    try:
+        path = Path(str(state.get("worktree") or ""))
+        return path if path.is_absolute() and path.is_dir() else None
+    except (OSError, ValueError):
+        return None
 
 
 if __name__ == "__main__":

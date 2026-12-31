@@ -73,7 +73,7 @@ def projected(tmp_path: Path, issue: str, name: str, text: str) -> working_conte
     }
     # JSON is YAML too, and keeps a text that YAML's own writer folds.
     (folder / run_state.SHIP_FILENAME).write_text(json.dumps(ship), encoding="utf-8")
-    found = working_context.choose(folder, "ship" if name == run_state.SHIP_FILENAME else "spec", config.repo_name())
+    found = working_context.choose(folder, "ship" if name == run_state.SHIP_FILENAME else "spec", config.repository())
     measured = {"pushed_head": SHA, "unmerged_slices": [text]}
     return working_context.project(
         found,
@@ -131,7 +131,7 @@ async def test_hostile_text_in_every_field_is_saved_and_reads_back_whole(held, t
 async def test_the_copy_of_a_draft_keeps_its_layout_and_loses_what_is_private(held, tmp_path):
     folder = config.scratch_dir("T-1")
     (folder / run_state.FILENAME).write_text(json.dumps({"repo": config.repo_name()}), encoding="utf-8")
-    found = working_context.places(working_context.choose(folder, "spec", config.repo_name()))
+    found = working_context.places(working_context.choose(folder, "spec", config.repository()))
     code = f"```sh\ncat {tmp_path}/repo/app.py {folder}/r2.md\n```"
     draft = f"# Plan\n\n{code}\n\n- /home/bob/x\n\n1. {SECRETS['EXAMPLE_TOKEN']}\n"
 

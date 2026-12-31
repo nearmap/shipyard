@@ -39,6 +39,11 @@ MEASURE_SECONDS = 20.0
 class NoState(ValueError):
     """There is no state file of the run that is asked for."""
 
+    def __init__(self, why: str, passed: Mapping[str, tuple[str, object]] | None = None) -> None:
+        super().__init__(why)
+        self.passed = passed or {}
+        """Each state file that is there and does not count, with `run_state.whose`'s answer and the name in it."""
+
 
 @dataclass(frozen=True)
 class Source:
@@ -57,18 +62,19 @@ class Source:
     """For a ship run, the state that an earlier workflow left on the ticket."""
     settled: Mapping[tuple[str, str], str] = field(default_factory=dict)
     """Who settled each decision, by its `(decision, why)`."""
+    passed: tuple[str, ...] = ()
+    """The state files beside it that are not known to be of this repository, so nothing of them is shared."""
 
     @property
     def is_ship(self) -> bool:
         return self.path.name == run_state.SHIP_FILENAME
 
 
-def choose(directory: Path, workflow: str, repo: str) -> Source:
+def choose(directory: Path, workflow: str, here: config.Repository) -> Source:
     """The state in the ticket's scratch `directory` of the run that this session drives.
 
     `run-state.json` stays behind when a ship starts, so both files are normal: `workflow` says which one counts, and
-    without it the newer one does. A file of another repository than `repo`, the `config.repo_name()` of this one, does
-    not count, as two repositories can have a ticket of one name.
+    without it the newer one does. A file that is not known to be of `here`, this repository, does not count.
 
     Raises `NoState` when that file is not there, and `ValueError` when it cannot be read.
     """
@@ -78,14 +84,14 @@ def choose(directory: Path, workflow: str, repo: str) -> Source:
         files = [ship if driven == "ship" else run]
     else:
         files = sorted((path for path in (ship, run) if path.is_file()), key=_written, reverse=True)
-    passed = []
+    passed: dict[str, tuple[str, object]] = {}
     for path in files:
         if not path.is_file():
             continue
         text = _bytes(path)
         state = _parsed(text, path)
-        if _foreign(path, state, repo):
-            passed.append(path.name)
+        if (owner := _owner(path, state, here)) != "ours":
+            passed[path.name] = owner, state.get("repo")
             continue
         read = [text]
         earlier = None
@@ -96,16 +102,19 @@ def choose(directory: Path, workflow: str, repo: str) -> Source:
             except ValueError:  # it adds to a ship share, and is no reason against one
                 earlier = None
             else:
-                earlier = None if _foreign(run, earlier, repo) else earlier
+                if (owner := _owner(run, earlier, here)) != "ours":
+                    passed[run.name], earlier = (owner, earlier.get("repo")), None
                 read += [left] if earlier else []
         settled = run_state.decided_by(directory)
         read.append(repr(sorted(settled.items())).encode())
         named = "ship" if path == ship else _known_workflow(state.get("workflow"))
         stamp = None if path == ship else state.get("updated_at")
-        return Source(path, named, _moment(stamp, path), _digest(read), state, earlier, settled)
-    other = f"; {' and '.join(passed)} is of another repository, or of a worktree that is gone" if passed else ""
+        return Source(path, named, _moment(stamp, path), _digest(read), state, earlier, settled, tuple(passed))
     wanted = f"a {driven} run" if driven else "a run"
-    raise NoState(f"there is no state file of {wanted} on this ticket in this repository{other}")
+    why = [f"there is no state file of {wanted} on this ticket in this repository"]
+    says = {"other": "is of another repository", "doubt": "can be of another repository"}
+    why += [f"{name} {says[owner]}" for name, (owner, _) in passed.items()]
+    raise NoState("; ".join(why), passed)
 
 
 def _bytes(path: Path) -> bytes:
@@ -132,10 +141,8 @@ def _written(path: Path) -> int:
     return path.stat().st_mtime_ns
 
 
-def _foreign(path: Path, state: Mapping[str, Any], repo: str) -> bool:
-    worktree = None if path.name == run_state.FILENAME else _directory(state.get("worktree"))
-    # Without a worktree the state's own `repo` counts. One of 1.64.0 has none, and what nobody can place is not ours.
-    return (config.repo_name(worktree) if worktree else state.get("repo")) != repo
+def _owner(path: Path, state: Mapping[str, Any], here: config.Repository) -> str:
+    return (run_state.whose if path.name == run_state.FILENAME else run_state.ship_owner)(state, here)
 
 
 def _moment(stamp: object, path: Path) -> str:
@@ -300,6 +307,7 @@ def project(
     belong to a run that has ended.
     """
     make = _Make(scrub, places)
+    make.left |= set(source.passed)
     state, ship = source.state, source.is_ship
     make.skipped(state, _SHIP_FIELDS if ship else _RUN_FIELDS)
     goal_from = (source.earlier or {}) if ship else state

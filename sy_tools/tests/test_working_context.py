@@ -140,17 +140,19 @@ def test_the_workflow_that_the_session_drives_says_which_state_is_read(folder):
         ("spec", run_state.FILENAME, "spec", "2026-01-01T07:00:00+00:00"),
         ("", run_state.SHIP_FILENAME, "ship", "1970-01-01T00:33:20+00:00"),
     ):
-        found = working_context.choose(folder, driven, "repo")
+        found = working_context.choose(folder, driven, config.Repository("repo"))
         assert (found.path.name, found.workflow, found.at) == (name, workflow, at), driven
     os.utime(folder / run_state.FILENAME, (3_000, 3_000))
-    assert working_context.choose(folder, "", "repo").path.name == run_state.FILENAME, "without a name, the newer one"
+    assert working_context.choose(folder, "", config.Repository("repo")).path.name == run_state.FILENAME, (
+        "without a name, the newer one"
+    )
 
 
 def test_a_ship_share_takes_only_goal_and_decisions_from_the_state_that_spec_left(folder):
     (folder / run_state.DECIDED_BY).write_text(
         json.dumps([{"decision": "a queue", "why": "load", "by": "person"}]), encoding="utf-8"
     )
-    made = project(working_context.choose(folder, "ship", "repo"))
+    made = project(working_context.choose(folder, "ship", config.Repository("repo")))
     assert (made.fields["workflow"], made.fields["resume"], made.fields["next"]) == ("ship", "/sy:ship T-1", None)
     assert made.fields["goal"] == "make it fast"
     assert made.fields["decisions"] == [
@@ -163,27 +165,27 @@ def test_a_ship_share_takes_only_goal_and_decisions_from_the_state_that_spec_lef
 
 def test_a_state_of_another_repository_is_not_shared_on_a_ticket_of_the_same_name(folder, tmp_path):
     with pytest.raises(working_context.NoState, match="no state file of a spec run"):
-        working_context.choose(folder, "spec", "other")
-    with pytest.raises(working_context.NoState, match=f"; {run_state.SHIP_FILENAME} is of another repository, or of a"):
-        working_context.choose(folder, "ship", "other")
+        working_context.choose(folder, "spec", config.Repository("other"))
+    with pytest.raises(working_context.NoState, match=f"; {run_state.SHIP_FILENAME} is of another repository$"):
+        working_context.choose(folder, "ship", config.Repository("other"))
     old = {"task": "T-1", "worktree": "/gone"}  # as 1.64.0 writes it: nothing says whose it is
     (folder / run_state.SHIP_FILENAME).write_text(yaml.safe_dump(old), encoding="utf-8")
     with pytest.raises(working_context.NoState, match=run_state.SHIP_FILENAME):
-        working_context.choose(folder, "ship", "repo")
-    assert working_context.choose(folder, "", "repo").path.name == run_state.FILENAME
+        working_context.choose(folder, "ship", config.Repository("repo"))
+    assert working_context.choose(folder, "", config.Repository("repo")).path.name == run_state.FILENAME
     theirs = tmp_path / "theirs"
     subprocess.run(["git", "init", "-q", str(theirs)], check=True)
     state = {"repo": "repo", "worktree": str(theirs)}  # a worktree that is there says more than the stamp
     (folder / run_state.SHIP_FILENAME).write_text(yaml.safe_dump(state), encoding="utf-8")
     with pytest.raises(working_context.NoState):
-        working_context.choose(folder, "ship", "repo")
-    assert working_context.choose(folder, "", "repo").path.name == run_state.FILENAME
+        working_context.choose(folder, "ship", config.Repository("repo"))
+    assert working_context.choose(folder, "", config.Repository("repo")).path.name == run_state.FILENAME
 
 
 def test_a_missing_state_is_told_apart_from_one_that_cannot_be_read(folder):
     (folder / run_state.SHIP_FILENAME).unlink()
     with pytest.raises(working_context.NoState, match="no state file of a ship run"):
-        working_context.choose(folder, "ship", "repo")
+        working_context.choose(folder, "ship", config.Repository("repo"))
     for name, driven, text in (
         (run_state.SHIP_FILENAME, "ship", "a: [\n"),
         (run_state.SHIP_FILENAME, "ship", "- a\n"),
@@ -191,18 +193,18 @@ def test_a_missing_state_is_told_apart_from_one_that_cannot_be_read(folder):
     ):
         (folder / name).write_text(text, encoding="utf-8")
         with pytest.raises(ValueError, match=f"^{name} cannot be read: ") as raised:
-            working_context.choose(folder, driven, "repo")
+            working_context.choose(folder, driven, config.Repository("repo"))
         assert not isinstance(raised.value, working_context.NoState)
 
 
 def test_a_broken_state_of_the_earlier_run_does_not_stop_a_ship_share(folder):
     (folder / run_state.FILENAME).write_text("{", encoding="utf-8")
-    assert working_context.choose(folder, "ship", "repo").earlier is None
+    assert working_context.choose(folder, "ship", config.Repository("repo")).earlier is None
 
 
 def test_the_digest_changes_with_every_file_a_share_is_made_from_and_with_nothing_else(folder):
     def digest() -> str:
-        return working_context.choose(folder, "ship", "repo").digest
+        return working_context.choose(folder, "ship", config.Repository("repo")).digest
 
     seen = [digest()]
     os.utime(folder / run_state.SHIP_FILENAME, (9_000, 9_000))
@@ -221,7 +223,7 @@ def test_the_digest_changes_with_every_file_a_share_is_made_from_and_with_nothin
 def test_a_workflow_that_shipyard_does_not_have_is_not_named(folder):
     state = json.loads((folder / run_state.FILENAME).read_text(encoding="utf-8"))
     (folder / run_state.FILENAME).write_text(json.dumps({**state, "workflow": "client-x"}), encoding="utf-8")
-    fields = project(working_context.choose(folder, "client-x", "repo")).fields
+    fields = project(working_context.choose(folder, "client-x", config.Repository("repo"))).fields
     assert (fields["workflow"], fields["resume"], fields["decisions"][0]["from"]) == (None, None, "not recorded")
 
 

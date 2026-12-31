@@ -769,7 +769,7 @@ async def test_a_state_field_that_does_not_go_is_named(people):
     issue = await new_ticket(people.now("Ana"))
     saved_run(issue, dont_reread=["notes.md"])
     answer = await share(issue)
-    assert answer["left_out"] == ["dont_reread", "repo"], answer
+    assert answer["left_out"] == ["dont_reread", "repo", "repo_id"], answer
 
 
 @both_flavours
@@ -891,7 +891,7 @@ async def test_a_run_of_another_repository_is_moved_aside_with_its_draft(people)
     assert [(here / name).read_bytes() for name in done["set_aside"]] == [before[name] for name in names]
     assert all(name.startswith("of-other-repo-") for name in done["set_aside"]) and "cleared_question" not in done
     assert sorted(run_state.load(here / run_state.FILENAME)) == [
-        *("next", "repo", "resume_command", "ticket", "updated_at", "workflow")
+        *("next", "repo", "repo_id", "resume_command", "ticket", "updated_at", "workflow")
     ]
     assert "set_aside" not in server.run_state(issue, {"next": "go on"})
     answer = await share(issue)
@@ -909,7 +909,8 @@ async def test_a_ship_takes_a_draft_along_only_beside_a_run_of_this_repository(p
         saved_run(issue)
         path = folder(issue) / run_state.FILENAME
         state = json.loads(path.read_text(encoding="utf-8"))
-        path.write_text(json.dumps({**state, **({"repo": "other"} if whose == "other" else {})}), encoding="utf-8")
+        other = {"repo": "other", "repo_id": "1:2"} if whose == "other" else {}
+        path.write_text(json.dumps({**state, **other}), encoding="utf-8")
     saved_ship(issue)
     draft(issue, "# Whose?\n")
     monkeypatch.setattr(working_context, "measure", lambda state: MEASURED)
@@ -1347,8 +1348,8 @@ async def test_a_takeover_of_a_ship_starts_with_a_full_review(people, monkeypatc
     keys = [line.partition(":")[0] for line in f"task: {block}".splitlines() if line and line[0].isalpha()]
     fresh = {key: None for key in keys if key.endswith(("_sha", "sha")) or key in ("pr", "bail")}
     assert {"ci_green_sha", "reviewed_sha", "standards_reviewed_sha"} <= set(fresh)
-    # What tells a session that resumes before BUILD that this is a takeover, and a later share whose state it is.
-    stamped = {"taken_over_from": opened["comment"], "repo": config.repo_name()}
+    # What tells a session that resumes before BUILD that this is a takeover.
+    stamped = {"taken_over_from": opened["comment"]}
     assert set(stamped) <= set(keys)
     (takeover,) = [line for line in text.splitlines() if line.startswith("`RE-ENTRY: takeover`")]
     assert "`base` is not the target branch" in takeover, "a PR whose blocker has landed is retargeted"

@@ -1,0 +1,309 @@
+"""Whose a state file is when repositories share a name, and which branch a later context still points to."""
+
+from __future__ import annotations
+
+import io
+import json
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+
+import pytest
+import yaml
+
+from sy_tools import config, run_state, server
+from sy_tools.tests.tracker.test_context_share import (
+    QUESTION,
+    anyio_backend,  # noqa: F401
+    contexts,
+    draft,
+    folder,
+    people,  # noqa: F401
+    saved_run,
+    saved_ship,
+    share,
+    with_plan,
+)
+from sy_tools.tests.tracker.test_stand_in import both_flavours, new_ticket
+
+pytestmark = pytest.mark.anyio
+github = pytest.mark.parametrize("flavour", ["markdown"])
+ACME = "https://git.example.com/acme/api.git"
+GLOBEX = "https://git.example.com/globex/api.git"
+TOKEN = "Zk3x9Qab"
+
+
+def git(where: Path, *arguments: str) -> None:
+    subprocess.run(["git", *arguments], cwd=where, check=True, capture_output=True)
+
+
+@pytest.fixture
+def checkout(people, tmp_path):  # noqa: F811
+    """Makes a checkout with the tracker's settings and, given an address, a remote `origin`."""
+
+    def make(name: str, address: str | None = None) -> Path:
+        path = tmp_path / "code" / name
+        path.mkdir(parents=True)
+        git(path, "init", "-q")
+        shutil.copytree(tmp_path / "Ana" / "repo" / ".shipyard", path / ".shipyard")
+        if address:
+            git(path, "remote", "add", "origin", address)
+        return path
+
+    return make
+
+
+@pytest.fixture
+def at(monkeypatch):
+    """Go on in another checkout of the same person."""
+
+    def go(path: Path) -> None:
+        monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(path))
+        config.reset_cache()
+
+    return go
+
+
+def state_file(issue: str) -> Path:
+    return folder(issue) / run_state.FILENAME
+
+
+def unstamped(path: Path) -> None:
+    """The state at `path` as release 1.64.0 leaves it."""
+    state = json.loads(path.read_text(encoding="utf-8"))
+    del state["repo_id"]
+    path.write_text(json.dumps(state), encoding="utf-8")
+
+
+@github
+@pytest.mark.parametrize("remotes", [(ACME, GLOBEX), (None, None), (ACME, None), (None, GLOBEX)])
+async def test_two_repositories_of_one_folder_name_never_take_each_others_run(people, checkout, at, remotes):  # noqa: F811
+    held = people.now("Ana")
+    await new_ticket(held)
+    one, two = (checkout(f"{owner}/api", url) for owner, url in zip(("acme", "globex"), remotes, strict=True))
+    at(one)
+    saved_run("#1", goal="THEIRS")
+    draft("#1", "# THEIRS\n")
+    at(two)
+    refused = await share("#1")
+    assert refused["shared"] is False and "run_state" in refused["next"], refused
+    assert await contexts(held, "#1") == []
+    saved_run("#1", goal="MINE")
+
+    at(one)
+    back = server.run_state("#1")
+    assert back["state"]["goal"] == "THEIRS" and "is back" in back["note"], "nor does it lose its own"
+    assert (folder("#1") / run_state.DRAFT).read_text(encoding="utf-8") == "# THEIRS\n"
+    assert (await share("#1"))["shared"] is True
+    assert "MINE" not in json.dumps(await contexts(held, "#1"))
+
+
+@github
+async def test_the_same_repository_is_known_again(people, checkout, at, tmp_path):  # noqa: F811
+    one = checkout("app", f"https://bob:{TOKEN}@git.example.com/acme/app.git")
+    at(one)
+    saved_run("#1")
+    text = state_file("#1").read_text(encoding="utf-8")
+    assert not any(part in text for part in (TOKEN, "acme", "example.com")), "no address is kept"
+    git(one, "-c", "user.name=x", "-c", "user.email=x@example.com", "commit", "-qm", "x", "--allow-empty")
+    git(one, "worktree", "add", "-q", str(tmp_path / "wt"))
+    shutil.copytree(one / ".shipyard", tmp_path / "wt" / ".shipyard", dirs_exist_ok=True)
+    clone = checkout("app2", "git@git.example.com:acme/app.git")
+    renamed = tmp_path / "code" / "app-old"
+    for path in (tmp_path / "wt", clone, renamed):
+        if path == renamed:
+            one.rename(renamed)
+        at(path)
+        said = server.run_state("#1")
+        assert said["state"]["goal"] == "make it fast" and "note" not in said, path
+
+    server.run_state("#1", {"next": "a"})
+    git(renamed, "remote", "set-url", "origin", "https://git.example.com/acme/new-name")
+    config.reset_cache()
+    said = server.run_state("#1")
+    assert said["state"] and "is not known" in said["note"], "its address changed in the same place"
+    at(renamed.rename(tmp_path / "code" / "moved"))
+    said = server.run_state("#1")
+    assert said["state"] is None and '"fields": {"repo": "moved"}' in said["note"]
+    server.run_state("#1", {"repo": "moved"})
+    assert server.run_state("#1")["state"]["goal"] == "make it fast"
+
+
+@github
+@pytest.mark.parametrize(
+    "address",
+    [
+        "git@git.example.com:acme/app.git",
+        "ssh://git@git.example.com:2222/acme/app",
+        "https://git.example.com:443/acme/app.git/",
+        f"https://oauth2:{TOKEN}@Git.example.com/Acme/app",
+        f"https://{TOKEN}@git.example.com/acme/app.git",
+    ],
+)
+async def test_each_form_of_one_address_is_one_repository(people, checkout, address):  # noqa: F811
+    made = config.repository(checkout("a", address))
+    assert made.address and made.address == config.repository(checkout("b", "https://git.example.com/acme/app")).address
+    assert TOKEN not in repr(made) and "example" not in repr(made)
+    assert made.address != config.repository(checkout("c", "https://git.example.com:8443/acme/app")).address
+
+
+@github
+async def test_which_remote_says_it(people, checkout):  # noqa: F811
+    path = checkout("a")
+    assert config.repository(path).address == ""
+    git(path, "remote", "add", "up", ACME)
+    named = config.repository(path)
+    git(path, "remote", "add", "fork", GLOBEX)
+    assert (bool(named.address), config.repository(path).address) == (True, ""), "of two, neither is the one"
+    git(path, "remote", "add", "origin", ACME)
+    assert config.repository(path) == named
+
+
+@github
+@pytest.mark.parametrize("remotes", [(ACME, GLOBEX), (None, None), (None, ACME)])
+async def test_another_repository_in_the_same_folder_is_another_one(people, checkout, at, remotes):  # noqa: F811
+    held = people.now("Ana")
+    await new_ticket(held)
+    at(checkout("api", remotes[0]))
+    saved_run("#1", goal="THEIRS")
+    shutil.rmtree(config.repo_root())
+    at(checkout("api", remotes[1]))
+    assert "note" in server.run_state("#1")
+    assert (await share("#1"))["shared"] is False and await contexts(held, "#1") == []
+
+
+@github
+async def test_a_state_in_doubt_goes_on_here_and_is_shared_once_a_person_said_whose_it_is(people):  # noqa: F811
+    held = people.now("Ana")
+    await new_ticket(held)
+    saved_run("#1")
+    path = state_file("#1")
+    unstamped(path)
+    first = path.read_bytes()
+
+    said = server.run_state("#1")
+    assert said["state"]["pending_question"] and '"fields": {"repo": "repo"}' in said["note"]
+    answer = await share("#1")
+    assert answer["shared"] is False and "can be of another" in answer["why"] and "run_state" in answer["next"]
+    assert await contexts(held, "#1") == []
+    for step in ("a", "b"):
+        assert "note" in server.run_state("#1", {"next": step, "pending_question": QUESTION}), "a write settles nothing"
+    (copy,) = folder("#1").glob(f"of-repo-*-{run_state.FILENAME}")
+    assert copy.read_bytes() == first, "what stood there first is kept"
+
+    assert "note" not in server.run_state("#1", {"repo": "repo"})
+    now = json.loads(path.read_text(encoding="utf-8"))
+    assert (now["pending_question"], now["next"]) == (QUESTION, "b")
+    assert (await share("#1"))["shared"] is True
+    with pytest.raises(server.ToolError, match="is only ever 'repo' here"):
+        server.run_state("#1", {"repo": "other"})
+
+
+@github
+async def test_a_wrong_yes_can_be_taken_back(people, checkout, at):  # noqa: F811
+    one, two = checkout("acme/api", ACME), checkout("globex/api", GLOBEX)
+    at(one)
+    saved_run("#1", goal="THEIRS")
+    draft("#1", "# THEIRS\n")
+    at(two)
+    server.run_state("#1", {"repo": "api", "goal": "MINE"})
+    assert server.run_state("#1")["state"]["goal"] == "MINE"
+
+    done = server.run_state("#1", {"repo": None})
+
+    assert len(done["set_aside"]) == 3
+    assert server.run_state("#1")["state"] is None
+    at(one)
+    assert server.run_state("#1")["state"]["goal"] == "THEIRS"
+    assert (folder("#1") / run_state.DRAFT).read_text(encoding="utf-8") == "# THEIRS\n"
+
+
+@both_flavours
+async def test_a_ship_state_is_stamped_from_its_worktree(people):  # noqa: F811
+    issue = await with_plan(people.now("Ana"))
+    path = saved_ship(issue, worktree=str(config.repo_root()), repo=None)
+    server.ship_phase("dispatch", "BUILD", task=issue)
+    kept = yaml.safe_load(path.read_text(encoding="utf-8"))
+    assert {key: kept[key] for key in ("repo", "repo_id")} == run_state.stamp(config.repository())
+    path.write_text(yaml.safe_dump({**kept, "worktree": "/gone"}), encoding="utf-8")
+    assert (await share(issue, "ship"))["shared"] is True, "the stamp stays when the worktree goes"
+
+
+@both_flavours
+async def test_a_ship_state_of_the_release_is_shared_once_a_person_said_whose_it_is(people):  # noqa: F811
+    issue = await with_plan(people.now("Ana"))
+    path = saved_ship(issue, worktree="/gone")
+    old = yaml.safe_load(path.read_text(encoding="utf-8"))
+    del old["repo"]
+    path.write_text(yaml.safe_dump(old), encoding="utf-8")
+    answer = await share(issue, "ship")
+    assert answer["shared"] is False and "ship_state_update" in answer["next"]
+    with pytest.raises(server.ToolError, match="is only ever 'repo' here"):
+        server.ship_state_update(task=issue, fields={"repo": "other"})
+    server.ship_state_update(task=issue, fields={"repo": "repo"})
+    assert (await share(issue, "ship"))["shared"] is True
+    (name,) = server.ship_state_update(task=issue, fields={"repo": None})["set_aside"]
+    assert not path.exists() and (path.parent / name).is_file()
+
+
+@github
+async def test_a_worktree_made_where_another_repositorys_was_does_not_claim_its_ship(people, checkout, at):  # noqa: F811
+    one, two = checkout("acme/api", ACME), checkout("globex/api", GLOBEX)
+    at(two)
+    path = saved_ship("#1", worktree=str(two), **run_state.stamp(config.repository(one)))
+    answer = await share("#1", "ship")
+    assert answer["shared"] is False and "can be of another" in answer["why"]
+    path.write_text(yaml.safe_dump({"task": "#1", "worktree": str(one)}), encoding="utf-8")
+    assert "is of another" in (await share("#1", "ship"))["why"]
+
+
+@github
+async def test_a_git_that_hangs_costs_a_share_and_no_ship_step(people, monkeypatch):  # noqa: F811
+    held = people.now("Ana")
+    issue = await new_ticket(held)
+    saved_run(issue)
+    path = saved_ship(issue, worktree=str(config.repo_root()))
+    ran = subprocess.run
+
+    def hangs(command, *arguments, **options):
+        if "remote" in command:
+            raise subprocess.TimeoutExpired(command, 5)
+        return ran(command, *arguments, **options)
+
+    monkeypatch.setattr(subprocess, "run", hangs)
+    answer = await share(issue)
+    assert answer["shared"] is False and "git did not list the remotes" in answer["why"], answer
+    with pytest.raises(server.ToolError, match="git did not list the remotes"):
+        server.run_state(issue)
+    assert server.ship_phase("dispatch", "BUILD", task=issue)["phase_active"] == "BUILD"
+    assert "repo_id" not in path.read_text(encoding="utf-8")
+
+
+@github
+async def test_the_hook_says_when_it_is_not_known_whose_a_run_is(people, checkout, at, monkeypatch, capsys, tmp_path):  # noqa: F811
+    def hook(**event: str) -> str:
+        monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps({"cwd": str(config.repo_root()), **event})))
+        monkeypatch.setattr(sys, "argv", ["run_state", "hook"])
+        assert run_state.main() == 0
+        return capsys.readouterr().out
+
+    typed = {"hook_event_name": "UserPromptSubmit", "prompt": "/sy:spec #1"}
+    one, two = checkout("acme/api", ACME), checkout("globex/api", GLOBEX)
+    at(one)
+    saved_run("#1", next="THEIRS")
+    assert "is not known" not in hook(**typed)
+    call = {"type": "tool_use", "id": "a", "name": "mcp__sy__run_state", "input": {"fields": {"next": "x"}}}
+    result = {"type": "tool_result", "tool_use_id": "a", "content": json.dumps({"path": str(state_file("#1"))})}
+    said = [{"type": who, "message": {"content": [part]}} for who, part in (("assistant", call), ("user", result))]
+    transcript = tmp_path / "session.jsonl"
+    transcript.write_text("".join(json.dumps(line) + "\n" for line in said), encoding="utf-8")
+    at(two)
+    assert hook(**typed) == ""
+    saved_run("#1", next="MINE")
+    at(one)
+    shown = hook(hook_event_name="SessionStart", transcript_path=str(transcript))
+    assert "THEIRS" in shown and "MINE" not in shown, "after a compact, too, a session reads its own run"
+    server.run_state("#1")
+    unstamped(state_file("#1"))
+    assert "is not known" in hook(**typed)

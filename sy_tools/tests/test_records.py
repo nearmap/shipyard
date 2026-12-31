@@ -399,7 +399,7 @@ def test_todays_form_is_old_and_says_nothing(body, kind, version, name):
         "\\# Execution Plan v4",
         "# Execution Plan v" + "9" * 5_000,
         "# SEAMS\n\n# Execution Plan v4",
-        "# Ship retrospective",
+        "# Decomposition",
         "Quoted:\n\n" + _data(_record()),
     ],
 )

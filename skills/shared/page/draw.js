@@ -228,14 +228,15 @@ function zoom(factor, x, y) {
 function drawGraph(view, same) {
   const box = world(), old = new Map([...box.querySelectorAll('.node')].map(e => [e.dataset.id, e])), size = {};
   for (const n of view.graph.nodes) {
+    const tag = n.button ? 'button' : 'div'; // one id can need another tag on the next tab
     let element = old.get(n.id);
-    if (!element) {
-      element = document.createElement(n.button ? 'button' : 'div');
+    if (element?.localName === tag) old.delete(n.id);
+    else {
+      element = document.createElement(tag);
       element.dataset.id = n.id;
       if (n.button) element.dataset[n.button] = n.id;
       box.append(element);
     }
-    old.delete(n.id);
     element.className = `node ${n.cls}`;
     if ('expanded' in n) element.ariaExpanded = n.expanded;
     element.style.setProperty('--c', n.color);

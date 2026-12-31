@@ -133,7 +133,7 @@ Status: started. `/sy:report` has shipped. The rest is planned: the intent recor
 
 ### Phase 6a: Checked records
 
-Status: started. Checked so far: spec, bail, working context, PR record, run record, spike verdict, report ledger, MVP records. Comes before Phase 4, whose run records need it.
+Status: started. Checked so far: spec, bail, working context, PR record, run record, spike verdict, report ledger, MVP records, review findings with their rulings. Comes before Phase 4, whose run records need it.
 
 - Goal: each step hands the next one a record that code wrote and code can check, and one person's Claude can carry on another's work without anyone re-explaining it. Serves P1, P3, P4, T3.
 - Make a checked record of every format in use:
@@ -143,7 +143,7 @@ Status: started. Checked so far: spec, bail, working context, PR record, run rec
   - the spike verdict, the report ledger, and the MVP brief, ledger, reference and manifest.
 - Leave out what nothing writes yet: the context pack, intent record, outcome check, research answer, escalation, retro record and decision record.
 - Give all of them one base: which version it is and what it replaces, who it was written for, who approved it, and which records it came from. A new tool follows one task through its records.
-- Only the review findings stay in a file, as they do today.
+- Only the review findings stay in a file, as they do today: the text people read, with its data beside it.
 - Refuse a broken record before it is posted, and name every fault at once. A record that somebody edited, or that comes from a newer Shipyard, gives a warning and never stops a run by itself.
 - *Safe with two writers*: a save names the version it started from. When the ticket already holds a newer one, nothing is posted. Two people can still save the same version at the same moment, because a tracker cannot prevent it. Code finds that clash right after the save and on every later read, and names both comments and their authors. It never picks one: the people agree, and the next version replaces both.
 - Put the working context where a colleague can reach it: `/sy:afk share` posts it on its ticket.

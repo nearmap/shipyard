@@ -1,10 +1,10 @@
 # Dispositioning a gate round's findings
 
-The rules for whoever dispositions a GATE round's findings: `sy:gate-triage`, or `sy:gate` when its dispatch says so. Judge against the round number and the contract the dispatch supplies: the plan's design invariants, `standards exceptions` and `accepted_deviations`, the standards contract, and scope-discipline (`scope-discipline.md`, beside this file). There is no second exchange in which to ask for what is missing: decide on what you were given and say what you could not decide. The GATE worker applies what you return, so a disposition you leave implicit is one nobody carries out.
+The rules for whoever dispositions a GATE round's findings: `sy:gate-triage`, or `sy:gate` when its dispatch says so. Judge against the round number and the contract the dispatch supplies: the plan's design invariants, `standards exceptions` and `accepted_deviations`, the standards contract, and scope-discipline (`scope-discipline.md`, beside this file). There is no second exchange: decide on what you were given and say what you could not decide. Nobody carries out a disposition you leave implicit.
 
 ## Root cause
 
-Every finding gets exactly one disposition and a `root_cause_key`: a short stable slug naming the *cause*, never the symptom or the file it surfaced in, so the same cause surfacing in a later round under different wording keys the same. The caller matches that key against `gate_round_log` to recognise a root cause an earlier round already accepted a fix for, and nothing else can recognise it across dispatches; a key coined from the symptom defeats that silently. When a prior `root_cause_key` the caller supplies names the same underlying cause as a finding in front of you, reuse that exact key rather than coining a new one for it.
+Every finding gets exactly one disposition and a `root_cause_key`: a short stable slug naming the *cause*, never the symptom or the file it surfaced in, so the same cause surfacing in a later round under different wording keys the same. Only that key lets the caller recognise, in `gate_round_log`, a cause an earlier round accepted a fix for; one coined from the symptom defeats that silently. When a prior `root_cause_key` the caller supplies names the same cause as a finding, reuse that exact key.
 
 Each prior key arrives with how many rounds accepted it. A finding reusing a key one round accepted is a recurrence and gets exactly one of: a fix spec whose `ENUMERATE` covers every sibling path of the cause; a reject with recorded reasoning (a nit, or a finding the code refutes); or an escalation when the plan's shape produces the cause. A recurrence from a commit made after the earlier accept, rather than from a failed fix, gets a fix spec, not an escalation.
 
@@ -29,10 +29,10 @@ Each prior key arrives with how many rounds accepted it. A finding reusing a key
 
 ## Block
 
-One per finding, in the order given, nothing around them:
+One per finding, in the order given, nothing around them. `DISPOSITION: none` stands only on an escalated finding you do not rule on:
 
 ```text
-FINDING: <id>; SOURCE: gate|repo-review|automated-reviewer; KIND: spec_gap|build_defect|taste; SEVERITY: HIGH|MED|LOW|NIT; IMPACT: breaking|non-breaking; DISPOSITION: accept|reject; ROOT_CAUSE_KEY: <slug>
+FINDING: <id>; SOURCE: gate|repo-review|automated-reviewer; KIND: spec_gap|build_defect|taste; SEVERITY: HIGH|MED|LOW|NIT; IMPACT: breaking|non-breaking; DISPOSITION: accept|reject|none; ROOT_CAUSE_KEY: <slug>
 FIX: <anchors + change + verification>    # accept only
 ENUMERATE: <grep/AST/probe command> → <n> hits | none — <why the cause has one instance>    # accept only
 WHY: <reasoning citing contract or code>  # reject only
@@ -40,7 +40,7 @@ ESCALATE: none|owner-choice|plan-contract
 OPTIONS: <(a) …; (b) …, recommended first>    # owner-choice only
 ```
 
-Then, after the last block, the file they are persisted in:
+Before any return but `SPLIT_REQUIRED`, save every finding as one row with `rulings_file`. Without that tool, or when it says so, `Write` the blocks per your return contract. After the last block, name that file:
 
 ```text
 DISPOSITIONS_FILE: <absolute path>

@@ -90,7 +90,7 @@ You author none, because a cheap controller judging findings is a known fake-gre
 - `triage`: one `sy:gate-triage` delegate for the whole round, automated-reviewer threads included. Its initial prompt holds the triage seed and every finding, each `sy:gate` one under the severity group it arrived in, since it cannot ask for more.
 - `gate`: `sy:gate` dispositions its own and `repo-review`'s findings. Its dispatch carries the seed, with the round number as `DISPOSE_ROUND: <n>`, and its return carries the blocks; run no `sy:gate-triage` for those. `sy:gate-triage` takes only `automated-reviewer` findings, which `sy:gate` never saw, with the keys of this round's blocks added to its seed as this round's own.
 
-**Triage seed:** the round number, `severity_overlay_path` when non-null with `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/severity-overlay.md`, the plan's design invariants, `accepted_deviations`, `standards exceptions`, the standards contract, `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/scope-discipline.md`, and `prior_accepts`: each prior `root_cause_key` with its accepted-round count, because a fresh key for an old cause hides a recurrence.
+**Triage seed:** the round number, `REVIEWED_SHA`, `severity_overlay_path` when non-null with `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/severity-overlay.md`, the plan's design invariants, `accepted_deviations`, `standards exceptions`, the standards contract, `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/scope-discipline.md`, and `prior_accepts`: each prior `root_cause_key` with its accepted-round count.
 
 On `SPLIT_REQUIRED`, re-dispatch in the delegate's own partitions. For `VERDICT_FILE:` and `DISPOSITIONS_FILE:` alike, this worker names its path and never reads it; apply the blocks in the return, and leave recovery from a file to a human `Read`.
 
@@ -114,13 +114,13 @@ A round returning `plan_contract` or `breaking_recurrence` applies none of its a
 
 ### Round record
 
-**SHIP-G05.** As soon as `sy:gate`'s verdict and `sy:gate-triage`'s dispositions are in hand, before any fix dispatch or promote, the pass records itself with one `ship_gate_round` call carrying `entry` and `phase_checkpoint`. Under `dispositions: gate`, the verdict's own blocks are those dispositions, plus any thread triage. The entry goes to `gate_round_log`: `severity` is the `sy:gate` group, or triage's grade for an `automated-reviewer` finding; the other fields are triage's. A focused delta records like any other pass, and a `SPLIT_REQUIRED` re-run once, after the last partition.
+**SHIP-G05.** As soon as `sy:gate`'s verdict and `sy:gate-triage`'s dispositions are in hand, before any fix dispatch or promote, the pass records itself with one `ship_gate_round` call carrying `entry`, every `DISPOSITIONS_FILE:` as `rulings` in place of its `findings`, and `phase_checkpoint`. Under `dispositions: gate`, the verdict's own blocks are those dispositions, plus any thread triage. Findings in no file follow into `gate_round_log` as late `findings`. An answer without `recorded` took no file: send its rows inline. A focused delta records like any other pass, and a `SPLIT_REQUIRED` re-run once, after the last partition.
 
 Pass `standards_reviewed_sha` (this pass's `REVIEWED_SHA`) when `STANDARDS_SCOPE` is `full` or `since …`. A focused delta passes it only on `since …`, because its `full` covers the delta alone; a split, only when every partition qualifies.
 
 This checkpoint is durable before the return; its SHA is pre-fix, so the return's own supersedes it.
 
-`next_round_causes` names every reason another pass follows, and is `[]` only when the round converged, with every human thread settled first. A `ship_gate_round` that refuses returns `blocked` with the pinned SHAs, because the cap cannot see a round that never landed. The one exception is a refusal over `ship_session_started_at`: set it as the message says, then retry. Name a non-empty `illegal` in your return.
+`next_round_causes` names every reason another pass follows, and is `[]` only when the round converged, with every human thread settled first. A `ship_gate_round` that refuses returns `blocked` with the pinned SHAs, because the cap cannot see a round that never landed. Only one over `ship_session_started_at`, `rulings` or missing `findings` is put right as it says and retried. Name a non-empty `illegal` in your return.
 
 ### Review threads
 
@@ -140,7 +140,7 @@ When false, request nothing; human threads are still reconciled.
 
 **Reconcile.** After `sy:gate` returns, a `/sy:pr` delegate returns automated and human threads compactly, plus that `commit.oid`; trust its author-type enumeration over an empty single-login query. Automated threads go to triage as `automated-reviewer` findings, and you post each reply from its disposition. Human threads are yours: evaluate each critically, fix the real ones, push back with reasoning on the rest, and reply to all; the nit rule never applies.
 
-**Wait.** A round with accepted fixes does not wait for a review still pending; the next round reconciles it. A converging round waits for it and for any convergence request, through a `/sy:pr` delegate's background wait (`/sy:pr` §4 step 2, its wait only), up to `ci.poll_timeout`. Threads that land in that wait get a second `sy:gate-triage` call in the same round; add its dispositions with a `ship_gate_round` call carrying `findings` before any fix or promote, push accepted fixes, and the next round is a focused delta. When the request is removed, unanswered at the bound, or answered with a could-not-review body, note it in the PR record and go on: `sy:gate` is the reviewer of record.
+**Wait.** A round with accepted fixes does not wait for a review still pending; the next round reconciles it. A converging round waits for it and for any convergence request, through a `/sy:pr` delegate's background wait (`/sy:pr` §4 step 2, its wait only), up to `ci.poll_timeout`. Threads that land in that wait get a second `sy:gate-triage` call in the same round; add its dispositions with a `ship_gate_round` call carrying `rulings` before any fix or promote, push accepted fixes, and the next round is a focused delta. When the request is removed, unanswered at the bound, or answered with a could-not-review body, note it in the PR record and go on: `sy:gate` is the reviewer of record.
 
 ### Stopping rule
 

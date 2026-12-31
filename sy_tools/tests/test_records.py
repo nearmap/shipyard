@@ -105,7 +105,7 @@ AFTER: dict[str, tuple[str, dict[str, Any]]] = {
         },
     ),
     "spike": ("# Spike verdict", {"artifact": "scratch/q_1/README.md", "room_findings": []}),
-    "report": ("# Report ledger", {"follows": "10004"}),
+    "report": ("# Report ledger", {"follows": "10004", "also_seen": ["10003"]}),
     "mvp-brief": ("# MVP brief", {}),
     "mvp-ledger": (
         "# MVP ledger",

@@ -26,7 +26,7 @@ reset, but `python -m sy_tools.server` then cannot import `sy_tools` at all in a
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 import contextlib
 from datetime import date, datetime
 from functools import partial
@@ -795,7 +795,7 @@ async def report_ledger(
     _required(issue=issue, human=human)
     adapter, scrub = tracker.adapter(), _Scrub()
     entry: report_ledgers.ReportLedgerV1 | None = None
-    missed: list[records.Comment] = []
+    built_on = report_ledgers.Base(None)
     on = issue
     # Every word that code writes into an entry: a credential that equals one is no text of the caller's.
     words = report_ledgers.WORDS + json.dumps(records.Record.model_json_schema()) + _ledger_alone("", "")
@@ -803,21 +803,23 @@ async def report_ledger(
     def clean(text: str, on: str) -> str:
         return scrub.clean(text, on + words)
 
-    def onto(thread: Mapping[str, Any], stands: bool) -> record_save.Request:
-        nonlocal entry, missed, on
+    def onto(thread: Mapping[str, Any], stands: bool, comment: str | None) -> record_save.Request:
+        nonlocal entry, built_on, on
         on = thread["issue"]
-        base = report_ledgers.base(thread["comments"], on, _Scrub().clean)
+        built_on = base = report_ledgers.base(thread["comments"], _Scrub().clean)
         if stands:
             entry = base.stored
-            return record_save.Request(_ledger_record(None), human, "")
+            # The first answer may be lost, and what it had to say of the entries below with it.
+            built_on = report_ledgers.base(thread["comments"], _Scrub().clean, before=comment)
+            return record_save.Request(_ledger_record(report_ledgers.Base(None)), human, "")
         if thread["comments_truncated"]:
             raise ToolError(
                 f"Nothing was posted now: {issue} has more comments than the read returned, so its newest ledger entry "
                 "may be out of reach, and this one has to build on that. Make the same call again. If the same message "
                 "comes back, run the analysis on a new Task."
             )
-        entry, missed, text = _next_entry(base, fields, scrub.clean), base.missed, scrub.clean(human)
-        return record_save.Request(_ledger_record(base.newest), text, _ledger_block(entry, text))
+        entry, text = _next_entry(base, fields, scrub.clean), scrub.clean(human)
+        return record_save.Request(_ledger_record(base), text, _ledger_block(entry, text))
 
     try:
         saved = await record_save.save(
@@ -830,21 +832,45 @@ async def report_ledger(
         )
     except record_save.NotSaved as exc:
         raise ToolError(str(exc)) from None
-    if missed:
-        named = ", ".join(records.who(one["id"], one["author"]).removeprefix("comment ") for one in missed)
-        warning = (
-            f"The entry that this one builds on was made without {named}. This one has the decisions from there. "
-            "Compare the other fields, and give what is missing in a next entry."
-        )
-        saved = record_save.warned(saved, last=[("passed_over", warning)])
+    told, named = _ledger_warnings(built_on, entry)
+    if told:
+        saved = record_save.warned(saved, last=[("passed_over", text) for text in told])
         # An earlier try at another entry can be among them, sent before this process knew a credential in it.
-        saved = record_save.exposed(saved, missed, on, clean)
+        saved = record_save.exposed(saved, named, on, clean)
     recorded = entry.model_dump(include={"version", "phase", "layers", "sign_off"}) if entry else {}
     return {**_for_agent(saved), "scrub": scrub.report(), **recorded}
 
 
-def _ledger_record(newest: records.Comment | None) -> dict[str, Any]:
-    return {"kind": report_ledgers.KIND, "fields": {"follows": str(newest["id"]) if newest else None}}
+def _ledger_warnings(
+    base: report_ledgers.Base, entry: report_ledgers.ReportLedgerV1 | None
+) -> tuple[list[str], list[records.Comment]]:
+    """What to say of the entries that the one below `entry` was made without, and those entries."""
+
+    def names(comments: Iterable[records.Comment]) -> str:
+        return ", ".join(records.who(one["id"], one["author"]).removeprefix("comment ") for one in comments)
+
+    lacking = report_ledgers.lacking(base, entry) if entry else []
+    missed = [one for one in base.missed if one not in lacking]
+    told = []
+    if missed:
+        older = f" and {len(missed) - 5} before them" if len(missed) > 5 else ""
+        told.append(
+            f"The entry that this one builds on was made without {names(missed[-5:])}{older}. This one has the "
+            "decisions from there. Compare the other fields, and give what is missing in a next entry."
+        )
+    if base.cut:
+        told.append(f"A decision stands with a value redacted in {names(base.cut)}, so this entry has it that way too.")
+    if lacking:
+        told.append(
+            f"This entry lacks decisions that stand in {names(lacking)}. They may have been taken out on purpose, so "
+            "they were not added: ask the person, and give again those that should stand. Compare the other fields too."
+        )
+    return told, [*missed, *base.cut, *lacking]
+
+
+def _ledger_record(base: report_ledgers.Base) -> dict[str, Any]:
+    follows = str(base.newest["id"]) if base.newest else None
+    return {"kind": report_ledgers.KIND, "fields": {"follows": follows, "also_seen": list(base.also_seen)}}
 
 
 def _next_entry(
@@ -858,9 +884,12 @@ def _next_entry(
     except ValueError as exc:
         lead = "Nothing was posted."
         if base.newest and unread:
+            there = "that entry"
+            if whole := base.last_whole:
+                there = f"{records.who(whole['id'], whole['author'])}, the last that holds one, with what came since"
             lead += (
                 f" The newest ledger entry (comment {records.shown(base.newest['id'])}) holds no valid snapshot: give "
-                "every field, copied from that entry."
+                f"every field, copied from {there}."
             )
         raise ToolError(f"{lead} {exc}") from None
 
@@ -884,6 +913,11 @@ def _ledger_alone(human: str, block: str) -> str:
     return _two_part("human", f"{report_ledgers.HEADING}\n\n{human.strip()}", block)
 
 
+_SHORTEN_ENTRY = (
+    "Shorten `human`, or any field but `decisions`. If only those are left, tell the person, and go on on a new Task."
+)
+
+
 def _finished_entry(adapter: record_save.Store, record: records.Record, human: str, block: str) -> record_save.Finished:
     """As `_finished`, for a ledger's entry. The record is left out where only that makes the entry too long."""
     # Each text of it is clean, and code wrote the words between them, one of which may equal a credential.
@@ -893,7 +927,7 @@ def _finished_entry(adapter: record_save.Store, record: records.Record, human: s
     # The size is the last thing that `_finished` looks at.
     alone, faults = _ledger_alone(human, block), finished.faults[:-1]
     try:
-        _validate_body_size(alone, adapter.body_limit, remedy="Shorten `human`, or any field but `decisions`.")
+        _validate_body_size(alone, adapter.body_limit, remedy=_SHORTEN_ENTRY)
     except ToolError as exc:
         faults.append(str(exc))
     return record_save.Finished(alone, faults, too_long=len(alone) > adapter.body_limit)

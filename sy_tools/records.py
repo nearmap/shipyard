@@ -749,6 +749,11 @@ class ReportBody(Strict):
     """Beside a report ledger's own block, which holds the state: only what that block cannot say."""
 
     follows: Line | None
+    also_seen: list[Line] = Field(
+        default=[],
+        description="Each other entry that stood when it was made and that no chain of `follows` leads to: what it "
+        "decided was taken over then, or named",
+    )
 
 
 # --- An MVP ----------------------------------------------------------------------------------------------------------

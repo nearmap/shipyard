@@ -132,10 +132,11 @@ def nothing(request: Request) -> list[str]:
     return []
 
 
-Onto = Callable[[Mapping[str, Any], bool], Request]
+Onto = Callable[[Mapping[str, Any], bool, str | None], Request]
 """For a ledger whose entries code makes: the entry to save, from the thread as it is under the lock.
 
-The flag says that this save stands already. Then what it gives back must fit the form, and is not posted.
+The flag says that this save stands already, and the id is its comment's, once a read shows that. Then what it gives
+back must fit the form, and is not posted.
 """
 
 
@@ -203,7 +204,7 @@ async def save(
         if onto:
             if not before.stands:
                 _all_shown(copies, request, thread, adapter, folder)
-            request = onto(thread, before.stands)
+            request = onto(thread, before.stands, before.comment)
         try:
             ready = prepare(request, thread["issue"], clean, refuse)
         except records.Faults as exc:
@@ -295,8 +296,8 @@ def _all_shown(copies: list[_Kept], request: Request, thread: Mapping[str, Any],
             raise NotSaved(
                 f"Nothing was posted: this machine added comment {records.shown(copy.posted['comment_id'])} before, no "
                 "read shows it yet, and this entry has to build on it.",
-                f"Make the same call again in a moment. If {_url(copy.posted)} is gone, delete {copy.path(folder)} "
-                "first.",
+                f"Make the same call again in a moment. If {_url(copy.posted)} is gone or was changed, delete "
+                f"{copy.path(folder)} first.",
             )
 
 
@@ -535,15 +536,18 @@ class _Before(NamedTuple):
     """The comment that `saved` names, when a read shows it."""
     stands: bool
     """Whether a comment of it is known to stand: a read shows it, or the tracker confirmed the post."""
+    comment: str | None
+    """The id of that comment, when a read shows it."""
 
 
 def _before(adapter: Store, folder: Path, call: str, copies: list[_Kept], thread: Mapping[str, Any]) -> _Before:
     saved = _saved_before(folder, call)
     found = next((read for read in _records(thread) if saved and read.comment == saved.comment), None)
     tries = [copy for copy in copies if copy.call == call]
-    shows = next((copy for copy in tries if _ours(copy, thread["comments"], adapter)), None)
-    kept = shows or next(iter(tries), None)
-    return _Before(tries, kept, saved, found, bool(found or shows or (kept and kept.posted)))
+    shows = next(((copy, ours[0]) for copy in tries if (ours := _ours(copy, thread["comments"], adapter))), None)
+    kept = shows[0] if shows else next(iter(tries), None)
+    comment = found.comment if found else str(shows[1]["id"]) if shows else None
+    return _Before(tries, kept, saved, found, bool(comment or (kept and kept.posted)), comment)
 
 
 def _still_right(kept: _Kept, ready: Ready, thread: Mapping[str, Any], clean: Clean) -> bool:

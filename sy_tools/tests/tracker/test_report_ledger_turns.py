@@ -246,7 +246,10 @@ async def test_each_entry_says_which_one_it_was_built_on_and_a_later_read_checks
     second = await server.report_ledger(issue, "The plan.", PLAN)
 
     one, two = await thread(held, issue)
-    assert [record_in(entry["body"])["body"] for entry in (one, two)] == [{"follows": None}, {"follows": one["id"]}]
+    assert [record_in(entry["body"])["body"] for entry in (one, two)] == [
+        {"follows": None, "also_seen": []},
+        {"follows": one["id"], "also_seen": []},
+    ]
     for saved in (first, second):
         assert (saved["kind"], saved["state"]) == ("report", "checked"), saved
         assert "warnings" not in saved and "already_saved" not in saved
@@ -578,6 +581,21 @@ async def test_every_entry_that_the_newest_did_not_see_is_named_and_gives_its_de
 
 
 @both_flavours
+async def test_of_many_entries_that_were_missed_the_last_five_are_named_and_the_decisions_of_all_are_there(held):
+    issue = await begun(held)
+    for n in range(7):
+        await server.report_ledger(issue, f"Entry {n}.", {"decisions": [decided(f"d{n}")]})
+    await held.as_user("Second Person").post_comment(issue, await without_record(held, issue, "theirs", on=0))
+    mine = [entry["id"] for entry in await thread(held, issue)][1:8]
+
+    (warning,) = (await server.report_ledger(issue, "On.", {"phase": "PLAN"}))["warnings"]
+
+    assert [one in warning for one in mine] == [False] * 2 + [True] * 5
+    assert " and 2 before them. This one has the decisions from there." in warning, warning
+    assert set(await names(issue)) == {"drop site 4", "theirs", *(f"d{n}" for n in range(7))}
+
+
+@both_flavours
 async def test_an_entry_that_was_missed_is_named_also_when_it_decided_nothing(held):
     issue = await begun(held)
     theirs = held.as_user("Second Person")
@@ -626,9 +644,21 @@ async def test_a_state_that_was_given_anew_brings_no_older_decision_back(held):
     issue = await begun(held)
     await held.post_comment(issue, "# Report ledger\n\nA person's own entry, with no data.")
     saved = await server.report_ledger(issue, "Anew.", {**FIRST, "decisions": [decided("new")]})
-    assert "warnings" not in saved
-    await server.report_ledger(issue, "On.", {"phase": "PLAN"})
+    first = (await thread(held, issue))[0]["id"]
+    (warning,) = saved["warnings"]
+    assert warning.startswith(f"This entry lacks decisions that stand in {first} by First Person. "), warning
+    later = await server.report_ledger(issue, "On.", {"phase": "PLAN"})
+    assert "warnings" not in later, "it is said once"
     assert await names(issue) == ["new"]
+
+
+@both_flavours
+async def test_a_state_that_was_given_anew_with_every_decision_gives_no_warning(held):
+    issue = await begun(held)
+    await held.post_comment(issue, "# Report ledger\n\nA person's own entry, with no data.")
+    first = (await thread(held, issue))[0]["id"]
+    assert f"copied from comment {first} by First Person, the last that holds one" in await refused(issue, "A.", PLAN)
+    assert "warnings" not in await server.report_ledger(issue, "Anew.", FIRST)
 
 
 async def take_out(held: StandIn, issue: str, name: str) -> None:
@@ -641,6 +671,36 @@ async def take_out(held: StandIn, issue: str, name: str) -> None:
 
 
 @both_flavours
+async def test_a_decision_that_a_person_took_out_is_named_once_and_stays_out(held):
+    issue = await begun(held)
+    await server.report_ledger(issue, "Two.", {"decisions": [decided("two")]})
+    await server.report_ledger(issue, "The commit.", {"head": "abc"})
+    second = (await thread(held, issue))[1]["id"]
+    await take_out(held, issue, "two")
+
+    (warning,) = (await server.report_ledger(issue, "On.", {"phase": "PLAN"}))["warnings"]
+
+    assert warning.startswith(f"This entry lacks decisions that stand in {second} by First Person. "), warning
+    assert "ask the person" in warning and await names(issue) == ["drop site 4"]
+    assert "warnings" not in await server.report_ledger(issue, "On.", {"head": "b"})
+
+
+@both_flavours
+async def test_what_an_entry_lacks_is_said_again_when_the_answer_was_lost(held):
+    issue = await begun(held)
+    await server.report_ledger(issue, "Two.", {"decisions": [decided("two")]})
+    await take_out(held, issue, "drop site 4")
+    held.lose_reply()
+    with pytest.raises(server.ToolError):
+        await server.report_ledger(issue, "On.", {"phase": "PLAN"})
+    again = await server.report_ledger(issue, "On.", {"phase": "PLAN"})
+    assert again["already_saved"] and "This entry lacks decisions" in again["warnings"][0], again
+    await held.as_user("Second Person").post_comment(issue, await without_record(held, issue, "theirs"))
+    later = await server.report_ledger(issue, "On.", {"phase": "PLAN"})
+    assert "This entry lacks decisions" in str(later["warnings"]), "also when a colleague added one since"
+
+
+@both_flavours
 async def test_a_try_that_was_lost_is_not_sent_over_an_edit_that_came_since(held):
     issue = await begun(held)
     await server.report_ledger(issue, "Two.", {"decisions": [decided("log in with old-horse-1")]})
@@ -650,6 +710,18 @@ async def test_a_try_that_was_lost_is_not_sent_over_an_edit_that_came_since(held
     await take_out(held, issue, "log in with old-horse-1")
     await server.report_ledger(issue, "On.", {"phase": "PLAN"})
     assert "old-horse-1" not in await newest(issue)
+
+
+@both_flavours
+async def test_a_credential_that_one_process_knows_does_not_come_back_from_another(held, monkeypatch):
+    issue = await new_ticket(held)
+    await server.report_ledger(issue, "Brief.", {**FIRST, "decisions": [decided("log in with old-horse-1")]})
+    with monkeypatch.context() as knows:
+        knows.setenv("SY_TEST_LEDGER_TOKEN", "old-horse-1")
+        await server.report_ledger(issue, "Plan.", {"phase": "PLAN"})
+    other = await server.report_ledger(issue, "Head.", {"head": "a"})
+    assert "warnings" not in other
+    assert await names(issue) == ["log in with <REDACTED:SY_TEST_LEDGER_TOKEN>"]
 
 
 @both_flavours

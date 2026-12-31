@@ -919,6 +919,14 @@ def test_a_yes_needs_a_read_after_the_words(shed: Room) -> None:
             change("Q1", owner="Ben"),
             'Q1: `owner` is one person by their key, such as "P2", or the next free key for',
         ),
+        (
+            change("Q1", owner="nobody"),
+            'the next free key for somebody this batch invites, or null for none, and not "nobody"',
+        ),
+        (
+            {"add": [{"as": "e", "kind": "epic", "title": "x", "next": "none"}]},
+            'e: `next` is one reference to step, or null for none, and not "none"',
+        ),
         (change("G1", by="P2"), "G1: who brought an aim never changes"),
         ({"change": {"F1": {"title": "x"}}}, "`from` is missing"),
         ({"change": {"../F1": {"title": "x"}}, "from": "now"}, '"../F1" is no item of this room'),
@@ -972,6 +980,15 @@ def test_more_than_fifty_documents_are_refused(shed: Room) -> None:
     facts = [{"as": f"f{number}", "kind": "fact", "title": "x"} for number in range(47)]
     shed.turn("P1", {"add": facts[:46]})
     assert "writes 51 documents, and one write takes 50: split it" in shed.refused("P1", {"add": facts})
+
+
+def test_what_is_larger_than_the_server_takes_is_refused_and_named(shed: Room) -> None:
+    printed = shed.refused("P1", change("F1", text="x" * 300_000))
+    assert "- items/F1 takes 293 KiB\n" in printed and "The server takes 256 KiB a document" in printed
+    facts = [{"as": f"f{number}", "kind": "fact", "title": "x", "text": "x" * 250_000} for number in range(4)]
+    assert "KiB, and one write 960: split it" in shed.refused("P1", {"add": facts})
+    # The server counts each of these characters as two bytes.
+    shed.turn("P1", change("F1", text="\u00e9" * 100_000))
 
 
 def test_no_single_word_or_fact_needs_more_than_a_few_documents(empty: Room) -> None:
@@ -1254,6 +1271,24 @@ def test_a_name_is_kept_with_single_spaces(shed: Room, tmp_path: Path) -> None:
     assert '"name": "Ana One"' in "".join(file.read_text(encoding="utf-8") for file in (tmp_path / "n").rglob("*.json"))
 
 
+def test_a_number_that_the_form_does_not_take_is_never_given(shed: Room) -> None:
+    fact = shed.doc("items/F1")
+    count, last = shed.doc("room/main")["counts"], shed.doc("room/main")["last"]
+    shed.put("items/F99999", fact)
+    people = shed.doc("room/main")["people"]
+    people["P99999"] = people["P2"] | {"name": "Zoe", "uid": None, "joined": None, "spoke": None}
+    shed.put(
+        "room/main",
+        shed.doc("room/main")
+        | {"people": people, "counts": count | {"items": 7}, "last": last | {"sum": last["sum"] + fact["at"]}},
+    )
+    assert "new: no number is left for a new fact after F99999. Somebody wrote this by hand" in shed.refused(
+        "P1", {"add": [{"as": "new", "kind": "fact", "title": "x"}]}
+    )
+    assert 'no key is left for "Cal" after P99999. Somebody wrote' in shed.refused("P1", {"room": {"invite": ["Cal"]}})
+    shed.turn("P1", {"add": [{"as": "new", "kind": "axiom", "title": "x"}]})
+
+
 def test_an_aim_that_somebody_else_wants_is_left_out_and_not_removed(shed: Room) -> None:
     says = '"Ben" brought this aim or said yes to it. Do not remove it: leave it out'
     shed.turn("P2", LATE_AIM)
@@ -1458,12 +1493,32 @@ def test_the_yes_document_of_a_stranger_is_a_note_and_changes_nothing(shed: Room
     claim = {"at": 4, "who": "P2", "said": said, "decided": {}, "kept": [], "names_driver": None}
     shed.put("yes/u_cal", claim)
     code, report = shed.run("check", shed.work / shed.read())
-    assert (code, "Notes:\n- yes/u_cal is of nobody in this room: it is ignored, nothing to do" in report) == (0, True)
+    note = 'Notes:\n- yes/u_cal says it is by "Ben" (P2), and the room has another account for them: it is not used.'
+    assert (code, note in report) == (0, True)
     assert 'Q1 "Where the list lives": open; waits on "Ana", "Ben"' in report
     code, _, manifest = shed.batch("P3", {"join": {"as": "new", "name": "Cal"}, **yes("Q1b")})
     room_stand_in.apply(shed.store, manifest, "u_cal")
     assert [*shed.doc("yes/u_cal")["said"]] == ["Q1b"]
     assert "Notes" not in shed.run("check", shed.work / shed.read())[1]
+
+
+@pytest.mark.parametrize("who", ["P9", None, ["P2"]])
+def test_a_yes_document_that_names_nobody_here_asks_for_nothing(shed: Room, who: Any) -> None:
+    shed.put("yes/u_cal", {"who": who})
+    report = shed.run("check", shed.work / shed.read())[1]
+    assert "Notes:\n- yes/u_cal is of nobody in this room: it is ignored, nothing to do\n" in report
+
+
+def test_a_person_whose_account_was_changed_by_hand_is_named(shed: Room) -> None:
+    """Somebody who can edit the page points Ben's entry at their own account, and speaks for him."""
+    people = shed.doc("room/main")["people"]
+    shed.put("room/main", shed.doc("room/main") | {"people": people | {"P2": people["P2"] | {"uid": "u_cal"}}})
+    shed.put("yes/u_cal", shed.doc("yes/u_ben"))
+    report = shed.run("check", shed.work / shed.read())[1]
+    assert (
+        '- yes/u_ben says it is by "Ben" (P2), and the room has another account for them: it is not used.'
+        ' If "Ben" wrote it, somebody changed that account. Somebody wrote this by hand'
+    ) in report
 
 
 BROKEN: list[tuple[Json, str]] = [
@@ -1489,7 +1544,53 @@ def test_a_broken_yes_document_stops_nobody_else(shed: Room, fields: Json, says:
     assert (shed.doc("yes/u_ben")["who"], shed.doc("yes/u_ben")["said"]) == ("P2", {})
 
 
-@pytest.mark.parametrize("at", [None, 99])
+@pytest.mark.parametrize("cut", ["data", "version"])
+def test_a_yes_document_without_data_or_version_stops_nobody_else(shed: Room, cut: str) -> None:
+    def lists() -> list[str]:
+        saved = room_stand_in.read(shed.store, shed.work / f"lists-{cut}")
+        lines = [json.loads(line) for line in saved["yes"][0].read_text(encoding="utf-8").splitlines()]
+        kept = [{key: one for key, one in doc.items() if (doc["id"], key) != (broken, cut)} for doc in lines]
+        saved["yes"][0].write_text("\n".join(map(json.dumps, kept)), encoding="utf-8")
+        return room_stand_in.arguments(saved)
+
+    broken = "u_cal"
+    shed.put("yes/u_cal", {"who": "P9"})
+    code, printed = shed.run("read", "--out", shed.work / "r90", *lists())
+    assert (code, "Note: yes/u_cal is of nobody in this room" in printed) == (0, True), printed
+    broken = "u_ben"
+    code, printed = shed.run("read", "--out", shed.work / "r91", *lists())
+    assert (code, 'words of "Ben" (P2) from rev 4, and this read has none.' in printed) == (1, True)
+    assert "add `--missing P2`" in printed
+    assert shed.run("read", "--out", shed.work / "r91", *lists(), "--missing", "P2")[0] == 0
+
+
+def test_a_document_that_is_nested_too_deep_is_a_refusal(shed: Room) -> None:
+    deep: Json = {}
+    for _ in range(500):
+        deep = {"x": deep}
+    shed.put("yes/u_ben", shed.doc("yes/u_ben") | {"later_field": deep})
+    code, printed = shed.run(
+        "batch",
+        shed.work / shed.read(),
+        shed.work / "changes-1.json",
+        "--whoami",
+        shed.who("P1"),
+        "--out",
+        shed.work / "b90",
+    )
+    assert (code, "nested too deep to read. In the room: Somebody wrote this by hand" in printed) == (1, True)
+
+
+def test_a_yes_document_newer_than_the_room_only_asks_for_new_lists(shed: Room) -> None:
+    shed.put("yes/u_ben", shed.doc("yes/u_ben") | {"at": 99})
+    lists = room_stand_in.arguments(room_stand_in.read(shed.store, shed.work / "lists"))
+    code, printed = shed.run("read", "--out", shed.work / "r90", *lists)
+    says = 'yes: this read has words of "Ben" (P2) from rev 99, and the room in it is of rev 4\n'
+    assert (code, says in printed, "List all collections again" in printed) == (1, True, True)
+    assert "--missing" not in printed
+
+
+@pytest.mark.parametrize("at", [None, 2])
 def test_a_yes_document_that_stays_away_is_named_and_can_be_left_out(shed: Room, at: int | None) -> None:
     file = shed.store / "yes" / "u_ben.json"
     if at is None:
@@ -1498,7 +1599,7 @@ def test_a_yes_document_that_stays_away_is_named_and_can_be_left_out(shed: Room,
         shed.put("yes/u_ben", shed.doc("yes/u_ben") | {"at": at})
     lists = room_stand_in.arguments(room_stand_in.read(shed.store, shed.work / "lists"))
     code, printed = shed.run("read", "--out", shed.work / "r90", *lists)
-    has = "none" if at is None else "some of rev 99"
+    has = "none" if at is None else "some of rev 2"
     assert (code, f'words of "Ben" (P2) from rev 4, and this read has {has}. List `yes` again' in printed) == (1, True)
     assert "add `--missing P2`" in printed
     code, printed = shed.run("read", "--out", shed.work / "r90", *lists, "--missing", "P2")
@@ -1526,6 +1627,10 @@ def test_a_read_that_is_short_by_one_document_is_refused(shed: Room, name: str) 
     code, printed = shed.run("read", "--out", shed.work / "r90", *room_stand_in.arguments(saved))
     assert code == 1 and not (shed.work / "r90").exists()
     assert f"{name}: the room has {len(lines)} documents and this read has {len(lines) - 1}" in printed
+    assert (
+        "- When the new lists say the same, and no line above says what to do then: Somebody wrote this by hand:"
+        " show it to the person, and say that the page's owner can repair it\n"
+    ) in printed
 
 
 def test_lists_from_two_moments_are_refused(shed: Room) -> None:
@@ -1596,6 +1701,9 @@ def test_a_read_folder_is_never_written_twice(shed: Room) -> None:
     saved = room_stand_in.arguments(room_stand_in.read(shed.store, shed.work / "lists"))
     assert "is there already" in shed.run("read", "--out", shed.work / "r1", *saved)[1]
     assert "call it r1, r2 and on" in shed.run("read", "--out", shed.work / "new\nread", *saved)[1]
+    (shed.work / "r1" / "room.txt").unlink()
+    code, printed = shed.run("check", shed.work / "r1")
+    assert (code, "make one with `room read --out <a new folder>`" in printed) == (1, True)
 
 
 def test_a_store_of_a_later_form_is_refused(shed: Room) -> None:

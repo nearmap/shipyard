@@ -51,6 +51,7 @@ from .atomic import atomic_write
 
 FORM = 1
 MAX_DOCUMENTS = 50
+MAX_DOCUMENT_BYTES, MAX_WRITE_BYTES = 256 * 1024, 960 * 1024
 BY_HAND = "Somebody wrote this by hand: show it to the person, and say that the page's owner can repair it"
 PAGE = Path(__file__).resolve().parents[1] / "skills" / "colab" / "page"
 PAGE_FILES = ("index.html", "app.css", "app.js")
@@ -774,12 +775,13 @@ def parse(texts: dict[str, str | None], missing: Iterable[str] = ()) -> Store:
     main = _main_of(found["room"])
     data = {name: {key: doc for key, (doc, _) in docs.items()} for name, docs in found.items()}
     log = data["log"] if texts.get("log") is not None or not main["counts"]["log"] else None
-    versions = {f"{name}/{key}": version for name, docs in found.items() for key, (_, version) in docs.items()}
+    versions = {f"{name}/{key}": one for name, docs in found.items() for key, (_, one) in docs.items() if one}
     store = Store(main, data["room"].get("derived"), data["items"], {}, log, versions)
     store.marks = data["room"].get("marks", {})
     if faults := [*_not_whole(store), *_take_words(store, data["yes"], {*missing})]:
         advice = "The read is not whole: a page is missing, or a batch landed in between. List all collections again"
-        raise Refused(*faults, f"{advice}, every page, and read them into a new folder")
+        by_hand = f"When the new lists say the same, and no line above says what to do then: {BY_HAND}"
+        raise Refused(*faults, f"{advice}, every page, and read them into a new folder", by_hand)
     if faults := list(_malformed(store)):
         raise Refused(*faults, BY_HAND)
     return store
@@ -788,7 +790,7 @@ def parse(texts: dict[str, str | None], missing: Iterable[str] = ()) -> Store:
 def load(folder: Path) -> Store:
     """The store that `room read` kept in this folder."""
     if not (folder / "room.txt").is_file():
-        raise Refused(f"{folder} holds no read: make one with `room read --out {folder}`")
+        raise Refused(f"{folder} holds no read: make one with `room read --out <a new folder>`")
     files = {name: folder / f"{name}.txt" for name in (*COLLECTIONS, "missing")}
     texts = {name: _text(path) if path.is_file() else None for name, path in files.items()}
     missing = texts.pop("missing") or ""
@@ -833,7 +835,7 @@ def _main_of(room: dict[str, tuple[Json, int]]) -> Json:
     return main
 
 
-def _take_words(store: Store, docs: dict[str, Json], missing: set[str]) -> Iterator[str]:
+def _take_words(store: Store, docs: dict[str, Json | None], missing: set[str]) -> Iterator[str]:
     """Take in each person's own words. One person's bad document stops nobody else: it is ignored, with a note."""
     owners = {person["uid"]: key for key, person in store.people.items() if person["uid"]}
     if unknown := sorted(missing - {*owners.values()}):
@@ -841,7 +843,14 @@ def _take_words(store: Store, docs: dict[str, Json], missing: set[str]) -> Itera
     for uid in dict.fromkeys([*owners, *docs]):
         key, doc = owners.get(uid), docs.get(uid)
         if key is None:
-            store.ignored[uid] = f"yes/{quoted(uid)[1:-1]} is of nobody in this room: it is ignored, nothing to do"
+            path, who = f"yes/{quoted(uid)[1:-1]}", doc.get("who") if doc else None
+            store.ignored[uid] = f"{path} is of nobody in this room: it is ignored, nothing to do"
+            if isinstance(who, str) and who in store.people:
+                name = store.name(who)
+                claim = (
+                    f"{path} says it is by {name} ({who}), and the room has another account for them: it is not used"
+                )
+                store.ignored[uid] = f"{claim}. If {name} wrote it, somebody changed that account. {BY_HAND}"
             continue
         name, spoke, at = f"{store.name(key)} ({key})", store.people[key]["spoke"], doc.get("at") if doc else None
         until = f"it is ignored until the next batch of {name}, which replaces it"
@@ -854,7 +863,9 @@ def _take_words(store: Store, docs: dict[str, Json], missing: set[str]) -> Itera
             continue
         elif doc is not None and doc.get("who") != key:
             store.ignored[uid] = f"yes/{uid} says it is by {quoted(doc.get('who'))} and is not theirs: {until}"
-        elif doc is None or (type(at) is int and at != spoke and (spoke is not None or at > store.rev)):
+        elif type(at) is int and at > store.rev:
+            yield f"yes: this read has words of {name} from rev {at}, and the room in it is of rev {store.rev}"
+        elif doc is None or (type(at) is int and at != spoke and spoke is not None):
             yield (
                 f"yes: the room has words of {name} from rev {quoted(spoke)}, and this read has"
                 f" {'none' if doc is None else f'some of rev {at}'}. List `yes` again; when it is still so, add"
@@ -867,9 +878,12 @@ def _take_words(store: Store, docs: dict[str, Json], missing: set[str]) -> Itera
             store.yes[key] = doc
 
 
-def _documents(name: str, text: str) -> dict[str, tuple[Json, int]]:
-    """Each document of a saved list with its version; a line may open with a notice, and one without JSON is one."""
-    found: dict[str, tuple[Json, int]] = {}
+def _documents(name: str, text: str) -> dict[str, tuple[Any, int]]:
+    """Each document of a saved list with its version; a line may open with a notice, and one without JSON is one.
+
+    In `yes`, a document without data or version is None, so that one person's cannot stop everybody.
+    """
+    found: dict[str, tuple[Any, int]] = {}
     for number, line in enumerate(text.split("\n"), start=1):
         start = line.find('{"')
         if start < 0:
@@ -878,7 +892,9 @@ def _documents(name: str, text: str) -> dict[str, tuple[Json, int]]:
         docs = [reply] if "id" in reply else reply.get("docs")
         for doc in docs if isinstance(docs, list) else [None]:
             key, data, version = (doc.get(one) if isinstance(doc, dict) else None for one in ("id", "data", "version"))
-            if not isinstance(key, str) or not isinstance(data, dict) or type(version) is not int:
+            if name == "yes" and isinstance(key, str) and not (isinstance(data, dict) and type(version) is int):
+                data, version = None, version if type(version) is int else 0
+            elif not isinstance(key, str) or not isinstance(data, dict) or type(version) is not int:
                 raise Refused(f"{name}, line {number}: {quoted(key)} has no data or no version: save that list again")
             if key in found:
                 raise Refused(f"{name} has {quoted(key)} twice, so two reads are mixed: save that list again")
@@ -1035,6 +1051,8 @@ class Batch:
 
     def _new_person(self, name: str) -> str:
         key = f"P{1 + max(int(key[1:]) for key in self.new.people)}"
+        if not PERSON_KEY.fullmatch(key):
+            self._fault(f"no key is left for {quoted(name)} after P{int(key[1:]) - 1}. {BY_HAND}")
         self.new.people[key] = {"name": name, **dict.fromkeys(("uid", "joined", "left", "on", "spoke")), "seen": 0}
         return key
 
@@ -1174,7 +1192,11 @@ class Batch:
         """The next free number, or the next letter in its question or epic; none is ever used twice."""
         if kind not in PARENT:
             letter = next(letter for letter, one in KINDS.items() if one == kind)
-            return f"{letter}{1 + max((int(ref[1:]) for ref in self.new.items if kind_of(ref) == kind), default=0)}"
+            last = max((int(ref[1:]) for ref in self.new.items if kind_of(ref) == kind), default=0)
+            if kind_of(ref := f"{letter}{last + 1}"):
+                return ref
+            self._fault(f"{name}: no number is left for a new {kind} after {letter}{last}. {BY_HAND}")
+            return None
         parent = entry.get(PARENT[kind])
         whole = self.refs.get(parent, parent) if isinstance(parent, str) else ""
         if whole not in self.new.refs(PARENT[kind]):
@@ -1280,7 +1302,8 @@ class Batch:
         elif kind.refs and isinstance(value, str):
             value = self.refs.get(value, value)
         if (value is not None and not kind.fits(value, self.new.main)) or (key == "title" and not _is_words(value)):
-            self._fault(f"{name}: `{key}` is {kind.wanted}, and not {quoted(value)}")
+            wanted = kind.wanted + (", or null for none" if kind.refs and kind.empty is None else "")
+            self._fault(f"{name}: `{key}` is {wanted}, and not {quoted(value)}")
             return
         given, before = (one if isinstance(one, list) else [one] for one in (value, item.get(key)))
         for one in [one for one in given if one is not None and one not in before]:
@@ -1590,10 +1613,22 @@ def documents(old: Store, new: Store, entry: Json) -> dict[str, Json | None]:
     return found
 
 
+def _size(data: Json | None) -> int:
+    """The bytes of a document as the server counts them: without white space, and no character escaped."""
+    return len(json.dumps(data, separators=(",", ":"), ensure_ascii=False).encode("utf-8", "surrogatepass"))
+
+
 def write_files(out: Path, found: Mapping[str, Json | None], versions: dict[str, int], key: str) -> Path:
     """One file for each document, and the manifest of the write. No name in a file's path comes from the store."""
     if out.exists():
         raise Refused(f"{out} is there already: name a new folder")
+    sizes = {path: _size(data) for path, data in found.items()}
+    if big := [f"{path} takes {size // 1024} KiB" for path, size in sizes.items() if size > MAX_DOCUMENT_BYTES]:
+        raise Refused(
+            *big, f"The server takes {MAX_DOCUMENT_BYTES // 1024} KiB a document: write less in each of these"
+        )
+    if (size := sum(sizes.values())) > MAX_WRITE_BYTES:
+        raise Refused(f"this batch takes {size // 1024} KiB, and one write {MAX_WRITE_BYTES // 1024}: split it")
     out.mkdir(parents=True)
     files = []
     for number, (path, data) in enumerate(found.items(), start=1):
@@ -2172,7 +2207,11 @@ def main(argv: list[str] | None = None) -> int:
     if args.run is _records and (args.save or args.link) and not (args.save and args.link and one_epic):
         parser.error("--save and --link go together, with one epic")
     try:
-        return args.run(args)
+        try:
+            return args.run(args)
+        except RecursionError:
+            where = "something in the room, or in the changes file, is nested too deep to read"
+            raise Refused(f"{where}. In the room: {BY_HAND}") from None
     except Refused as error:
         print("\n".join(["Refused, and nothing was written:", *(f"- {one}" for one in error.lines)]), file=sys.stderr)
         return 1

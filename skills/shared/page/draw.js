@@ -224,10 +224,11 @@ function fit(ids = Object.keys(positions), glide = false, most = 1.1) {
   moveCamera(glide);
 }
 
-/* One node, with as much round it as can still be read: what is expanded and the root. */
+/* One node, with as much round it as can still be read: what is expanded and the root of a tree, or else all columns. */
 function fitAround(id) {
-  const near = [id, ...graph.expanded], { root = id } = graph;
-  fit([[...near, root], [id, root], near, [id]].find(ids => frame(ids).scale >= smallest()), true, .9);
+  const near = [id, ...graph.expanded], { root } = graph;
+  const choices = root ? [[...near, root], [id, root], near, [id]] : [Object.keys(positions), near, [id]];
+  fit(choices.find(ids => frame(ids).scale >= smallest()), true, .9);
 }
 
 function zoom(factor, x, y) {

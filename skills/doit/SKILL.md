@@ -34,7 +34,7 @@ An open question that a cheap read-only check can settle in minutes is not a rou
 
 ## 3. Draft the short plan
 
-Draft both halves `/sy:spec` §7 defines, with every field it requires: `/sy:ship` and its workers read those fields by name. Keep each short, per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/context-economy.md`.
+Draft both halves and the record `/sy:spec` §7 defines, with `approach: doit`. Keep each short, per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/context-economy.md`.
 
 - Before the sign-off, run the debate pass `spec.debate` selects over the core decision, as `/sy:spec` §3's debate bullet does (`${CLAUDE_PLUGIN_ROOT}/skills/shared/references/debate.md`). Choose this pass's effort and the `sy:spec-gate` review's per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/review-effort.md`. A text-or-metadata-only ticket takes that bullet's exception. A `CONTESTED` item that needs research beyond a direct read routes as §2 does.
 - After drafting and any debate, confirm the working tree is at `PLAN_BASE_SHA`, then dispatch `sy:spec-gate`, seeded as `/sy:spec` §3's spec-gate bullet seeds it, including `PLAN_BASE_SHA` and the repo path. Disposition every finding before the sign-off. The re-dispatch rule and the cap-denial question are in `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/spec-gate.md`.
@@ -57,7 +57,7 @@ Request changes revises the draft and returns to this step, re-running `sy:spec-
 ## 5. Post and ship
 
 1. When the goal is new, create the Task under its Epic, `assign` it to yourself and read it back.
-2. Post the plan, verify that it is the highest version, and set the Task `ready`, as `/sy:spec` §7 Step 2 items 2-4 do. The heading block gets one more line, `Approach: doit`, after `Supersedes:` when that line is present.
+2. Post the plan and set the Task `ready`, as `/sy:spec` §7 Step 2 items 2-3 do.
 3. Only once the `sy: main-thread context is about <N>k tokens` line has appeared, ask through `AskUserQuestion`, stating that size: run `/compact`, then reply to carry on with `/sy:ship <task>` here (Recommended) / ship now without compacting / stop, and run `/sy:ship <task>` in a fresh session, where the posted plan is the handover. On compact or stop, end the turn.
 4. Start `/sy:ship <task>` (`${CLAUDE_PLUGIN_ROOT}/skills/ship/SKILL.md`) through `Skill` and follow it in full. When that is refused, stop with that command.
 

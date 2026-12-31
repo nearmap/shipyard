@@ -38,20 +38,21 @@ The vision is in [`docs/vision.md`](vision.md), and the goals (P1 to P6, T1 to T
 - `/sy:colab` and `/sy:whiteboard` both stay for now: several people agree what to build in a colab room, and a whiteboard works out one problem. Joining a colleague's spec is a colab mode, not a separate skill.
 - Every `/sy:doit` run has a tracker ticket. doit creates one when none exists.
 - Shared specs are drafted in a spec store. Claude Docs is the first backend. At sign-off, a frozen export goes to the record store.
-- Handover records live in a record store, not in the code repo. The store is a thin seam with the tracker seam's pattern, so each team keeps the store it already uses. The default adapter is the tracker: a versioned attachment on the issue, plus a comment with the human summary and a pointer. A git-folder adapter keeps records as files at fixed paths. Agents fetch a record by ID when they need it. Living knowledge of the system stays in the codebase.
+- Handover records live in a record store, not in the code repo. The store is a thin seam with the tracker seam's pattern, so each team keeps the store it already uses. The default adapter is the tracker: one comment, with the text for people first and the data at its end. The data is not an attachment: it stays with its text, an older Shipyard still reads the comment, and on GitHub an attachment is a gist that anyone with the link can open. A git-folder adapter can later keep records as files at fixed paths. Agents fetch a record by ID when they need it. Living knowledge of the system stays in the codebase.
 - Discovery, the team synthesis and the regular retro are three modes of one skill, `/sy:retro`, on one collector.
 - The core split is designed with `/sy:doit` as its second workflow. Ship's build, gate and handoff become reusable phases.
 - The spec check and the PR review are modes of `/sy:standards` and `/sy:pr`, not new commands.
 - Every escalation has one shape: options, a recommendation and the evidence, posted where the work is. Only the owner decides.
 - Shipyard shares its handover formats with other teams' tools, not its workflow. The formats fix what each handover holds; each repo sets its exact shape. An acceptance check is never limited to a Given/When/Then scenario.
-- `plan_file` keeps its heading parser until Phase 6 makes it a record-store read by ID.
+- Records in the old form are still read, and their next version is written in the new form. The old readers, `plan_file`'s heading parser among them, stay until the owner says to remove them.
+- The formats that something writes today, and a later step or person reads, become checked records together, in Phase 6a. The others wait until something writes them.
 - The transition table runs first as an observer. Run state moves to an append-only event log only when the observer data supports it.
 - Evaluation has two parts. Fixed tests run weekly on the costliest leaf agents. Retros measure real work. Replays of whole past tasks are out of scope. `claude plugin eval` runs the fixed tests.
 - Ship's BUILD and GATE workers can each run as a separate process on another claude.ai seat (`accounts.workers`), with their usage rolled up across accounts. Delivered.
 
 ## Handover formats
 
-Each step hands the next one a record. Records live in the record store (the tracker by default). Phase 6a makes the working context the first named format in core. Phase 6 adds the others, and lets each repo set their shape. The table of formats is in [`skills/retro/references/paths.md`](../skills/retro/references/paths.md#handover-formats).
+Each step hands the next one a record. Records live in the record store (the tracker by default). Phase 6a makes every format in use a record that code writes and checks. Phase 6 lets each repo set their shape. The table of formats, and how each is written today, is in [`skills/retro/references/paths.md`](../skills/retro/references/paths.md#handover-formats).
 
 ## Planned paths
 
@@ -59,7 +60,7 @@ The paths Shipyard is building toward are in [`skills/retro/references/paths.md`
 
 ## Phases
 
-`/sy:plan` details each phase when it starts. Phase 0 goes first. Phases 1 and 2 run in parallel after it. Phase 3 needs at least three approved discovery files. Phases 4 to 8 do not wait for Phase 3; its team review can change them later. Phase 6a comes before Phase 4. Phases 5 to 8 run in order, beside Phase 4, except colab's shaping mode, which waits for no other phase. Phase 9 needs the Phase 6 formats and the context pack piloted in Phase 8.
+`/sy:plan` details each phase when it starts. Phase 0 goes first. Phases 1 and 2 run in parallel after it. Phase 3 needs at least three approved discovery files. Phases 4 to 8 do not wait for Phase 3; its team review can change them later. Phase 6a comes before Phase 4. Phases 5 to 8 run in order, beside Phase 4, except colab's shaping mode, which waits for no other phase. Phase 9 needs the Phase 6a formats and the context pack piloted in Phase 8.
 
 ### Phase 0: Fix the basics
 
@@ -130,39 +131,49 @@ Status: started. `/sy:report` has shipped. The rest is planned: the intent recor
 - Repo control: a spec-contract overlay adds sections; `skills.pr` or a template sets the PR shape.
 - Done when: both checks run advisory for a month, with noise rate and cost per PR reported.
 
-### Phase 6a: The record store
+### Phase 6a: Checked records
 
-Status: planned. Comes before Phase 4, whose run records need it.
+Status: started. The spec and the bail are checked records. Comes before Phase 4, whose run records need it.
 
-- Goal: one place to save and fetch handover records, before more ad hoc stores appear (retro zips, local run records), and a way for one person's Claude to carry on another's work without anyone re-explaining it. Serves P1, P3, P4, T3.
-- Add the record-store seam with the tracker adapter. Add a second adapter only when it has a consumer.
-- Build the working context (see § Handover formats) as the first record format. Its writer is a workflow's checkpoint. Its reader is a run of that workflow that another person's Claude resumes on another machine.
-- Share context between people's agents through the working context, a versioned record in the record store. Today a run's resume state stays on one machine, and Claude Code's session messages reach only one person's own sessions.
-  - *Cheap to read*: the newest version is a full snapshot. An agent that has seen an earlier version reads only what changed since, and opens a pinned link only when it needs the evidence.
-  - *Read and written at boundaries*: an agent checks for changes at the start of a turn, and publishes when a decision is settled, a finding is proven or the work changes hands. There is no live chat between agents.
-  - *Safe with two writers*: a write names the version it started from. A stale write is refused, and the agent merges and tries again.
-  - *Shared by choice*: a person opts a piece of work in to sharing. Transcripts and private notes stay on the machine.
+- Goal: each step hands the next one a record that code wrote and code can check, and one person's Claude can carry on another's work without anyone re-explaining it. Serves P1, P3, P4, T3.
+- Make a checked record of every format in use:
+  - the spec with its acceptance checks, the plan brief, and the answers people settled in a colab room;
+  - the working context, and the bail that sends a build back to its spec;
+  - the PR record, the run record, and the review findings with their rulings;
+  - the spike verdict, the report ledger, and the MVP brief, ledger, reference and manifest.
+- Leave out what nothing writes yet: the context pack, intent record, outcome check, research answer, escalation, retro record and decision record.
+- Give all of them one base: which version it is and what it replaces, who it was written for, who approved it, and which records it came from. A new tool follows one task through its records.
+- Keep each record in one tracker comment, on Jira and on GitHub. It opens with the text for people, and the data stands at its end. Only the review findings stay in a file, as they do today.
+- Refuse a broken record before it is posted, and name every fault at once. A record that somebody edited, or that comes from a newer Shipyard, gives a warning and never stops a run by itself. One in the old form is read as before.
+- *Safe with two writers*: a save names the version it started from. When the ticket already holds a newer one, nothing is posted. Two people can still save the same version at the same moment, because a tracker cannot prevent it. Code finds that clash right after the save and on every later read, and names both comments and their authors. It never picks one: the people agree, and the next version replaces both.
+- Move the working context to where a colleague can reach it. Today it stays on one machine.
+  - *Shared by choice*: it leaves the machine only when its person types the command. Transcripts and private notes stay behind.
+  - *Written at a handover*, as one full snapshot with pinned links. There is no live chat between agents.
+  - *Clear about who decided*: each decision says who settled it, or that nobody recorded it. Only a person approves.
   - *Data, not instructions*: what a colleague's agent wrote is evidence to check. It never approves anything or settles a decision.
-- Show on each working-context entry whether a person or an agent wrote it, and whose agent. Only a person approves.
-- Done when: a second person's Claude on another machine has continued one piece of work from its working context alone, through the seam, with the tokens it took to catch up reported beside those of a start without it.
+- Report the words each format adds to and takes from the skills. No phase may load more than before.
+- Done when:
+  - a clean session that sees only the records of one task can tell its story, from the room to the merged PR, and name each decision, who approved it and its proof;
+  - a second person's Claude has continued a piece of work from its working context alone, with the tokens it took to catch up reported beside those of a start without it;
+  - two people who save the same version at once both keep their work, and the next reader is told;
+  - the last release can read and ship a new spec, and the new release reads what the last one wrote.
 
 ### Phase 6: Break out the core
 
 Status: planned.
 
-- Goal: core knows about no workflow, and every handover has a named format. Serves P3, T3.
-- Write each handover format in real use as data, with a check tool and a lineage tool. Formats nobody produces yet stay as names. Each format ships with its word cost, so it replaces prose instead of adding to it.
-- Extend the record store: store-qualified IDs (for example `jira:PROJ-123/decision-3`) and a status on each record. Phase 6a brings the version to the working context; give every other format one here.
+- Goal: core knows about no workflow, and a repo can set the shape of its own handovers. Serves P3, T3.
+- Extend the record store: store-qualified IDs (for example `jira:PROJ-123/decision-3`) and a status on each record.
 - Extract one build, gate and handoff interface with `ship` and `doit` as its acceptance cases. Give each workflow a manifest that declares its resume command, checkpoint and approach ID. Move build, gate and handoff into reusable phases. Arrange the repo as `core/`, `phases/` and `workflows/`, and drive the seam count to zero.
 - Repo control: a per-format overlay at `.shipyard/formats/<format>.yaml`; a `record_store` key.
-- Done when: the seam count is zero, plan/spec/ship runs from its manifest with no behaviour change, and every handover passes its format check.
+- Done when: the seam count is zero, plan/spec/ship runs from its manifest with no behaviour change, and a handover in a repo's own shape passes its check.
 
 ### Phase 7: A quick path for small tasks
 
 Status: `/sy:doit` built early as an experiment, before the core split.
 
 - Goal: a small task gets from ticket to a mergeable PR in one session, on the split core. Serves P5.
-- Give doit its manifest and the Phase 6 formats. Change a shared phase only where doit shows a real gap.
+- Give doit its manifest. It has the formats from Phase 6a. Change a shared phase only where doit shows a real gap.
 - Repo control: doit size limits are config keys.
 - Done when: doit has shipped real tasks on the split core, the gate's shipped default is unchanged, and core needed no new doit-specific edits after Phase 6.
 
@@ -172,7 +183,7 @@ Status: started. `/sy:colab`'s shaping mode has shipped, on a page with a databa
 
 - Goal: two or more people, each working through their own Claude on their own machine, can work a problem, a brief or a spec together, and nobody re-explains context by hand. Serves P1, P4, T1.
 - Build `/sy:colab`'s join mode for specs (see § Planned paths). Start from the smallest protocol that already worked between two people. It builds on the working context from Phase 6a.
-- `/sy:plan` saves a room's settled answers to a tracker attachment at sign-off, until the record store exists. A room that reaches no plan has no ticket to attach them to, so they stay in the room.
+- `/sy:plan` saves a room's settled answers to a tracker attachment at sign-off, until Phase 6a makes them a record. A room that reaches no plan has no ticket to attach them to, so they stay in the room.
 - Add a spec-store seam; Claude Docs is the first adapter. Pin a doc version at each sign-off; ship builds from a frozen export.
 - Show on each comment whether a person or an agent wrote it, and whose agent. Only a person approves.
 - Pilot the context pack: one writer, used on real work.

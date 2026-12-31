@@ -51,7 +51,7 @@ Core speaks only the contract's canonical verbs, statuses and types. Issue IDs a
 ## Conventions that live here, not in an adapter
 
 - **Standalone machine logs.** `post-log` is its own tool, taking a single-line `title` (`Claude Code usage`, `Claude Code ship metrics`) and the record as a `payload` object it fences itself, so a log posted through it is its own comment by construction. Choosing that tool over `post-comment` is still yours. Generate usage from the transcript tree with the `usage_summarize` tool.
-- **The highest plan version is the plan** per task/bug. A posted comment is never edited, so superseding is additive: post the next version naming the one it replaces, then re-read to confirm it is the highest.
+- **The highest plan version is the plan** per task/bug. A posted comment is never edited, so superseding is additive: post the next version.
 - **Closure is not delivery.** Merged/delivered closure satisfies a dependency; decomposed or superseded closure does not — follow replacement links until delivered capability is reached.
 - **Canonical decomposition** when replacing one task with smaller ones:
   1. create/approve replacements as direct children of the same epic;
@@ -79,7 +79,7 @@ Core speaks only the contract's canonical verbs, statuses and types. Issue IDs a
 - `# MVP reference` — on each harvested task: port by hand from the MVP branch at its reference SHA.
 - `# Current plan (checkpoint N, <date>)` — an epic's whole current plan; the newest one is current.
 
-Every handover heading block carries an `Approach:` line naming the path the work took, by its approach ID: `spec`, `doit` and `mvp` today, and any other ID as written. The plan sets it (`# Execution Plan vN`); `# MVP reference` carries `mvp`; `# Ship retrospective` and the PR description copy the plan's value. A plan without the line reads as `unknown`, never as a guess.
+Every handover heading block carries an `Approach:` line naming the path the work took, by its approach ID: `spec`, `doit` and `mvp` today, and any other ID as written. `# MVP reference` carries `mvp`; `# Ship retrospective` and the PR description copy the plan's `approach`. A plan without the line reads as `unknown`, never as a guess.
 
 ## Loop mapping
 

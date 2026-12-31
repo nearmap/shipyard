@@ -2421,6 +2421,15 @@ def test_records_name_the_steps_of_other_epics_that_a_step_needs_until_those_are
     assert step()[0] is None
 
 
+def test_a_title_that_looks_like_a_persons_key_stays_as_it_is_in_the_reason_of_a_record(shed: Room) -> None:
+    second_epic(shed)
+    shed.turn("P1", yes("E2"))
+    shed.turn("P1", change("E1a", title="Move P2 parking"))
+    printed = json.loads(shed.run("records", shed.work / shed.read(), "E2")[1])
+    whys = {item["ref"]: item.get("why") for item in printed["items"]}
+    assert whys["E2"] == 'its next step E2a needs E1a "Move P2 parking" of E1, which is not done'
+
+
 def test_an_epic_under_way_says_what_holds_its_next_step(shed: Room) -> None:
     an_epic(shed)
     shed.turn("P2", yes("E1"))

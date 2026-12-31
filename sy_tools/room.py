@@ -336,11 +336,11 @@ class Store:
         """The names of these people in quotes, with commas between them."""
         return ", ".join(map(self.name, keys))
 
-    def told(self, text: str) -> str:
-        """Text that code wrote, with names in place of the people's keys."""
+    def told(self, text: str, name: Callable[[str], str] | None = None) -> str:
+        """Text that code wrote, with names in place of the people's keys: in quotes, or as `name` gives them."""
         # Text in quotes is from the store: a link there may hold what looks like a key.
         keys = re.compile(r'"(?:[^"\\]|\\.)*"|\bP[0-9]+\b')
-        return keys.sub(lambda key: self.name(key[0]) if key[0] in self.people else key[0], text)
+        return keys.sub(lambda key: (name or self.name)(key[0]) if key[0] in self.people else key[0], text)
 
 
 # ---- the rules: states from one read ----
@@ -684,14 +684,18 @@ def _needed_elsewhere(store: Store, epic: str) -> str:
     return f", and {'; '.join(found)}: move what is still needed to another epic" if found else ""
 
 
+def _steps_to_wait_for(store: Store, step: str) -> list[str]:
+    """The steps of other epics that this one needs, while those epics are not done."""
+    needs = [one for one in store.items[step].get("needs", []) if one in store.refs("step") and home(one) != home(step)]
+    return [one for one in needs if store.items[home(one)]["status"] != "done"]
+
+
 def _needs_of_others(store: Store, epic: str) -> list[str]:
     """The steps of other epics that the next step needs and that are not done, a sentence each."""
     step = named_next(store, epic)[0]
-    needs = [one for one in store.items[step].get("needs", []) if one in store.refs("step")] if step else []
     return [
         f"its next step {step} needs {_titles(store, [one])} of {home(one)}, which is not done"
-        for one in needs
-        if home(one) != epic and store.items[home(one)]["status"] != "done"
+        for one in (_steps_to_wait_for(store, step) if step else ())
     ]
 
 
@@ -2056,7 +2060,7 @@ def _record(store: Store, ref: str, found: Json | None) -> Json:
     record["state"] = "removed" if item.get("removed") else item.get("status")
     if found:
         record |= {key: value for key, value in found.items() if key not in ("yes", "no", "decided", "decided_by")}
-        record["why"] = re.sub(r"\bP[0-9]+\b", lambda key: names.get(key[0], key[0]), found["why"])
+        record["why"] = store.told(found["why"], names.__getitem__)
         record["said"] = words_on(store, ref)
     if "owner" in item:
         record["owner"] = owner_of(store, ref)
@@ -2072,22 +2076,15 @@ def _record(store: Store, ref: str, found: Json | None) -> Json:
             note | {key: names[note[key]] for key in ("who", "by") if key in note} for note in record["notes"]
         ]
     if item["kind"] == "step" and (steps := _steps_to_wait_for(store, ref)):
-        record["needs_from_epics_not_done"] = steps
+        record["needs_from_epics_not_done"] = [
+            {"ref": one, "title": store.items[one]["title"], "epic": home(one), "epic_state": state(store, home(one))}
+            for one in steps
+        ]
     if item["kind"] == "answer":
         record["doubts"] = doubts(store, ref)
         if found and (marked := active_marks(store, ref)):
             record["changed_under"] = _changed_under(store, ref, marked)
     return record
-
-
-def _steps_to_wait_for(store: Store, step: str) -> list[Json]:
-    """The steps of other epics that this one needs, while those epics are not done."""
-    needs = [one for one in store.items[step]["needs"] if one in store.refs("step") and home(one) != home(step)]
-    return [
-        {"ref": one, "title": store.items[one]["title"], "epic": home(one), "epic_state": state(store, home(one))}
-        for one in needs
-        if state(store, home(one)) != "done"
-    ]
 
 
 def settled(store: Store, epic: str, link: str, day: str) -> str:

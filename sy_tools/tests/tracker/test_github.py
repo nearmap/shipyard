@@ -958,19 +958,21 @@ async def test_get_issue_says_of_a_saved_record_whether_its_data_counts(monkeypa
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("newline", ["\n", "\r\n"], ids=["as posted", "edited in a browser"])
-async def test_a_ledger_snapshot_survives_the_round_trip(monkeypatch, board, newline):
+async def test_a_ledger_snapshot_survives_the_round_trip(monkeypatch, board, newline, tmp_path):
+    monkeypatch.setattr(server.config, "scratch_dir", lambda _: tmp_path)
     monkeypatch.setattr(server.tracker, "adapter", adapter.GithubAdapter)
     view = {**_issue_view(), "comments": []}
-    fake = _install(monkeypatch, _json(view), _json(_items()), (0, COMMENT_URL, ""))
+    fake = _install(monkeypatch, _json(view), (0, COMMENT_URL, ""), _json(view))
     await server.report_ledger("7", "The brief.", FIRST)
-    stored = {"id": "IC_1", "author": {"login": "octocat"}, "createdAt": "", "body": fake.calls[-1][-1]}
+    stored = {"id": "IC_1", "author": {"login": "octocat"}, "createdAt": "", "url": COMMENT_URL}
+    stored["body"] = fake.calls[1][-1]
 
     view["comments"] = [{**stored, "body": stored["body"].replace("\n", newline)}]
-    fake = _install(monkeypatch, _json(view), _json(_items()), (0, COMMENT_URL, ""))
+    fake = _install(monkeypatch, _json(view), (0, COMMENT_URL, ""), _json(view))
     await server.report_ledger("7", "The plan.", {"phase": "PLAN"})
 
-    posted = report_ledger.snapshot(fake.calls[-1][-1])
-    assert posted is not None, fake.calls[-1]
+    posted = report_ledger.snapshot(fake.calls[1][-1])
+    assert posted is not None, fake.calls[1]
     assert posted.model_dump(by_alias=True) == {"schema": "shipyard.report_ledger.v1", **FIRST, "phase": "PLAN"}
 
 

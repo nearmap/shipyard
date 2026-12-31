@@ -76,7 +76,7 @@ Core speaks only the contract's canonical verbs, statuses and types. Issue IDs a
 - `# MVP brief` — the MVP's objective and scope, written at KICKOFF.
 - `# MVP ledger` — append-only MVP record of rules, decisions, deploys, hold and harvest; the newest entry is current.
 - `# MVP coverage manifest` — every changed path and shortcut mapped to an owning task or a recorded drop.
-- `# Report ledger` — an analysis run's state (`report-ledger`, never `post-comment`); the newest entry is current.
+- `# Report ledger` — an analysis run's state (`report-ledger`); the newest entry is current.
 - `# MVP reference` — on each harvested task: port by hand from the MVP branch at its reference SHA.
 - `# Current plan (checkpoint N, <date>)` — an epic's whole current plan; the newest one is current.
 

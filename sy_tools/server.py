@@ -26,7 +26,7 @@ reset, but `python -m sy_tools.server` then cannot import `sy_tools` at all in a
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 import contextlib
 from datetime import date, datetime
 from functools import partial
@@ -776,32 +776,76 @@ async def report_ledger(
 ) -> dict[str, Any]:
     """Post an analysis run's next `# Report ledger` entry: `human`, then the newest entry's state with `fields` merged.
 
-    When the newest entry holds no snapshot, give every field, copied from that entry.
+    Go on only with `state: checked`; else do what `warnings` or the refusal says.
     """
     _required(issue=issue, human=human)
-    adapter = tracker.adapter()
-    read = await adapter.get_issue(issue, latest_comment_heading=report_ledgers.HEADING)
-    newest = next(iter(read.get("comments") or []), None)
-    if newest is None and read.get("comments_truncated"):
-        raise ToolError(
-            f"{issue} has more comments than one read returns and none of those read is a ledger entry, so an earlier "
-            "one may be out of reach. Nothing was posted: run the analysis on a new Task."
+    adapter, scrub = tracker.adapter(), _Scrub()
+    entry: report_ledgers.ReportLedgerV1 | None = None
+    missed: list[records.Comment] = []
+
+    def onto(thread: Mapping[str, Any], stands: bool) -> record_save.Request:
+        nonlocal entry, missed
+        base = report_ledgers.base(thread["comments"], thread["issue"], _Scrub().clean)
+        if stands:
+            entry = base.stored
+            return record_save.Request(_ledger_record(None), human, "")
+        if thread["comments_truncated"]:
+            raise ToolError(
+                f"Nothing was posted now: {issue} has more comments than the read returned, so its newest ledger entry "
+                "may be out of reach, and this one has to build on that. Make the same call again. If the same message "
+                "comes back, run the analysis on a new Task."
+            )
+        entry, missed, text = _next_entry(base, fields, scrub.clean), base.missed, scrub.clean(human)
+        return record_save.Request(_ledger_record(base.newest), text, _ledger_block(entry, text))
+
+    try:
+        saved = await record_save.save(
+            adapter,
+            issue,
+            record_save.Request({"kind": report_ledgers.KIND, "fields": fields}, human, ""),
+            clean=lambda text, on: scrub.clean(text, on + report_ledgers.WORDS),
+            finish=partial(_finished_entry, adapter),
+            onto=onto,
         )
-    stored = report_ledgers.snapshot(str(newest.get("body") or "")) if newest else None
-    scrub = _Scrub()
+    except record_save.NotSaved as exc:
+        raise ToolError(str(exc)) from None
+    if missed:
+        named = ", ".join(f"{one['id']} by {records.shown(one['author'] or 'an unknown author')}" for one in missed)
+        warning = (
+            f"The entry that this one builds on was made without {named}. This one has the decisions from there. "
+            "Compare the other fields, and give what is missing in a next entry."
+        )
+        saved = {**saved, "warnings": [*saved.get("warnings", []), warning]}
+    recorded = entry.model_dump(include={"version", "phase", "layers", "sign_off"}) if entry else {}
+    return {**saved, "scrub": scrub.report(), **recorded}
+
+
+def _ledger_record(newest: records.Comment | None) -> dict[str, Any]:
+    return {"kind": report_ledgers.KIND, "fields": {"follows": str(newest["id"]) if newest else None}}
+
+
+def _next_entry(
+    base: report_ledgers.Base, fields: dict[str, Any], clean: Callable[[str], str]
+) -> report_ledgers.ReportLedgerV1:
+    unread = base.newest is not None and base.stored is None
     try:
         # Scrubbed per value, never as serialised JSON: there a value is escaped, so a credential holding a quote
         # is missed, and one that equals a phase or a rigour would leave a snapshot no later call can read.
-        entry = report_ledgers.next_entry(stored, fields, scrub.clean, unread=newest is not None and stored is None)
+        return report_ledgers.next_entry(base.stored, fields, clean, unread=unread)
     except ValueError as exc:
         lead = "Nothing was posted."
-        if newest and stored is None:
-            lead += f" The newest ledger entry (comment {newest.get('id')}) holds no valid snapshot: give every field."
+        if base.newest and unread:
+            lead += (
+                f" The newest ledger entry (comment {base.newest['id']}) holds no valid snapshot: give every field, "
+                "copied from that entry."
+            )
         raise ToolError(f"{lead} {exc}") from None
-    human = scrub.clean(human)
-    snapshot = json.dumps(entry.model_dump(by_alias=True), indent=2, ensure_ascii=False)
-    body = _two_part("human", f"{report_ledgers.HEADING}\n\n{human.strip()}", f"```json\n{snapshot}\n```")
-    if records.SWALLOWS_BELOW.search(human) or report_ledgers.snapshot(body) != entry:
+
+
+def _ledger_block(entry: report_ledgers.ReportLedgerV1, human: str) -> str:
+    """`entry` as the block that stands below `human`, which must leave it readable."""
+    block = f"```json\n{json.dumps(entry.model_dump(by_alias=True), indent=2, ensure_ascii=False)}\n```"
+    if records.SWALLOWS_BELOW.search(human) or report_ledgers.snapshot(_ledger_alone(human, block)) != entry:
         raise ToolError(
             "'human' has an unclosed code fence, a `~~~` line that holds a backtick, a code fence on a list line, or a "
             "line that starts with `<!`, `<?`, `<pre`, `<script`, `<style` or `<textarea`. The last three are refused "
@@ -809,11 +853,27 @@ async def report_ledger(
             "fence with its own marker, at least as long and indented at least as far, start it on a line of its own, "
             "or take the HTML out."
         )
-    _validate_machine_log(body)
-    _validate_body_size(body, adapter.body_limit, remedy="Shorten `human`, or any field but `decisions`.")
-    posted = await adapter.post_comment(issue, body)
-    recorded = entry.model_dump(include={"version", "phase", "layers", "sign_off"})
-    return {**posted, "scrub": scrub.report(), **recorded}
+    return block
+
+
+def _ledger_alone(human: str, block: str) -> str:
+    """An entry without a record, as the last release writes it."""
+    return _two_part("human", f"{report_ledgers.HEADING}\n\n{human.strip()}", block)
+
+
+def _finished_entry(adapter: record_save.Store, record: records.Record, human: str, block: str) -> record_save.Finished:
+    """As `_finished`, for a ledger's entry. The record is left out where only that makes the entry too long."""
+    # Each text of it is clean, and code wrote the words between them, one of which may equal a credential.
+    finished = _finished(adapter, lambda text, _: text, record, human, block)
+    if not finished.too_long:
+        return finished
+    # The size is the last thing that `_finished` looks at.
+    alone, faults = _ledger_alone(human, block), finished.faults[:-1]
+    try:
+        _validate_body_size(alone, adapter.body_limit, remedy="Shorten `human`, or any field but `decisions`.")
+    except ToolError as exc:
+        faults.append(str(exc))
+    return record_save.Finished(alone, faults, too_long=len(alone) > adapter.body_limit)
 
 
 @tool("pr_comment", writes=True)

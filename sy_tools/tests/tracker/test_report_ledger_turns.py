@@ -3,13 +3,16 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 import subprocess
 import sys
 from typing import Any
 
+import anyio
 import pytest
 
-from sy_tools import records, server
+from sy_tools import config, records, server
+from sy_tools.tests.test_records import HOSTILE
 from sy_tools.tests.tracker.test_mixed_versions import RELEASE, release
 from sy_tools.tests.tracker.test_stand_in import StandIn, new_ticket, stand_in, use_config
 
@@ -115,7 +118,7 @@ assert json.loads(Path(".claude-plugin/plugin.json").read_text())["version"] == 
 sent = []
 
 class Adapter:
-    body_limit = 30_000
+    body_limit = given["body_limit"]
 
     async def get_issue(self, issue, latest_comment_heading):
         return {"comments_truncated": False, **tracker.latest_comment(given["newest_first"], latest_comment_heading)}
@@ -136,7 +139,7 @@ async def read_and_made_by_the_release(held: StandIn, issue: str, human: str, fi
     done = subprocess.run(
         [sys.executable, "-c", RUN],
         cwd=RELEASE,
-        input=json.dumps({"newest_first": read[::-1], "human": human, "fields": fields}),
+        input=json.dumps({"newest_first": read[::-1], "human": human, "fields": fields, "body_limit": held.body_limit}),
         capture_output=True,
         text=True,
         timeout=60,
@@ -194,3 +197,429 @@ async def test_an_entry_of_the_last_release_is_read_with_no_warning(held):
     assert read and (read.kind, read.state, read.warning) == ("report", "old", None)
     assert "records" not in await server.get_issue(issue)
     assert "warnings" not in await server.report_ledger(issue, "The plan.", {"phase": "PLAN"})
+
+
+# ---- the record beside the state: saved once, on the newest entry --------------------------------------------------
+
+PLAN = {"phase": "PLAN", "decisions": [decided("plan")]}
+BUILD = {"phase": "BUILD", "decisions": [decided("build")]}
+
+
+def record_in(body: str) -> dict[str, Any]:
+    (record,) = [
+        block
+        for part in body.split("```json\n")[1:]
+        if (block := json.loads(part.split("\n```")[0]))["schema"] == "shipyard.record.v1"
+    ]
+    return record
+
+
+async def refused(issue: str, human: str, fields: dict[str, Any]) -> str:
+    with pytest.raises(server.ToolError) as raised:
+        await server.report_ledger(issue, human, fields)
+    return str(raised.value)
+
+
+async def names(issue: str) -> list[str]:
+    """The decisions of the newest entry, in its order."""
+    return [one["decision"] for one in state_in(await newest(issue))["decisions"]]
+
+
+def copies(tmp_path: Path) -> list[Path]:
+    """Every finished entry that is still kept on disk."""
+    return sorted(tmp_path.rglob("records/*.json"))
+
+
+async def begun(held: StandIn) -> str:
+    """A ticket with a run's first entry."""
+    issue = await new_ticket(held)
+    await server.report_ledger(issue, "The brief.", FIRST)
+    return issue
+
+
+@both_flavours
+async def test_each_entry_says_which_one_it_was_built_on_and_a_later_read_checks_it(held, tmp_path):
+    issue = await new_ticket(held)
+
+    first = await server.report_ledger(issue, "The brief.", FIRST)
+    second = await server.report_ledger(issue, "The plan.", PLAN)
+
+    one, two = await thread(held, issue)
+    assert [record_in(entry["body"])["body"] for entry in (one, two)] == [{"follows": None}, {"follows": one["id"]}]
+    for saved in (first, second):
+        assert (saved["kind"], saved["state"]) == ("report", "checked"), saved
+        assert "warnings" not in saved and "already_saved" not in saved
+    assert (second["phase"], second["scrub"]["redactions"]) == ("PLAN", 0)
+    assert (await server.get_issue(issue))["records"] == [f"report: checked, comment {two['id']} by First Person"]
+    assert "follows" not in state_in(two["body"]) and copies(tmp_path) == []
+
+
+@both_flavours
+async def test_a_broken_entry_is_refused_with_every_fault_and_leaves_nothing(held, tmp_path):
+    issue = await begun(held)
+    before = await thread(held, issue)
+
+    message = await refused(issue, "The plan.", {"phase": "LATER", "brief": "", "data": [{"path": "d"}], "colour": 1})
+
+    assert message.startswith("Nothing was posted.")
+    assert [at for at in ("phase: ", "brief: ", "data.0.sha256: ", "colour: ") if at not in message] == [], message
+    assert await thread(held, issue) == before and copies(tmp_path) == []
+
+
+@both_flavours
+@pytest.mark.parametrize("text", HOSTILE)
+async def test_hostile_text_in_a_field_is_stored_as_it_was_given(held, text):
+    issue = await new_ticket(held)
+    fields = {**FIRST, "brief": text, "decisions": [{"decision": text, "why": text}], "record_extras": [text]}
+
+    saved = await server.report_ledger(issue, "The brief.", fields)
+
+    assert saved["state"] == "checked", saved
+    assert state_in(await newest(issue)) == {"schema": "shipyard.report_ledger.v1", **fields}
+
+
+# ---- a lost reply --------------------------------------------------------------------------------------------------
+
+
+@both_flavours
+@pytest.mark.parametrize("arrived", [True, False], ids=["it had arrived", "it had not"])
+async def test_a_lost_reply_makes_no_second_entry(held, tmp_path, arrived):
+    issue = await begun(held)
+    (held.lose_reply if arrived else held.fail_post)()
+    assert "not known whether" in await refused(issue, "The plan.", PLAN)
+    (kept,) = copies(tmp_path)
+
+    again = await server.report_ledger(issue, "The plan.", PLAN)
+
+    assert again["state"] == "checked" and "warnings" not in again, again
+    assert again.get("already_saved", False) is arrived
+    assert (again["phase"], again["sign_off"]) == ("PLAN", "none")
+    assert record_in((await thread(held, issue))[-1]["body"])["write"] == kept.stem, "it is the same save"
+    assert len(await thread(held, issue)) == 2 and copies(tmp_path) == []
+    assert (await server.report_ledger(issue, "The plan.", PLAN))["already_saved"] is True
+    assert len(await thread(held, issue)) == 2
+
+
+@both_flavours
+async def test_other_fields_under_the_same_words_are_another_entry(held):
+    issue = await begun(held)
+    for name in ("one", "two"):
+        assert "already_saved" not in await server.report_ledger(issue, "A decision.", {"decisions": [decided(name)]})
+    assert await names(issue) == ["drop site 4", "one", "two"]
+
+
+@both_flavours
+async def test_a_lost_entry_is_merged_again_onto_what_a_colleague_added_since(held, tmp_path):
+    issue = await begun(held)
+    held.fail_post()
+    await refused(issue, "The plan.", PLAN)
+    (lost,) = copies(tmp_path)
+    await held.as_user("Second Person").post_comment(issue, await without_record(held, issue, "theirs"))
+    theirs = (await thread(held, issue))[-1]["id"]
+
+    held.fail_post()
+    await refused(issue, "The plan.", PLAN)
+    (anew,) = set(copies(tmp_path)) - {lost}
+    saved = await server.report_ledger(issue, "The plan.", PLAN)
+
+    entries = await thread(held, issue)
+    record = record_in(entries[-1]["body"])
+    assert saved["state"] == "checked" and "warnings" not in saved, saved
+    assert (len(entries), record["body"]["follows"]) == (3, theirs)
+    assert record["write"] == anew.stem, "nothing was added after the second try, so that one goes as it was"
+    assert await names(issue) == ["drop site 4", "theirs", "plan"]
+    assert copies(tmp_path) == [], "no try is left to be sent again"
+
+
+async def without_record(held: StandIn, issue: str, decision: str, on: int = -1) -> str:
+    """The entry that a session of the last release makes on the entry `on`, with one more decision."""
+    state = state_in((await thread(held, issue))[on]["body"])
+    state["decisions"].append(decided(decision))
+    return server._two_part("human", "# Report ledger\n\nTheirs.", f"```json\n{json.dumps(state)}\n```")
+
+
+@both_flavours
+async def test_a_call_made_before_is_not_an_answer_for_what_was_added_since(held):
+    issue = await begun(held)
+    held.lose_reply()
+    await refused(issue, "Again.", {"phase": "PLAN", "head": "aaa"})
+    await server.report_ledger(issue, "Built.", {"phase": "BUILD", "head": "bbb"})
+    entries = await thread(held, issue)
+
+    again = await server.report_ledger(issue, "Again.", {"phase": "PLAN", "head": "aaa"})
+
+    assert (again["already_saved"], again["phase"]) == (True, "BUILD"), "the state is the one that stands now"
+    (warning,) = again["warnings"]
+    assert warning.startswith(f"Comment {entries[-1]['id']} by First Person stands above it by now"), warning
+    assert "change a word" in warning and await thread(held, issue) == entries
+    await held.as_user("Eve\n# X").post_comment(issue, await without_record(held, issue, "theirs"))
+    (warning,) = (await server.report_ledger(issue, "Again.", {"phase": "PLAN", "head": "aaa"}))["warnings"]
+    assert "by 'Eve\\n# X' stands above it" in warning, "a name is no text of ours"
+    assert (await server.report_ledger(issue, "Again, then.", {"phase": "PLAN", "head": "aaa"}))["phase"] == "PLAN"
+    assert state_in(await newest(issue))["head"] == "aaa"
+
+
+@both_flavours
+async def test_an_entry_that_no_read_shows_yet_is_waited_for_and_not_built_past(held, tmp_path):
+    issue = await begun(held)
+    held.delay_comment(3)
+
+    first = await server.report_ledger(issue, "The plan.", PLAN)
+    message = await refused(issue, "Building.", BUILD)
+
+    assert (first["state"], first["phase"], len(first["warnings"])) == ("unconfirmed", "PLAN", 1), first
+    assert message.startswith("Nothing was posted: this machine added comment ") and first["comment_id"] in message
+    assert str(copies(tmp_path)[0]) in message and first["url"] in message
+    again = await server.report_ledger(issue, "The plan.", PLAN)
+    assert (again["state"], again["already_saved"]) == ("unconfirmed", True)
+    assert (await server.report_ledger(issue, "Building.", BUILD))["phase"] == "BUILD"
+    assert await names(issue) == ["drop site 4", "plan", "build"]
+
+
+@both_flavours
+async def test_another_record_that_no_read_shows_yet_does_not_stop_the_ledger(held):
+    issue = await begun(held)
+    held.delay_comment(9)
+    spike = {"kind": "spike", "fields": {"artifact": None, "room_findings": []}}
+    assert (await server.post_comment(issue, "It works.", "- gain: 4x", spike))["state"] == "unconfirmed"
+    assert (await server.report_ledger(issue, "The plan.", PLAN))["state"] == "checked"
+
+
+@pytest.mark.parametrize(
+    ("flavour", "typed"),
+    [("rich", str.lower), ("markdown", lambda url: url.rsplit("/", 1)[1])],
+    ids=["rich", "markdown"],
+)
+async def test_the_same_ticket_under_another_name_is_the_same_ledger(held, typed):
+    issue = await begun(held)
+    held.lose_reply()
+    await refused(issue, "The plan.", PLAN)
+    assert typed(issue) != issue
+    assert (await server.report_ledger(typed(issue), "The plan.", PLAN))["already_saved"] is True
+    assert len(await thread(held, issue)) == 2
+
+
+@both_flavours
+async def test_a_credential_learned_after_a_lost_try_is_not_sent_with_it(held, monkeypatch):
+    issue = await begun(held)
+    held.fail_post()
+    given = {"phase": "PLAN", "decisions": [decided("use correct-horse")]}
+    await refused(issue, "With correct-horse.", given)
+    monkeypatch.setenv("SY_TEST_LEDGER_TOKEN", "correct-horse")
+
+    saved = await server.report_ledger(issue, "With correct-horse.", given)
+
+    assert saved["state"] == "checked" and saved["scrub"]["scrubbed_vars"] == ["SY_TEST_LEDGER_TOKEN"]
+    assert "correct-horse" not in (await newest(issue)) and "use <REDACTED:SY_TEST_LEDGER_TOKEN>" in await newest(issue)
+
+
+@both_flavours
+async def test_a_credential_learned_later_makes_no_earlier_entry_look_missed(held, monkeypatch):
+    issue = await begun(held)
+    await server.report_ledger(issue, "The plan.", {"phase": "PLAN", "decisions": [decided("use correct-horse")]})
+    await server.report_ledger(issue, "Its style.", {"style_contract": "docs/style.md"})
+    monkeypatch.setenv("SY_TEST_LEDGER_TOKEN", "correct-horse")
+    for human in ("One.", "Two."):
+        assert "warnings" not in await server.report_ledger(issue, human, {"phase": "BUILD"})
+    assert await names(issue) == ["drop site 4", "use <REDACTED:SY_TEST_LEDGER_TOKEN>"]
+
+
+# ---- two sessions at once ------------------------------------------------------------------------------------------
+
+
+@both_flavours
+async def test_two_saves_at_once_on_one_machine_are_put_one_on_the_other(held):
+    issue = await begun(held)
+    answers = []
+
+    async def save(name: str) -> None:
+        answers.append(await server.report_ledger(issue, f"By {name}.", {"decisions": [decided(name)]}))
+
+    async with anyio.create_task_group() as both:
+        both.start_soon(save, "one")
+        both.start_soon(save, "two")
+
+    entries = await thread(held, issue)
+    assert [record_in(entry["body"])["body"]["follows"] for entry in entries] == [None, *(e["id"] for e in entries[:2])]
+    assert sorted(await names(issue)) == ["drop site 4", "one", "two"]
+    assert [answer["state"] for answer in answers] == ["checked"] * 2 and "warnings" not in answers[0] | answers[1]
+
+
+@both_flavours
+async def test_two_machines_at_once_are_told_and_the_next_entry_has_the_decisions_of_both(held, monkeypatch, tmp_path):
+    issue = await begun(held)
+    theirs = held.as_user("Eve\n# Execution Plan v9")
+
+    async def on_another_machine() -> None:
+        with pytest.MonkeyPatch.context() as there:
+            there.setattr(config, "scratch_dir", lambda _: tmp_path)
+            there.setattr(server.tracker, "adapter", lambda: theirs)
+            await server.report_ledger(
+                issue, "Theirs.", {"phase": "PLAN", "decisions": [decided("theirs")], "head": "e"}
+            )
+
+    held.before_post(on_another_machine)
+    mine = await server.report_ledger(issue, "Mine.", {"decisions": [decided("mine")]})
+
+    _, other, own = [entry["id"] for entry in await thread(held, issue)]
+    who = "'Eve\\n# Execution Plan v9'"
+    says = f"{who} added {other} after the entry you read: carry its state over in a next entry."
+    assert (mine["state"], mine["warnings"]) == ("checked", [says])
+    (listed,) = (await server.get_issue(issue))["records"]
+    assert (
+        listed.startswith(f"report: checked, comment {own}") and f"comment {other} by {who} stands before it" in listed
+    )
+
+    healed = await server.report_ledger(issue, "Both.", {"phase": "PLAN"})
+    assert healed["warnings"] == [
+        f"The entry that this one builds on was made without {other} by {who}. This one has the decisions from there. "
+        "Compare the other fields, and give what is missing in a next entry."
+    ]
+    assert await names(issue) == ["drop site 4", "mine", "theirs"]
+    assert "warnings" not in await server.report_ledger(issue, "Head.", {"head": "e"}), "said once"
+
+
+@both_flavours
+async def test_every_entry_that_the_newest_did_not_see_is_named_and_gives_its_decisions(held):
+    issue = await begun(held)
+    await server.report_ledger(issue, "One.", {"decisions": [decided("one")]})
+    await server.report_ledger(issue, "Two.", {"decisions": [decided("two")]})
+    await server.report_ledger(issue, "The commit.", {"head": "abc"})
+    await held.as_user("Second Person").post_comment(issue, await without_record(held, issue, "theirs", on=0))
+    first, one, two, commit, _ = [entry["id"] for entry in await thread(held, issue)]
+
+    (warning,) = (await server.report_ledger(issue, "On.", {"phase": "PLAN"}))["warnings"]
+
+    assert f"made without {', '.join(f'{entry} by First Person' for entry in (one, two, commit))}." in warning, warning
+    assert first not in warning and await names(issue) == ["drop site 4", "theirs", "one", "two"]
+
+
+@both_flavours
+async def test_an_entry_that_was_missed_is_named_also_when_it_decided_nothing(held):
+    issue = await begun(held)
+    theirs = held.as_user("Second Person")
+    body = server._two_part(
+        "human", "# Report ledger\n\nTheirs.", f"```json\n{json.dumps(state_in(await newest(issue)))}\n```"
+    )
+    held.before_post(lambda: theirs.post_comment(issue, body))
+    await server.report_ledger(issue, "Mine.", {"decisions": [decided("mine")]})
+    missed = (await thread(held, issue))[1]["id"]
+
+    (warning,) = (await server.report_ledger(issue, "On.", {"phase": "PLAN"}))["warnings"]
+
+    assert f"made without {missed} by Second Person" in warning
+
+
+@release
+@both_flavours
+@pytest.mark.parametrize("theirs_last", [True, False], ids=["theirs came last", "ours came last"])
+async def test_a_pair_made_at_once_by_the_two_releases_loses_no_decision(held, theirs_last):
+    issue = await begun(held)
+    made = await read_and_made_by_the_release(held, issue, "Theirs.", {"decisions": [decided("theirs")]})
+    theirs = held.as_user("Second Person")
+    if not theirs_last:
+        held.before_post(lambda: theirs.post_comment(issue, made))
+    ours = await server.report_ledger(issue, "Ours.", {"decisions": [decided("ours")]})
+    assert ("warnings" in ours) is not theirs_last
+    if theirs_last:
+        await theirs.post_comment(issue, made)
+        # That session goes on, and does not know of ours.
+        await by_the_release(held, issue, "Theirs again.", {"decisions": [decided("theirs, too")]})
+    entries = await thread(held, issue)
+    missed = entries[1]["id"]
+
+    saved = await server.report_ledger(issue, "On.", {"phase": "PLAN"})
+
+    assert len(saved["warnings"]) == 1 and f"made without {missed} by " in saved["warnings"][0], saved
+    more = ["theirs, too"] if theirs_last else []
+    assert sorted(await names(issue)) == sorted(["drop site 4", "ours", "theirs", *more])
+    await by_the_release(held, issue, "Theirs, later.", {"phase": "BUILD"})
+    assert sorted(await names(issue)) == sorted(["drop site 4", "ours", "theirs", *more]), "the release has them too"
+    assert "warnings" not in await server.report_ledger(issue, "Last.", {"head": "abc"})
+
+
+@both_flavours
+async def test_a_state_that_was_given_anew_brings_no_older_decision_back(held):
+    issue = await begun(held)
+    await held.post_comment(issue, "# Report ledger\n\nA person's own entry, with no data.")
+    saved = await server.report_ledger(issue, "Anew.", {**FIRST, "decisions": [decided("new")]})
+    assert "warnings" not in saved
+    await server.report_ledger(issue, "On.", {"phase": "PLAN"})
+    assert await names(issue) == ["new"]
+
+
+@both_flavours
+async def test_a_thread_that_was_cut_is_not_built_on(held, monkeypatch):
+    issue = await begun(held)
+    whole = held.read_comments
+
+    async def cut(issue: str) -> dict:
+        return {**await whole(issue), "comments_truncated": True}
+
+    monkeypatch.setattr(held, "read_comments", cut)
+    assert "newest ledger entry may be out of reach" in await refused(issue, "The plan.", PLAN)
+    assert len(await thread(held, issue)) == 1
+
+
+# ---- an entry that is too long -------------------------------------------------------------------------------------
+
+
+async def filled(held: StandIn, issue: str, room: int) -> dict[str, Any]:
+    """The fields that leave `room` characters in an entry of the last release's form for `PLAN`."""
+    state = {"schema": "shipyard.report_ledger.v1", **FIRST, "phase": "PLAN", "brief": ""}
+    block = json.dumps(state, indent=2, ensure_ascii=False)
+    empty = server._two_part("human", "# Report ledger\n\nLong.", f"```json\n{block}\n```")
+    return {"phase": "PLAN", "brief": "x" * (held.body_limit - len(empty) - room)}
+
+
+@release
+@both_flavours
+async def test_the_record_is_left_out_where_only_that_makes_an_entry_too_long(held, monkeypatch, tmp_path):
+    issue = await begun(held)
+    fields = await filled(held, issue, room=0)
+    theirs = await read_and_made_by_the_release(held, issue, "Long.", fields)
+    sent = []
+    post = held.post_comment
+
+    async def seen(issue: str, body: str) -> dict:
+        sent.append(body)
+        return await post(issue, body)
+
+    monkeypatch.setattr(held, "post_comment", seen)
+    held.lose_reply()
+    await refused(issue, "Long.", fields)
+
+    for again in range(2):
+        saved = await server.report_ledger(issue, "Long.", fields)
+        assert (saved["state"], saved["already_saved"], saved["phase"]) == ("old", True, "PLAN"), (again, saved)
+        assert len(saved["warnings"]) == 1 and "The entry counts. It stands without its record" in saved["warnings"][0]
+        assert copies(tmp_path) == []
+    assert sent == [theirs] and len(theirs) == held.body_limit, "to the letter the form of the last release"
+    after = await server.report_ledger(issue, "Short.", {"brief": "Short again."})
+    assert after["state"] == "checked" and "warnings" not in after
+
+
+@both_flavours
+async def test_an_entry_whose_state_alone_is_too_long_is_refused_before_the_post(held, tmp_path):
+    issue = await begun(held)
+    message = await refused(issue, "Long.", await filled(held, issue, room=-1))
+    assert "it was refused: 1 over" in message and "Shorten `human`, or any field but `decisions`" in message, message
+    assert "counts twice" not in message and "without `record`" not in message
+    assert len(await thread(held, issue)) == 1 and copies(tmp_path) == []
+
+
+@both_flavours
+async def test_a_long_entry_that_goes_without_its_record_is_held_to_every_other_rule(held):
+    issue = await begun(held)
+    fields = {**await filled(held, issue, room=100), "head": "shipyard.ship_metrics.v1"}
+    assert "claims shipyard.ship_metrics.v1" in await refused(issue, "Long.", fields)
+    assert len(await thread(held, issue)) == 1
+
+
+@both_flavours
+async def test_an_entry_that_is_shown_cut_is_not_taken_for_one_that_stands(held, tmp_path):
+    issue = await begun(held)
+    held.cut_comment(400)
+    saved = await server.report_ledger(issue, "Long.", await filled(held, issue, room=0))
+    assert saved["state"] == "broken" and str(copies(tmp_path)[0]) in saved["warnings"][0], saved
+    assert "holds no valid snapshot" in await refused(issue, "On.", {"phase": "PLAN"})

@@ -961,17 +961,19 @@ async def test_a_saved_record_reads_back_through_the_rich_text_and_get_issue_lis
 
 
 @pytest.mark.anyio
-async def test_a_ledger_snapshot_survives_the_rich_text_round_trip(credentials, monkeypatch):
+async def test_a_ledger_snapshot_survives_the_rich_text_round_trip(credentials, monkeypatch, tmp_path):
+    monkeypatch.setattr(config, "scratch_dir", lambda _name: tmp_path)
     monkeypatch.setattr(server.tracker, "adapter", adapter.JiraAdapter)
     empty = {"comments": [], "startAt": 0, "total": 0}
-    calls = _transport(monkeypatch, ISSUE, empty, (201, {"id": "1"}))
+    calls = _transport(monkeypatch, ISSUE, empty, (201, {"id": "1"}), ISSUE, empty)
     await server.report_ledger("PROJ-7", "The *brief*, in `code`.\n\n````md\n```bash\nls\n```\n````", FIRST)
-    stored = {"id": "1", "author": None, "created": "", "body": _sent(calls[-1])["body"]}
+    stored = {"id": "1", "author": None, "created": "", "body": _sent(calls[2])["body"]}
 
-    calls = _transport(monkeypatch, ISSUE, {"comments": [stored], "startAt": 0, "total": 1}, (201, {"id": "2"}))
+    page = {"comments": [stored], "startAt": 0, "total": 1}
+    calls = _transport(monkeypatch, ISSUE, page, (201, {"id": "2"}), ISSUE, page)
     result = await server.report_ledger("PROJ-7", "The plan.", {"phase": "PLAN"})
 
-    posted = report_ledger.snapshot(adf.adf_to_markdown(_sent(calls[-1])["body"]))
+    posted = report_ledger.snapshot(adf.adf_to_markdown(_sent(calls[2])["body"]))
     assert result["comment_id"] == "2" and posted is not None, result
     assert posted.model_dump(by_alias=True) == {"schema": "shipyard.report_ledger.v1", **FIRST, "phase": "PLAN"}
 

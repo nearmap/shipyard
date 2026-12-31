@@ -900,6 +900,8 @@ class Kind:
     """Whether the fields alone are too little for the next step, so that the agent writes a half of its own."""
     in_data_only: str | None = None
     """What stands in the data and not in the text, so that a reader of the text has to look there too."""
+    own_block: bool = False
+    """Whether its state stands in a block of its own, so that an entry counts without a record."""
     carries: str | None = None
     """For a ledger, whose entry says in `follows` which one it was built on: what that one hands to the next."""
 
@@ -1017,7 +1019,16 @@ KINDS: dict[str, Kind] = {
             approvable=True,
             needs_detail=True,
         ),
-        _single("report", "Report ledger", ReportBody, _nothing, by_hand=None, tool="report-ledger", carries="state"),
+        _single(
+            "report",
+            "Report ledger",
+            ReportBody,
+            _nothing,
+            by_hand=None,
+            tool="report-ledger",
+            own_block=True,
+            carries="state",
+        ),
         Kind(
             name="pr",
             model=PrBody,

@@ -1,22 +1,26 @@
 """The `shipyard.report_ledger.v1` snapshot in each `# Report ledger` entry, and the moves an analysis run may make.
 
 `sy_tools/server.py`'s `report-ledger` tool is the one writer. The newest entry on the tracker is the only copy of
-the state, so a session on another machine resumes from it.
+the state, so a session on another machine resumes from it. The record beside a snapshot says only which entry it was
+built on: release 1.64.0 reads a snapshot too, and refuses one with a key it does not know.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable
-from typing import Annotated, Any, Literal
+from collections.abc import Callable, Iterable
+import json
+from typing import Annotated, Any, Literal, NamedTuple
 
 from pydantic import Field, NonNegativeInt, StrictInt, ValidationError
 
-from .records import Strict, Text, as_json, blocks
+from .records import Comment, Strict, Text, as_json, blocks, index, left_out, passed_over
 
 SCHEMA_ID = "shipyard.report_ledger.v1"
 """The `schema` value that makes a fenced JSON block a snapshot of this shape."""
 
 HEADING = "# Report ledger"
+KIND = "report"
+"""The kind of the record beside a snapshot."""
 
 
 class Decision(Strict):
@@ -71,17 +75,66 @@ class ReportLedgerV1(Strict):
     head: Text | None
 
 
-def snapshot(body: str) -> ReportLedgerV1 | None:
-    """The snapshot in a ledger entry, or None when it holds no valid one."""
+WORDS = json.dumps(ReportLedgerV1.model_json_schema())
+"""Holds every key and fixed value of a snapshot. One that equals a credential has to stay, or nothing reads it."""
+
+
+def snapshot(body: str, clean: Callable[[str], str] | None = None) -> ReportLedgerV1 | None:
+    """The snapshot in a ledger entry, its text through `clean` if given, or None when it holds no valid one."""
     # Last first: the tool writes its block at the end, and `human` may quote an earlier one.
     for block in reversed(blocks(body)):
         parsed = as_json(block)
         if isinstance(parsed, dict) and parsed.get("schema") == SCHEMA_ID:
             try:
-                return ReportLedgerV1.model_validate(parsed)
+                return ReportLedgerV1.model_validate(parsed, context=clean)
             except ValidationError:
                 return None
     return None
+
+
+class Base(NamedTuple):
+    """What the next entry is built on."""
+
+    newest: Comment | None
+    stored: ReportLedgerV1 | None
+    """The newest entry's state, then each earlier decision that it lacks; None when it holds no snapshot."""
+    missed: list[Comment]
+    """The entries that the newest one was built without."""
+
+
+def base(comments: Iterable[Comment], on: str, clean: Callable[[str], str]) -> Base:
+    """What an entry made now on the ticket `on` is built on. Decisions are compared as `clean` leaves them.
+
+    Two sessions can build on one entry, and the last release does not say which one it built on. But `decisions` only
+    append, so an earlier one that the newest entry lacks was not seen by it, and is taken over.
+    """
+    comments = list(comments)
+    entries = passed_over(comments, KIND, None)
+    newest = entries[-1] if entries else None
+    stored = snapshot(str(newest["body"])) if newest else None
+    if newest is None or stored is None:
+        return Base(newest, None, [])
+    read = next((read for read in index(comments, on) if read.comment == str(newest["id"])), None)
+    unseen = [entry["id"] for entry in left_out(comments, read)] if read else []
+    known = [*(snapshot(str(newest["body"]), clean) or stored).decisions]
+    missed = []
+    for entry, state in _states(entries[:-1], clean):
+        lacking = [decision for decision in state.decisions if decision not in known]
+        if lacking or entry["id"] in unseen:
+            missed.append(entry)
+        stored.decisions += lacking
+    return Base(newest, stored, missed)
+
+
+def _states(entries: list[Comment], clean: Callable[[str], str]) -> list[tuple[Comment, ReportLedgerV1]]:
+    """Each entry with its state, oldest first, since the last one without: the one after that gave every field anew."""
+    found = []
+    for entry in reversed(entries):
+        state = snapshot(str(entry["body"]), clean)
+        if state is None:
+            break
+        found.append((entry, state))
+    return found[::-1]
 
 
 _NEXT_PHASES: dict[Phase, tuple[Phase, ...]] = {

@@ -133,7 +133,7 @@ Status: started. `/sy:report` has shipped. The rest is planned: the intent recor
 
 ### Phase 6a: Checked records
 
-Status: started. Checked so far: spec, bail, working context, PR record, run record, spike verdict, MVP records. Comes before Phase 4, whose run records need it.
+Status: started. Checked so far: spec, bail, working context, PR record, run record, spike verdict, report ledger, MVP records. Comes before Phase 4, whose run records need it.
 
 - Goal: each step hands the next one a record that code wrote and code can check, and one person's Claude can carry on another's work without anyone re-explaining it. Serves P1, P3, P4, T3.
 - Make a checked record of every format in use:

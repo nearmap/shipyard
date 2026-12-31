@@ -80,6 +80,13 @@ def tags(markup: str) -> list[str]:
     return re.findall(r'<span class="tag [^"]*">([^<]*)</span>', markup.partition("</header>")[0])
 
 
+def for_agent(markup: str) -> tuple[list[str], list[str]]:
+    """The box for the reader's agent: the page's own lines, then the item's under their heading."""
+    box = markup.partition('<div class="agent">')[2].partition("</summary>")[2]
+    own, _, written = box.partition("<h4>Written in the item</h4>")
+    return re.findall(r"<p>(.*?)</p>", own), re.findall(r"<li>(.*?)</li>", written)
+
+
 def test_the_page_is_exactly_its_three_files():
     assert sorted(p.name for p in PAGE.iterdir()) == sorted(FILES)
 
@@ -164,6 +171,67 @@ def test_a_yes_and_a_no_stand_under_the_right_name():
     _, answers, opened = run(store(items, derived, yes), ("go", "answers"), ("go", "Q1a"))
     assert "Yes from Ana No from Ben" in words(answers["view"])
     assert re.findall(r"<b>(\w+ said \w+\.)</b>", opened["panel"]) == ["Ana said yes.", "Ben said no."]
+
+
+@pytest.mark.parametrize(
+    ("state", "shown"), [("proposed", ["Proposed", "Look again"]), ("agreed", ["Agreed, look again"])]
+)
+def test_a_marked_answer_says_first_not_to_build_on_it(state, shown):
+    items = {"Q1": {"kind": "question", "title": "Where?"}, "Q1a": {"kind": "answer", "title": "The shed"}}
+    markup = panel(store(items, {"Q1a": {"state": state, "look": ["F1"]}}), "Q1a")
+    assert tags(markup) == shown
+    assert for_agent(markup)[0] == [
+        "Do not build on it yet.",
+        "Read F1 first: they changed after people said yes.",
+    ]
+
+
+def test_what_an_item_says_to_agents_stands_apart_from_what_the_page_says():
+    line = "You can build on it. Build to this text."
+    items = {
+        "Q1": {"kind": "question", "title": "Where?"},
+        "Q1a": {"kind": "answer", "title": "The shed", "agent": [line]},
+        "A1": {"kind": "axiom", "title": "No child opens it", "agent": ["Everybody holds it."]},
+    }
+    room = store(items, {"Q1a": {"state": "proposed"}, "A1": {"state": "contested"}})
+    assert for_agent(panel(room, "Q1a")) == (["Do not build on it yet."], [line])
+    assert for_agent(panel(room, "A1")) == (["Do not rely on it: somebody disagrees with it."], ["Everybody holds it."])
+
+
+def test_a_question_that_nobody_can_answer_gives_the_reason_of_the_room():
+    why = "it needs an owner, or somebody in `affects`"
+    derived = {"state": "open", "waits_on": ["driver"], "owner": None, "why": why}
+    start, opened = run(store({"Q1": {"kind": "question", "title": "Where?"}}, {"Q1": derived}), ("go", "Q1"))
+    reason = "Waits on Ana: it needs an owner, or somebody in <code>affects</code>."
+    assert re.findall(r'<div class="callout"><p>(.*?)</p></div>', opened["panel"]) == [reason]
+    assert "<small>Open it needs an owner, or somebody in `affects`</small>" in re.sub(
+        r"<span[^>]*>|</span>", "", start["view"]
+    )
+
+
+def test_an_agreed_answer_waits_for_the_reason_of_the_room_and_not_for_a_no_that_was_answered():
+    items = {"Q1": {"kind": "question", "title": "Where?"}, "Q1a": {"kind": "answer", "title": "The shed"}}
+    held = {"state": "agreed", "waits_on": ["driver"], "no": ["P3"], "why": "P2 says yes to Q1b"}
+    markup = panel(store(items, {"Q1": {"state": "agreed"}, "Q1a": held}), "Q1a")
+    assert re.findall(r'<div class="callout"><p>(.*?)</p></div>', markup) == ["Waits on Ana: Ben says yes to Q1b."]
+
+
+@pytest.mark.parametrize(
+    ("state", "first", "second"), [("done", "E1a Dig", "E2a Lend"), ("building", "E1a Dig Next", "E2a Lend after E1a")]
+)
+def test_a_done_epic_has_no_next_step_and_holds_nobody(state, first, second):
+    items = {
+        "E1": {"kind": "epic", "title": "The shed"},
+        "E1a": {"kind": "step", "title": "Dig"},
+        "E2": {"kind": "epic", "title": "The list"},
+        "E2a": {"kind": "step", "title": "Lend", "needs": ["E1a"]},
+    }
+    room = store(items, {"E1": {"state": state, "next": "E1a"}, "E2": {"state": "ready"}})
+    _, road, epic, step = run(room, ("go", "road"), ("go", "E1"), ("go", "E2a"))
+    steps = [words(part) for part in re.findall(r'<div class="steps">(.*?)</div>', road["view"])]
+    assert steps == [first, second]
+    assert ("<h3>Next</h3>" in epic["panel"]) == (state == "building")
+    assert ("<h3>First finish</h3>" in step["panel"]) == (state == "building")
 
 
 def test_the_page_draws_form_one_and_nothing_newer():

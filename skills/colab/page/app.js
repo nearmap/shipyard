@@ -110,10 +110,10 @@ const look = x => list(derived(settled(x)).look);
 
 function because(x) {
   if (look(x).length) return `${listed(look(x))} changed`;
-  if (state(x) === 'agreed') return list(derived(x).no).length ? `${names(list(derived(x).no))} said no` : 'somebody chose another answer';
-  return list(derived(x).waits_on).includes('driver') ? 'the driver decides' : 'not heard yet';
+  if (state(x) === 'agreed') return why(x);
+  return list(derived(x).waits_on).includes('driver') ? why(x) || 'the driver decides' : 'not heard yet';
 }
-const waits = x => waitsOn(x).length > 0 && `Waits on ${present(waitsOn(x))}: ${because(x)}.`;
+const waits = x => waitsOn(x).length > 0 && `Waits on ${[present(waitsOn(x)), because(x)].filter(Boolean).join(': ')}.`;
 
 /* Words that came before the change that they belong to are not shown yet. */
 const known = entry => entry?.rev > store.main.rev ? undefined : entry;
@@ -168,10 +168,12 @@ const TAGS = {
   checked: ['ok', '✓ Checked'], 'to find': ['bad', 'To find'], held: ['ok', '✓ We take this as given'], contested: ['bad', 'Contested'],
   pencilled: ['', '✎ Pencilled'], ready: ['ok', '✓ Ready'], building: ['go', 'Under way'], done: ['ok', '✓ Done'], none: ['', ''],
 };
+const chip = ([tone, text]) => text && html`<span class="tag ${tone}">${text}</span>`;
 function tag(x) {
-  const now = state(x), agreed = now === 'agreed';
-  const [tone, label] = look(x).length ? ['bad', agreed ? 'Agreed, look again' : 'Look again'] : without(x).length && agreed ? ['ok', '✓ Driver decided'] : TAGS[now] || ['', now.charAt(0).toUpperCase() + now.slice(1)];
-  return label && html`<span class="tag ${tone}">${label}</span>`;
+  const now = state(x), agreed = now === 'agreed', marked = look(x).length > 0;
+  if (marked && agreed) return chip(['bad', 'Agreed, look again']);
+  const own = chip(without(x).length && agreed ? ['ok', '✓ Driver decided'] : TAGS[now] || ['', now.charAt(0).toUpperCase() + now.slice(1)]);
+  return marked ? [own, ' ', chip(['bad', 'Look again'])] : own;
 }
 
 const status = x => [tag(x), ['not ready', 'building'].includes(state(x)) && why(x) && html` <span>${why(x)}</span>`];
@@ -185,7 +187,7 @@ const quote = v => html`<blockquote><b>${v.line || nameOf(v.who)}</b>${v.by && `
 /* An owner who left owns nothing: the item still has their name. */
 const ownerOf = x => derived(x).owner ? nameOf(derived(x).owner) : !x.owner ? 'No owner yet' : `${nameOf(x.owner)} left the room${['done', 'agreed'].includes(state(x)) ? '' : ': it needs a new owner'}`;
 const affects = x => list(x.affects).filter(key => person(key)?.left == null);
-const nextStep = epic => linked(derived(epic).next);
+const nextStep = epic => state(epic) === 'done' ? [] : linked(derived(epic).next);
 const ownerAndNext = epic => [ownerOf(epic), nextStep(epic).map(s => `. Next: ${s.id} ${s.title}`)];
 
 /* ---- the panel: a part for people, then the part for their agent ---- */
@@ -210,35 +212,41 @@ const PANELS = {
     cards('Next', nextStep(x)), cards('Steps', stepsOf(x.id)), cards('Uses work from', epicsBefore(x).map(item)), serves(x), rests(x),
     x.tracker && html`<h3>In the tracker</h3><p>${rich(x.tracker)}</p>`],
   step: x => [prose(x.goal), x.done_when && html`<h3>Done when</h3>${prose(x.done_when)}`,
-    cards('First finish', linked(x.needs).filter(need => need.kind === 'step')), cards('Facts it needs', linked(x.needs).filter(need => need.kind === 'fact')), cards('Then this can start', naming('step', 'needs', x.id)), cards('Part of', linked(parent(x.id))), rests(x)],
+    cards('First finish', before(x).filter(need => need.kind === 'step')), cards('Facts it needs', linked(x.needs).filter(need => need.kind === 'fact')), cards('Then this can start', naming('step', 'needs', x.id)), cards('Part of', linked(parent(x.id))), rests(x)],
   word: () => '',
   later: x => [serves(x), rests(x)],
 };
 
 function standing(x) {
-  const lines = [waits(x), why(x)].filter(Boolean);
+  const wait = waits(x), lines = [wait, !(wait && wait.includes(why(x))) && why(x)].filter(Boolean);
   return lines.length > 0 && html`<div class="callout">${lines.map(line => html`<p>${rich(line)}</p>`)}</div>`;
 }
 
-/* The first line for an agent: may it build on this? */
+/* The first lines for an agent: may it build on this? */
 const ADVICE = {
   question: { open: 'The question is open. Do not choose an answer yourself.' },
   answer: { agreed: 'You can build on it. Build to this text.', proposed: 'Do not build on it yet.', 'set aside': 'Do not build on it. Read it for the reasons only.' },
   fact: { 'to find': 'Do not rely on it: nobody has checked it yet.' },
+  axiom: { contested: 'Do not rely on it: somebody disagrees with it.' },
   epic: { pencilled: 'Do not start: nobody owns it yet.', 'not ready': 'Do not start yet.', ready: 'It can start. Ask its owner first.', building: 'It is under way. Talk to its owner first.' },
 };
-const advice = x => x.removed ? 'It was removed. Do not use it.' : look(x).length ? `Read ${listed(look(x))} first: they changed after people said yes.` : x.kind === 'step' ? `${parent(x.id)} says whether work can start.` : ADVICE[x.kind]?.[state(x)];
+function advice(x) {
+  if (x.removed) return ['It was removed. Do not use it.'];
+  if (x.kind === 'step') return [`${parent(x.id)} says whether work can start.`];
+  if (look(x).length) return ['Do not build on it yet.', `Read ${listed(look(x))} first: they changed after people said yes.`];
+  return list(ADVICE[x.kind]?.[state(x)]);
+}
 
 function panel() {
   const x = S.open && item(S.open);
   if (!x) return '';
   const onAnswers = answersOf(x.id).flatMap(a => decisions(a).map(v => ({ ...v, line: `${a.id}: ${v.line}` })));
-  const said = [...voices(x), ...onAnswers], notes = [x.notes].flat().filter(note => note?.who), agent = [advice(x), ...list(x.agent)].filter(Boolean);
+  const said = [...voices(x), ...onAnswers], notes = [x.notes].flat().filter(note => note?.who), advised = advice(x), written = list(x.agent);
   return html`<header><span class="tag">${icon(x.kind, unsure(x))}${KINDS[x.kind]}</span>${ref(x.id)}${tag(x)}<button class="button" data-close>Close</button></header>
     <h2>${x.title}</h2>${standing(x)}${prose(x.text)}${!x.removed && PANELS[x.kind](x)}
     ${said.length > 0 && html`<h3>What people said</h3>${said.map(quote)}`}
     ${notes.length > 0 && fold('notes', `Notes (${notes.length})`, notes.map(quote))}
-    ${agent.length > 0 && html`<div class="agent">${fold('agent', html`For your agent <small>give it this page’s link and say “${x.id}”</small>`, bullets(agent), true)}</div>`}`;
+    ${advised.length + written.length > 0 && html`<div class="agent">${fold('agent', html`For your agent <small>give it this page’s link and say “${x.id}”</small>`, [advised.map(line => html`<p>${rich(line)}</p>`), written.length > 0 && html`<h4>Written in the item</h4>${bullets(written)}`], true)}</div>`}`;
 }
 
 /* ---- start here ---- */
@@ -336,12 +344,13 @@ function face(x) {
   return html`${heading(x)}<span class="meta">${!plain && tag(x)}${yes && html`<span>${yes}</span>`}${no && html`<span class="bad">${no}</span>`}${x.kind === 'question' && html`<span>${chosen ? `${chosen.id} ${chosen.title}` : plural(answersOf(x.id).length, 'answer')}</span>`}${uses > 1 && html`<span>Used by ${uses} answers</span>`}</span>`;
 }
 
-/* What a step comes after: a fact only while nobody has checked it. */
-const before = step => linked(step.needs).filter(need => !need.removed && need.status !== 'checked').map(need => need.id);
+/* What a step still comes after: not a checked fact, and not a step of an epic that is done. */
+const delivered = need => need.kind === 'step' ? state(item(parent(need.id)) || need) === 'done' : need.status === 'checked';
+const before = step => linked(step.needs).filter(need => !need.removed && !delivered(need));
 
 function epicFace(x) {
   return html`<button class="ehead" data-open="${x.id}">${heading(x)}<span class="meta">${status(x)}<span>${ownerOf(x)}</span></span></button>
-    <div class="steps">${stepsOf(x.id).map(s => html`<button data-open="${s.id}" class="${S.open === s.id && 'open'}">${ref(s.id)}<span>${s.title}</span>${derived(x).next === s.id ? html`<span class="tag go">Next</span>` : before(s).length > 0 && html`<span class="tag">after ${listed(before(s))}</span>`}</button>`)}</div>`;
+    <div class="steps">${stepsOf(x.id).map(s => html`<button data-open="${s.id}" class="${S.open === s.id && 'open'}">${ref(s.id)}<span>${s.title}</span>${nextStep(x).includes(s) ? html`<span class="tag go">Next</span>` : before(s).length > 0 && html`<span class="tag">after ${listed(before(s).map(need => need.id))}</span>`}</button>`)}</div>`;
 }
 
 function nodeOf(x, width) {

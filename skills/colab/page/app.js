@@ -90,11 +90,12 @@ const drivesNow = () => driving().acting?.who || driving().driver || 'driver';
 
 const derived = x => store.derived?.items?.[x.id] || {};
 const waitsOn = x => [...new Set(list(derived(x).waits_on).map(key => key === 'driver' ? drivesNow() : key))];
+const proposedAims = () => all('aim', x => state(x) === 'proposed').length;
 const without = x => list(derived(x).without);
 const why = x => withNames(list(derived(x).why).join(' '));
 function state(x) {
   if (x.removed) return 'removed';
-  if (x.kind === 'goal') return store.main.goal_agreed ? 'agreed' : 'proposed';
+  if (x.kind === 'goal') return !store.main.goal_agreed ? 'not agreed yet' : proposedAims() ? `agreed, ${plural(proposedAims(), 'aim')} still proposed` : 'agreed';
   const given = derived(x).state || x.status || '';
   return x.kind === 'epic' && !x.owner && given !== 'building' && given !== 'done' ? 'pencilled' : given;
 }
@@ -145,14 +146,15 @@ const GLYPH = {
 const icon = (kind, hollow) => GLYPH[kind] && html`<svg class="icon ${hollow && 'hollow'}" style="--k:var(--${kind})" viewBox="0 0 18 18" aria-hidden="true"><g>${new Html(GLYPH[kind][0])}</g><path d="${GLYPH[kind][1]}"/></svg>`;
 const unsure = x => ['to find', 'contested', 'pencilled', 'left out'].includes(state(x));
 
+/* Any other state is shown in its own words. */
 const TAGS = {
-  agreed: ['ok', '✓ Agreed'], proposed: ['', 'Proposed'], 'set aside': ['', 'Set aside'], 'left out': ['', 'Left out'], open: ['bad', 'Open'],
+  agreed: ['ok', '✓ Agreed'], open: ['bad', 'Open'],
   checked: ['ok', '✓ Checked'], 'to find': ['bad', 'To find'], held: ['ok', '✓ We take this as given'], contested: ['bad', 'Contested'],
-  pencilled: ['', '✎ Pencilled'], 'not ready': ['', 'Not ready'], ready: ['ok', '✓ Ready'], building: ['go', 'Under way'], done: ['ok', '✓ Done'], removed: ['', 'Removed'], none: ['', ''],
+  pencilled: ['', '✎ Pencilled'], ready: ['ok', '✓ Ready'], building: ['go', 'Under way'], done: ['ok', '✓ Done'], none: ['', ''],
 };
 function tag(x) {
   const now = state(x), agreed = now === 'agreed';
-  const [tone, label] = look(x).length ? ['bad', agreed ? 'Agreed, look again' : 'Look again'] : without(x).length && agreed ? ['ok', '✓ Driver decided'] : TAGS[now] || ['', now];
+  const [tone, label] = look(x).length ? ['bad', agreed ? 'Agreed, look again' : 'Look again'] : without(x).length && agreed ? ['ok', '✓ Driver decided'] : TAGS[now] || ['', now.charAt(0).toUpperCase() + now.slice(1)];
   return label && html`<span class="tag ${tone}">${label}</span>`;
 }
 
@@ -185,7 +187,7 @@ const PANELS = {
     cards('It answers', linked(parent(x.id))), cards('What speaks for it', linked(x.for)), cards('What speaks against it', linked(x.against), 'against'), usedBy(x)],
   fact: x => [x.source && html`<h3>Source</h3>${prose(x.source)}`, usedBy(x)],
   axiom: usedBy,
-  epic: x => [x.result && html`<h3>Done when</h3>${prose(x.result)}`, html`<h3>Owner</h3><p>${x.owner ? nameOf(x.owner) : 'No owner yet, so this is a pencil sketch.'}</p>`,
+  epic: x => [x.result && html`<h3>Done when</h3>${prose(x.result)}`, html`<h3>Owner</h3><p>${ownerOf(x)}</p>`,
     cards('Next', linked(x.next)), cards('Steps', stepsOf(x.id)), cards('Uses work from', epicsBefore(x).map(item)), serves(x), rests(x),
     x.tracker && html`<h3>In the tracker</h3><p>${rich(x.tracker)}</p>`],
   step: x => [prose(x.goal), x.done_when && html`<h3>Done when</h3>${prose(x.done_when)}`,
@@ -195,11 +197,7 @@ const PANELS = {
 };
 
 function standing(x) {
-  const lines = [
-    look(x).length > 0 && `Look again, because of ${listed(look(x))}.`,
-    waitsOn(x).length > 0 && `Waits on ${waitedOn(waitsOn(x))}.`,
-    why(x),
-  ].filter(Boolean);
+  const lines = [look(x).length > 0 && `Look again, because of ${listed(look(x))}.`, waitsOn(x).length > 0 && `Waits on ${waitedOn(waitsOn(x))}.`, why(x)].filter(Boolean);
   return lines.length > 0 && html`<div class="callout">${lines.map(line => html`<p>${rich(line)}</p>`)}</div>`;
 }
 
@@ -262,11 +260,11 @@ function whoIsHere() {
 }
 
 const RULES = [
-  'We agree the goal first. Each person says yes to each aim, and an aim can change later.',
-  'An answer is agreed when its question’s owner, and everyone the question affects, has said yes in their own typed words.',
+  'We agree the goal first: each person says yes to each aim. An aim can change later.',
+  'An answer is agreed when its question’s owner, and everyone it affects, has said yes in their own typed words.',
   'When people cannot agree, or somebody is away, the driver decides. The answer then names who had not said yes.',
-  'When a fact changes, the answers that rest on it are marked look again, and people are asked once more.',
-  'This page only shows the room. To say something, give your own Claude the link to this page, or leave a comment here.',
+  'When a fact changes, the answers that rest on it are marked look again.',
+  'This page only shows the room. To say something, give your Claude the link to this page, or leave a comment.',
 ];
 
 function start() {
@@ -275,8 +273,8 @@ function start() {
   const gaps = list(store.derived?.gaps), [last, ...before] = store.log, held = waiting(), missing = store.main.counts?.items - store.items.length;
   return html`<div class="start">
     ${!store.derived && html`<p class="notice">The states of the items are not worked out yet.</p>`}
-    ${missing > 0 && html`<p class="notice">${plural(missing, 'item')} of this room could not be shown here. Ask your Claude to read the whole room.</p>`}
-    <section class="goal"><p>The goal ${tag(item('goal'))}</p><h2>${item('goal').title}</h2>
+    ${missing > 0 && html`<p class="notice">${plural(missing, 'item')} of this room could not be shown here.</p>`}
+    <section class="goal"><p>The goal ${tag(item('goal'))}</p><h2 style="--size:${Math.max(20, Math.min(38, Math.round(6400 / item('goal').title.length)))}px">${item('goal').title}</h2>
       <p class="muted">The codes: G is an aim, Q a question, E an epic, F a fact. Choose one to read it.</p>
       ${kept.length ? html`<div class="aims">${kept.map(aimCard)}</div>` : html`<p>No aims yet. The first thing to do is to agree what we want to reach.</p>`}
       ${out.length > 0 && fold('out', `Left out of the goal (${out.length})`, out.map(leftOut))}</section>
@@ -312,10 +310,10 @@ function nodeOf(x, width) {
   if (now === 'set aside' || now === 'left out') looks.push('aside');
   if (unsure(x)) looks.push('unsure');
   if (S.open === x.id || x.kind === 'epic' && S.open && parent(S.open) === x.id) looks.push('open');
-  return { id: x.id, button: true, width, body: face(x), cls: looks.join(' '), color: x.kind === 'question' ? branchColor(x) : `var(--${x.kind === 'goal' ? 'text' : x.kind})` };
+  return { id: x.id, button: 'open', width, body: face(x), cls: looks.join(' '), color: x.kind === 'question' ? branchColor(x) : `var(--${x.kind === 'goal' ? 'text' : x.kind})` };
 }
 const epicNode = (x, width) => { const node = nodeOf(x, width); return { ...node, button: false, body: epicFace(x), cls: `${node.cls} big` }; };
-const nodeHtml = n => n.button ? html`<button class="node ${n.cls}" data-open="${n.id}" style="--c:${n.color}">${n.body}</button>` : html`<div class="node ${n.cls}" style="--c:${n.color}">${n.body}</div>`;
+const nodeHtml = n => n.button ? html`<button class="node ${n.cls}" data-${n.button}="${n.id}" style="--c:${n.color}">${n.body}</button>` : html`<div class="node ${n.cls}" style="--c:${n.color}">${n.body}</div>`;
 const nodesHtml = found => found.map(x => nodeHtml(nodeOf(x)));
 const column = (title, width, found, node = nodeOf) => ({ title, width, nodes: found.map(x => node(x, width)) });
 const group = (title, color, body) => html`<section style="--c:${color}"><h3>${title}</h3>${body}</section>`;
@@ -327,20 +325,23 @@ const VIEWS = {
   road() {
     const epics = all('epic'), later = all('later'), levels = [];
     const leadsTo = (from, to, seen = [to]) => epicsBefore(item(to)).some(id => id === from || !seen.includes(id) && leadsTo(from, id, [...seen, id]));
-    const view = { title: `The road to the goal: ${plural(epics.length, 'epic')}`, text: `A pencilled epic has no owner yet: it is a first sketch, so that we can see the whole way.${later.length ? ` Outside this goal: ${listed(later.map(x => x.id))}.` : ''}` };
+    const view = { title: `The road to the goal: ${plural(epics.length, 'epic')}`, text: `A pencilled epic has no owner yet: it is a first sketch.${later.length ? ` Outside this goal: ${listed(later.map(x => x.id))}.` : ''}` };
     if (small()) return { ...view, body: html`<div class="sheet">${epics.map(e => nodeHtml(epicNode(e)))}${later.length > 0 && group('Outside this goal', 'var(--edge)', later.map(x => card(x)))}</div>` };
     for (const e of epics) (levels[depth(e)] ||= []).push(e);
     const edges = epics.flatMap(e => epicsBefore(e)
-      .filter((id, _, before) => !before.some(other => other !== id && leadsTo(id, other))) // a longer line already leads there
-      .map(id => ({ from: id, to: e.id, color: 'var(--epic)' })));
+      .filter((id, _, before) => !before.some(other => other !== id && leadsTo(id, other) && !leadsTo(other, id))) // a longer line already leads there
+      .map(id => ({ from: id, to: e.id, color: 'var(--epic)' })))
+      .filter((e, i, found) => !found.slice(0, i).some(other => other.from === e.to && other.to === e.from)); // two that need each other share one line
     return { ...view, graph: columns(levels.filter(Boolean).map((found, i) => column(['First', 'Then', 'After that'][i] || 'Later', 316, found, epicNode)), edges, 64) };
   },
 
   map() {
-    const open = all('question', q => state(q) !== 'agreed').length, aims = all('aim');
+    const open = all('question', q => state(q) !== 'agreed').length, out = all('aim', x => state(x) === 'left out').length;
+    const aims = all('aim', x => state(x) !== 'left out').map(x => nodeOf(x, 226));
+    if (out) aims.push({ id: 'left-out', button: 'leftout', width: 226, body: `${plural(out, 'aim')} left out`, cls: 'aside', color: 'var(--aim)' });
     const view = { title: 'The goal and every question on one map', text: `Choose a question to see its answers. ${plural(open, 'question')} ${open === 1 ? 'is' : 'are'} still open.` };
-    if (small()) return { ...view, body: html`<div class="sheet">${group('The goal', 'var(--aim)', nodesHtml([item('goal'), ...aims]))}${branches().map(b => group(b.label, b.color, nodesHtml(b.questions)))}</div>` };
-    const sides = [[], aims.map(x => ({ node: nodeOf(x, 226) }))], weight = [0, aims.length];
+    if (small()) return { ...view, body: html`<div class="sheet">${group('The goal', 'var(--aim)', [nodesHtml([item('goal')]), aims.map(nodeHtml)])}${branches().map(b => group(b.label, b.color, nodesHtml(b.questions)))}</div>` };
+    const sides = [[], aims.map(node => ({ node }))], weight = [0, aims.length];
     branches().forEach((b, i) => {
       const side = weight[0] <= weight[1] ? 0 : 1;
       weight[side] += b.questions.length + 1;
@@ -399,7 +400,7 @@ function curve(a, b) {
 
 /* A root with trees on both sides. sides: [right, left], each a list of {node, kids}. */
 function tree(root, sides) {
-  const nodes = [root], edges = [], GAP_X = 54, GAP_Y = 12, GAP_TREES = 26;
+  const nodes = [root], edges = [], GAP_X = 54, GAP_Y = 12, gap = t => t.kids ? 26 : GAP_Y;
   const walk = (from, t) => { nodes.push(t.node); edges.push({ from: from.id, to: t.node.id, color: t.node.color, cls: t.node.cls.includes('aside') && 'faint' }); (t.kids || []).forEach(kid => walk(t.node, kid)); };
   sides.flat().forEach(t => walk(root, t));
   const place = size => {
@@ -413,8 +414,8 @@ function tree(root, sides) {
       for (const kid of t.kids || []) { put(kid, right ? x + own.w + GAP_X : x - own.w - GAP_X, top, right); top += height(kid) + GAP_Y; }
     };
     sides.forEach((side, i) => {
-      let y = -side.reduce((sum, t) => sum + height(t) + GAP_TREES, -GAP_TREES) / 2;
-      for (const t of side) { put(t, (i ? -1 : 1) * (middle.w / 2 + GAP_X + 16), y, !i); y += height(t) + GAP_TREES; }
+      let y = -side.reduce((sum, t) => sum + height(t) + gap(t), 0) / 2;
+      for (const t of side) { put(t, (i ? -1 : 1) * (middle.w / 2 + GAP_X + 16), y, !i); y += height(t) + gap(t); }
     });
     return at;
   };
@@ -446,7 +447,9 @@ function columns(cols, edges, gap = 96) {
     return at;
   };
   const path = (edge, at) => {
-    const a = at[edge.from], b = at[edge.to], between = items.map(n => at[n.id]).filter(n => n.x > a.x + a.w && n.x + n.w < b.x);
+    const [a, b] = [at[edge.from], at[edge.to]].sort((p, q) => p.x - q.x || p.y - q.y), others = items.map(n => at[n.id]);
+    if (a.x === b.x) return others.some(n => n.x === a.x && n.y > a.y && n.y < b.y) ? `M${a.x},${a.y + a.h / 2}h-18V${b.y + b.h / 2}h18` : `M${a.x + a.w / 2},${a.y + a.h}V${b.y}`;
+    const between = others.filter(n => n.x > a.x + a.w && n.x + n.w < b.x);
     if (!between.length) return curve(a, b);
     /* a line that skips a column goes over the top of it, not behind it */
     const y = Math.min(...between.map(n => n.y)) - 14, left = Math.min(...between.map(n => n.x)), right = Math.max(...between.map(n => n.x + n.w)), bend = gap * .55;
@@ -495,7 +498,14 @@ function frame(ids) {
   return { width, height, left, top, right, bottom, scale: Math.min((width - 2 * PAD) / (right - left), (height - PAD - FOOT) / (bottom - top)) };
 }
 
+/* Shows some nodes, or else everything. A map too large to read shows the goal with the name, or the nearest node, of each branch. */
 function fit(ids = Object.keys(positions), glide = false, most = 1.1) {
+  if (positions.goal && frame(ids).scale < SMALLEST) {
+    const parts = branches().map((b, i) => [`branch-${i}`, ...b.questions.map(q => q.id)]), off = id => Math.abs(positions[id].y + positions[id].h / 2);
+    const nearest = parts.map(part => part.reduce((a, b) => off(b) < off(a) ? b : a));
+    ids = [parts.map(part => part[0]), nearest].map(some => ['goal', ...some]).find(some => frame(some).scale >= SMALLEST);
+    if (!ids) [ids, most] = [['goal'], SMALLEST];
+  }
   const { width, height, left, top, right, bottom, scale } = frame(ids), k = Math.min(most, Math.max(SMALLEST, scale));
   camera = { k, x: Math.max(PAD - left * k, (width - (left + right) * k) / 2), y: Math.max(PAD - top * k, (height - FOOT + PAD - (top + bottom) * k) / 2) };
   moveCamera(glide);
@@ -521,7 +531,7 @@ function drawGraph(view, same) {
     if (!element) {
       element = document.createElement(n.button ? 'button' : 'div');
       element.dataset.id = n.id;
-      if (n.button) element.dataset.open = n.id;
+      if (n.button) element.dataset[n.button] = n.id;
       box.append(element);
     }
     old.delete(n.id);
@@ -542,9 +552,10 @@ function drawGraph(view, same) {
 
 /* Light one node and its neighbours. */
 function light(id) {
-  const lines = [...world().querySelectorAll('.edges path')].filter(line => { const on = [line.dataset.from, line.dataset.to].includes(id); line.classList.toggle('lit', on); return on; });
-  world().classList.toggle('lighting', lines.length > 0);
-  for (const node of world().querySelectorAll('.node')) node.classList.toggle('lit', lines.some(line => [line.dataset.from, line.dataset.to].includes(node.dataset.id)));
+  const joins = (line, node) => line.dataset.from === node || line.dataset.to === node, lines = [...world().querySelectorAll('.edges path')], lit = lines.filter(line => joins(line, id));
+  world().classList.toggle('lighting', lit.length > 0);
+  for (const line of lines) line.classList.toggle('lit', lit.includes(line));
+  for (const node of world().querySelectorAll('.node')) node.classList.toggle('lit', lit.some(line => joins(line, node.dataset.id)));
 }
 
 function rail() {
@@ -566,7 +577,7 @@ function draw(focus) {
   const { driver, acting } = driving();
   document.title = store.main.title || 'Planning room';
   put($('title'), document.title);
-  put($('sub'), [driver ? `${nameOf(driver)} drives.` : 'Nobody drives yet.', acting && ` ${nameOf(acting.who)} drives until ${day(acting.until)}.`, store.log[0] && ` Last change ${day(store.log[0].on)}.`, stopped && html` <b class="bad">This page has stopped following the room. Open it again.</b>`]);
+  put($('sub'), [driver ? `${nameOf(driver)} drives.` : 'Nobody drives yet.', acting && ` ${nameOf(acting.who)} drives until ${day(acting.until)}.`, store.log[0] && ` Last change ${day(store.log[0].on)}.`, stopped && html` <b class="bad">This page no longer follows the room. Open it again.</b>`]);
   put($('tabs'), TABS.map(([id, label, kind]) => html`<button data-tab="${id}" aria-current="${S.tab === id}">${label}${kind && html` <span class="muted">${all(kind).length}</span>`}</button>`));
   put($('head'), view.title && html`<h2>${view.title}</h2>${view.tag}${view.text && html`<p>${rich(view.text)}</p>`}`);
   put($('rail'), rail());
@@ -649,6 +660,7 @@ const ACTIONS = {
   open,
   close,
   tab: tab => goToTab(tab),
+  leftout() { S.folds.out = true; goToTab('start'); $('view').querySelector('[data-fold=out] > summary').focus(); },
   question: id => goToTab('answers', { question: id }),
   reasons: id => goToTab('answers', { question: id, open: small() ? null : S.open }),
   zoom: factor => zoom(+factor, viewport().clientWidth / 2, viewport().clientHeight / 2),
@@ -731,7 +743,7 @@ const slow = setTimeout(() => say('This is taking a while', 'The room opens only
 function update() {
   const { main } = store;
   if (main === undefined) return;
-  if (main === null) return say('This room is empty', 'Nothing has been written yet. Give your Claude the link to this page to start it.');
+  if (main === null) return say('This room is empty', 'Give your Claude the link to this page to start it.');
   if (main.form > FORM) return say('This room needs a newer page', `It is kept in form ${main.form}, and this page reads form ${FORM} only. Update Shipyard, then ask your Claude to publish the page again.`);
   if (store.items === undefined || store.derived === undefined) return;
   clearTimeout(slow);
@@ -749,10 +761,10 @@ const changed = () => { clearTimeout(pending); pending = setTimeout(update, 30);
 
 async function follow() {
   const db = await window.claude?.use('db');
-  if (!db) return say('This page has no database', 'The room is kept in the database of its page, and this view cannot open it. Sign in to Claude and open the room from its link.');
+  if (!db) return say('This page has no database', 'This view cannot open the room. Sign in to Claude and open the room from its link.');
   const failed = () => {
     stopped = true;
-    if (shown) draw(); else say('The room did not load', 'Open this page again in a minute. If it still fails, ask the person who shared it whether you may see it.');
+    if (shown) draw(); else say('The room did not load', 'Open this page again in a minute, or ask the person who shared it whether you may see it.');
   };
   for (const name of ['main', 'derived']) db.doc(`room/${name}`).onSnapshot(snap => {
     if (!snap.exists && snap.metadata?.fromCache) return;

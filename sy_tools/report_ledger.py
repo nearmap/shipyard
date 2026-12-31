@@ -13,7 +13,8 @@ from typing import Annotated, Any, Literal, NamedTuple
 
 from pydantic import Field, NonNegativeInt, StrictInt, ValidationError
 
-from .records import Comment, Strict, Text, as_json, blocks, index, left_out, passed_over
+from . import records
+from .records import Comment, Strict, Text, as_json, blocks, index, left_out
 
 SCHEMA_ID = "shipyard.report_ledger.v1"
 """The `schema` value that makes a fenced JSON block a snapshot of this shape."""
@@ -109,13 +110,13 @@ def base(comments: Iterable[Comment], on: str, clean: Callable[[str], str]) -> B
     append, so an earlier one that the newest entry lacks was not seen by it, and is taken over.
     """
     comments = list(comments)
-    entries = passed_over(comments, KIND, None)
+    entries = records.entries(comments, KIND).kept
     newest = entries[-1] if entries else None
     stored = snapshot(str(newest["body"])) if newest else None
     if newest is None or stored is None:
         return Base(newest, None, [])
     read = next((read for read in index(comments, on) if read.comment == str(newest["id"])), None)
-    unseen = [entry["id"] for entry in left_out(comments, read)] if read else []
+    unseen = [entry["id"] for entry in left_out(comments, read) or []] if read else []
     known = [*(snapshot(str(newest["body"]), clean) or stored).decisions]
     missed = []
     for entry, state in _states(entries[:-1], clean):

@@ -187,7 +187,8 @@ class StandIn(ABC):
         known = not (assigned and self._take("fail_account", issue))
         read["taken_by"] = [name for name in assigned if name != self.user] if known else None
         newest_first = read["comments"] if self.flavour == "rich" else read["comments"][::-1]
-        return {**read, **about_comments(newest_first, read["ref"], latest_comment_heading, with_newer)}
+        cut = bool(read.get("comments_truncated"))
+        return {**read, **about_comments(newest_first, read["ref"], latest_comment_heading, with_newer, cut=cut)}
 
     async def read_comments(self, issue: str) -> dict:
         """The whole thread, oldest first, each comment with its url and whether it was edited.

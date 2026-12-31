@@ -483,10 +483,17 @@ async def test_a_value_from_outside_stands_in_a_ledgers_message_as_one_line_that
     for human in ("One.", "Two."):
         said += (await server.post_comment(issue, human, "x", record)).get("warnings", [])
 
-    for says in ("no read shows it yet", "no valid snapshot", "carry its state", "stands above it by now", "its rules"):
+    for says in (
+        "no read shows it yet",
+        "no valid snapshot",
+        "not stand before",
+        "stands above it by now",
+        "its rules",
+    ):
         assert len([message for message in said if says in message]) == 1, (says, said)
     for message in said:
-        assert message.isprintable() and "\\u202e" in message and len(message) < 8_000, message[:3_000]
+        own = "not stand before" in message  # the id in it is one that this program wrote
+        assert message.isprintable() and (own or "\\u202e" in message) and len(message) < 8_000, message[:3_000]
 
 
 @both_flavours
@@ -622,6 +629,27 @@ async def test_a_state_that_was_given_anew_brings_no_older_decision_back(held):
     assert "warnings" not in saved
     await server.report_ledger(issue, "On.", {"phase": "PLAN"})
     assert await names(issue) == ["new"]
+
+
+async def take_out(held: StandIn, issue: str, name: str) -> None:
+    """A person takes the decision `name` out of the newest entry, in the tracker."""
+    entry = (await thread(held, issue))[-1]
+    state = state_in(entry["body"])
+    state["decisions"] = [one for one in state["decisions"] if one["decision"] != name]
+    top, rest = entry["body"].split("```json\n", 1)
+    held.edit_comment(issue, entry["id"], f"{top}```json\n{json.dumps(state)}\n```{rest.split(f'{chr(10)}```', 1)[1]}")
+
+
+@both_flavours
+async def test_a_try_that_was_lost_is_not_sent_over_an_edit_that_came_since(held):
+    issue = await begun(held)
+    await server.report_ledger(issue, "Two.", {"decisions": [decided("log in with old-horse-1")]})
+    held.fail_post()
+    with pytest.raises(server.ToolError):
+        await server.report_ledger(issue, "On.", {"phase": "PLAN"})
+    await take_out(held, issue, "log in with old-horse-1")
+    await server.report_ledger(issue, "On.", {"phase": "PLAN"})
+    assert "old-horse-1" not in await newest(issue)
 
 
 @both_flavours

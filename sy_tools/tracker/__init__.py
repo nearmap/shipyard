@@ -61,14 +61,16 @@ def latest_comment(newest_first: list[dict], heading: str, with_newer: bool = Fa
     return {"comments": kept, "comments_total": len(newest_first), "comments_matching": len(matching)}
 
 
-def about_comments(newest_first: list[dict], on: str, heading: str | None = None, with_newer: bool = False) -> dict:
-    """What a `get-issue` read of the ticket `on` adds to its comment page.
+def about_comments(
+    newest_first: list[dict], on: str, heading: str | None = None, with_newer: bool = False, *, cut: bool = False
+) -> dict:
+    """What a `get-issue` read of the ticket `on` adds to its comment page, which `cut` says is not all there is.
 
     `records` has one line for each comment saved with data, oldest first, and of a kind without version and name
     one for the current comment alone. It is read from the whole page, so a clash is named even when `heading` then
     narrows `comments` as `latest_comment` does.
     """
-    found = [records.line(read) for read in records.current(newest_first, on) if read.state != "old"]
+    found = [records.line(read) for read in records.current(newest_first, on, cut=cut) if read.state != "old"]
     narrowed = latest_comment(newest_first, heading, with_newer) if heading else {}
     return {**({"records": found} if found else {}), **narrowed}
 

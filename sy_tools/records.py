@@ -947,13 +947,17 @@ class Kind:
 
 
 def _single(name: str, title: str, model: type[BaseModel], printed: Callable[[Any], str], **more: Any) -> Kind:
-    """A kind whose heading is its title alone. A deeper heading is a person's own, and never opens one."""
+    """A kind whose heading is its title alone. A deeper heading is a person's own, and never opens one.
+
+    One space and no more stands in it, as for `tracker.latest_comment` and the last release: else two readers would
+    take two entries for the newest.
+    """
     return Kind(
         name=name,
         model=model,
         title=f"# {title}",
-        strict=re.compile(rf"#[ \t]+{title}[ \t]*"),
-        loose=re.compile(rf"#[ \t]+{title}\b"),
+        strict=re.compile(rf"# {title}[ \t]*"),
+        loose=re.compile(rf"# {title}\b"),
         printed=printed,
         **more,
     )
@@ -1528,19 +1532,25 @@ def _text(comment: Comment, key: str) -> str:
     return "" if value is None else str(value)
 
 
+_LINK_NUMBER = re.compile(r"\d{1,18}\Z", re.ASCII)
+
+
 def _ordered(comments: Iterable[Comment]) -> list[Comment]:
     """Oldest first, each id once."""
 
-    def age(comment: Comment) -> tuple[bool, float, str, int, str]:
+    def age(comment: Comment) -> tuple[bool, float, str, int, int, str]:
         created, name = _text(comment, "created"), _text(comment, "id")
+        # Two of one second: the number that a comment's link ends with grows on each tracker, and an id need not.
+        link = _LINK_NUMBER.search(_text(comment, "url"))
+        # The length before the id, so that the number 9 comes before 10.
+        last = (int(link[0]) if link else 0, len(name), name)
         try:
             when = datetime.fromisoformat(created)
             # Compared as moments: one tracker gives one thread's times in more than one offset.
             seconds = (when if when.tzinfo else when.replace(tzinfo=UTC)).timestamp()
         except (ValueError, OverflowError):
-            return True, 0.0, created, len(name), name
-        # The length before the id, so that the number 9 comes before 10.
-        return False, seconds, "", len(name), name
+            return True, 0.0, created, *last
+        return False, seconds, "", *last
 
     kept: list[Comment] = []
     seen: set[str] = set()
@@ -1575,20 +1585,29 @@ def highest(comments: Iterable[Comment], kind: str) -> Standing | None:
     return Standing(max(at), at[max(at)]) if at else None
 
 
-def _entries(comments: Iterable[Comment], kind: str) -> list[Comment]:
-    """Every comment that opens with the kind's heading, oldest first. One save that was posted twice counts once."""
-    owner, kept, saves = _known(kind), [], set()
+class Entries(NamedTuple):
+    """Every comment that opens with a kind's heading, oldest first. One save that was posted twice counts once."""
+
+    kept: list[Comment]
+    place: dict[str, int]
+    """Where the entry of each comment stands in `kept`; both ids of a save that was posted twice are here."""
+
+
+def entries(comments: Iterable[Comment], kind: str) -> Entries:
+    owner = _known(kind)
+    found = Entries([], {})
+    saves: dict[tuple[str, str], int] = {}
     for comment in _ordered(comments):
         body = _text(comment, "body")
         if owner.opens(_first_line(body)) is None:
             continue
-        read = parse(body)
-        save = (read.write, _lf(body).strip()) if read and read.write else None
-        if save and save in saves:
-            continue
-        saves.add(save)
-        kept.append(comment)
-    return kept
+        read, at = parse(body), len(found.kept)
+        if read and read.write:
+            at = saves.setdefault((read.write, _lf(body).strip()), at)
+        if at == len(found.kept):
+            found.kept.append(comment)
+        found.place[_text(comment, "id")] = at
+    return found
 
 
 def newest(comments: Iterable[Comment], kind: str) -> Comment | None:
@@ -1597,39 +1616,60 @@ def newest(comments: Iterable[Comment], kind: str) -> Comment | None:
     The last release writes no data, and `# MVP ledger: hold released` is an entry too. So the one that stands below
     such a comment is out of date, however good its data is.
     """
-    return next(reversed(_entries(comments, kind)), None)
+    return next(reversed(entries(comments, kind).kept), None)
 
 
 def passed_over(
     comments: Iterable[Comment], kind: str, follows: str | None, before: str | None = None
-) -> list[Comment]:
+) -> list[Comment] | None:
     """The entries of a ledger that one built on the comment `follows` leaves out: all that came after that.
 
-    `before` is that one's own comment, once it stands.
+    `before` is that one's own comment, once it stands. None when `follows` does not stand before it: then nobody can
+    say what it left out, and `not_there` says so.
     """
-    entries = _entries(comments, kind)
-    ids = [_text(entry, "id") for entry in entries]
-    until = ids.index(before) if before in ids else len(ids)
-    return entries[ids.index(follows) + 1 if follows in ids[:until] else 0 : until]
+    kept, place = entries(comments, kind)
+    until = place.get(before, len(kept)) if before else len(kept)
+    if follows is None:
+        return kept[:until]
+    at = place.get(follows)
+    return None if at is None or at >= until else kept[at + 1 : until]
 
 
-def left_out(comments: Iterable[Comment], read: Found) -> list[Comment]:
-    """The entries that a ledger's entry `read` did not see, as its own data says; none when that does not count."""
+def follows_of(read: Found) -> str | None:
+    """The comment that a ledger's entry says it was built on; None for a first one, and where it has no data."""
+    return getattr(read.record.body, "follows", None) if read.record else None
+
+
+def not_there(follows: str | None) -> str:
+    """What to say when the entry that a ledger's entry was built on does not stand before it."""
+    return (
+        f"`{shown(follows or '')}`, which it was built on, does not stand before it on the ticket. Compare it with the "
+        "last entry that does, and give what it lacks in a next entry"
+    )
+
+
+def left_out(comments: Iterable[Comment], read: Found) -> list[Comment] | None:
+    """As `passed_over`, for the entry `read`, as its own data says; none when that does not count."""
     if KINDS[read.kind].carries is None or read.record is None or not usable(read):
         return []
-    follows = cast(ReportBody | MvpLedgerBody, read.record.body).follows
-    return passed_over(comments, read.kind, follows, read.comment)
+    return passed_over(comments, read.kind, follows_of(read), read.comment)
 
 
-def current(comments: Iterable[Comment], on: str) -> list[Found]:
-    """As `index`, with only the `newest` of a kind without version and name. It says when that left an entry out."""
+def current(comments: Iterable[Comment], on: str, *, cut: bool = False) -> list[Found]:
+    """As `index`, with only the `newest` of a kind without version and name. It says when that left an entry out.
+
+    On a page that was `cut`, an entry that is not there may stand on the ticket.
+    """
     comments = list(comments)
     latest = {name: newest(comments, name) for name, kind in KINDS.items() if kind.single}
     found = []
     for read in index(comments, on):
         if read.kind in latest and read.comment != _text(latest[read.kind] or {}, "id"):
             continue
-        for entry in left_out(comments, read)[-1:]:
+        missed = left_out(comments, read)
+        if missed is None and not cut:
+            read = replace(read, warning=not_there(follows_of(read)))
+        for entry in (missed or [])[-1:]:
             other = who(_text(entry, "id"), _text(entry, "author"))
             read = replace(read, warning=f"{other} stands before it, and it was not built on that: read both")
         found.append(read)

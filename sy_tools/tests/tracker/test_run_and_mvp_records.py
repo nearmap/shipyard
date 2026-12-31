@@ -340,12 +340,21 @@ async def test_the_entry_it_follows_can_be_named_as_the_save_of_it_named_it(held
     """On one of the trackers the answer to a post and a later read give a comment different ids."""
     issue = await new_ticket(held)
     saved = await save(issue, of("mvp-ledger"))
-    for n, name in enumerate((saved["comment_id"], saved["url"])):
+    typed = (saved["comment_id"], saved["url"], f"comment {saved['comment_id']}", f"#{saved['comment_id']}")
+    for n, name in enumerate(typed):
         answer = await save(issue, of("mvp-ledger", follows=name), f"Entry {n}.")
-        assert ("warnings" in answer) is (n == 1), "the second one skips the first"
+        assert ("warnings" in answer) is (n > 0), "each later one skips the ones between"
         stored = records.parse((await held.read_comments(issue))["comments"][-1]["body"])
         assert stored and stored.record
         assert stored.record.model_dump()["body"]["follows"] == (await ids(held, issue))[0]
+
+
+@both_flavours
+async def test_an_entry_that_follows_nothing_on_the_ticket_is_told_so_and_not_that_every_older_one_was_missed(held):
+    issue = await new_ticket(held)
+    await save(issue, of("mvp-ledger"))
+    (warning,) = (await save(issue, of("mvp-ledger", follows="99999"), "Next."))["warnings"]
+    assert warning.startswith("`99999`, which it was built on, does not stand before it") and "carry" not in warning
 
 
 @both_flavours

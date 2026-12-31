@@ -1341,6 +1341,15 @@ def test_of_a_kind_without_version_and_name_the_newest_comment_is_current_whatev
     assert records.newest([], kind) is None
 
 
+def test_of_two_comments_in_one_second_the_later_link_is_the_newest_whatever_their_ids():
+    first = _comment("IC_zz", "# MVP ledger: a hold\n\nX.") | {"url": "https://x.example/1#issuecomment-9"}
+    second = _comment("IC_aa", "# MVP ledger: hold released\n\nX.") | {"url": "https://x.example/1#issuecomment-10"}
+    for thread in ([first, second], [second, first]):
+        assert records.newest(thread, "mvp-ledger") is second
+    odd = _comment("3", "#  MVP ledger\n\nX.", 1)
+    assert records.newest([odd], "mvp-ledger") is None, "a reader by the start of the text does not see it either"
+
+
 def test_a_later_kind_without_a_name_is_listed_with_no_empty_place():
     (read,) = records.current([_comment("1", _body(_after("spike")))], "PROJ-1")
     assert records.line(read) == "spike: checked, comment 1 by Ana"
@@ -1371,7 +1380,9 @@ def test_a_ledger_that_was_not_built_on_the_entry_before_it_says_so_until_a_late
     by_the_release = _comment("2", f"{AFTER[kind][0]}: by hand\n\nWhy.", 2, author="Ben")
     assert warning(first, by_the_release, entry("3", "1", 3)) == says
     assert warning(first, by_the_release, entry("3", "2", 3)) is None
-    assert warning(entry("3", "1", 3)) is None, "on a page that was cut, what it follows cannot be seen"
+    assert "`1`, which it was built on, does not stand before it" in str(warning(entry("3", "1", 3)))
+    (read,) = records.current([entry("3", "1", 3)], "PROJ-1", cut=True)
+    assert read.warning is None, "on a page that was cut, what it follows cannot be seen"
 
 
 def test_an_entry_of_a_ledger_that_was_posted_twice_is_no_entry_that_was_left_out():

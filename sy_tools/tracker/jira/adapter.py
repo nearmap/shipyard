@@ -203,7 +203,7 @@ class JiraAdapter:
             "comments": comments,
             "comments_truncated": truncated,
             "taken_by": await self._taken_by(base, auth, fields),
-            **about_comments(comments, key or issue, latest_comment_heading, with_newer),
+            **about_comments(comments, key or issue, latest_comment_heading, with_newer, cut=truncated),
         }
 
     async def read_comments(self, issue: str) -> dict:

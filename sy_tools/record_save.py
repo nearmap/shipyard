@@ -221,7 +221,7 @@ async def save(
             return {**exposed(answer, stands, thread["issue"], clean), "already_saved": True}
         kept = before.kept
         if onto and not before.stands:
-            fits = (copy for copy in before.tries if _still_right(copy, ready.draft, thread, clean))
+            fits = (copy for copy in before.tries if _still_right(copy, ready, thread, clean))
             kept = next(fits, kept)
         # A post that the tracker confirmed is not sent again, even while no read shows it.
         if kept and before.stands:
@@ -243,7 +243,7 @@ async def save(
                 "Make that entry from the newest one, with its id as `follows`.",
             )
         standing, first = _base(ready.draft, thread["comments"], own), kept is None
-        if kept is None or not _still_right(kept, ready.draft, thread, clean):
+        if kept is None or not _still_right(kept, ready, thread, clean):
             write = kept.write if kept and not onto else write
             kept = await _composed(request, ready, thread, standing, clean, finish, write, call)
             try:
@@ -268,13 +268,23 @@ async def save(
 
 
 def _follows_as_read(ready: Ready, comments: list[dict[str, Any]]) -> Ready:
-    """`ready` with the entry it `follows` under the id that a read gives it: on some trackers a post gives another."""
-    follows = str(getattr(ready.draft.fields, "follows", None) or "")
-    for comment in comments if follows else []:
-        if follows == comment["id"] or re.search(rf"(?:^|\W){re.escape(follows)}$", str(comment.get("url") or "")):
-            fields = ready.draft.fields.model_copy(update={"follows": comment["id"]})
-            return ready._replace(draft=ready.draft.model_copy(update={"fields": fields}))
-    return ready
+    """`ready` with the entry it `follows` under the id that a read gives it: on some trackers a post gives another.
+
+    A person's `comment 40`, `#40` or whole link names the same one.
+    """
+
+    def as_read(given: str) -> str:
+        name = (given.split() or [""])[-1].lstrip("#")
+        for comment in comments if name else []:
+            if name == comment["id"] or re.search(rf"(?:^|\W){re.escape(name)}$", str(comment.get("url") or "")):
+                return str(comment["id"])
+        return given
+
+    fields = ready.draft.fields
+    if (follows := getattr(fields, "follows", None)) is None:
+        return ready
+    named = fields.model_copy(update={"follows": as_read(follows)})
+    return ready._replace(draft=ready.draft.model_copy(update={"fields": named}))
 
 
 def _all_shown(copies: list[_Kept], request: Request, thread: Mapping[str, Any], adapter: Store, folder: Path) -> None:
@@ -295,10 +305,15 @@ def _passed_over(draft: records.Draft, thread: Mapping[str, Any]) -> str | None:
     if records.KINDS[draft.kind].carries is None:
         return None
     follows = getattr(draft.fields, "follows", None)
-    return _take_over(draft.kind, records.passed_over(thread["comments"], draft.kind, follows))
+    return _take_over(draft.kind, records.passed_over(thread["comments"], draft.kind, follows), follows, thread)
 
 
-def _take_over(kind: str, entries: list[records.Comment]) -> str | None:
+def _take_over(
+    kind: str, entries: list[records.Comment] | None, follows: str | None, thread: Mapping[str, Any]
+) -> str | None:
+    if entries is None:
+        # A read that was cut may have left it out, and the save says so itself.
+        return None if thread["comments_truncated"] else f"{records.not_there(follows)}."
     if not entries:
         return None
     added = ", ".join(f"{_author(entry)} added {records.shown(entry['id'])}" for entry in entries[-5:])
@@ -531,14 +546,17 @@ def _before(adapter: Store, folder: Path, call: str, copies: list[_Kept], thread
     return _Before(tries, kept, saved, found, bool(found or shows or (kept and kept.posted)))
 
 
-def _still_right(kept: _Kept, draft: records.Draft, thread: Mapping[str, Any], clean: Clean) -> bool:
+def _still_right(kept: _Kept, ready: Ready, thread: Mapping[str, Any], clean: Clean) -> bool:
     """Whether the kept text can go as it is. Sent twice with one text, a save is one record, so it goes when it can.
 
     A caller that names its save may ask for other fields now. And this process may hold a credential by now that it
     did not hold when the copy was made, or the place may be public now.
     """
-    read = records.parse(kept.body)
+    read, (draft, _, detail) = records.parse(kept.body), ready
     if read is None or read.record is None or read.record.body != draft.fields:
+        return False
+    # The state of such a kind stands in the block of its own, and the thread that code made it from may have changed.
+    if records.KINDS[draft.kind].own_block and detail.strip() not in kept.body:
         return False
     named = read.record.for_ or read.record.sources
     return not (named and _public(thread)) and clean(kept.body, thread["issue"]) == kept.body
@@ -791,7 +809,8 @@ def _standing(
     unseen = _unseen(found, thread, folder)
     warnings = [("clash", f"{which} {then}") for which, then in unseen]
     warnings += [("edited", f"The comment was {found.warning}.")] if found.warning else []
-    if passed_over := _take_over(found.kind, records.left_out(thread["comments"], found)):
+    missed = records.left_out(thread["comments"], found)
+    if passed_over := _take_over(found.kind, missed, records.follows_of(found), thread):
         warnings.append(("passed_over", passed_over))
     return _answer(at, found, "clash" if unseen else "checked", warnings, thread, [which for which, _ in unseen])
 
@@ -834,7 +853,7 @@ def _answer(
         above = f"v{newest.version} stands above it by now: read that before you go on."
         warnings = [*warnings, ("above", above)]
     if found.comment and records.KINDS[found.kind].carries:
-        for entry in records.passed_over(thread["comments"], found.kind, found.comment)[-1:]:
+        for entry in (records.passed_over(thread["comments"], found.kind, found.comment) or [])[-1:]:
             above = (
                 f"Comment {records.shown(entry['id'])} by {_author(entry)} stands above it by now: read that before "
                 "you go on. To save this once more on top of that, change a word in it."

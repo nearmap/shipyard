@@ -4,7 +4,7 @@ A repository may connect MCP servers in its own Claude Code setup — `.mcp.json
 
 ## Availability is discovered, never assumed
 
-A repository may connect no docs server, or one that is unreachable or still connecting from this session. An absent or failing server is not an error to fix, a blocker, or a finding: fall back to `Read`/`Grep` over the files themselves and name what you could not check against the docs rather than presenting the fallback as equivalent. MCP tools arrive deferred, `sy` tools included: load one with `ToolSearch` before its first call. Never spend a ship round repairing a repository's MCP configuration; it belongs to the repository's own Claude Code setup.
+A repository may connect no docs server, or one that is unreachable or still connecting from this session. An absent or failing server is not an error to fix, a blocker, or a finding: fall back to `Read`/`Grep` over the files themselves and name what you could not check against the docs rather than presenting the fallback as equivalent. MCP tools arrive deferred, `sy` tools included: load one with `ToolSearch` before its first call. Never spend a ship round repairing a repository's MCP configuration.
 
 ## Search the docs first
 
@@ -12,4 +12,4 @@ When the repository's `CLAUDE.md` names a docs MCP server, search it before read
 
 ## Read only
 
-A tool from another MCP server is for reading. Never call one that sends, posts, creates, or writes — a message, a comment, a page, a file — beyond the search bookkeeping the repository's `CLAUDE.md` asks of its docs server. The tracker is reached only through `sy` verbs. Two exceptions, main session only: `/sy:whiteboard` creating, writing and reading comments on its own board, and `/sy:colab` creating and writing its room.
+A tool from another MCP server is for reading. Never call one that sends, posts, creates, or writes — a message, a comment, a page, a file — beyond the search bookkeeping the repository's `CLAUDE.md` asks of its docs server. The tracker is reached only through `sy` verbs. Three exceptions, main session only: `/sy:whiteboard` creating, writing and reading comments on its own board, `/sy:colab` creating and writing its room, and a planning session creating and updating its page.

@@ -24,12 +24,14 @@ pytest = "*"
 # `walk`/`transform`), so an unbounded constraint would let a resolver pick a release whose
 # converter API this adapter does not speak. `pyyaml`'s floor is `>=6.0` because that is where
 # `Loader` became a required argument to `yaml.load`, which is the release line every safe-loader
-# example since assumes. `jsonschema`, also pulled in by `mcp`, checks `/sy:retro`'s discovery record.
+# example since assumes. `pydantic`'s floor is `>=2.12`, the first with `model_validate(extra=...)`,
+# which `sy_tools/records.py` calls. `jsonschema`, also pulled in by `mcp`, checks `/sy:retro`'s
+# discovery record.
 [tool.pixi.pypi-dependencies]
 mcp = ">=2.0.0"
 httpx2 = "*"
 anyio = "*"
-pydantic = ">=2.0"
+pydantic = ">=2.12"
 marklas = ">=0.8.2"
 pyyaml = ">=6.0"
 jsonschema = "*"

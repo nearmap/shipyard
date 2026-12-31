@@ -6,6 +6,7 @@ from collections.abc import Callable
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 from typing import Any
@@ -47,8 +48,10 @@ def spec(base: int | None = None, **fields: Any) -> dict[str, Any]:
 
 
 def bail(name: str = BAIL_ID, **fields: Any) -> dict[str, Any]:
-    """A `record` argument for a bail."""
-    return {"kind": "bail", "fields": {**BAIL, "id": name, **fields}}
+    """A `record` argument for a bail, of the plan version and the phase that a good `name` says."""
+    says = re.fullmatch(r".+-v(\d+)-(\w+)-r\d+", name)
+    of = {"plan_version": int(says[1]), "phase": says[2]} if says else {}
+    return {"kind": "bail", "fields": {**BAIL, "id": name, **of, **fields}}
 
 
 async def save(
@@ -556,8 +559,8 @@ async def test_a_record_reads_as_checked_whatever_way_the_ticket_was_named(held,
     for base, spelling in enumerate(SPELLINGS[flavour]):
         assert (await save(spelling, spec(base or None)))["state"] == "checked"
         held.fail_post()
-        await refused(spelling, bail(f"PROJ-1-r{base}"))
-        assert (await save(SPELLINGS[flavour][-1], bail(f"PROJ-1-r{base}")))["state"] == "checked"
+        await refused(spelling, bail(f"PROJ-1-v3-GATE-r{base}"))
+        assert (await save(SPELLINGS[flavour][-1], bail(f"PROJ-1-v3-GATE-r{base}")))["state"] == "checked"
     for spelling in SPELLINGS[flavour]:
         plan = await server.plan_file(spelling)
         assert (plan["state"], plan["version"]) == ("checked", len(SPELLINGS[flavour])), plan
@@ -722,9 +725,9 @@ async def test_a_block_copied_to_another_ticket_gives_no_fields_there(held):
 async def test_a_plan_is_told_of_a_later_bail_that_it_does_not_answer(held):
     issue = await new_ticket(held)
     await held.set_status(issue, "ready")
-    await save(issue, bail("PROJ-1-v0-GATE-r1"), detail="")
-    await save(issue, spec(resolves_bail="PROJ-1-v0-GATE-r1"))
-    await save(issue, bail("PROJ-1-v0-GATE-r1"), "Said again.", "")
+    await save(issue, bail("PROJ-1-v1-START-r0"), detail="")
+    await save(issue, spec(resolves_bail="PROJ-1-v1-START-r0"))
+    await save(issue, bail("PROJ-1-v1-START-r0"), "Said again.", "")
     assert "warnings" not in await server.plan_file(issue), "the plan answers that one"
 
     await save(issue, bail("PROJ-1-v1-GATE-r1"), detail="")

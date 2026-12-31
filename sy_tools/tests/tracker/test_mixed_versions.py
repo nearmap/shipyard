@@ -192,7 +192,13 @@ async def test_release_1_64_0_reads_a_plan_this_checkout_saved(held):
     """The whole way: `post-comment` with a record here, then `get-issue`'s own answer to that release."""
     issue = await new_ticket(held)
     given = {"kind": "spec", "fields": {**SPEC, "resolves_bail": BAIL_ID}, "approved_by": "Ana"}
-    bail = {"kind": "bail", "fields": {**BAIL_RECORD, "owner_options": ["keep `pin_id`"]}}
+    printed = {**BAIL_RECORD, "owner_options": ["keep `pin_id`"]}
+    lists = {
+        "findings": [{"id": "F2", "root_cause_key": "wrong_field_name"}],
+        "pending_fixes": [printed["pending_fixes"]],
+        "verdict": [printed["verdict"]],
+    }
+    bail = {"kind": "bail", "fields": {**printed, **lists}}
     await server.post_comment(issue, "Why.", "## Changes\n\n1. Edit `app.py`.", bail)
     assert (await server.post_comment(issue, "Why.", "## Changes\n\n1. Edit `app.py`.", given))["state"] == "checked"
     here = await server.plan_file(issue)
@@ -202,7 +208,7 @@ async def test_release_1_64_0_reads_a_plan_this_checkout_saved(held):
     assert (there["comment_id"], there["version"]) == (here["comment_id"], here["version"])
     assert resolves_bail_lines(there["path"])[0] == f"- resolves bail: `{BAIL_ID}`"
     old = bail_record(next(c["body"] for c in (await held.get_issue(issue))["comments"] if "Bail" in c["body"]))
-    assert old == bail["fields"]
+    assert old == printed
 
 
 @release

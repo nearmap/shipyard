@@ -581,7 +581,7 @@ def test_the_size_refusal_names_shortening_before_splitting():
     assert message.index("horten") < message.index("plit"), f"splitting is offered before shortening: {message}"
 
 
-RECORD = {"kind": "bail", "fields": {**BAIL, "id": "PROJ-1-v5-GATE-r2"}}
+RECORD = {"kind": "bail", "fields": {**BAIL, "id": "PROJ-1-v3-GATE-r2"}}
 """A `record` argument that every check accepts."""
 
 

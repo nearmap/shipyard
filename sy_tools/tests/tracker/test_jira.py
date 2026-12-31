@@ -2375,7 +2375,7 @@ def test_a_specs_printed_fields_come_back_as_they_were_written():
 def test_hostile_text_in_a_record_survives_the_rich_text_round_trip(text):
     checks = [{"id": "V1", "kind": "obligation", "lens": text, "check": text, "evidence": text}]
     spec = {**SPEC, "docs": [text], "reviewer_orientation": text, "checks": checks}
-    bail = {**BAIL, "reason": text, "anchors": [text], "verdict": text}
+    bail = {**BAIL, "reason": text, "anchors": [text], "verdict": [text]}
     for kind, fields in (("spec", spec), ("bail", bail)):
         record, read_back = _saved(kind, fields, detail="")
         found = records.parse(read_back)

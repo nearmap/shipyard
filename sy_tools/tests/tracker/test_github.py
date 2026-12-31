@@ -15,6 +15,7 @@ import threading
 import pytest
 
 from sy_tools import report_ledger, server
+from sy_tools.tests.test_records import BAIL, _body, _record
 from sy_tools.tests.test_report_ledger import FIRST
 from sy_tools.tests.test_server import (
     BAIL_AGENT,
@@ -918,6 +919,34 @@ async def test_get_issue_with_a_heading_returns_only_the_newest_comment_under_it
     assert (read["comments_total"], read["comments_matching"]) == (4, 2), read
     assert [c["id"] for c in newer["comments"]] == ["IC_3", "IC_2"], "newest first, ending at the match"
     assert (unmatched["comments"], unmatched["comments_total"]) == ([], 4), "no match returns no comment"
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("edited", "says"),
+    [(False, ""), (True, ". edited after it was saved, so its data does not count: read its text")],
+    ids=["as posted", "edited in a browser"],
+)
+async def test_get_issue_says_of_a_saved_record_whether_its_data_counts(monkeypatch, board, edited, says):
+    view = _issue_view()
+    body = _body(_record(BAIL, on=view["url"]))
+    view["comments"] = [
+        {
+            "id": "IC_1",
+            "author": {"login": "octocat"},
+            "createdAt": "2026-01-02T03:04:05Z",
+            "includesCreatedEdit": edited,
+            "body": body.replace("\n", "\r\n") if edited else body,
+        }
+    ]
+    _install(monkeypatch, _json(view), _json(_items()))
+
+    read = await adapter.GithubAdapter().get_issue("7", latest_comment_heading="# Something else")
+
+    assert (read["comments"], read["records"]) == (
+        [],
+        [f"bail MY_PROJ-12-v3-GATE-r2: checked, comment IC_1 by octocat{says}"],
+    )
 
 
 @pytest.mark.anyio

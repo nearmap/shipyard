@@ -232,15 +232,16 @@ function zoom(factor, x, y) {
 function drawGraph(view, same) {
   const box = world(), old = new Map([...box.querySelectorAll('.node')].map(e => [e.dataset.id, e])), size = {};
   for (const n of view.graph.nodes) {
-    const tag = n.button ? 'button' : 'div'; // one id can need another tag or action on the next tab
+    const tag = n.button ? 'button' : 'div'; // one id can need another tag on the next tab
     let element = old.get(n.id);
-    if (element?.localName === tag && (!n.button || n.button in element.dataset)) old.delete(n.id);
+    if (element?.localName === tag) old.delete(n.id);
     else {
       element = document.createElement(tag);
       element.dataset.id = n.id;
-      if (n.button) element.dataset[n.button] = n.id;
       box.append(element);
     }
+    for (const name in element.dataset) if (name !== 'id' && name !== n.button) delete element.dataset[name];
+    if (n.button) element.dataset[n.button] = n.id;
     element.className = `node ${n.cls}`;
     element.ariaExpanded = n.expanded ?? null;
     element.style.setProperty('--c', n.color);
@@ -275,9 +276,9 @@ function lightAgain() {
 }
 
 /* How to find the same control again after its part of the page was drawn anew. One item can have several. */
-function placeOf(element) {
+function placeOf(element, without) {
   const target = element.matches('summary') ? element.parentElement : element;
-  const data = Object.entries(target.dataset).filter(([key]) => key !== 'id'); // on the next tab the control can be inside the node
+  const data = Object.entries(target.dataset).filter(([key]) => key !== without);
   const region = target.parentElement?.closest('[id]');
   if (!region || !data.length) return null;
   const selector = `#${region.id} ${data.map(([key, value]) => `[data-${key}="${CSS.escape(value)}"]`).join('')}${target === element ? '' : '>summary'}`;
@@ -287,7 +288,8 @@ const controlAt = ({ selector, nth }) => { const found = document.querySelectorA
 
 function draw(focus) {
   const view = page.VIEWS[S.tab](), key = [S.tab, view.part, small()].join();
-  const same = key === shown, active = document.activeElement, again = [focus || placeOf(active)].flat().filter(Boolean);
+  const same = key === shown, active = document.activeElement;
+  const again = [focus || placeOf(active, 'id')].flat().filter(Boolean); // on the next tab the control can be inside the node
   const scrolled = same ? [...$('view').children].map(e => [e.scrollLeft, e.scrollTop]) : [];
   const { title, sub } = page.top();
   document.title = title;

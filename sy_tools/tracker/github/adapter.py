@@ -35,9 +35,9 @@ from ...secrets import DEFAULT_MIN_LENGTH, redactable_vars, scrub_text
 from .. import (
     TIMEOUT_SECONDS,
     TrackerError,
+    about_comments,
     canonical_status,
     canonical_type,
-    latest_comment,
     native_status,
     native_type,
     status_fields,
@@ -120,9 +120,8 @@ class GithubAdapter:
     async def get_issue(self, issue: str, latest_comment_heading: str | None = None, with_newer: bool = False) -> dict:
         """Read one issue: its Markdown body, board status and type, relations, labels and comments."""
         read = await to_thread.run_sync(self._sync_get_issue, issue)
-        if latest_comment_heading:
-            read.update(latest_comment(read["comments"][::-1], latest_comment_heading, with_newer))
-        return read
+        newest_first = read["comments"][::-1]
+        return {**read, **about_comments(newest_first, read["ref"], latest_comment_heading, with_newer)}
 
     async def read_comments(self, issue: str) -> dict:
         """The whole thread, oldest first, under the issue's URL. `gh` follows the pages itself."""

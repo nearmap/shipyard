@@ -247,6 +247,31 @@ def test_what_stands_around_the_fields_is_checked_too(given, fault):
     assert str(raised.value).startswith(fault), str(raised.value)
 
 
+def test_the_approach_of_a_plan_is_spec_unless_another_is_given():
+    fields = {name: value for name, value in SPEC.items() if name != "approach"}
+    assert _record(fields).body.approach == "spec"
+    assert "\n\nApproach: spec\n\n" in _body(_record(fields))
+    assert _record({**fields, "approach": "mvp-fold.2"}).body.approach == "mvp-fold.2"
+
+
+@pytest.mark.parametrize(
+    ("given", "mark"),
+    [
+        ({"kind": "spec"}, "v1"),
+        ({"kind": "spec", "base_version": 4, "fields": None}, "v5"),
+        ({"kind": "bail", "fields": {"id": " a-1 "}}, "a-1"),
+        ({"kind": "spec", "base_version": "4"}, None),
+        ({"kind": "spec", "base_version": True}, None),
+        ({"kind": "bail", "fields": {}}, None),
+        ({"kind": []}, None),
+        ("spec", None),
+    ],
+)
+def test_what_a_heading_will_say_is_known_before_the_fields_are_checked(given, mark):
+    found = records.mark_of(given)
+    assert (str(found) if found else None) == mark
+
+
 def test_a_name_in_any_script_may_approve():
     given = {"kind": "spec", "fields": SPEC, "approved_by": "José नीना Smith-Jones Jr."}
     assert records.draft(given, str).approved_by == "José नीना Smith-Jones Jr."
@@ -596,6 +621,31 @@ def test_one_save_posted_twice_is_one_record_and_its_oldest_comment_stands_for_i
     comments = [_comment("21", body.replace("\n", "\r\n"), 2), _comment("20", body, 2), _comment("30", body, 1)]
     (found,) = records.index(comments, "MY_PROJ-12")
     assert (found.comment, found.state) == ("30", "checked")
+
+
+@pytest.mark.parametrize(
+    ("second", "joined"),
+    [
+        (_body(_record()).replace("\n", "\r\n"), True),
+        (_body(_record(write="w-2")), False),
+        (_body(_record()).replace("Why this way.", "Another way."), False),
+        ("# Execution Plan v5\n\nWhy this way.", False),
+    ],
+    ids=["the same save", "another save", "the same data under other text", "no data"],
+)
+def test_two_comments_are_one_save_only_with_one_write_and_one_text(second, joined):
+    oldest = _comment("9", _body(_record()))
+    assert records.one_save([_comment("10", second, 1), oldest]) is (oldest if joined else None)
+    old = _comment("1", "# Execution Plan v5\n\nx")
+    assert records.one_save([old, old]) is None, "in the old form nothing says that two comments are one save"
+
+
+def test_a_record_is_listed_on_one_line_with_what_is_wrong_with_it():
+    body = _body(_record(BAIL))
+    lines = [records.line(read) for read in records.index([_comment("1", body)], "OTHER-3")]
+    assert lines == [
+        f"bail {BAIL_ID}: copied, comment 1 by Ana. written for MY_PROJ-12, this ticket is OTHER-3: moved or copied"
+    ]
 
 
 def test_a_newer_plan_that_carries_the_last_ones_data_along_is_copied():

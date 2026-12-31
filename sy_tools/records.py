@@ -455,12 +455,17 @@ class Kind:
     """The paragraphs after the agent's own text, from the body and `on`."""
     faults: Callable[[Mapping[str, Any]], list[str]] = _no_faults
     """What is wrong between fields, from the raw fields."""
-    named: Callable[[Any], str | None] = lambda body: None
-    """The record's name, from the body."""
+    name_field: str | None = None
+    """The field that holds the record's name."""
     form: int = 1
     """The newest form this Shipyard knows. It rises when an older one could no longer read the body right."""
     versioned: bool = False
     approvable: bool = False
+    needs_detail: bool = False
+    """Whether the fields alone are too little for the next step, so that the agent writes a half of its own."""
+
+    def named(self, body: Any) -> str | None:
+        return getattr(body, self.name_field) if self.name_field else None
 
     def heading(self, version: int | None = None, name: str | None = None) -> str:
         return self.title.format(version=version, name=name)
@@ -498,6 +503,7 @@ KINDS: dict[str, Kind] = {
             faults=_spec_faults,
             versioned=True,
             approvable=True,
+            needs_detail=True,
         ),
         Kind(
             name="bail",
@@ -506,7 +512,7 @@ KINDS: dict[str, Kind] = {
             strict=re.compile(r"#[ \t]+Bail to spec[ \t]+[—\u2013-][ \t]+`?(?P<name>[^\s`]+)`?[ \t]*"),
             loose=re.compile(r"#{1,6}[ \t]+Bail to spec\b"),
             printed=_bail_printed,
-            named=lambda body: body.id,
+            name_field="id",
         ),
     )
 }
@@ -529,6 +535,14 @@ def _shown(value: object) -> str:
 
 
 # --- Writing --------------------------------------------------------------------------------------------------------
+
+
+class Faults(ValueError):
+    """All that is wrong with what a writer was given: `each` as a list, and in one message."""
+
+    def __init__(self, each: list[str]) -> None:
+        super().__init__("; ".join(each))
+        self.each = each
 
 
 class Draft(Strict):
@@ -582,8 +596,8 @@ def _body(
     return (None if faults else body), faults
 
 
-def _known(kind: str) -> Kind:
-    if kind not in KINDS:
+def _known(kind: object) -> Kind:
+    if not isinstance(kind, str) or kind not in KINDS:
         raise ValueError(f"kind: must be one of {', '.join(KINDS)}")
     return KINDS[kind]
 
@@ -591,7 +605,7 @@ def _known(kind: str) -> Kind:
 def draft(given: object, clean: Callable[[str], str]) -> Draft:
     """The caller's `{kind, fields, base_version, approved_by, sources}`, with `clean` applied to each text value.
 
-    Raises one `ValueError` that names every fault, each with the path of its field.
+    Raises one `Faults` that names every fault, each with the path of its field.
     """
     if not isinstance(given, Mapping):
         raise ValueError("record: must be an object with `kind` and `fields`")
@@ -608,8 +622,22 @@ def draft(given: object, clean: Callable[[str], str]) -> Draft:
     around = {**given, "kind": kind.name if kind else "", "fields": body or _Unread()}
     made, more = _validated(Draft, around, clean=clean)
     if made is None or faults:
-        raise ValueError("; ".join(faults + more))
+        raise Faults(faults + more)
     return made
+
+
+def mark_of(given: object) -> Mark | None:
+    """What the heading says of the record that `given` asks for, read before anything is checked, else None."""
+    name = given.get("kind") if isinstance(given, Mapping) else None
+    kind = KINDS.get(name) if isinstance(name, str) else None
+    if kind is None or not isinstance(given, Mapping):
+        return None
+    if kind.versioned:
+        base = given.get("base_version")
+        return Mark(version=(base or 0) + 1) if base is None or type(base) is int else None
+    fields = given.get("fields")
+    named = fields.get(kind.name_field) if isinstance(fields, Mapping) else None
+    return Mark(name=named.strip()) if isinstance(named, str) else None
 
 
 def new_record(
@@ -625,7 +653,7 @@ def new_record(
     """The record that `checked` becomes, with what only the writer knows.
 
     `on` is the tracker's own reference, `write` an id no other save has, and `replaces` one `{version, comment}` for
-    each comment at the base version. Raises `ValueError` naming every fault.
+    each comment at the base version. Raises `Faults`.
     """
     data = {
         "schema": SCHEMA_ID,
@@ -644,7 +672,7 @@ def new_record(
     }
     record, faults = _validated(Record, data)
     if record is None:
-        raise ValueError("; ".join(faults))
+        raise Faults(faults)
     return record
 
 
@@ -970,6 +998,21 @@ def index(comments: Iterable[Comment], on: str) -> list[Found]:
         found.append(read)
     clashes = _clashes(found)
     return [_warned(read, clashes.get((read.kind, read.version))) for read in found]
+
+
+def one_save(comments: list[Comment]) -> Comment | None:
+    """The oldest of `comments` when each is a checked record and all are one save with one text, else None."""
+    read = [parse(_text(comment, "body")) for comment in comments]
+    if not all(found and found.state == "checked" for found in read):
+        return None
+    saves = {(found and found.write, _lf(_text(c, "body")).strip()) for found, c in zip(read, comments, strict=True)}
+    return _ordered(comments)[0] if len(saves) == 1 else None
+
+
+def line(found: Found) -> str:
+    """One line on a record of a ticket: what it is, its state, whose comment it is, and what is wrong with it."""
+    says = f"{found.kind} {Mark(found.version, found.name)}: {found.state}, {_who(found)}"
+    return f"{says}. {found.warning}" if found.warning else says
 
 
 def _who(found: Found) -> str:

@@ -294,7 +294,7 @@ function draw(focus) {
   put($('panel'), page.panel());
   const drawable = view.graph?.nodes.length > 0;
   put($('view'), drawable ? CANVAS : view.body || none('Nothing here yet.'));
-  if (drawable) drawGraph(view, same); else positions = null;
+  if (drawable) drawGraph(view, same && positions); else positions = null; // no positions: the canvas is new, and has to be fitted
   shown = key;
   scrolled.forEach(([left, top], i) => $('view').children[i]?.scrollTo(left, top));
   for (const part of document.querySelectorAll('.top,#rail,main')) part.inert = small() && !!S.open; // there the panel covers them

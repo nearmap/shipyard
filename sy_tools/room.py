@@ -428,18 +428,15 @@ def yeses(store: Store, ref: str) -> dict[str, int]:
 
 
 def covered(store: Store, ref: str) -> dict[str, int]:
-    """Whom a decision agrees for, with the rev of the words its author saw."""
+    """For whom a decision speaks, with the rev of the words its author saw."""
     made = agrees(store, ref)
-    return dict.fromkeys(made[1]["for"], made[1]["seen"]) if made else {}
+    return dict.fromkeys(without(store, ref), made[1]["seen"]) if made else {}
 
 
 def without(store: Store, ref: str) -> list[str]:
-    """For whom a decision still speaks: no yes of theirs counts, or a change came after it that the decision saw."""
+    """For whom a decision speaks: it names them, and no yes that they typed after it counts."""
     made, own = agrees(store, ref), said(store, ref, "yes")
-    if not made:
-        return []
-    changed = max((rev for rev in store.marks["look"].get(ref, {}).values() if rev <= made[1]["seen"]), default=0)
-    return [who for who in made[1]["for"] if who not in own or own[who]["seen"] < changed]
+    return [who for who in made[1]["for"] if who not in own or own[who]["rev"] < made[1]["rev"]] if made else []
 
 
 def holds(store: Store, ref: str) -> bool:
@@ -479,6 +476,12 @@ def owner_of(store: Store, ref: str) -> str | None:
     """The owner of an epic or a question; one who left the room owns nothing."""
     owner = store.items[ref]["owner"]
     return owner if owner and store.people[owner]["left"] is None else None
+
+
+def given_up(store: Store, epic: str) -> bool:
+    """Whether the owner of an epic that is not done says no to owning it."""
+    owner = owner_of(store, epic)
+    return store.items[epic]["status"] != "done" and owner in said(store, epic, "no")
 
 
 def waiting_for(store: Store, step: str) -> list[str]:
@@ -580,9 +583,9 @@ def waits_on(store: Store, ref: str) -> list[str]:
     """Rule 8: whose turn it is, on a set-aside answer nobody's; `driver` is whoever drives on the day it is read."""
     item, now = store.items[ref], state(store, ref)
     if item["kind"] == "epic":
-        if now != "not ready" or item["owner"] in said(store, ref, "yes"):
-            return []
-        return ["driver"] if item["owner"] in said(store, ref, "no") else [item["owner"]]
+        if given_up(store, ref):
+            return ["driver"]
+        return [item["owner"]] if now == "not ready" and item["owner"] not in said(store, ref, "yes") else []
     if now in ("proposed", "open") and item["kind"] != "answer":
         if any(holds(store, part) for part in asked_on(store, ref)):
             return []
@@ -707,6 +710,7 @@ def why(store: Store, ref: str) -> str:
     if kind == "epic":
         notes = [] if now == "done" else [held_next(store, ref)]
         notes += _needs_of_others(store, ref) if now in ("ready", "building") else []
+        notes += [f"{store.items[ref]['owner']} says no to owning it"] if given_up(store, ref) else []
         for answer in rests_on(store, ref) if now == "ready" else []:
             if causes := causes_of(marks(store, answer)):
                 again = f"{answer} is marked look again because of {', '.join(causes)}"
@@ -988,8 +992,8 @@ class Batch:
 
     def run(self) -> tuple[Store, Json]:
         """The store as the batch leaves it, and its log entry. The old store stays as it was."""
-        stages = (self._read_top, self._join, self._room, self._add, self._change, self._next, self._reword)
-        for stage in (*stages, self._mark, self._look, self._words):
+        stages = (self._read_top, self._join, self._room, self._remove, self._add, self._change)
+        for stage in (*stages, self._next, self._reword, self._mark, self._look, self._words):
             stage()
             if self.faults:
                 raise Refused(*dict.fromkeys(self.faults))
@@ -1214,12 +1218,15 @@ class Batch:
             return None
         return whole + chr(1 + ord(max(letters, default="`")))
 
-    def _change(self) -> None:
-        changes = self.changes.get("change", {})
+    def _remove(self) -> None:
+        """Removals go before `add` and every other change, so that nothing newly names what this batch removes."""
+        self._change(removals=True)
+
+    def _change(self, removals: bool = False) -> None:
+        entries = self.changes.get("change", {}).items()
+        changes = {ref: one for ref, one in entries if (isinstance(one, dict) and "removed" in one) == removals}
         made_from = self._read_main("from", self.changes.get("from")) if changes else None
-        # Removals go first, so that no order in the file lets another item newly name what goes.
-        in_order = sorted(changes.items(), key=lambda one: not (isinstance(one[1], dict) and "removed" in one[1]))
-        for ref, given in in_order:
+        for ref, given in changes.items():
             if not self._in_room(ref) or made_from is None:
                 continue
             if not isinstance(given, dict) or not given:
@@ -1376,7 +1383,8 @@ class Batch:
                 continue
             self.new.items[ref]["words"] = self.rev
             owner = owner_of(self.old, ref) if item["kind"] == "epic" else None
-            if owner not in (None, self.me) and item["status"] in UNDER_WAY:
+            # An epic that its owner gave up is free: somebody else can give it a new owner.
+            if owner not in (None, self.me) and item["status"] in UNDER_WAY and not given_up(self.old, ref):
                 self._fault(
                     f"{ref} is {item['status']}: its title, text, result, owner and steps change only in the session of"
                     f" {self.new.name(owner)}. Write a `note` on it instead"
@@ -1953,11 +1961,18 @@ def _changed_after(store: Store, ref: str, rev: int) -> list[str]:
         won = _winner(store, ref)
         if (at := store.marks["agreed"][won]) > rev:
             found.append(f"it was set aside at rev {at}: {won} is agreed instead")
-    for one in dict.fromkeys(named for key in ("for", "against", "needs") for named in item.get(key, [])):
-        fact = store.items.get(one, {})
-        if fact.get("status") == "checked" and fact["at"] > rev:
+    # A fact that joins or leaves an answer does not change itself: the answer's mark has the rev of that.
+    named, look = [one for key in ("for", "against", "needs") for one in item.get(key, [])], store.marks["look"]
+    for one in dict.fromkeys([*named, *look.get(ref, {})]):
+        fact, marked = store.items.get(one, {}), look.get(ref, {}).get(one, 0)
+        at = max(marked, fact.get("at", 0)) if one in named else marked
+        if fact.get("status") != "checked" or at <= rev:
+            continue
+        if one in named:
             what = "was removed" if fact.get("removed") else "is new or changed"
-            found.append(f"{one}, a checked fact that it names, {what} at rev {fact['at']}")
+            found.append(f"{one}, a checked fact that it names, {what} at rev {at}")
+        else:
+            found.append(f"it was marked at rev {at} because of {one}, a checked fact that it does not name now")
     return found
 
 

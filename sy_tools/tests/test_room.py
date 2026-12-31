@@ -343,6 +343,21 @@ SEQUENCES: dict[str, list[Step]] = {
         ("P1", decide("Q1a"), {"Q1a": "agreed"}),
         ("P1", decide("Q1a"), {"Q1a": "agreed"}),
     ],
+    "a decision speaks for who said yes before it, however often a fact changes": [
+        *agree_on("Q1a"),
+        ("P1", change("F1", source="a second visit"), {}),
+        ("P1", decide("Q1a"), {"Q1a": "agreed"}),
+        ("P1", change("F1", source="a third visit"), {"Q1a": "agreed <- P1 driver look F1"}),
+        ("P1", decide("Q1a"), {"Q1a": "agreed"}),
+    ],
+    "a yes typed after a decision and from an older read is marked for what it missed": [
+        ("read", "", {}),
+        ("P1", change("F1", source="a second visit"), {}),
+        ("P1", decide("Q1a"), {"Q1a": "agreed"}),
+        ("P2", yes("Q1a", "old"), {"Q1a": "agreed <- P2 look F1"}),
+        ("P1", change("F1", source="a third visit"), {"Q1a": "agreed <- P1 P2 look F1"}),
+        ("P2", yes("Q1a"), {"Q1a": "agreed <- P1 look F1"}),
+    ],
     "an answer set aside comes back when the agreed one is removed": [
         *agree_on("Q1a"),
         ("P1", change("Q1a", removed=True), {"Q1": "open <- P1 P2", "Q1b": "proposed"}),
@@ -672,6 +687,25 @@ def test_rule_9_an_epic_that_its_owner_says_no_to_waits_on_the_driver(shed: Room
     assert shed.doc("room/derived")["items"]["E1"]["why"] == "P2 says no to owning it"
 
 
+def test_rule_9_an_epic_under_way_that_its_owner_gives_up_waits_on_the_driver_who_finds_a_new_one(shed: Room) -> None:
+    an_epic(shed)
+    shed.turn("P2", yes("E1"))
+    shed.turn("P2", change("E1", status="building"))
+    printed = shed.turn("P2", no("E1"))
+    says = 'E1 "The site lends": building; owner "Ben"; waits on the driver; "Ben" says no to owning it'
+    assert says in printed
+    assert f'Waits on "Ana":\n{says}\n' in shed.run("since", shed.work / shed.read(), "--for", "P1")[1]
+    shed.turn("P1", change("E1", owner="P1"))
+    assert shed.says("E1") == "building"
+    # A no of somebody else frees nothing, and an epic that is done needs no owner.
+    shed.turn("P2", no("E1"))
+    assert shed.says("E1") == "building"
+    assert "E1 is building: its title, text, result, owner and steps" in shed.refused("P2", change("E1", owner="P2"))
+    shed.turn("P1", change("E1", status="done"))
+    shed.turn("P1", no("E1"))
+    assert shed.says("E1") == "done"
+
+
 def test_rule_9_no_owner_is_pencil(shed: Room) -> None:
     shed.turn("P1", {"add": [{"as": "e", "kind": "epic", "title": "Later", "serves": ["G1"]}]})
     assert shed.says("E1") == "pencilled"
@@ -952,6 +986,22 @@ def test_nothing_newly_names_an_item_that_the_batch_removes(shed: Room, order: l
     changes: Json = {"E1": {"rests_on": ["Q1b"]}, "Q1b": {"removed": True}}
     printed = shed.refused("P1", {"from": "now", "change": {ref: changes[ref] for ref in order}})
     assert "E1: `rests_on` names Q1b, which is not in the room" in printed
+
+
+@pytest.mark.parametrize(
+    ("new", "gone", "says"),
+    [
+        ({"kind": "epic", "rests_on": ["Q1b"]}, "Q1b", "`rests_on` names Q1b, which is not in the room"),
+        ({"kind": "step", "epic": "E1", "needs": ["F2"]}, "F2", "`needs` names F2, which is not in the room"),
+        ({"kind": "later", "rests_on": ["Q1b"]}, "Q1b", "`rests_on` names Q1b, which is not in the room"),
+        ({"kind": "answer", "question": "Q1"}, "Q1", "`question` names the question it belongs to"),
+        ({"kind": "step", "epic": "E1"}, "E1", "`epic` names the epic it belongs to"),
+    ],
+)
+def test_no_new_item_names_or_joins_an_item_that_the_batch_removes(shed: Room, new: Json, gone: str, says: str) -> None:
+    an_epic(shed)
+    printed = shed.refused("P1", {"add": [{"as": "n", "title": "N", **new}]} | change(gone, removed=True))
+    assert f"n: {says}" in printed
 
 
 def test_only_the_owner_says_that_work_is_under_way(shed: Room) -> None:
@@ -2224,6 +2274,49 @@ def test_records_name_what_changed_since_a_plan_was_written(
     printed = json.loads(shed.run("records", read, "Q1a", "E1a", "--since", "8")[1])
     assert printed["changed"] == "nothing: none of Q1a, E1a changed after rev 8"
     assert "changed" not in json.loads(shed.run("records", read, "Q1a")[1])
+
+
+def test_records_name_a_checked_fact_that_joins_or_leaves_an_answer_after_a_plan(shed: Room) -> None:
+    def changed(plan: int) -> Any:
+        printed = shed.run("records", shed.work / shed.read(), "Q1a", "--since", str(plan))[1]
+        return json.loads(printed)["changed"]
+
+    def look_again() -> int:
+        shed.turn("P1", yes("Q1a"))
+        shed.turn("P2", yes("Q1a"))
+        return shed.doc("room/main")["rev"]
+
+    fact = {"as": "f", "kind": "fact", "title": "Tools have labels", "status": "checked", "source": "a visit"}
+    shed.turn("P1", {"add": [fact]})
+    first = look_again()
+    shed.turn("P1", change("Q1a", against=["F3"]))
+    joined = {"Q1a": f"F3, a checked fact that it names, is new or changed at rev {first + 1}"}
+    assert changed(first) == joined
+    second = look_again()
+    assert (changed(first), changed(second)) == (joined, f"nothing: none of Q1a changed after rev {second}")
+    shed.turn("P1", change("Q1a", against=[]))
+    left = {"Q1a": f"it was marked at rev {second + 1} because of F3, a checked fact that it does not name now"}
+    assert changed(second) == left
+    third = look_again()
+    assert changed(second) == left
+    # What happens to F3 from now on is no news for this answer, and neither is a mark for an aim.
+    shed.turn("P1", change("F3", source="a call"))
+    shed.turn("P1", {"look": [{"ref": "Q1a", "because": "G1"}]})
+    assert changed(third) == f"nothing: none of Q1a changed after rev {third}"
+
+
+def test_the_tasks_that_the_gap_sends_back_go_back_by_the_text_of_plan(shed: Room) -> None:
+    """A yes that is taken back changes no word, so `changed` cannot tell: the text of /sy:plan goes by the doubt."""
+    an_epic(shed)
+    shed.turn("P2", change("E1", status="building"))
+    plan = shed.doc("room/main")["rev"]
+    assert "rests on Q1a, not agreed now. Its tasks go back with /sy:plan" in shed.turn("P2", no("Q1a"))
+    printed = json.loads(shed.run("records", shed.work / shed.read(), "Q1a", "--since", str(plan))[1])
+    [answer] = [item for item in printed["items"] if item["ref"] == "Q1a"]
+    assert printed["changed"] == f"nothing: none of Q1a changed after rev {plan}"
+    assert answer["doubts"] == ["its state is proposed, not agreed"]
+    text = (SKILL.parent / "plan" / "references" / "room.md").read_text(encoding="utf-8")
+    assert "out of date too when an answer of its `Room:` line is not agreed now" in text
 
 
 def test_records_since_a_rev_name_what_is_not_there(shed: Room) -> None:

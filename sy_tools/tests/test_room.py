@@ -747,6 +747,39 @@ def test_only_its_owner_removes_an_epic_under_way_also_when_it_has_no_step(shed:
     shed.turn("P2", change("E1", removed=True))
 
 
+BEN_LEFT = {"room": {"left": "P2"}}
+
+
+@pytest.mark.parametrize("gave_up", [False, True])
+@pytest.mark.parametrize("status", ["building", "done"])
+def test_rule_9_who_drives_says_that_an_owner_left_and_names_the_new_one_in_one_batch(
+    shed: Room, status: str, gave_up: bool
+) -> None:
+    under_way(shed, ("P2", change("E1", status=status)), *([("P2", no("E1"))] if gave_up else []))
+    takes = NEW_STEP | change("E1", owner="P3", title="The site lends tools")
+    assert "only who drives can say that somebody left" in shed.refused("P3", BEN_LEFT | takes)
+    shed.turn("P1", BEN_LEFT | takes)
+    assert (shed.says("E1"), shed.doc("room/derived")["items"]["E1"]["owner"]) == (status, "P3")
+    # The epic is Cal's now, and nobody else's to change.
+    assert 'change only in the session of "Cal"' in shed.refused("P1", change("E1", owner="P1"))
+
+
+@pytest.mark.parametrize("changes", [NEW_STEP, change("E1", title="x"), change("E1", status="none")])
+def test_rule_9_an_epic_under_way_whose_owner_leaves_in_a_batch_without_a_new_one_is_a_gap(
+    shed: Room, changes: Json
+) -> None:
+    under_way(shed)
+    assert '"Ben", who owned it, left the room: it needs a new owner' in shed.turn("P1", BEN_LEFT | changes)
+    assert shed.says("E1") == "pencilled"
+
+
+def test_rule_9_that_somebody_else_leaves_frees_no_epic_under_way(shed: Room) -> None:
+    under_way(shed)
+    for changes in (NEW_STEP, change("E1", owner="P1"), change("E1", removed=True)):
+        assert 'change only in the session of "Ben"' in shed.refused("P1", {"room": {"left": "P3"}} | changes)
+    assert 'in the session of "Ben"' in shed.refused("P1", {"room": {"left": "P3"}} | change("E1", status="none"))
+
+
 def test_rule_10_an_epic_that_is_building_and_that_nobody_owns_is_a_gap(shed: Room) -> None:
     under_way(shed, ("P2", no("E1")), ("P1", change("E1", owner=None)))
     gap = "E1: it is building and nobody owns it: it needs a new owner"

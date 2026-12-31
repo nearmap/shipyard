@@ -1286,7 +1286,12 @@ class Batch:
         if item["kind"] == "question" and not is_new:
             self._check_dropped(name, ref, given.get("notes"))
         if item["kind"] == "epic":
-            self._check_status(name, item, self.old.items.get(ref), None if is_new else owner_of(self.old, ref))
+            self._check_status(name, item, self.old.items.get(ref), None if is_new else self._holder(ref))
+
+    def _holder(self, epic: str) -> str | None:
+        """The owner whose word a change to an epic needs: nobody once they leave, also in this same batch."""
+        owner = owner_of(self.old, epic)
+        return owner if owner and self.new.people[owner]["left"] is None else None
 
     def _others_who_want(self, ref: str) -> list[str]:
         """Who else brought or wants an aim; the driver, or a no from everybody, leaves it out where all can read it."""
@@ -1389,7 +1394,7 @@ class Batch:
         for ref, item in self.old.items.items():
             if says(self.old, ref) == says(self.new, ref):
                 continue
-            now, owner = self.new.items[ref], owner_of(self.old, ref) if item["kind"] == "epic" else None
+            now, owner = self.new.items[ref], self._holder(ref) if item["kind"] == "epic" else None
             now["words"] = self.rev
             if owner is None or item["status"] not in UNDER_WAY:
                 continue

@@ -198,6 +198,13 @@ def test_every_write_and_dispatch_an_agent_was_denied_is_still_denied(agent: str
     assert not allowed, f"{namespace}{agent} was denied {allowed} by its old disallowedTools line"
 
 
+@pytest.mark.parametrize("agent", ["gate", "gate-triage"])
+@pytest.mark.parametrize("prefix", agent_tool_guard.SY_PREFIXES)
+def test_an_agent_that_rules_saves_its_rulings_and_records_no_round(agent: str, prefix: str) -> None:
+    assert decision(_event(f"{prefix}rulings_file", f"sy:{agent}", "a1")) is None
+    assert "may not call `ship_gate_round`" in (decision(_event(f"{prefix}ship_gate_round", f"sy:{agent}", "a1")) or "")
+
+
 @pytest.mark.parametrize("agent", sorted(p.stem for p in AGENTS_DIR.glob("*.md")))
 @pytest.mark.parametrize("prefix", agent_tool_guard.SY_PREFIXES)
 def test_only_the_main_session_posts_a_ledger_entry(agent: str, prefix: str) -> None:

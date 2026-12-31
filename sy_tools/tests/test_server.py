@@ -69,6 +69,7 @@ TOOL_NAMES = {
     "retro_record",
     "retro_report",
     "review_bundle",
+    "rulings_file",
     "run_state",
     "ticket_session",
     "scratch_dir",

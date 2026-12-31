@@ -60,6 +60,7 @@ from . import (
     records,
     retro,
     secrets,
+    session_versions,
     ship_events,
     tracker,
     usage,
@@ -68,6 +69,7 @@ from . import preflight as preflight_cache  # aliased: the `preflight` tool belo
 from . import report_ledger as report_ledgers  # aliased: the `report_ledger` tool below shadows the module name
 from . import retro_collate as retro_collate_module  # aliased: the `retro_collate` tool below shadows the module name
 from . import review_bundle as review_bundle_module  # aliased: the `review_bundle` tool below shadows the module name
+from . import rulings as rulings_module  # aliased: an argument of `ship_gate_round` shadows the module name
 from . import run_state as run_states  # aliased: the `run_state` tool below shadows the module name
 from . import ticket_session as ticket_sessions  # aliased: the tool below shadows the module name
 from .atomic import atomic_write
@@ -1825,6 +1827,55 @@ def review_bundle(
         "skipped": [f["path"] for f in loaded["files"] if f["skip"]],
         "governing": [g["doc"] for g in loaded["governing"]],
         "standards": standards,
+    }
+
+
+@tool("rulings_file", writes=False)  # it builds its own scratch path and takes none
+def rulings_file(
+    reviewed_sha: Annotated[str, Field(description="REVIEWED_SHA, in full.")],
+    rows: Annotated[
+        list[dict[str, Any]],
+        BeforeValidator(_json_object),
+        Field(
+            description="One object for each finding: `finding` (its id), `issue`, `disposition` accept|reject, or "
+            "null with an `escalate`; then `source`, `kind`, `severity`, `impact`, `root_cause_key`, `file`, `line`, "
+            "`fix`, `enumerate`, `why`, `escalate`, `options` (a list) and `notes`."
+        ),
+    ],
+    notes: Annotated[str, Field(description="What holds for more than one finding.")] = "",
+    task: Annotated[str, Field(description="The ship's task key, when you were told it.")] = "",
+    verdict_files: Annotated[
+        list[str] | None, Field(description="The verdict files you ruled on, when you were told them.")
+    ] = None,
+) -> dict[str, Any]:
+    """Save your rulings on one round's findings, all in one call, as the file you return as `DISPOSITIONS_FILE`.
+
+    Spec, BUILD and people read it, and `ship_gate_round` takes its data. Do what `warnings` or a refusal says before
+    you go on. Each call writes a new file: return only the last `path`.
+    """
+    scrub = _Scrub()
+    try:
+        saved = rulings_module.save(
+            rows,
+            reviewed_sha=reviewed_sha,
+            notes=notes,
+            on=task.strip() or config.repo_name(),
+            verdict_files=verdict_files or [],
+            program=session_versions.plugin_version(config.plugin_root()),
+            folder=config.repo_scratch_dir(),
+            clean=scrub.clean,
+        )
+    except rulings_module.Unusable as exc:
+        raise ToolError(str(exc)) from None
+    except (OSError, config.ConfigError) as exc:
+        raise ToolError(f"No file was written: {exc}. Write your blocks with `Write` instead.") from None
+    taken_out = scrub.report()["scrubbed_vars"]
+    return {
+        "path": str(saved.path),
+        "rulings": dict(Counter(row.disposition or "escalated" for row in saved.body.rows)),
+        "severities": dict(Counter(row.severity or "none" for row in saved.body.rows)),
+        "warnings": saved.warnings
+        + [f"The value of {name} was taken out: leave it out of your return too" for name in taken_out],
     }
 
 

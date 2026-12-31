@@ -170,6 +170,7 @@ UNEXERCISED_TOOLS = frozenset(
         "run_state",
         "ticket_session",
         "review_bundle",
+        "rulings_file",
         "pr_comment",
         "retro_gather",
         "retro_facets",
@@ -190,7 +191,7 @@ and none but `share_context` and `context_file`, which need a run's own state, r
 asks it nothing) — a live call would mutate the server's own config, or the operator's real memory root, or read
 whatever session happens to be running, or write the repository's scratch directory, or post on a real pull request
 — so `sy_tools/tests/` covers them against fixtures (`test_config.py`, `test_usage.py`, `test_memory.py`,
-`test_retro.py`, `tests/pr/`, `tests/tracker/`) instead."""
+`test_retro.py`, `test_rulings.py`, `tests/pr/`, `tests/tracker/`) instead."""
 
 SERVER_SOURCE = PLUGIN_ROOT / "sy_tools" / "server.py"
 TOOL_REGISTRATION = re.compile(r"""@tool\(["']([^"']+)["'], writes=""")

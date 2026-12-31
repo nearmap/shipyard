@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from collections import Counter
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, NamedTuple
 
 from . import run_state
 
@@ -66,6 +66,15 @@ PROSE_ONLY = frozenset(
     {"SHIP-S06", "SHIP-S07", "SHIP-P04", "SHIP-G01", "SHIP-G02", "SHIP-G03", "SHIP-G04", "SHIP-G05", "SHIP-G06"}
 )
 """Rules no verb can observe from the state it is handed; the skills cite them and the workers keep them."""
+
+
+class RulingsFile(NamedTuple):
+    """A file of rulings as `rulings.read` gives it. `write` is the id of its one save, so a file is counted once."""
+
+    path: str
+    write: str
+    reviewed_sha: str
+    rows: list[dict[str, Any]]
 
 
 class EventOwnedWrite(ValueError):

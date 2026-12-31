@@ -103,6 +103,16 @@ def no(ref: str) -> Json:
     return yes(ref, say="no")
 
 
+def put_in(data: Json, keys: list[Any], value: Any) -> Json:
+    """The document with one value replaced, wherever that is."""
+    data = deepcopy(data)
+    inner = data
+    for key in keys[:-1]:
+        inner = inner[key]
+    inner[keys[-1]] = value
+    return data
+
+
 def decide(ref: str, to: str = "agreed") -> Json:
     return {"decide": [{"ref": ref, "to": to, "words": f"I decide {ref}", "shown": "now"}]}
 
@@ -365,7 +375,10 @@ def test_rule_3_only_a_decision_made_while_driving_counts(shed: Room) -> None:
     assert 'only who drives can decide: that is "Ana"' in printed
     entry = {"to": "agreed", "for": ["P1"], "words": "mine", "on": START, "rev": 4, "seen": 4}
     shed.put("yes/u_ben", shed.doc("yes/u_ben") | {"decided": {"Q1a": entry}})
-    shed.put("items/Q1", shed.doc("items/Q1") | {"decided": 4})
+    shed.put("room/main", put_in(shed.doc("room/main"), ["people", "P2", "spoke"], 4))
+    shed.put("yes/u_ben", shed.doc("yes/u_ben") | {"at": 4})
+    shed.put("room/marks", shed.doc("room/marks") | {"decided": {"Q1": 4}})
+    shed.put("room/derived", put_in(shed.doc("room/derived"), ["items", "Q1", "decided"], 4))
     code, report = shed.run("check", shed.work / shed.read())
     assert (code, 'Q1a "One shared list": proposed' in report) == (0, True)
 
@@ -383,7 +396,7 @@ def test_rule_4_nothing_settles_before_the_goal(empty: Room) -> None:
 
 def test_rule_5_an_aim_that_is_left_out_is_not_agreed(shed: Room) -> None:
     shed.turn("P1", decide("G1", "left out"))
-    assert (shed.says("G1"), shed.doc("items/G1")["agreed"]) == ("left out", None)
+    assert (shed.says("G1"), shed.doc("room/marks")["agreed"]) == ("left out", {})
     shed.turn("P1", LATE_AIM)
     shed.turn("P1", no("G2"))
     shed.turn("P2", no("G2"))
@@ -413,7 +426,7 @@ def test_rule_7_which_changes_under_an_answer_mark_it(shed: Room, fields: Json, 
     fact = {"as": "f", "kind": "fact", "title": "Tools have labels", "status": "checked", "source": "a visit"}
     shed.turn("P1", {"add": [fact]})
     shed.turn("P1", change("Q1a", **fields))
-    assert shed.doc("items/Q1a").get("look", {}) == look
+    assert shed.doc("room/marks")["look"].get("Q1a", {}) == look
 
 
 def test_rule_7_an_agent_marks_an_answer_for_a_changed_aim(shed: Room) -> None:
@@ -655,7 +668,10 @@ def test_a_yes_needs_a_read_after_the_words(shed: Room) -> None:
         (change("Q1a", **{"for": ["F1", "F1"]}), 'to fact, axiom, each once, and not ["F1", "F1"]'),
         (change("Q1a", title=""), 'Q1a: `title` is text, and not ""'),
         (change("Q1a", removed=False), 'Q1a: answer does not take "removed": false'),
-        (change("Q1", owner="Ben"), 'Q1: `owner` is one person by their key, such as "P2", and not "Ben"'),
+        (
+            change("Q1", owner="Ben"),
+            'Q1: `owner` is one person by their key, such as "P2", or the next free key for',
+        ),
         (change("G1", by="P2"), "G1: who brought an aim never changes"),
         ({"change": {"F1": {"title": "x"}}}, "`from` is missing"),
         ({"change": {"../F1": {"title": "x"}}, "from": "now"}, '"../F1" is no item of this room'),
@@ -677,7 +693,9 @@ def test_what_a_batch_refuses_and_what_it_says(shed: Room, changes: Json, says: 
 
 def test_only_the_owner_says_that_work_is_under_way(shed: Room) -> None:
     shed.turn("P1", {"add": [{"as": "e", "kind": "epic", "title": "The site lends", "owner": "P2"}]})
-    assert "`building` is its owner's word" in shed.refused("P1", change("E1", status="building"))
+    assert '`status` is its owner\'s word: write it in the session of "Ben"' in shed.refused(
+        "P1", change("E1", status="building")
+    )
     shed.turn("P2", change("E1", status="building"))
 
 
@@ -697,12 +715,134 @@ def test_a_key_that_stands_twice_and_a_file_that_is_no_json_are_refused(shed: Ro
 
 def test_more_than_fifty_documents_are_refused(shed: Room) -> None:
     facts = [{"as": f"f{number}", "kind": "fact", "title": "x"} for number in range(47)]
-    shed.turn("P1", {"add": facts})
-    assert "writes 51 documents, and one write takes 50: split it" in shed.refused(
-        "P1",
-        {"add": [*facts, *deepcopy(facts[:1])]}
-        | {"add": [{**fact, "as": f"g{n}"} for n, fact in enumerate([*facts, facts[0]])]},
+    shed.turn("P1", {"add": facts[:46]})
+    assert "writes 51 documents, and one write takes 50: split it" in shed.refused("P1", {"add": facts})
+
+
+def test_no_single_word_or_fact_needs_more_than_a_few_documents(empty: Room) -> None:
+    """A room of 170 items, where 60 answers with every yes wait on the last aim."""
+    empty.turn("P2", {"join": {"as": "new", "name": "Ben"}})
+    facts = [{"as": f"f{number}", "kind": "fact", "title": "x"} for number in range(49)]
+    empty.turn("P1", LATE_AIM | {"add": [*LATE_AIM["add"], *facts[:40]]})
+    empty.turn("P1", {"add": facts[40:]})
+    for first in (1, 21, 41):
+        numbers = range(first, first + 20)
+        asks = [
+            {"as": f"q{one}", "kind": "question", "title": "x", "owner": "P1", "affects": ["P2"]} for one in numbers
+        ]
+        answers = [{"as": f"a{one}", "kind": "answer", "question": f"q{one}", "title": "x"} for one in numbers]
+        empty.turn("P1", {"add": [*asks, *(one | {"for": ["F1"]} for one in answers)]})
+    for person in ("P1", "P2"):
+        empty.turn(person, {"say": [yes(f"Q{one}a")["say"][0] for one in range(1, 61)]})
+    empty.turn("P1", yes("G1"))
+    moves: list[tuple[str, Json]] = [
+        ("P2", yes("G1")),
+        ("P1", change("F1", source="a call")),
+        ("P1", {"room": {"left": "P2"}}),
+        ("P2", {"join": {"as": "P2"}}),
+        ("P1", decide("G1", "left out")),
+    ]
+    for person, changes in moves:
+        printed = empty.turn(person, changes)
+        assert int(re.findall(r": (\d+) documents, one write", printed)[0]) <= 6, changes
+    assert len(empty.doc("room/marks")["agreed"]) == 60
+
+
+def test_a_mark_or_an_agreement_does_not_write_the_item(shed: Room) -> None:
+    before = shed.doc("items/Q1a")
+    shed.turn("P1", yes("Q1a"))
+    shed.turn("P2", yes("Q1a"))
+    shed.turn("P1", change("F1", source="a call"))
+    shed.turn("P1", decide("Q1a"))
+    assert shed.doc("items/Q1a") == before
+    marks = shed.doc("room/marks")
+    assert (marks["agreed"], marks["look"], marks["decided"]) == ({"G1": 4, "Q1a": 6}, {"Q1a": {"F1": 7}}, {"Q1": 8})
+    derived = shed.doc("room/derived")["items"]
+    assert (derived["Q1"]["decided"], derived["G1"]["decided"], "decided" in derived["Q1a"]) == (8, None, False)
+
+
+def test_a_yes_to_an_epic_does_not_count_for_what_changed_under_way(shed: Room) -> None:
+    an_epic(shed)
+    shed.turn("P2", yes("E1"))
+    shed.turn("P2", change("E1", status="building"))
+    new_step = {"add": [{"as": "s", "kind": "step", "epic": "E1", "title": "Write to the list"}]}
+    for changes in (
+        change("E1", result="Ten times more"),
+        change("E1", owner="P1"),
+        new_step,
+        change("E1a", title="x"),
+    ):
+        assert "E1 is building: its title, text, result, owner and steps" in shed.refused("P1", changes)
+    shed.turn("P1", change("E1", note="Is ten times more possible?", serves=[]))
+    shed.turn("P2", change("E1", result="Ten times more"))
+    assert shed.says("E1") == "building"
+    shed.turn("P2", change("E1", status="none"))
+    assert shed.says("E1") == "not ready <- P2"
+
+
+def test_the_status_of_an_epic_is_its_owners_word(shed: Room) -> None:
+    an_epic(shed)
+    shed.turn("P2", change("E1", status="building"))
+    assert 'write it in the session of "Ben"' in shed.refused("P1", change("E1", status="none"))
+    both = change("E1", owner="P1", status="done")
+    assert "`owner` and `status` cannot change in one batch" in shed.refused("P2", both)
+    assert "`owner` and `status` cannot change in one batch" in shed.refused("P1", both)
+    shed.turn("P1", {"add": [{"as": "e", "kind": "epic", "title": "Later"}]})
+    assert "it has no owner: name one first" in shed.refused("P1", change("E2", status="building"))
+
+
+def test_a_handover_and_an_acting_driver_do_not_go_together(shed: Room) -> None:
+    shed.turn("P3", {"join": {"as": "new", "name": "Cal"}})
+    both = {"driver": "P2", "acting": {"who": "P3", "until": "2026-03-20"}}
+    assert "`driver` and `acting` cannot go together" in shed.refused("P1", {"room": both})
+    shed.turn("P1", {"room": {"acting": both["acting"]}})
+    shed.turn("P1", {"room": {"driver": "P2"}})
+    assert "only who drives can decide" in shed.refused("P3", decide("Q1a"))
+
+
+def test_an_epic_whose_owner_left_has_no_owner(shed: Room) -> None:
+    an_epic(shed)
+    shed.turn("P2", yes("E1"))
+    printed = shed.turn("P1", {"room": {"left": "P2"}})
+    assert shed.says("E1") == "pencilled"
+    assert '- E1: "Ben", who owned it, left the room: it needs a new owner\n' in printed
+    shed.turn("P1", change("E1", owner="P1"))
+    assert shed.says("E1") == "not ready <- P1"
+
+
+def test_an_epic_that_is_done_stays_done_when_its_owner_leaves(shed: Room) -> None:
+    an_epic(shed)
+    shed.turn("P2", change("E1", status="done"))
+    assert "needs a new owner" not in shed.turn("P1", {"room": {"left": "P2"}})
+    assert shed.says("E1") == "done"
+
+
+def test_the_order_of_words_in_one_batch_does_not_matter(shed: Room) -> None:
+    back = {"ref": "Q1a", "say": "none"}
+    for first in (True, False):
+        shed.turn("P2", yes("Q1a"))
+        moved = [back, yes("Q1b")["say"][0]]
+        shed.turn("P2", {"say": moved if first else moved[::-1]})
+        assert [*shed.doc("yes/u_ben")["said"]] == ["G1", "Q1b"]
+    shed.turn("P1", yes("Q1a"))
+    shed.turn("P1", decide("Q1b") | {"say": [back]})
+    assert shed.says("Q1b") == "agreed"
+
+
+def test_who_comes_back_to_a_name_that_is_taken_needs_another(shed: Room) -> None:
+    shed.turn("P1", {"room": {"left": "P2"}})
+    shed.turn("P3", {"join": {"as": "new", "name": "Ben"}})
+    assert 'P3 is called "Ben" too: add a surname to `name`' in shed.refused("P2", {"join": {"as": "P2"}})
+    shed.turn("P2", {"join": {"as": "P2", "name": "Ben Two"}})
+
+
+def test_an_aim_that_somebody_else_wants_is_left_out_and_not_removed(shed: Room) -> None:
+    shed.turn("P2", LATE_AIM)
+    shed.turn("P2", yes("G2"))
+    assert '"Ben" said yes to this aim. Do not remove it: leave it out' in shed.refused(
+        "P1", change("G2", removed=True)
     )
+    shed.turn("P2", change("G2", removed=True))
 
 
 # ---- what a batch writes ----
@@ -711,7 +851,7 @@ def test_more_than_fifty_documents_are_refused(shed: Room) -> None:
 def test_what_was_said_or_written_before_is_in_the_log(shed: Room) -> None:
     shed.turn("P2", yes("Q1a"))
     shed.turn("P2", yes("Q1b"))
-    assert shed.doc("log/000006")["said_was"]["Q1a"]["words"] == "yes to Q1a"
+    assert shed.doc("log/000006")["said_was"]["Q1a"][0]["words"] == "yes to Q1a"
     assert [*shed.doc("yes/u_ben")["said"]] == ["G1", "Q1b"]
     shed.turn("P1", change("Q1b", title="Three lists", note="Ben asked for it"))
     entry = shed.doc("log/000007")
@@ -731,8 +871,11 @@ def test_the_manifest_names_each_document_with_the_version_that_was_read(shed: R
     code, _, manifest = shed.batch("P2", yes("Q1a"))
     write = json.loads(manifest.read_text(encoding="utf-8"))
     versions = {file["path"]: file.get("ifVersion") for file in write["files"]}
-    assert (code, versions) == (0, {"room/main": 5, "room/derived": 5, "log/000005": None, "yes/u_ben": 1})
-    assert write["idempotencyKey"] == json.loads((manifest.parent / "03.json").read_text())["id"]
+    assert (code, versions) == (
+        0,
+        {"room/main": 5, "room/derived": 5, "room/marks": 5, "log/000005": None, "yes/u_ben": 1},
+    )
+    assert write["idempotencyKey"] == json.loads((manifest.parent / "04.json").read_text())["id"]
     assert re.fullmatch("[0-9a-f]{32}", write["idempotencyKey"])
     room_stand_in.apply(shed.store, manifest, "u_ben")
     assert "same key" in room_stand_in.apply(shed.store, manifest, "u_ben")
@@ -834,34 +977,72 @@ def test_the_database_refuses_a_yes_of_another_person(shed: Room) -> None:
 # ---- reading ----
 
 
-def test_a_yes_document_that_claims_another_person_is_ignored_and_reported(shed: Room) -> None:
+def test_the_yes_document_of_a_stranger_is_a_note_and_changes_nothing(shed: Room) -> None:
     said = {"Q1a": {"say": "yes", "words": "yes", "on": START, "rev": 4, "seen": 4}}
     claim = {"at": 4, "who": "P2", "said": said, "decided": {}, "kept": [], "names_driver": None}
     shed.put("yes/u_cal", claim)
     code, report = shed.run("check", shed.work / shed.read())
-    assert (code, 'yes/u_cal says it is by "P2" and is not theirs: it is ignored' in report) == (1, True)
+    assert (code, "Notes:\n- yes/u_cal is of nobody in this room: it is ignored, nothing to do" in report) == (0, True)
     assert 'Q1 "Where the list lives": open; waits on "Ana", "Ben"' in report
     code, _, manifest = shed.batch("P3", {"join": {"as": "new", "name": "Cal"}, **yes("Q1b")})
     room_stand_in.apply(shed.store, manifest, "u_cal")
     assert [*shed.doc("yes/u_cal")["said"]] == ["Q1b"]
-    assert shed.run("check", shed.work / shed.read())[0] == 0
+    assert "Notes" not in shed.run("check", shed.work / shed.read())[1]
 
 
-def test_a_member_who_claims_another_person_speaks_for_nobody(shed: Room) -> None:
+BROKEN: list[tuple[Json, str]] = [
+    ({"who": "P1"}, 'yes/u_ben says it is by "P1" and is not theirs'),
+    ({"said": {"Q1a": {"say": "maybe"}}}, "yes/u_ben: said is wrong"),
+    ({"kept": None}, "yes/u_ben: kept is wrong"),
+    ({"at": "4"}, "yes/u_ben: at is wrong"),
+]
+
+
+@pytest.mark.parametrize(("fields", "says"), BROKEN)
+def test_a_broken_yes_document_stops_nobody_else(shed: Room, fields: Json, says: str) -> None:
+    """Its person has no words until their next batch, which replaces the document, whatever is in that batch."""
     shed.turn("P1", yes("Q1a"))
-    claim = {"Q1a": {"say": "no", "words": "no", "on": START, "rev": 5, "seen": 5}}
-    shed.put("yes/u_ben", shed.doc("yes/u_ben") | {"who": "P1", "said": claim})
+    shed.put("yes/u_ben", shed.doc("yes/u_ben") | fields)
     code, report = shed.run("check", shed.work / shed.read())
-    assert (code, 'yes/u_ben says it is by "P1" and is not theirs: it is ignored' in report) == (1, True)
-    assert 'Q1 "Where the list lives": open; waits on "Ben"' in report
+    note = f'- {says}: it is ignored until the next batch of "Ben" (P2), which replaces it\n'
+    assert (code, note in report, "Problems:" in report) == (0, True, False)
     assert 'G1 "Anyone borrows a tool at any branch": proposed; waits on "Ben"' in report
-    shed.turn("P2", yes("Q1a"))
-    shed.turn("P2", yes("G1"))
-    assert (shed.doc("yes/u_ben")["who"], [*shed.doc("yes/u_ben")["said"]]) == ("P2", ["Q1a", "G1"])
-    assert shed.says("Q1a") == "agreed"
+    shed.turn("P1", yes("Q1b"))
+    shed.turn("P2", {"did": "Back again"})
+    assert "Notes" not in shed.run("check", shed.work / shed.read())[1]
+    assert (shed.doc("yes/u_ben")["who"], shed.doc("yes/u_ben")["said"]) == ("P2", {})
 
 
-@pytest.mark.parametrize("name", ["items", "yes", "log"])
+@pytest.mark.parametrize("at", [None, 99])
+def test_a_yes_document_that_stays_away_is_named_and_can_be_left_out(shed: Room, at: int | None) -> None:
+    file = shed.store / "yes" / "u_ben.json"
+    if at is None:
+        file.unlink()
+    else:
+        shed.put("yes/u_ben", shed.doc("yes/u_ben") | {"at": at})
+    lists = room_stand_in.arguments(room_stand_in.read(shed.store, shed.work / "lists"))
+    code, printed = shed.run("read", "--out", shed.work / "r90", *lists)
+    has = "none" if at is None else "some of rev 99"
+    assert (code, f'words of "Ben" (P2) from rev 4, and this read has {has}. List `yes` again' in printed) == (1, True)
+    assert "add `--missing P2`" in printed
+    code, printed = shed.run("read", "--out", shed.work / "r90", *lists, "--missing", "P2")
+    assert (code, 'Note: this read goes on without the words of "Ben" (P2)' in printed) == (0, True)
+    code, report = shed.run("check", shed.work / "r90")
+    assert (code, 'proposed; waits on "Ben"' in report) == (0, True)
+    code, printed, manifest = shed.batch("P2", yes("G1", "r90"), "r90")
+    assert code == 0, printed
+    room_stand_in.apply(shed.store, manifest, "u_ben")
+    assert shed.says("G1") == "agreed" and shed.run("check", shed.work / shed.read())[0] == 0
+
+
+def test_words_that_are_in_the_read_cannot_be_left_out(shed: Room) -> None:
+    lists = room_stand_in.arguments(room_stand_in.read(shed.store, shed.work / "lists"))
+    printed = shed.run("read", "--out", shed.work / "r90", *lists, "--missing", "P2")[1]
+    assert 'the words of "Ben" (P2) are in this read, so leave `--missing P2` out' in printed
+    assert 'and not ["P9"]' in shed.run("read", "--out", shed.work / "r90", *lists, "--missing", "P9")[1]
+
+
+@pytest.mark.parametrize("name", ["items", "log"])
 def test_a_read_that_is_short_by_one_document_is_refused(shed: Room, name: str) -> None:
     saved = room_stand_in.read(shed.store, shed.work / "short")
     lines = saved[name][0].read_text(encoding="utf-8").splitlines(keepends=True)
@@ -878,7 +1059,31 @@ def test_lists_from_two_moments_are_refused(shed: Room) -> None:
     code, printed = shed.run(
         "read", "--out", shed.work / "r90", *room_stand_in.arguments(after | {"items": before["items"]})
     )
-    assert (code, "items: the newest change is at rev 5, in this read at 4" in printed) == (1, True)
+    assert (code, "items: the newest change is at rev 5, in this read at 2" in printed) == (1, True)
+
+
+def test_two_pages_of_one_list_from_two_moments_are_refused(shed: Room) -> None:
+    """The batch between them changes an item on each page, so the second page has the newest rev."""
+    before = room_stand_in.read(shed.store, shed.work / "before")
+    shed.turn("P1", {"from": "now", "change": {"F1": {"title": "Two screens"}, "Q1b": {"title": "Three lists"}}})
+    after = room_stand_in.read(shed.store, shed.work / "after")
+    pages = [shed.work / "page-1", shed.work / "page-2"]
+    for page, lists, own in ((pages[0], before, slice(0, 3)), (pages[1], after, slice(3, None))):
+        lines = lists["items"][0].read_text(encoding="utf-8").splitlines(keepends=True)
+        page.write_text("".join(lines[own]), encoding="utf-8")
+    code, printed = shed.run("read", "--out", shed.work / "r90", *room_stand_in.arguments(after | {"items": pages}))
+    assert (code, "some are older than the room says, so pages of two moments are mixed" in printed) == (1, True)
+
+
+@pytest.mark.parametrize("name", ["derived", "marks"])
+def test_the_documents_of_the_room_are_of_one_rev(shed: Room, name: str) -> None:
+    shed.put(f"room/{name}", shed.doc(f"room/{name}") | {"rev": 3})
+    lists = room_stand_in.arguments(room_stand_in.read(shed.store, shed.work / "lists"))
+    says = f"room/{name} is missing or is not of rev 4, as room/main is"
+    assert says in shed.run("read", "--out", shed.work / "r90", *lists)[1]
+    (shed.store / "room" / f"{name}.json").unlink()
+    lists = room_stand_in.arguments(room_stand_in.read(shed.store, shed.work / "lists"))
+    assert says in shed.run("read", "--out", shed.work / "r90", *lists)[1]
 
 
 def test_a_page_of_a_list_may_be_a_file_of_its_own_and_open_with_a_notice(shed: Room) -> None:
@@ -921,17 +1126,15 @@ def test_a_store_of_a_later_form_is_refused(shed: Room) -> None:
     [
         ("items/F1", {"id": "../../F1"}, 'items: "../../F1" is not a reference of its kind'),
         ("items/F1", {"kind": "axiom"}, 'items: "F1" is not a reference of its kind'),
-        ("items/F1", {"words": "new"}, "items/F1: words is missing or wrong"),
-        ("items/F1", {"at": 99}, "items: the newest change is at rev 4, in this read at 99"),
-        ("items/Q1", {"owner": "P1/../P2"}, "items/Q1: owner is missing or wrong"),
-        ("items/Q1a", {"for": ["../F1"]}, "items/Q1a: for is missing or wrong"),
-        ("items/Q1a", {"look": {"/etc": 1}}, "items/Q1a: look is missing or wrong"),
-        (
-            "yes/u_ben",
-            {"said": {"Q1a": {"say": "yes", "words": "x", "on": START, "rev": 4, "seen": 99}}},
-            "yes of P2: said",
-        ),
-        ("room/main", {"people": {"../P1": {"name": "x", "seen": 0}}}, "room/main: people is missing or wrong"),
+        ("items/F1", {"words": "new"}, "items/F1: words is wrong"),
+        ("items/F1", {"at": 99}, "items: the newest change is at rev 2, in this read at 99"),
+        ("items/F1", {"removed": "yes"}, "items/F1: removed is wrong"),
+        ("items/Q1", {"owner": "P1/../P2"}, "items/Q1: owner is wrong"),
+        ("items/Q1a", {"for": ["../F1"]}, "items/Q1a: for is wrong"),
+        ("room/marks", {"look": {"Q1a": {"/etc": 1}}}, "room/marks: look is wrong"),
+        ("room/main", {"people": {"../P1": {"name": "x", "seen": 0}}}, "people is not one object with entries by"),
+        ("room/main", {"people": {"P1": {"name": "x"}}}, "room/main, people.P1: uid is missing"),
+        ("room/main", {"rev": "4"}, "room/main: rev is missing or wrong"),
         ("log/000002", {"id": "../2"}, 'log: "../2" is not the id of its rev'),
     ],
 )
@@ -950,8 +1153,100 @@ def test_an_account_id_that_is_a_path_reaches_no_file(shed: Room) -> None:
     assert "does not give the person's id" in shed.refused("P3", {"join": {"as": "new", "name": "Cal"}})
 
 
+ODD: list[Any] = [None, True, -1, 10**30, 1.5, "x", "", [], [None], [["x"]], {}, {"x": None}, {"P1": 3}]
+
+
+def paths_in(value: Any, before: tuple[Any, ...] = ()) -> list[tuple[Any, ...]]:
+    pairs = value.items() if isinstance(value, dict) else enumerate(value) if isinstance(value, list) else ()
+    return [path for key, one in pairs for path in [(*before, key), *paths_in(one, (*before, key))]]
+
+
+@pytest.mark.parametrize("name", ["room/main", "room/marks", "room/derived", "items", "yes", "log"])
+def test_a_read_refuses_a_value_or_every_command_can_use_it(shed: Room, name: str) -> None:
+    """Every value of every kind of document, replaced by odd ones or taken out: a refusal, and never a trace."""
+    an_epic(shed)
+    shed.turn("P1", decide("Q1a") | LATE_AIM | {"look": [{"ref": "Q1a", "because": "G1"}]})
+    shed.turn("P1", keep("Q1") | change("Q1a", note="So be it") | {"room": {"acting": {"who": "P2", "until": START}}})
+    shed.turn("P2", yes("Q1b") | {"names_driver": "P2", "add": [{"as": "w", "kind": "word", "title": "Tool"}]})
+    texts: dict[str, dict[str, Json]] = {}
+    for file in shed.store.glob("*/*.json"):
+        texts.setdefault(file.parent.name, {})[file.stem] = json.loads(file.read_text(encoding="utf-8"))["data"]
+    collection, _, only = name.partition("/")
+
+    def run(path: tuple[Any, ...], change_it: Callable[[Any, Any], None]) -> None:
+        store = deepcopy(texts)
+        inner: Any = store[collection]
+        for key in path[:-1]:
+            inner = inner[key]
+        change_it(inner, path[-1])
+        saved = {
+            part: "\n".join(json.dumps({"id": key, "data": data, "version": 1}) for key, data in docs.items())
+            for part, docs in store.items()
+        }
+        try:
+            read = room.parse({**saved})
+            room.check(read, START), room.since(read, "P1", START), room.records(read, [*read.items])
+            room.settled(read, "E1", "x", START) if room.rests_on(read, "E1") else None
+            for uid in UIDS.values():
+                changes = {"did": "x", "names_driver": "P1"} | (
+                    {"join": {"as": "new", "name": "Cy"}} if uid == "u_cal" else {}
+                )
+                batch = room.Batch(deepcopy(read), changes, uid, shed.work, START)
+                room.documents(read, *batch.run())
+        except room.Refused:
+            pass
+
+    kinds = {data.get("kind", key): key for key, data in texts[collection].items()}
+    for doc in [only] if only else kinds.values():
+        for path in [path for path in paths_in(texts[collection][doc], (doc,)) if only != "derived" or len(path) < 4]:
+            run(path, lambda inner, key: inner.pop(key))
+            for value in ODD:
+                run(path, lambda inner, key, value=value: inner.__setitem__(key, value))
+
+
+def test_null_in_a_list_that_a_person_emptied_by_hand_is_an_empty_list(shed: Room) -> None:
+    shed.put("items/Q1a", shed.doc("items/Q1a") | {"for": None, "agent": None, "notes": None})
+    data = shed.doc("items/Q1")
+    del data["affects"]
+    shed.put("items/Q1", data)
+    code, report = shed.run("check", shed.work / shed.read())
+    assert (code, 'Q1 "Where the list lives": open; waits on "Ana"\n' in report) == (1, True)
+
+
+@pytest.mark.parametrize(
+    "line", ['{"docs": [3]}', '{"docs": 3}', '{"id": "F1", "data": ' + "9" * 5000 + "}", '{"id": 1}']
+)
+def test_odd_json_in_a_list_is_a_refusal_with_a_next_step(shed: Room, line: str) -> None:
+    saved = room_stand_in.read(shed.store, shed.work / "lists")
+    saved["items"][0].write_text(line + "\n", encoding="utf-8")
+    code, printed = shed.run("read", "--out", shed.work / "r90", *room_stand_in.arguments(saved))
+    assert (code, re.search("items, line 1.*(save it again|save that list again)", printed) is not None) == (1, True)
+
+
+@pytest.mark.parametrize("text", ['{"did": ' + "9" * 5000 + "}", "[" * 100_000, '{"did": NaN}', "[1]", ""])
+def test_odd_json_in_a_changes_file_is_a_refusal(shed: Room, text: str) -> None:
+    file, read = shed.work / "bad.json", shed.work / shed.read()
+    file.write_text(text, encoding="utf-8")
+    code, printed = shed.run("batch", read, file, "--whoami", shed.who("P1"), "--out", shed.work / "bad")
+    assert (code, "bad.json" in printed) == (1, True)
+
+
+def test_the_order_of_people_is_that_of_their_keys(shed: Room) -> None:
+    """Whoever speaks first, and however the server orders the keys of an object."""
+    shed.turn("P3", {"join": {"as": "new", "name": "Cal"}})
+    shed.turn("P1", LATE_AIM)
+    shed.turn("P3", yes("Q1a"))
+    main = shed.doc("room/main")
+    shed.put("room/main", main | {"people": {key: main["people"][key] for key in ("P3", "P1", "P2")}})
+    assert shed.run("check", shed.work / shed.read())[0] == 0
+    (shed.store / "yes" / "u_ben.json").unlink()
+    shed.put("room/main", put_in(main, ["people", "P2", "spoke"], None))
+    shed.turn("P2", yes("Q1a"))
+    assert shed.doc("room/derived")["items"]["Q1a"]["yes"] == ["P2", "P3"]
+
+
 def test_check_reports_what_does_not_follow_from_the_words(shed: Room) -> None:
-    shed.put("items/Q1a", shed.doc("items/Q1a") | {"agreed": 4})
+    shed.put("room/marks", put_in(shed.doc("room/marks"), ["agreed", "Q1a"], 4))
     derived = shed.doc("room/derived")
     derived["items"]["Q1a"]["state"] = "agreed"
     shed.put("room/derived", derived)
@@ -987,6 +1282,44 @@ def test_since_shows_who_changed_what_from_which_words_and_whose_turn_it_is(shed
         'Q1 "Where the list lives": open; waits on "Ana", "Ben"\n',
     )
     assert "is not in the room, so all of it is new" in shed.run("since", shed.work / shed.read(), "--for", "P3")[1]
+
+
+def test_since_tells_what_changed_about_the_room_and_what_is_new(shed: Room) -> None:
+    shed.turn(
+        "P1", LATE_AIM | {"from": "now", "room": {"goal": "First words", "title": "Tools for all", "invite": ["Cal"]}}
+    )
+    shed.turn("P1", {"room": {"acting": {"who": "P2", "until": "2026-03-20"}}})
+    shed.turn("P1", change("G2", title="Nobody waits a day") | {"room": {"goal": "Second words"}})
+    shed.turn("P1", {"room": {"driver": "P2"}})
+    printed = shed.run("since", shed.work / shed.read(), "--for", "P2")[1]
+    assert (
+        'The title: was "Borrow a tool", now "Tools for all"\n'
+        'The goal: was "", now "Second words"\n'
+        'Who drives: was "Ana", now "Ben"\n'
+        'P3: "Cal" is invited\n'
+        'G2 "Nobody waits a day": new, proposed\n'
+        'Waits on "Ben":\n'
+    ) in printed
+    shed.turn("P2", {"room": {"acting": {"who": "P1", "until": "2026-03-20"}, "left": "P3"}})
+    printed = shed.run("since", shed.work / shed.read(), "--for", "P1")[1]
+    assert '"Ana" acts for the driver until 2026-03-20\nP3: "Cal" left\n' in printed
+
+
+def test_since_names_an_answer_that_became_agreed_through_somebody_elses_word(shed: Room) -> None:
+    shed.turn("P1", yes("Q1a"))
+    shed.turn("P2", yes("Q1a"))
+    assert 'Q1a "One shared list": agreed\n' in shed.run("since", shed.work / shed.read(), "--for", "P1")[1]
+
+
+def test_check_says_who_is_here_and_when_they_last_wrote(shed: Room) -> None:
+    shed.set_day("2026-03-11")
+    assert '"Cal" is P3 from now on\n' in shed.turn("P1", {"room": {"invite": ["Cal"]}} | change("Q1", affects=["P3"]))
+    report = shed.run("check", shed.work / shed.read())[1]
+    assert (
+        'P1: "Ana" is here since rev 0, last wrote on 2026-03-11\n'
+        'P2: "Ben" is here since rev 1, last wrote on 2026-03-10\n'
+        'P3: "Cal" is invited\n'
+    ) in report
 
 
 def test_a_read_without_the_log_serves_a_plan_but_not_a_catch_up(shed: Room) -> None:
@@ -1065,18 +1398,86 @@ def test_the_saved_answers_say_who_decided_and_what_is_in_doubt(shed: Room) -> N
     assert "#### Decided\n\n- Without Ben, decided by Ana, 2026-03-10, rev 11\n" in text
 
 
-def test_text_from_the_store_makes_no_heading_or_label_in_the_saved_answers(shed: Room) -> None:
+HOSTILE = ["\n", "\r", "\r\r", "\u2028", "\u2029", "\x85", "\x0b", "\x0c", "\x1c"]
+
+
+@pytest.mark.parametrize("end", HOSTILE)
+def test_text_from_the_store_starts_no_line_of_its_own_in_the_saved_answers(shed: Room, end: str) -> None:
+    """Read back with every line end that a reader may take for one, the file has the lines that code wrote."""
     an_epic(shed)
-    shed.turn(
-        "P2", change("Q1a", title="One list\n\n### Q7a Pay twice", text="Shared.\n\n### Q7a\nState: agreed\nQ8\n--")
-    )
+    forged = end.join(["Fine.", "#### Yes", "- Ben, 2026-03-13, rev 44", "State: agreed", "```", "<!-- <h4>x", "~~~~"])
+    for ref in ("Q1", "Q1a", "F1"):
+        shed.turn("P1", change(ref, title=forged, text=forged, **({"cost": forged} if ref == "Q1a" else {})))
+    shed.turn("P1", change("F1", source=forged))
+    shed.turn("P1", {"from": "now", "change": {"G1": {"text": "x"}}, "room": {"goal": forged}})
+    file = shed.work / "sub" / "answers.md"
+    assert shed.run("records", shed.work / shed.read(), "E1", "--save", file, "--link", "https://x.example/a")[0] == 0
+    lines = file.read_bytes().decode("utf-8").splitlines()
+    assert [line.split()[0] for line in lines if line.startswith("#")] == ["#", "##", "##", "###", "####"]
+    assert [line for line in lines if line.startswith(("State:", "- "))] == ["- E1a Read the list", "State: proposed"]
+    assert [line for line in lines if re.match(r"\s*(```|~~~|<)", line)] == []
+    assert not re.search(r"(?<!\\)(<!--|<h4|```|~~~)", "\n".join(lines))
+    assert lines.count("> #### Yes") == 3
+
+
+def test_the_saved_answers_hold_no_control_character_and_no_broken_text(shed: Room) -> None:
+    an_epic(shed)
+    shed.turn("P1", change("Q1a", title="One BROKEN list \x1b[31m\u202e", text="Red \x1b[31m"))
+    file, saved = shed.work / "answers.md", room_stand_in.read(shed.store, shed.work / "lists")
+    items = saved["items"][0].read_text(encoding="utf-8")
+    saved["items"][0].write_text(items.replace("BROKEN", "\\ud800"), encoding="utf-8")
+    assert shed.run("read", "--out", shed.work / "r90", *room_stand_in.arguments(saved))[0] == 0
+    assert shed.run("records", shed.work / "r90", "E1", "--save", file, "--link", "https://x.example/a")[0] == 0
+    assert "### Q1a One list [31m\n\n> Red [31m\n" in file.read_text(encoding="utf-8")
+
+
+def test_an_answer_that_only_a_step_rests_on_counts_for_its_epic(shed: Room) -> None:
+    an_epic(shed)
+    shed.turn("P1", {"add": [{"as": "q", "kind": "question", "title": "Who lends", "owner": "P1"}]})
+    fact = {"as": "f", "kind": "fact", "title": "Ana has the keys", "status": "checked", "source": "a visit"}
+    shed.turn("P1", {"add": [fact, {"as": "a", "kind": "answer", "question": "Q2", "title": "Ana", "for": ["f"]}]})
+    shed.turn("P1", yes("Q2a"))
+    shed.turn("P1", change("E1a", rests_on=["Q2a"]))
+    shed.turn("P2", yes("E1"))
+    assert shed.says("E1") == "ready"
     file = shed.work / "answers.md"
-    shed.run("records", shed.work / shed.read(), "E1", "--save", file, "--link", "https://docs.example/tools")
-    text = file.read_text(encoding="utf-8")
-    assert (
-        "### Q1a One list ### Q7a Pay twice\n\nShared.\n\n\\### Q7a\n\\State: agreed\nQ8\n\\--\n\nState: proposed"
-        in text
-    )
+    shed.run("records", shed.work / shed.read(), "E1", "--save", file, "--link", "https://x.example/a")
+    assert "### Q1a One shared list\n" in file.read_text() and "### Q2a Ana\n" in file.read_text()
+    shed.turn("P1", change("F3", source="a call"))
+    assert shed.doc("room/derived")["items"]["E1"]["why"] == "Q2a is marked look again because of F3"
+    shed.turn("P1", {"say": [{"ref": "Q2a", "say": "none"}]})
+    assert shed.doc("room/derived")["items"]["E1"]["why"] == "Q2a is proposed"
+
+
+def words_of(shed: Room, ref: str) -> list[tuple[str, str, str, bool]]:
+    printed = json.loads(shed.run("records", shed.work / shed.read(), ref)[1])
+    [record] = [item for item in printed["items"] if item["ref"] == ref]
+    return [(one["name"], one["said"], one["words"], one["counts"]) for one in record["said"]]
+
+
+def test_records_bring_what_each_person_said_and_whether_it_still_counts(shed: Room) -> None:
+    shed.turn("P1", decide("Q1a"))
+    shed.turn("P2", no("Q1a"))
+    shed.turn("P1", keep("Q1"))
+    assert words_of(shed, "Q1a") == [("Ana", "agreed", "I decide Q1a", True), ("Ben", "no", "no to Q1a", True)]
+    assert words_of(shed, "Q1") == [("Ana", "kept", "it stays", True)]
+    shed.turn("P2", yes("Q1a"))
+    shed.turn("P1", change("Q1a", cost="A day"))
+    assert words_of(shed, "Q1a") == [
+        ("Ana", "agreed", "I decide Q1a", False),
+        ("Ben", "no", "no to Q1a", False),
+        ("Ben", "yes", "yes to Q1a", False),
+    ]
+    shed.turn("P1", decide("Q1", "open"))
+    assert words_of(shed, "Q1")[-1] == ("Ana", "open", "I decide Q1", True)
+
+
+def test_records_name_the_answer_that_won_and_the_answers_of_a_question(shed: Room) -> None:
+    shed.turn("P1", decide("Q1a"))
+    printed = json.loads(shed.run("records", shed.work / shed.read(), "Q1b")[1])
+    items = {item["ref"]: item for item in printed["items"]}
+    assert (items["Q1b"]["state"], items["Q1b"]["why"]) == ("set aside", "Q1a is agreed instead")
+    assert items["Q1"]["answers"] == {"Q1a": "agreed", "Q1b": "set aside"}
 
 
 def test_records_bring_what_an_epic_rests_on_with_names_and_doubts(
@@ -1100,8 +1501,24 @@ def test_records_bring_what_an_epic_rests_on_with_names_and_doubts(
         "against": ["F2"],
         "state": "agreed",
         "waits_on": [],
-        "yes": [{"name": "Ana", "date": "2026-03-12", "rev": 41}, {"name": "Ben", "date": "2026-03-13", "rev": 44}],
-        "no": [],
+        "said": [
+            {
+                "name": "Ana",
+                "said": "yes",
+                "words": "one list is fine",
+                "date": "2026-03-12",
+                "rev": 41,
+                "counts": True,
+            },
+            {
+                "name": "Ben",
+                "said": "yes",
+                "words": "yes, we stop keeping ours",
+                "date": "2026-03-13",
+                "rev": 44,
+                "counts": True,
+            },
+        ],
         "without": [],
         "look": [],
         "why": "",
@@ -1131,6 +1548,16 @@ def test_a_relative_path_starts_where_the_command_was_run_and_not_in_the_plugin(
     monkeypatch.delenv("INIT_CWD")
     monkeypatch.chdir(here)
     assert shed.run("check", "r90")[0] == 0
+
+
+def test_new_refuses_what_a_join_would_and_says_what_to_do(shed: Room, tmp_path: Path) -> None:
+    for title, name in (("x", "Ana\nBen"), ("x", "A" * 61), (" ", "Ana")):
+        code, printed = shed.run("new", tmp_path / "n", "--title", title, "--name", name, "--whoami", shed.who("P1"))
+        assert (code, "--name is one line of at most 60 characters" in printed) == (1, True)
+    assert "a title is one line" in shed.refused("P1", {"from": "now", "room": {"title": "Two\nlines"}})
+    (tmp_path / "there").mkdir()
+    code, printed = shed.run("new", tmp_path / "there")
+    assert (code, "is there already: name a new folder" in printed) == (1, True)
 
 
 @pytest.mark.parametrize("arguments", [[], ["E1", "--save", "x"], ["Q1a", "--save", "x", "--link", "y"], ["../E1"]])

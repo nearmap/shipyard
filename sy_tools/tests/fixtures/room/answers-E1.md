@@ -25,21 +25,21 @@ Steps:
 
 Goal: anyone can borrow a tool at all three branches.
 
-What each person said is in the room, at the rev beside their name.
+The rev beside a name is the room that this person was shown. Their own words are in the room.
 
 ## Q1 Where the list of tools lives
 
-Three branches keep three lists.
+> Three branches keep three lists.
 
 ### Q1a One shared list
 
-Every branch writes in the same list. It replaces Q1b.
+> Every branch writes in the same list. It replaces Q1b.
 
 State: agreed
 
 #### For: F1 All three branches have a screen
 
-Two are at the desk.
+> Two are at the desk.
 
 Source: the branch list, 10 March
 

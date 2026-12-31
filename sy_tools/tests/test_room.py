@@ -517,6 +517,24 @@ def test_rule_8_a_settled_item_that_waits_on_the_driver_says_who_is_against_it(s
     assert (found["G1"]["why"], found["G1"]["no"], found["Q1a"]["why"]) == ("", ["P3"], "P1 decided: agreed")
 
 
+def test_rule_8_an_aim_that_is_left_out_says_who_wants_it_since(shed: Room) -> None:
+    shed.turn("P1", decide("G1", "left out"))
+    printed = shed.turn("P2", yes("G1"))
+    assert shed.doc("room/derived")["items"]["G1"]["why"] == "P1 decided: left out; P2 says yes to it"
+    assert '": left out; waits on the driver; "Ana" decided: left out; "Ben" says yes to it\n' in printed
+
+
+def test_rule_8_a_mark_that_only_a_decision_clears_says_so(shed: Room) -> None:
+    says = 'look again because of F1; a new decision clears that for "Ben", the driver\'s own yes does not; '
+    shed.turn("P1", decide("Q1a"))
+    shed.turn("P1", change("F1", source="a second visit"))
+    assert says in shed.turn("P1", yes("Q1a"))
+    assert "look again" not in shed.turn("P1", decide("Q1a"))
+    shed.turn("P2", yes("Q1a"))
+    printed = shed.turn("P1", change("F1", source="a third visit"))
+    assert "look again because of F1" in printed and "a new decision" not in printed
+
+
 def test_rule_8_words_that_keep_an_agreement_count_only_from_who_drives(shed: Room) -> None:
     shed.turn("P1", decide("Q1a"))
     shed.turn("P2", no("Q1a"))
@@ -1135,13 +1153,44 @@ def test_the_driver_reads_what_one_word_of_theirs_settles_and_who_gave_no_view(s
     assert f'{says}Q1 (no view from "Cal")\n' in shed.run("check", shed.work / shed.read())[1]
     shed.turn("P3", no("G2"))
     read = shed.work / shed.read()
-    line = f'{says}G2, Q1 (no view from "Cal")\n'
+    line = f'{says}G2 (only a decision; no from "Cal"), Q1 (no view from "Cal")\n'
     assert line in shed.run("check", read)[1] and line in shed.run("since", read, "--for", "P1")[1]
     assert "can settle" not in shed.run("since", read, "--for", "P2")[1]
     shed.turn("P1", yes("G2") | yes("Q1b") | {"say": [*yes("G2")["say"], *yes("Q1b")["say"]]})
     assert line in shed.run("check", shed.work / shed.read())[1]
     shed.turn("P1", {"decide": [*decide("G2")["decide"], *decide("Q1a")["decide"]]})
     assert "can settle" not in shed.run("check", shed.work / shed.read())[1]
+
+
+def test_one_yes_of_the_driver_settles_what_is_not_named_as_only_a_decision(shed: Room) -> None:
+    def can_settle() -> str:
+        return shed.run("check", shed.work / shed.read())[1].partition("each with one yes or decision: ")[2]
+
+    shed.turn("P1", LATE_AIM)
+    shed.turn("P2", {"say": [*no("G2")["say"], *yes("Q1a")["say"]]})
+    assert can_settle().startswith('G2 (only a decision; no from "Ben"), Q1\n')
+    shed.turn("P1", {"say": [*yes("G2")["say"], *yes("Q1a")["say"]]})
+    assert (shed.says("G2"), shed.says("Q1")) == ("proposed <- driver", "agreed")
+    shed.turn("P1", {"say": [{"ref": "G2", "say": "none"}]})
+    shed.turn("P2", yes("G2"))
+    assert can_settle().startswith("G2\n")
+    shed.turn("P1", yes("G2"))
+    assert shed.says("G2") == "agreed"
+
+
+def test_a_yes_beside_a_decision_of_somebody_else_for_another_answer_needs_the_note(shed: Room) -> None:
+    shed.turn("P3", {"join": {"as": "new", "name": "Cal"}})
+    shed.turn("P2", change("Q1", affects=[]))
+    shed.turn("P1", {"room": {"acting": {"who": "P3", "until": "2026-03-20"}}})
+    shed.turn("P3", decide("Q1a"))
+    shed.turn("P1", change("Q1", affects=["P2"]))
+    shed.turn("P2", yes("Q1b"))
+    assert (
+        '"Ana", who drives, can settle these now, each with one yes or decision: Q1 (only a decision)\n'
+        in shed.run("check", shed.work / shed.read())[1]
+    )
+    shed.turn("P1", yes("Q1b"))
+    assert shed.says("Q1") == "open <- driver"
 
 
 def test_nothing_is_said_to_settle_that_waits_for_the_goal_or_for_an_owner_or_an_answer(empty: Room) -> None:
@@ -1332,6 +1381,18 @@ def test_an_agreement_that_needs_somebody_new_says_so_first(shed: Room) -> None:
     printed = shed.turn("P1", change("Q1", owner="P3"))
     assert printed.startswith("Q1 is open again\n")
     assert " again\n" not in shed.turn("P3", yes("Q1a"))
+
+
+def test_removing_an_agreed_question_or_an_epic_under_way_says_so_first(shed: Room) -> None:
+    an_epic(shed)
+    shed.turn("P2", change("E1", status="building"))
+    printed = shed.turn("P2", change("E1", removed=True))
+    assert printed.startswith('E1 "The site lends" is removed: it was building\n')
+    assert 'E1 "The site lends": removed (it was building)\n' in printed
+    printed = shed.turn("P2", change("Q1", removed=True))
+    says = 'Q1 "Where the list lives" is removed: it was agreed, with a yes from "Ana", "Ben"\n'
+    assert printed.startswith(says) and "No state changed." not in printed
+    assert 'Q1a "One shared list": removed (it was agreed)\n' in printed
 
 
 def test_a_decision_and_the_same_word_of_its_author_are_one_entry(shed: Room) -> None:
@@ -1736,6 +1797,20 @@ def test_since_names_an_answer_that_became_agreed_through_somebody_elses_word(sh
     shed.turn("P1", yes("Q1a"))
     shed.turn("P2", yes("Q1a"))
     assert 'Q1a "One shared list": agreed\n' in shed.run("since", shed.work / shed.read(), "--for", "P1")[1]
+
+
+def test_since_names_items_with_new_notes(shed: Room) -> None:
+    shed.turn("P2", change("F1", note="Two are at the desk"))
+    shed.turn("P1", change("F1", note="One works"))
+    shed.turn("P2", change("F1", note="One is broken"))
+    shed.turn("P2", {"add": [{"as": "w", "kind": "word", "title": "Tool", "note": "As at the desk"}]})
+    shed.turn("P2", change("F2", notes=[{"who": "P1", "words": "Two do"}, {"who": "P2", "words": "One"}]))
+    shed.turn("P2", change("Q1b", cost="Typing"))
+    printed = shed.run("since", shed.work / shed.read(), "--for", "P1")[1]
+    assert 'F1 "Each branch has a screen": checked\n  notes: new from "Ben"\n' in printed
+    assert '  notes: new from "Ana", "Ben"\n' in printed
+    assert 'W1 "Tool": new\n  notes: new from "Ben"\n' in printed
+    assert printed.count("notes: new") == 3
 
 
 def test_check_says_who_is_here_and_when_they_last_wrote(shed: Room) -> None:

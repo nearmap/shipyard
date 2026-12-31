@@ -308,10 +308,12 @@ class Store:
 
     @property
     def rev(self) -> int:
+        """The number of the newest batch in this read."""
         return self.main["rev"]
 
     @property
     def people(self) -> dict[str, Json]:
+        """Everybody who was ever in the room by their key; one who left has a rev in `left`."""
         return self.main["people"]
 
     def refs(self, *kinds: str) -> list[str]:
@@ -328,6 +330,7 @@ class Store:
         return "the driver" if key == "driver" else quoted(self.people[key]["name"])
 
     def names(self, keys: Iterable[str]) -> str:
+        """The names of these people in quotes, with commas between them."""
         return ", ".join(map(self.name, keys))
 
     def told(self, text: str) -> str:
@@ -962,6 +965,7 @@ class Batch:
         self.next_given: dict[str, str] = {}
 
     def run(self) -> tuple[Store, Json]:
+        """The store as the batch leaves it, and its log entry. The old store stays as it was."""
         stages = (self._read_top, self._join, self._room, self._add, self._change, self._next, self._reword)
         for stage in (*stages, self._mark, self._look, self._words):
             stage()
@@ -1622,14 +1626,16 @@ def _turn(store: Store, ref: str, found: Json, on: str) -> str:
 
 def line(store: Store, ref: str, found: Json, on: str) -> str:
     """One item with its state, whose turn it is and why."""
-    look, without = ", ".join(found["look"]), store.names(found["without"])
+    look, unsaid = ", ".join(found["look"]), store.names(found["without"])
+    decides = store.names(who for who in found["without"] if look and who in active_marks(store, ref))
     owner = f"owner {store.name(found['owner'])}" if found.get("owner") else "no owner yet"
     parts = [
         found["state"],
         owner if kind_of(ref) == "epic" else "",
         _turn(store, ref, found, on),
         look and f"look again because of {look}",
-        without and f"without a yes from {without}",
+        decides and f"a new decision clears that for {decides}, the driver's own yes does not",
+        unsaid and f"without a yes from {unsaid}",
         store.told(found["why"]),
     ]
     return f"{ref} {quoted(store.items[ref]['title'])}: {'; '.join(filter(None, parts))}"
@@ -1685,6 +1691,14 @@ def _who_is_who(store: Store) -> Iterator[str]:
         yield f"{key}: {status[key]}{since_rev}" + (f", last wrote on {person['on']}" if person["on"] else "")
 
 
+def _yes_settles(store: Store, person: str, ref: str) -> bool:
+    """Whether one yes of this person agrees an aim, or some answer of a question."""
+    others, made = [key for key in needed(store, ref) if key != person], decision(store, ref)
+    # Their own decision ends with their yes to another answer; that of somebody else stays in its way.
+    parts = [part for part in asked_on(store, ref) if not made or made[0] == person or made[1] == part]
+    return any(all(key in yeses(store, part) | covered(store, part) for key in others) for part in parts)
+
+
 def can_settle(store: Store, person: str, items: Json) -> list[str]:
     """What one yes or decision of somebody who drives settles now, on one line, with who gave no view on it."""
     found = []
@@ -1696,7 +1710,10 @@ def can_settle(store: Store, person: str, items: Json) -> list[str]:
         if open_still and waits in ([person], ["driver"]) and not stuck:
             here = [key for key, one in store.people.items() if one["left"] is None and key != person]
             silent = store.names(key for key in here if key not in heard(store, ref))
-            notes = [f"no view from {silent}"] if silent else []
+            against = {key for part in asked_on(store, ref) for key in said(store, part, "no")}
+            notes = [] if _yes_settles(store, person, ref) else ["only a decision"]
+            notes += [f"no from {store.names(key for key in here if key in against)}"] if against & {*here} else []
+            notes += [f"no view from {silent}"] if silent else []
             notes += spoke_before(store, ref, [person])
             found.append(f"{ref} ({'; '.join(notes)})" if notes else ref)
     says = f"{store.name(person)}, who drives, can settle these now, each with one yes or decision: "
@@ -1771,6 +1788,11 @@ def since(store: Store, person: str, on: str) -> list[str]:
         for key in (*COMMON, *FIELDS[item["kind"]]) if was else ():
             if was.get(key) != item.get(key):
                 lines.append(f"  {key}: was {quoted(was.get(key))}, now {quoted(item.get(key))}")
+        # Notes are only ever added, so those after the ones that were there are new.
+        there = len(notes) if isinstance(notes := was.get("notes"), list) else 0
+        fresh = item.get("notes", [])[there:] if was or ref in added else []
+        if news := store.names(dict.fromkeys(note["who"] for note in fresh if note.get("by", note["who"]) != person)):
+            lines.append(f"  notes: new from {news}")
     drives_now = person in drive_now(store, on)
     keys = {person, "driver"} if drives_now else {person}
     mine = [line(store, ref, entry, on) for ref, entry in items.items() if keys & {*entry["waits_on"]}]
@@ -1779,12 +1801,19 @@ def since(store: Store, person: str, on: str) -> list[str]:
 
 
 def ended(old: Store, new: Store, me: str) -> list[str]:
-    """Each question and aim that this batch takes its agreement from; `changed_states` has the rest."""
-    lines = []
-    for ref in new.refs("aim", "question"):
-        if ref not in old.items or state(old, ref) != "agreed" or (now := state(new, ref)) == "agreed":
+    """What this batch takes an agreement from or removes though it was settled or under way, a line each."""
+    lines, here = [], new.refs("aim", "question", "epic")
+    for ref in old.refs("aim", "question", "epic"):
+        before, now = state(old, ref), state(new, ref) if ref in here else "removed"
+        gone = f"{ref} {quoted(old.items[ref]['title'])} is removed: it was {before}"
+        if now == "removed" and before in ("ready", *UNDER_WAY):
+            lines.append(gone)
+        if before != "agreed" or now == "agreed":
             continue
         was = next((part for part in old.parts(ref) if state(old, part) == "agreed"), ref)
+        if now == "removed":
+            lines.append(f"{gone}, with a yes from {old.names(yeses(old, was))}")
+            continue
         moved = [part for part in new.parts(ref) if part != was and me in yeses(new, part) and me in yeses(old, was)]
         cause = f": the yes of {new.name(me)} moved from {was} to {moved[0]}" if moved else ""
         lines.append(f"{ref} is {now if now == 'left out' else now + ' again'}{cause}")

@@ -39,9 +39,8 @@ import argparse
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
 from copy import deepcopy
 from dataclasses import dataclass, field
-from datetime import UTC, date, datetime
+from datetime import UTC, datetime
 import json
-import os
 from pathlib import Path
 import re
 import sys
@@ -50,7 +49,9 @@ import unicodedata
 import uuid
 
 from .atomic import atomic_write
+from .command_input import Refused, given_path, is_date, quoted, read_json, read_text
 from .page_files import joined
+from .plain_text import plain_line
 
 FORM = 1
 MAX_DOCUMENTS = 50
@@ -94,11 +95,6 @@ def home(ref: str) -> str:
     return re.sub("[a-z]$", "", ref)
 
 
-def quoted(value: object) -> str:
-    """The value as JSON on one line, with every character that a terminal could act on escaped."""
-    return "".join(c if c.isprintable() else json.dumps(c)[1:-1] for c in json.dumps(value, ensure_ascii=False))
-
-
 def _order(ref: str) -> tuple[int, int, str]:
     match = REF.fullmatch(ref)
     return ("GQFAWEL".index(match[1]), int(match[2]), match[3]) if match else (9, 0, ref)
@@ -115,13 +111,6 @@ class Type:
 
 
 Form = dict[str, Type]
-
-
-def _is_date(value: object) -> bool:
-    try:
-        return isinstance(value, str) and date.fromisoformat(value).isoformat() == value
-    except ValueError:
-        return False
 
 
 def _is_words(value: object) -> bool:
@@ -248,7 +237,7 @@ NO_NAMES = ("driver", "acting driver", "agent", "everybody", "nobody")
 
 REV = Type(lambda value, main: type(value) is int and 0 <= value <= main["rev"])
 COUNT = Type(lambda value, _: type(value) is int and 0 <= value < 10**12)
-DATE = Type(lambda value, _: _is_date(value))
+DATE = Type(lambda value, _: is_date(value))
 ANY_REF = Type(lambda value, _: kind_of(value) is not None)
 UID = Type(lambda value, _: isinstance(value, str) and bool(re.fullmatch("[A-Za-z0-9_-]{1,128}", value)))
 WORDS: Form = {"words": TEXT, "on": DATE, "rev": REV, "seen": REV}
@@ -286,14 +275,6 @@ LOG["room_was"] = entry_of({}, may=FACE)
 
 def _some(form: Form, data: Json) -> Form:
     return {name: one for name, one in form.items() if name in data}
-
-
-class Refused(Exception):
-    """Input that cannot be read or written truthfully; each line says what is wrong and what to do."""
-
-    def __init__(self, *lines: str) -> None:
-        super().__init__("\n".join(lines))
-        self.lines = lines
 
 
 @dataclass
@@ -810,28 +791,9 @@ def load(folder: Path) -> Store:
     if not (folder / "room.txt").is_file():
         raise Refused(f"{folder} holds no read: make one with `room read --out <a new folder>`")
     files = {name: folder / f"{name}.txt" for name in (*COLLECTIONS, "missing")}
-    texts = {name: _text(path) if path.is_file() else None for name, path in files.items()}
+    texts = {name: read_text(path) if path.is_file() else None for name, path in files.items()}
     missing = texts.pop("missing") or ""
     return parse(texts, missing.split())
-
-
-def _json(text: str, what: str) -> Any:
-    def no_number(name: str) -> None:
-        raise ValueError(name)
-
-    try:
-        return json.loads(text, object_pairs_hook=_no_key_twice, parse_constant=no_number)
-    except (ValueError, RecursionError) as error:
-        raise Refused(f"{what} is cut or is not JSON ({str(error)[:80]}): save it again") from None
-
-
-def _no_key_twice(pairs: list[tuple[str, Any]]) -> Json:
-    keys = [key for key, _ in pairs]
-    if len({*keys}) < len(keys):
-        raise Refused(
-            f"one JSON object has {quoted(sorted({key for key in keys if keys.count(key) > 1}))} twice: join them"
-        )
-    return dict(pairs)
 
 
 def _main_of(room: dict[str, tuple[Json, int]]) -> Json:
@@ -906,7 +868,7 @@ def _documents(name: str, text: str) -> dict[str, tuple[Any, int]]:
         start = line.find('{"')
         if start < 0:
             continue
-        reply = _json(line[start:], f"{name}, line {number}")
+        reply = read_json(line[start:], f"{name}, line {number}")
         docs = [reply] if "id" in reply else reply.get("docs")
         for doc in docs if isinstance(docs, list) else [None]:
             key, data, version = (doc.get(one) if isinstance(doc, dict) else None for one in ("id", "data", "version"))
@@ -973,10 +935,6 @@ def _not_whole(store: Store) -> Iterator[str]:
         yield f"log: the room has {due['log']} documents and this read has {len(store.log)}"
     elif newest != store.rev:
         yield f"log: the newest change is at rev {store.rev}, in this read at {newest}"
-
-
-def _text(path: Path) -> str:
-    return path.read_bytes().decode("utf-8-sig")
 
 
 # ---- one batch ----
@@ -1138,7 +1096,7 @@ class Batch:
         now = driver(self.old)
         if self.me != now:
             self._fault(f"only the driver, {self.new.name(now or 'driver')}, says who acts for them")
-        elif isinstance(acting, dict) and set(acting) == {"who", "until"} and _is_date(acting["until"]):
+        elif isinstance(acting, dict) and set(acting) == {"who", "until"} and is_date(acting["until"]):
             if acting["until"] < self.on or acting["who"] == self.me:
                 self._fault(f"`acting` takes somebody else, until {self.on} or later")
             elif self._is_here(acting["who"], "acting"):
@@ -1469,7 +1427,7 @@ class Batch:
         if not (self.work / name / "room.txt").is_file():
             self._fault(f"`{part}`: there is no read {name} beside this one, so name the one that was used")
             return None
-        main = _main_of(_documents("room", _text(self.work / name / "room.txt")))
+        main = _main_of(_documents("room", read_text(self.work / name / "room.txt")))
         if type(main.get("rev")) is int and main["rev"] <= self.old.rev:
             return main
         self._fault(f"{name} is newer than the read you gave: run this on the newest read")
@@ -2136,7 +2094,7 @@ def settled(store: Store, epic: str, link: str, day: str) -> str:
     steps = [f"- {ref} {store.items[ref]['title']}" for ref in store.parts(epic)]
     parts = [
         f"# Settled answers for {epic}",
-        f"Room: {_plain(link)}",
+        f"Room: {plain_line(link)}",
         f"Saved: {day}",
         f"Checked to: rev {store.rev}",
         f"Epic state: {state(store, epic)}",
@@ -2154,21 +2112,15 @@ def settled(store: Store, epic: str, link: str, day: str) -> str:
     return "\n\n".join(part for part in parts if part) + "\n"
 
 
-def _plain(text: str) -> str:
-    """Text on one line, that opens no comment, tag or code fence."""
-    line = "".join(c if c.isprintable() else " " for c in text)
-    # A backslash that is there already would undo the escape after it.
-    opens = re.compile(r"\\*(?:<(?=[!/?A-Za-z])|`{3,}|~{3,})")
-    return opens.sub(lambda mark: "".join(f"\\{c}" for c in mark[0]), " ".join(line.split()))
-
-
 def _unmarked(store: Store) -> Store:
     """The store with every text on one line, and an item's own text as a quote, in which each line has its mark."""
     plain = deepcopy(store)
     for data in (*plain.items.values(), *plain.people.values(), plain.main):
-        data |= {key: _plain(value) for key, value in data.items() if isinstance(value, str) and key != "text"}
+        data |= {key: plain_line(value) for key, value in data.items() if isinstance(value, str) and key != "text"}
         if text := data.get("text"):
-            data["text"] = "\n".join(f"> {_plain(line)}".rstrip() for line in text.splitlines()) if text.strip() else ""
+            data["text"] = (
+                "\n".join(f"> {plain_line(line)}".rstrip() for line in text.splitlines()) if text.strip() else ""
+            )
     return plain
 
 
@@ -2250,7 +2202,7 @@ def _read(args: argparse.Namespace) -> int:
     if args.out.exists():
         raise Refused(f"{args.out} is there already, and `shown` may name it: give this read the next number")
     files = {name: getattr(args, name) for name in COLLECTIONS}
-    texts = {name: None if paths is None else "\n".join(map(_text, paths)) for name, paths in files.items()}
+    texts = {name: None if paths is None else "\n".join(map(read_text, paths)) for name, paths in files.items()}
     store = parse(texts, args.missing)
     args.out.mkdir(parents=True)
     if args.missing:
@@ -2278,7 +2230,7 @@ def _since(args: argparse.Namespace) -> int:
 
 def _batch(args: argparse.Namespace) -> int:
     old = load(args.read)
-    changes = _json(_text(args.changes), str(args.changes))
+    changes = read_json(read_text(args.changes), str(args.changes))
     if not isinstance(changes, dict):
         raise Refused(f"{args.changes} holds no JSON object")
     new, entry = Batch(old, changes, _whoami(args.whoami), args.read.parent, today()).run()
@@ -2309,17 +2261,12 @@ def _records(args: argparse.Namespace) -> int:
 
 
 def _whoami(path: Path) -> str:
-    text = _text(path)
-    reply = _json(text[text.find("{") : text.rfind("}") + 1], str(path))
+    text = read_text(path)
+    reply = read_json(text[text.find("{") : text.rfind("}") + 1], str(path))
     uid = reply.get("id") if isinstance(reply, dict) else None
     if not isinstance(uid, str) or not UID.fits(uid, {}):
         raise Refused(f"{path} does not give the person's id: save the server's who-am-I reply there, whole")
     return uid
-
-
-def _path(text: str) -> Path:
-    # A pixi task runs in the plugin's folder, and `INIT_CWD` is the folder that the person was in.
-    return Path(os.environ.get("INIT_CWD") or Path.cwd(), text).resolve()
 
 
 def _reference(text: str) -> str:
@@ -2342,33 +2289,33 @@ def _parser() -> argparse.ArgumentParser:
         made = commands.add_parser(name, help=about)
         made.set_defaults(run=run)
         if name not in ("new", "read"):
-            made.add_argument("read", type=_path, help="the folder of a read")
+            made.add_argument("read", type=given_path, help="the folder of a read")
         return made
 
     new = command("new", _new, "make the page's files, or with --whoami an empty first store")
-    new.add_argument("out", type=_path)
+    new.add_argument("out", type=given_path)
     new.add_argument("--title")
     new.add_argument("--name", help="the person who opens the room, and drives it")
-    new.add_argument("--whoami", type=_path, metavar="FILE")
+    new.add_argument("--whoami", type=given_path, metavar="FILE")
     read = command("read", _read, "copy one read into a new folder, once it is whole")
-    read.add_argument("--out", type=_path, required=True, metavar="WORK/rN")
-    read.add_argument("--room", type=_path, nargs="+", required=True, metavar="FILE")
-    read.add_argument("--items", type=_path, nargs="*", default=[], metavar="FILE")
-    read.add_argument("--yes", type=_path, nargs="*", default=[], metavar="FILE")
-    read.add_argument("--log", type=_path, nargs="*", metavar="FILE")
+    read.add_argument("--out", type=given_path, required=True, metavar="WORK/rN")
+    read.add_argument("--room", type=given_path, nargs="+", required=True, metavar="FILE")
+    read.add_argument("--items", type=given_path, nargs="*", default=[], metavar="FILE")
+    read.add_argument("--yes", type=given_path, nargs="*", default=[], metavar="FILE")
+    read.add_argument("--log", type=given_path, nargs="*", metavar="FILE")
     read.add_argument("--missing", nargs="*", default=[], metavar="P2", help="whose words the room has lost")
     command("check", _check, "states, turns, problems and gaps")
     news = command("since", _since, "what changed since a person's last batch")
     news.add_argument("--for", dest="person", required=True, metavar="P2")
     batch = command("batch", _batch, "make the documents of one write")
-    batch.add_argument("changes", type=_path)
-    batch.add_argument("--whoami", type=_path, required=True, metavar="FILE")
-    batch.add_argument("--out", type=_path, required=True)
+    batch.add_argument("changes", type=given_path)
+    batch.add_argument("--whoami", type=given_path, required=True, metavar="FILE")
+    batch.add_argument("--out", type=given_path, required=True)
     items = command("records", _records, "print items for a plan, and save an epic's answers")
     items.add_argument("refs", nargs="+", type=_reference, metavar="REF")
     items.add_argument("--since", type=int, metavar="N", help="the rev that a plan was written from")
     items.add_argument("--builds", type=_build, nargs="+", default=[], metavar="ID", help="which facts hold this id")
-    items.add_argument("--save", type=_path, metavar="FILE")
+    items.add_argument("--save", type=given_path, metavar="FILE")
     items.add_argument("--link", metavar="URL")
     return parser
 

@@ -559,6 +559,18 @@ def test_a_re_send_after_late_findings_is_still_a_re_send(state):
     assert out["rounds_total"] == 1 and saved["gate_round_log"][0]["findings"] == [_finding("a"), _finding("late")]
 
 
+def test_late_findings_on_a_round_only_the_hook_opened_when_its_entry_arrives():
+    """The entry takes their place, so they are lost."""
+    opened = ship_events.open_round(SEED, "abc", "not safe", "/v/v1")
+    assert opened is not None
+    run = SEED | opened
+    late = {**_finding("late"), "finding": "T1"}
+    run |= ship_events.add_findings(run, [late])
+    run |= ship_events.record_round(run, _round(_finding("a")), None, None)
+    [held] = run["gate_round_log"]
+    assert held["findings"] == [_finding("a")]
+
+
 def test_a_new_sha_a_different_entry_or_a_finished_round_each_append(state):
     p = str(state)
     server.ship_gate_round(p, entry=_round(_finding("a")))
@@ -867,6 +879,56 @@ def test_release_1_64_0_stores_accept_as_the_tests_here_hold_it():
     assert after["gate_round_log"] == [{**STORED_ACCEPT, "round": 1}]
     after, answers = _by_the_release(after, ["finish_round", False, []])
     assert answers[-1]["budget"]["used"] == 0 and ship_events.derive(after, 5)["budget"]["used"] == 1
+
+
+RELEASE_CALLS = """
+import asyncio, json, sys
+from pathlib import Path
+import mcp
+from sy_tools import server
+
+assert Path(server.__file__).is_relative_to(Path.cwd()), server.__file__
+version = json.loads(Path(".claude-plugin/plugin.json").read_text())["version"]
+assert version == "1.64.0", version
+server.config.get = lambda key: 5
+
+async def main():
+    async with mcp.Client(server.mcp) as client:
+        done = [await client.call_tool("ship_gate_round", call) for call in json.load(sys.stdin)]
+    print(json.dumps([[result.is_error, result.content[0].text] for result in done]))
+
+asyncio.run(main())
+"""
+
+
+def _called_on_the_release(*calls: dict[str, Any]) -> list[tuple[bool, str]]:
+    """What release 1.64.0's own server answers to each `ship_gate_round` call: whether it refused, and its text."""
+    done = subprocess.run(
+        [sys.executable, "-c", RELEASE_CALLS],
+        cwd=RELEASE,
+        input=json.dumps(calls),
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert done.returncode == 0, done.stderr
+    return [(refused, text) for refused, text in json.loads(done.stdout)]
+
+
+@release
+def test_release_1_64_0_drops_an_argument_it_does_not_know_without_a_word(state):
+    """So an entry with no `findings` is refused there, and one with an empty list would be an empty round."""
+    p, files = str(state), ["/r/abc-dispositions-1.md"]
+    bare = {"reviewed_sha": "abc", "verdict": "CHANGES"}
+    refused, late, empty = _called_on_the_release(
+        {"path": p, "entry": bare, "rulings": files},
+        {"path": p, "rulings": files},
+        {"path": p, "entry": {**bare, "findings": []}, "rulings": files},
+    )
+    assert refused[0] and "SHIP-S01 round entry missing findings" in refused[1]
+    assert not late[0] and json.loads(late[1])["rounds_total"] == 0 and "recorded" not in json.loads(late[1])
+    assert not empty[0] and json.loads(empty[1])["rounds_total"] == 1
+    assert yaml.safe_load(state.read_text())["gate_round_log"][0]["findings"] == []
 
 
 def test_a_tool_write_waits_for_the_lock_and_re_reads_the_file_after_it(state):

@@ -10,7 +10,7 @@ from typing import Any
 
 import pytest
 
-from sy_tools import sessions
+from sy_tools import retro, sessions
 
 FIXTURES = Path(__file__).parent / "fixtures" / "sessions"
 
@@ -129,6 +129,41 @@ def test_a_round_captured_twice_is_one_round_and_late_findings_join_it(tmp_path)
     main = _gate_tree(tmp_path, _calls_and_results([snapshot, snapshot], "{}"))
     [d] = sessions.session_row(main)["gate_dispatches"]
     assert [r["round"] for r in d["rounds"]] == [1], "two identical legacy snapshots are one round"
+
+
+ROUND_TOOL = "mcp__plugin_sy_sy__ship_gate_round"
+RULED = [
+    {"root_cause_key": "a", "source": "gate", "kind": "spec_gap", "disposition": "accepted", "impact": "breaking"},
+    {"root_cause_key": "b", "source": "gate", "kind": "taste", "disposition": "accepted", "impact": "non-breaking"},
+    {"root_cause_key": "c", "source": "repo-review", "kind": "taste", "disposition": "rejected", "impact": "breaking"},
+]
+THREAD = {
+    "root_cause_key": "t",
+    "source": "human",
+    "kind": "build_defect",
+    "disposition": "accepted",
+    "impact": "breaking",
+}
+
+
+def _retro_of(root: Path, *calls: tuple[dict[str, Any], dict[str, Any]]) -> dict[str, Any]:
+    """What retro counts in a gate worker's session that made each `ship_gate_round` call and got its answer."""
+    worker = []
+    for n, (given, answer) in enumerate(calls):
+        worker.append(_usage(f"m{n}", 1, {"type": "tool_use", "id": f"c{n}", "name": ROUND_TOOL, "input": given}))
+        content = [{"type": "tool_result", "tool_use_id": f"c{n}", "content": json.dumps(answer)}]
+        worker.append({"type": "user", "timestamp": "2026-01-05T10:01:00Z", "message": {"content": content}})
+    row = sessions.session_row(_gate_tree(root, worker))
+    return retro._gate_round_costs([{"session_id": "s", "cwd": None, **row}], [], {"models": {}})
+
+
+def test_retro_counts_a_round_whose_findings_stand_in_the_call(tmp_path):
+    """The answer names no finding, as release 1.64.0's does: the labels are those that were sent."""
+    entry = {"entry": {"reviewed_sha": "abc", "verdict": "CHANGES", "findings": RULED}}
+    out = _retro_of(tmp_path, (entry, {"rounds_total": 1}), ({"findings": [THREAD]}, {"rounds_total": 1}))
+    assert out["accepted_breaking_by_source"] == {"gate": 1, "human": 1}
+    assert out["accepted_by_kind"] == {"spec_gap": 1, "taste": 1, "build_defect": 1}
+    assert (out["by_round"]["1"]["accepted_breaking"], out["by_round"]["1"]["rounds_with_breaking"]) == (2, 1)
 
 
 def test_a_failed_pr_create_mentions_the_existing_pr_without_creating_it(tmp_path):

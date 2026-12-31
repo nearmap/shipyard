@@ -870,6 +870,8 @@ async def test_a_saved_record_reads_back_through_the_rich_text_and_get_issue_lis
 ):
     """The first call finds its comment not listed yet; the second sees it, and posts nothing."""
     monkeypatch.setattr(config, "scratch_dir", lambda _name: tmp_path)
+    # `credentials` replaces `config.resolve`, which sets the root: else this is the root an earlier test left.
+    monkeypatch.setattr(config, "resolved_root", lambda: tmp_path)
     monkeypatch.setattr(server.tracker, "adapter", adapter.JiraAdapter)
     empty = {"comments": [], "startAt": 0, "total": 0}
     call = ("proj-7", "Why.", "1. Edit `app.py`.", {"kind": "spec", "fields": SPEC, "approved_by": "Ana"})

@@ -17,7 +17,7 @@ starts at the folder the command is run from):
       What an item says is not compared: a hand edit that leaves its `at` alone is not seen. --missing goes on without
       the words of a person whose document stays away.
   room check <read>
-      Problems, states, what waits on whom, marks and gaps.
+      Problems, states, what waits on whom, what the driver can settle now, marks and gaps.
   room since <read> --for P2
       What others changed since this person's last batch, and what waits on them. Needs a read with --log.
   room batch <read> <changes.json> --whoami FILE --out <dir>
@@ -44,6 +44,7 @@ from pathlib import Path
 import re
 import sys
 from typing import Any, TypeGuard
+import unicodedata
 import uuid
 
 from .atomic import atomic_write
@@ -128,12 +129,28 @@ def _is_line(value: object, length: int) -> TypeGuard[str]:
     return isinstance(value, str) and bool(value.strip()) and value.isprintable() and len(value) <= length
 
 
+def _plain_name(name: object) -> str:
+    """The name in one way of writing it, so that two that read the same are the same."""
+    return re.sub(" +", " ", unicodedata.normalize("NFKC", name)).strip(" ") if isinstance(name, str) else ""
+
+
+def _name_fault(name: str) -> str:
+    """Why this is no name for a person, and what to do; an empty string when it is one."""
+    if not _is_line(name, 60):
+        return "a name is one line of at most 60 characters"
+    if name.casefold().removeprefix("the ") in NO_NAMES or re.fullmatch("p[0-9]+", name.casefold()):
+        return f"{quoted(name)} means something else in a room, so it is no name: give the person's own name"
+    return ""
+
+
 def one_of(*choices: str) -> Type:
     """One of these words; the first stands for no value."""
     return Type(lambda value, _: value in choices, f"one of {', '.join(choices)}", choices[0])
 
 
 def list_of(one: Type, wanted: str = "", once: bool = False) -> Type:
+    """A list of such values; `once` refuses a value that stands twice."""
+
     def fits(value: Any, main: Json) -> bool:
         doubled = once and isinstance(value, list) and any(value.count(v) > 1 for v in value)
         return isinstance(value, list) and not doubled and all(one.fits(v, main) for v in value)
@@ -142,25 +159,32 @@ def list_of(one: Type, wanted: str = "", once: bool = False) -> Type:
 
 
 def ref_to(*kinds: str) -> Type:
+    """One reference to an item of these kinds."""
     return Type(lambda value, _: kind_of(value) in kinds, f"one reference to {', '.join(kinds)}", refs=kinds)
 
 
 def refs_to(*kinds: str) -> Type:
+    """A list of references to items of these kinds."""
     return list_of(ref_to(*kinds), f"a list of references to {', '.join(kinds)}, each once", once=True)
 
 
 def maybe(one: Type) -> Type:
+    """Such a value, or null."""
     return Type(lambda value, main: value is None or one.fits(value, main))
 
 
 def map_of(one: Type, key: Callable[[str], object]) -> Type:
+    """An object of such values; `key` says which keys it accepts."""
     return Type(
         lambda value, main: isinstance(value, dict) and all(key(k) and one.fits(v, main) for k, v in value.items())
     )
 
 
-def entry_of(form: Form) -> Type:
-    return Type(lambda value, main: not wrong("", value, form, main))
+def entry_of(form: Form, may: Form | None = None) -> Type:
+    """An object with each field of `form`; those of `may` can be left out, and fields beyond both are allowed."""
+    return Type(
+        lambda value, main: isinstance(value, dict) and not wrong("", value, form | _some(may or {}, value), main)
+    )
 
 
 def wrong(where: str, data: object, form: Form, main: Json) -> list[str]:
@@ -202,7 +226,7 @@ FIELDS: dict[str, Form] = {
         "order": NUMBER,
         "goal": TEXT,
         "done_when": TEXT,
-        "needs": refs_to("step"),
+        "needs": refs_to("step", "fact"),
         "rests_on": refs_to("answer"),
     },
     "word": {},
@@ -211,6 +235,8 @@ FIELDS: dict[str, Form] = {
 COMMON: Form = {"title": TEXT, "text": TEXT, "agent": LINES}
 BY_CODE = ("at", "words", "agreed", "decided", "look")
 UNDER_WAY = ("building", "done")
+NOT_DECIDED = {"decided": None, "decided_by": None}
+NO_NAMES = ("driver", "acting driver", "agent", "everybody", "nobody")
 
 REV = Type(lambda value, main: type(value) is int and 0 <= value <= main["rev"])
 COUNT = Type(lambda value, _: type(value) is int and 0 <= value < 10**12)
@@ -233,7 +259,7 @@ MARKS |= {"decided": map_of(REV, kind_of)}
 ITEM: Form = {"title": TEXT, "text": TEXT, "at": REV, "words": REV}
 MAY_BE_ABSENT: Form = {
     "agent": LINES,
-    "notes": list_of(entry_of({"who": PERSON, "on": DATE, "words": TEXT})),
+    "notes": list_of(entry_of({"who": PERSON, "on": DATE, "words": TEXT}, may={"by": PERSON})),
     "removed": Type(lambda value, _: value is True),
 }
 YES: Form = {
@@ -247,7 +273,7 @@ FACE: Form = {"title": TEXT, "goal": TEXT, "driver": maybe(PERSON)}
 FACE |= {"acting": maybe(entry_of({"who": PERSON, "until": DATE})), "people": map_of(TEXT, str)}
 LOG: Form = {"who": PERSON, "on": DATE, "did": TEXT, "changed": list_of(ANY_REF), "added": list_of(ANY_REF)}
 LOG |= {"was": map_of(entry_of({}), kind_of), "said_was": map_of(list_of(entry_of(WORDS)), kind_of)}
-LOG["room_was"] = Type(lambda value, main: isinstance(value, dict) and not wrong("", value, _some(FACE, value), main))
+LOG["room_was"] = entry_of({}, may=FACE)
 
 
 def _some(form: Form, data: Json) -> Form:
@@ -306,7 +332,9 @@ class Store:
 
     def told(self, text: str) -> str:
         """Text that code wrote, with names in place of the people's keys."""
-        return re.sub(r"\bP[0-9]+\b", lambda key: self.name(key[0]) if key[0] in self.people else key[0], text)
+        # Text in quotes is from the store: a link there may hold what looks like a key.
+        keys = re.compile(r'"(?:[^"\\]|\\.)*"|\bP[0-9]+\b')
+        return keys.sub(lambda key: self.name(key[0]) if key[0] in self.people else key[0], text)
 
 
 # ---- the rules: states from one read ----
@@ -327,6 +355,11 @@ def driver(store: Store) -> str | None:
     """The present driver, not somebody who acts for them."""
     turns = [turn["who"] for turn in store.main["drove"] if turn["to"] is None and turn["until"] is None]
     return turns[-1] if turns else None
+
+
+def drive_now(store: Store, on: str) -> list[str]:
+    """Who can decide from now on: the store's own rev is over, and a turn that ended in it was still good there."""
+    return [person for person in store.people if drives(store, person, store.rev + 1, on)]
 
 
 def counts(store: Store, ref: str, entry: Json) -> bool:
@@ -356,15 +389,22 @@ def needed(store: Store, ref: str) -> list[str]:
     return [key for key, at in joined.items() if at is not None and at <= agreed]
 
 
-def decision(store: Store, ref: str) -> tuple[str, str, Json] | None:
-    """Rule 3: the one decision that counts on an aim or a question: its author, the item it is on, and the entry."""
+def newest_decision(store: Store, ref: str) -> tuple[str, str, Json] | None:
+    """Rule 3: the newest decision on an aim or a question, while it counts, or the `open` that ended the one before."""
     whole = home(ref)
     for author, doc in store.yes.items():
         for on, entry in doc["decided"].items():
-            newest = home(on) == whole and entry["rev"] == store.marks["decided"].get(whole) and entry["to"] != "open"
-            if newest and counts(store, on, entry) and drives(store, author, entry["rev"], entry["on"]):
+            newest = home(on) == whole and entry["rev"] == store.marks["decided"].get(whole)
+            stands = newest and (entry["to"] == "open" or counts(store, on, entry))
+            if stands and drives(store, author, entry["rev"], entry["on"]):
                 return author, on, entry
     return None
+
+
+def decision(store: Store, ref: str) -> tuple[str, str, Json] | None:
+    """Rule 3: the one decision that counts on an aim or a question: its author, the item it is on, and the entry."""
+    made = newest_decision(store, ref)
+    return made if made and made[2]["to"] != "open" else None
 
 
 def agrees(store: Store, ref: str) -> tuple[str, Json] | None:
@@ -417,10 +457,34 @@ def _is_agreed(store: Store, ref: str) -> bool:
     return ref in store.marks["agreed"] and holds(store, ref)
 
 
-def owner_of(store: Store, epic: str) -> str | None:
-    """The epic's owner; one who left the room owns nothing."""
-    owner = store.items[epic]["owner"]
+def owner_of(store: Store, ref: str) -> str | None:
+    """The owner of an epic or a question; one who left the room owns nothing."""
+    owner = store.items[ref]["owner"]
     return owner if owner and store.people[owner]["left"] is None else None
+
+
+def waiting_for(store: Store, step: str) -> list[str]:
+    """Rule 9: the facts still to find that hold a step: those it needs, and those that hold a step it needs."""
+    steps, facts = [step], []
+    for one in steps:
+        for ref in store.items[one].get("needs", []):
+            need = store.items.get(ref, {"removed": True})
+            if not need.get("removed") and ref not in steps + facts:
+                steps += [ref] if need["kind"] == "step" else []
+                facts += [ref] if need["kind"] == "fact" and need["status"] == "to find" else []
+    return sorted(facts, key=_order)
+
+
+def named_next(store: Store, epic: str) -> tuple[str | None, list[str]]:
+    """The step that an epic names as its next, while it is in the room, and the facts that hold it."""
+    step = store.items[epic].get("next")
+    return (step, waiting_for(store, step)) if step in store.refs("step") else (None, [])
+
+
+def next_of(store: Store, epic: str) -> str | None:
+    """Rule 9: the step to start next: the one that the epic names, while it is in the room and nothing holds it."""
+    step, held = named_next(store, epic)
+    return None if held else step
 
 
 def state(store: Store, ref: str) -> str:
@@ -450,33 +514,47 @@ def marks(store: Store, ref: str) -> dict[str, list[str]]:
     return found
 
 
+def active_marks(store: Store, ref: str) -> dict[str, list[str]]:
+    """Rule 7: nobody looks again at an answer that is set aside; its marks count once its question is open again."""
+    return {} if state(store, ref) == "set aside" else marks(store, ref)
+
+
 def causes_of(marked: dict[str, list[str]]) -> list[str]:
     """Every change behind the marks of one answer."""
     return sorted({cause for causes in marked.values() for cause in causes}, key=_order)
 
 
+def asked_on(store: Store, ref: str) -> list[str]:
+    """What people say yes or no to: an aim itself, and the answers of a question."""
+    return store.parts(ref) if kind_of(ref) == "question" else [ref]
+
+
+def heard(store: Store, ref: str) -> set[str]:
+    """Who has a yes or a no that counts on an aim, or on some answer of a question."""
+    return {who for part in asked_on(store, ref) for who in (*yeses(store, part), *said(store, part, "no"))}
+
+
 def waits_on(store: Store, ref: str) -> list[str]:
-    """Rule 8: whose turn it is; `driver` stands for whoever drives on the day it is read."""
+    """Rule 8: whose turn it is, on a set-aside answer nobody's; `driver` is whoever drives on the day it is read."""
     item, now = store.items[ref], state(store, ref)
     if item["kind"] == "epic":
         return [item["owner"]] if now == "not ready" and item["owner"] not in said(store, ref, "yes") else []
     if now in ("proposed", "open") and item["kind"] != "answer":
-        parts = store.parts(ref) if item["kind"] == "question" else [ref]
-        if any(holds(store, part) for part in parts):
+        if any(holds(store, part) for part in asked_on(store, ref)):
             return []
-        spoke = {who for part in parts for who in (*yeses(store, part), *said(store, part, "no"))}
-        return [person for person in needed(store, ref) if person not in spoke] or ["driver"]
+        return [person for person in needed(store, ref) if person not in heard(store, ref)] or ["driver"]
     waiting = ["driver"] if now == "agreed" and item["kind"] != "question" and objections(store, ref) else []
     if item["kind"] == "answer":
-        waiting += ["driver" if person in covered(store, ref) else person for person in marks(store, ref)]
+        waiting += ["driver" if person in covered(store, ref) else person for person in active_marks(store, ref)]
     return list(dict.fromkeys(waiting))
 
 
 def objections(store: Store, ref: str) -> list[str]:
-    """Rule 8: who speaks against what is agreed, in words that nobody who drove has answered since."""
-    against = list(said(store, ref, "no").items())
+    """Rule 8: who says what against an agreed item, in words that nobody who drove has answered since."""
+    against = [(f"{who} says no to it", entry) for who, entry in said(store, ref, "no").items()]
     for other in store.parts(home(ref)):
-        against += said(store, other, "yes").items() if other != ref else []
+        words = said(store, other, "yes").items() if other != ref else ()
+        against += [(f"{who} says yes to {other}", entry) for who, entry in words]
     answered = [
         entry["seen"]
         for person, doc in store.yes.items()
@@ -484,7 +562,7 @@ def objections(store: Store, ref: str) -> list[str]:
         if entry["ref"] == home(ref) and drives(store, person, entry["rev"], entry["on"])
     ]
     answered += [made[2]["seen"]] if (made := decision(store, ref)) else []
-    return [who for who, entry in against if entry["rev"] > max(answered, default=-1)]
+    return [what for what, entry in against if entry["rev"] > max(answered, default=-1)]
 
 
 def rests_on(store: Store, epic: str) -> list[str]:
@@ -507,14 +585,15 @@ def not_ready(store: Store, ref: str) -> list[str]:
             lacks.append(f"{answer} is marked look again because of {', '.join(causes)}")
     lacks += [] if rests_on(store, ref) else ["it rests on no answer"]
     lacks += [] if epic.get("result") else ["it has no result"]
-    lacks += [] if epic.get("next") in store.refs("step") else ["it has no next step"]
+    step, held = named_next(store, ref)
+    lacks += [f"its next step {step} waits on {', '.join(held)}"] if held else [] if step else ["it has no next step"]
     if epic["owner"] not in said(store, ref, "yes"):
         lacks.append(f"{epic['owner']} has not said yes to it as it reads now")
     return lacks
 
 
 def gaps(store: Store) -> list[str]:
-    """Rule 10: where the road does not reach the goal."""
+    """Rule 10: where the road does not reach the goal. An epic that is done needs no owner and no new plan."""
     work = {ref: store.items[ref] for ref in store.refs("epic", "step", "later")}
     served = {aim for item in work.values() for aim in item.get("serves", [])}
     carried = {answer for item in work.values() for answer in item.get("rests_on", [])}
@@ -527,12 +606,24 @@ def gaps(store: Store) -> list[str]:
             found.append(f"{ref}: it serves no aim that is still in the goal{_needed_elsewhere(store, ref)}")
         if work[ref]["owner"] and owner_of(store, ref) is None and work[ref]["status"] != "done":
             found.append(f"{ref}: {work[ref]['owner']}, who owned it, left the room: it needs a new owner")
+        step, held = named_next(store, ref)
+        if held and work[ref]["status"] != "done":
+            found.append(f"{ref}: its next step {step} waits on {_titles(store, held)}, still to find")
+    for ref in store.refs("question"):
+        owner = store.items[ref]["owner"]
+        if owner and owner_of(store, ref) is None and state(store, ref) == "open":
+            found.append(f"{ref}: {owner}, who looked after it, left the room: it needs a new owner")
     found += [f"{ref}: nothing rests on this answer" for ref in agreed["answer"] if ref not in carried]
     for ref in store.refs("epic"):
         lost = [answer for answer in rests_on(store, ref) if answer not in agreed["answer"]]
-        if work[ref].get("tracker") and lost:
-            found.append(f"{ref}: it is in the tracker and rests on {', '.join(lost)}, not agreed now: /sy:plan {ref}")
+        if (link := work[ref].get("tracker")) and lost and work[ref]["status"] != "done":
+            again = f"Its tasks go back with /sy:plan <this room's link> {ref} (in the tracker: {quoted(link)})"
+            found.append(f"{ref}: it is in the tracker and rests on {', '.join(lost)}, not agreed now. {again}")
     return found
+
+
+def _titles(store: Store, refs: list[str]) -> str:
+    return ", ".join(f"{ref} {quoted(store.items[ref]['title'])}" for ref in refs)
 
 
 def _needed_elsewhere(store: Store, epic: str) -> str:
@@ -549,8 +640,9 @@ def why(store: Store, ref: str) -> str:
     kind, now, made = store.items[ref]["kind"], state(store, ref), decision(store, ref)
     if kind == "epic":
         return "; ".join(not_ready(store, ref)) if now == "not ready" else ""
-    if made and made[1] == ref:
-        return f"{made[0]} decided: {made[2]['to']}"
+    if (made and made[1] == ref) or (now == "agreed" and kind != "question"):
+        decided = [f"{made[0]} decided: {made[2]['to']}"] if made and made[1] == ref else []
+        return "; ".join([*decided, *(objections(store, ref) if now == "agreed" else [])])
     if now == "left out":
         return "Everybody needed said no to it, or who brought it did and nobody else said yes"
     ready = [part for part in ([ref] if kind == "answer" else store.parts(ref)) if holds(store, part)]
@@ -559,7 +651,7 @@ def why(store: Store, ref: str) -> str:
 
 def derive(store: Store) -> Json:
     """The document `room/derived`: states, turns, the words that count, and the gaps, from one read alone."""
-    items = {}
+    items: Json = {}
     for ref in store.refs("aim", "question", "answer", "epic"):
         yes = yeses(store, ref)
         items[ref] = {
@@ -568,11 +660,16 @@ def derive(store: Store) -> Json:
             "yes": [*yes],
             "no": [*said(store, ref, "no")],
             "without": [who for who in covered(store, ref) if who not in yes],
-            "look": causes_of(marks(store, ref)) if kind_of(ref) == "answer" else [],
+            "look": causes_of(active_marks(store, ref)) if kind_of(ref) == "answer" else [],
             "why": why(store, ref),
         }
         if kind_of(ref) in ("aim", "question"):
-            items[ref]["decided"] = store.marks["decided"].get(ref)
+            made = newest_decision(store, ref)
+            items[ref] |= {"decided": made[2]["rev"], "decided_by": made[0]} if made else NOT_DECIDED
+        if kind_of(ref) in ("question", "epic"):
+            items[ref]["owner"] = owner_of(store, ref)
+        if kind_of(ref) == "epic":
+            items[ref]["next"] = next_of(store, ref)
     return {"rev": store.rev, "items": items, "gaps": gaps(store)}
 
 
@@ -793,10 +890,11 @@ class Batch:
         self.touched: set[str] = set()
         self.said_was: dict[str, list[Json]] = {}
         self.decided: dict[str, str] = {}
+        self.next_given: dict[str, str] = {}
 
     def run(self) -> tuple[Store, Json]:
-        stages = (self._read_top, self._join, self._room, self._add, self._change, self._reword, self._mark)
-        for stage in (*stages, self._look, self._words):
+        stages = (self._read_top, self._join, self._room, self._add, self._change, self._next, self._reword)
+        for stage in (*stages, self._mark, self._look, self._words):
             stage()
             if self.faults:
                 raise Refused(*dict.fromkeys(self.faults))
@@ -844,21 +942,23 @@ class Batch:
             self._fault('`join` takes `as`: "new", or the key of the entry that is theirs')
         elif key != "new" and people[key]["uid"] not in (None, self.uid):
             self._fault(f"{key} is another account: join as an entry that nobody has joined yet, or as new")
-        elif self._is_free_name(people[key]["name"] if key != "new" and name is None else name, key):
+        elif name := self._free_name(people[key]["name"] if key != "new" and name is None else name, key):
             self.me = key if key != "new" else self._new_person(name)
-            people[self.me] |= {"uid": self.uid, "joined": self.rev, "left": None}
-            people[self.me]["name"] = name or people[self.me]["name"]
+            people[self.me] |= {"name": name, "uid": self.uid, "joined": self.rev, "left": None}
 
-    def _is_free_name(self, name: object, own: str | None = None) -> bool:
-        if not _is_line(name, 60):
-            self._fault("a name is one line of at most 60 characters")
-            return False
+    def _free_name(self, given: object, own: str | None = None) -> str:
+        """The name as it is stored, or an empty string when it cannot be this person's name."""
+        name = _plain_name(given)
+        if fault := _name_fault(name):
+            self._fault(fault)
+            return ""
         for key, person in self.new.people.items():
-            if key != own and person["left"] is None and person["name"].casefold() == name.casefold():
-                same = f'join as "{key}" when that is this person, else ' if person["uid"] is None else ""
+            if key != own and _plain_name(person["name"]).casefold() == name.casefold():
+                may_be = person["uid"] is None or person["left"] is not None
+                same = f'join as "{key}" when that is this person, else ' if may_be else ""
                 self._fault(f"{key} is called {quoted(name)} too: {same}add a surname to `name`")
-                return False
-        return True
+                return ""
+        return name
 
     def _new_person(self, name: str) -> str:
         key = f"P{1 + max(int(key[1:]) for key in self.new.people)}"
@@ -868,8 +968,8 @@ class Batch:
     def _must_drive(self, what: str) -> bool:
         if drives(self.new, self.me, self.rev, self.on):
             return True
-        now = [key for key in self.new.people if drives(self.new, key, self.rev, self.on)]
-        self._fault(f"only who drives can {what}: that is {self.new.names(now) or 'nobody now'}")
+        now = self.new.names(drive_now(self.new, self.on))
+        self._fault(f"only who drives can {what}: that is {now or 'nobody now'}")
         return False
 
     def _room(self) -> None:
@@ -890,8 +990,8 @@ class Batch:
                 self.new.main[key] = room[key]
         if "invite" in room and self._must_drive("invite people"):
             for name in room["invite"] if isinstance(room["invite"], list) else [""]:
-                if self._is_free_name(name):
-                    self._new_person(name)
+                if free := self._free_name(name):
+                    self._new_person(free)
         if "left" in room and self._must_drive("say that somebody left"):
             self._leave(room["left"])
 
@@ -1043,6 +1143,8 @@ class Batch:
     def _set_fields(self, name: str, ref: str, given: Json) -> None:
         item, is_new = self.new.items[ref], ref not in self.old.items
         fields = COMMON | FIELDS[item["kind"]]
+        if given.get("next") is not None:
+            self.next_given[ref] = name
         for key, value in given.items():
             if key in BY_CODE or key == "kind":
                 self._fault(f"{name}: only code sets `{key}`, so leave it out")
@@ -1100,16 +1202,45 @@ class Batch:
         item[key] = value
 
     def _add_notes(self, name: str, item: Json, notes: object) -> None:
+        """Add the notes that are new, each with who wrote it when that is not who said it."""
         there = [(note["who"], note["words"]) for note in item.get("notes") or []]
+        # What somebody else wrote down for a person does not stand for that person's own note.
+        brought = [(note["who"], note["words"]) for note in item.get("notes") or [] if "by" in note]
+
+        def is_known(one: Any) -> bool:
+            if not isinstance(one, dict):
+                return False
+            same = (one.get("who"), one.get("words"))
+            own = one.get("who") == self.me and "by" not in one
+            return same in there and not (own and there.count(same) == brought.count(same))
+
         if isinstance(notes, list):
-            known = [one for one in notes if isinstance(one, dict) and (one.get("who"), one.get("words")) in there]
-            notes = [one for one in notes if one not in known]
+            notes = [one for one in notes if not is_known(one)]
+        for one in notes if isinstance(notes, list) else []:
+            if isinstance(one, dict) and isinstance(who := one.get("who"), str) and who not in self.new.people:
+                self._fault(
+                    f"{name}: {quoted(who)} is not in the room: the driver can add them with"
+                    ' `"room": {"invite": [name]}`, also in this batch, and then their key goes in `who`'
+                )
+                return
         form = {"who": PERSON, "words": Type(lambda value, _: _is_words(value))}
         if not isinstance(notes, list) or any(wrong("", one, form, self.new.main) or len(one) > 2 for one in notes):
             self._fault(f'{name}: `note` is text; `notes` is a list such as [{{"who": "P2", "words": "It rains"}}]')
             return
         added = [{"who": note["who"], "on": self.on, "words": note["words"]} for note in notes]
+        for note in added:
+            note |= {"by": self.me} if note["who"] != self.me else {}
         item["notes"] = [*(item.get("notes") or []), *added]
+
+    def _next(self) -> None:
+        """Rule 9: no batch names as `next` a step that a fact holds, as the whole batch leaves them."""
+        for epic, name in self.next_given.items():
+            step, held = named_next(self.new, epic) if kind_of(epic) == "epic" else (None, [])
+            if held:
+                self._fault(
+                    f"{name}: `next` names {step}, which waits on {_titles(self.new, held)}, still to find:"
+                    " name another step, or leave `next` out"
+                )
 
     def _reword(self) -> None:
         """Move `words` on each item where what people say yes to is not what it was; its owner's while under way."""
@@ -1133,7 +1264,10 @@ class Batch:
                 )
 
     def _mark(self) -> None:
-        """Rule 7: note each change under an answer in its `look`, also when nobody has said yes to it yet."""
+        """Rule 7: note each change under an answer in its `look`, also when nobody has said yes to it yet.
+
+        Taking out of a list what was removed before is no change: people saw it go.
+        """
         old, new = self.old.items, self.new.items
 
         def changed(ref: str) -> bool:
@@ -1145,6 +1279,7 @@ class Batch:
             causes = {one for one in set().union(*was.values(), *now.values()) if one in new and changed(one)}
             causes |= was["for"] - now["for"] | was["against"] ^ now["against"]
             causes |= {one for one in now["for"] - was["for"] if new[one].get("status") != "checked"}
+            causes -= {one for one in causes if old.get(one, {}).get("removed")}
             if causes:
                 self._look_again(ref, sorted(causes, key=_order))
 
@@ -1392,15 +1527,17 @@ def _turn(store: Store, ref: str, found: Json, on: str) -> str:
         return f"waits on {store.names(found['waits_on'])}" if found["waits_on"] else ""
     if not needed(store, ref):
         return "it needs an owner: nobody who is here is asked for a yes"
-    now = [store.name(key) for key in store.people if drives(store, key, store.rev, on)]
+    now = map(store.name, drive_now(store, on))
     return f"everybody was heard: {' or '.join(now) or 'the driver'}, who drives, can decide now"
 
 
 def line(store: Store, ref: str, found: Json, on: str) -> str:
     """One item with its state, whose turn it is and why."""
     look, without = ", ".join(found["look"]), store.names(found["without"])
+    owner = f"owner {store.name(found['owner'])}" if found.get("owner") else "no owner yet"
     parts = [
         found["state"],
+        owner if kind_of(ref) == "epic" else "",
         _turn(store, ref, found, on),
         look and f"look again because of {look}",
         without and f"without a yes from {without}",
@@ -1459,15 +1596,30 @@ def _who_is_who(store: Store) -> Iterator[str]:
         yield f"{key}: {status[key]}{since_rev}" + (f", last wrote on {person['on']}" if person["on"] else "")
 
 
+def can_settle(store: Store, person: str, items: Json) -> list[str]:
+    """What one yes or decision of somebody who drives settles now, on one line, with who gave no view on it."""
+    found = []
+    for ref in store.refs("aim", "question"):
+        waits, open_still = items[ref]["waits_on"], items[ref]["state"] in ("proposed", "open")
+        # Nothing settles an answer that waits for the goal, or a question that nobody is asked or that has no answer.
+        stuck = not needed(store, ref) or not asked_on(store, ref)
+        stuck = stuck or (kind_of(ref) == "question" and bool(goal_holds_back(store, ref)))
+        if open_still and waits in ([person], ["driver"]) and not stuck:
+            here = [key for key, one in store.people.items() if one["left"] is None and key != person]
+            silent = store.names(key for key in here if key not in heard(store, ref))
+            found.append(f"{ref} (no view from {silent})" if silent else ref)
+    says = f"{store.name(person)}, who drives, can settle these now, each with one yes or decision: "
+    return [says + ", ".join(found)] if found else []
+
+
 def check(store: Store, on: str) -> tuple[list[str], bool]:
     """The report on one read, and whether it has a problem."""
     items, found, goal = derive(store)["items"], list(problems(store)), store.main["goal_agreed"]
     # Without somebody's words the states cannot be as they were stored: that is no problem of its own.
     lost = store.ignored.keys() & {person["uid"] for person in store.people.values()}
     notes, wrong = [*store.ignored.values(), *(found if lost else [])], [] if lost else found
-    now = [key for key in store.people if drives(store, key, store.rev, on)]
     lines = [
-        f"{quoted(store.main['title'])}, rev {store.rev}. Drives now: {store.names(now) or 'nobody'}.",
+        f"{quoted(store.main['title'])}, rev {store.rev}. Drives now: {store.names(drive_now(store, on)) or 'nobody'}.",
         f"Goal: {quoted(store.main['goal'])}, {'not agreed yet' if goal is None else f'first agreed at rev {goal}'}.",
         *(["Problems:", *(f"- {problem}" for problem in wrong)] if wrong else []),
         *(["Notes:", *(f"- {note}" for note in notes)] if notes else []),
@@ -1477,6 +1629,8 @@ def check(store: Store, on: str) -> tuple[list[str], bool]:
     for key in dict.fromkeys(key for entry in items.values() for key in entry["waits_on"]):
         waiting = [ref for ref, entry in items.items() if key in entry["waits_on"]]
         lines.append(f"Waits on {store.name(key)}: {', '.join(waiting)}")
+    for person in drive_now(store, on):
+        lines += can_settle(store, person, items)
     return [*lines, *show_gaps(store)], bool(wrong)
 
 
@@ -1526,34 +1680,23 @@ def since(store: Store, person: str, on: str) -> list[str]:
         for key in (*COMMON, *FIELDS[item["kind"]]) if was else ():
             if was.get(key) != item.get(key):
                 lines.append(f"  {key}: was {quoted(was.get(key))}, now {quoted(item.get(key))}")
-    keys = {person, "driver"} if drives(store, person, store.rev, on) else {person}
+    drives_now = person in drive_now(store, on)
+    keys = {person, "driver"} if drives_now else {person}
     mine = [line(store, ref, entry, on) for ref, entry in items.items() if keys & {*entry["waits_on"]}]
-    return [*lines, f"Waits on {store.name(person)}:" if mine else f"Nothing waits on {store.name(person)}.", *mine]
+    lines += [f"Waits on {store.name(person)}:" if mine else f"Nothing waits on {store.name(person)}.", *mine]
+    return lines + (can_settle(store, person, items) if drives_now else [])
 
 
 def ended(old: Store, new: Store, me: str) -> list[str]:
-    """Each question and aim that this batch takes its agreement from, with whose word or which change did it."""
+    """Each question and aim that this batch takes its agreement from; `changed_states` has the rest."""
     lines = []
     for ref in new.refs("aim", "question"):
         if ref not in old.items or state(old, ref) != "agreed" or (now := state(new, ref)) == "agreed":
             continue
         was = next((part for part in old.parts(ref) if state(old, part) == "agreed"), ref)
-        moved = [part for part in new.parts(ref) if part != was and me in yeses(new, part)]
-        mine = new.yes.get(me, {}).get("decided", {})
-        made = [on for on, entry in mine.items() if home(on) == ref and entry["rev"] == new.rev]
-        if made:
-            cause = f"{new.name(me)} decided {mine[made[0]]['to']} on {made[0]}"
-        elif new.items[was].get("removed"):
-            cause = f"{was} was removed"
-        elif new.rev in (new.items[was]["words"], new.items[ref]["words"]):
-            cause = "its words changed"
-        elif me in said(new, was, "no"):
-            cause = f"{new.name(me)} says no to {was}"
-        elif me in yeses(old, was) and me not in yeses(new, was):
-            cause = f"the yes of {new.name(me)} " + (f"moved from {was} to {moved[0]}" if moved else "was taken back")
-        else:
-            cause = "whose word it needs has changed"
-        lines.append(f"{ref} is {now if now == 'left out' else now + ' again'}: {cause}")
+        moved = [part for part in new.parts(ref) if part != was and me in yeses(new, part) and me in yeses(old, was)]
+        cause = f": the yes of {new.name(me)} moved from {was} to {moved[0]}" if moved else ""
+        lines.append(f"{ref} is {now if now == 'left out' else now + ' again'}{cause}")
     return lines
 
 
@@ -1577,7 +1720,7 @@ def doubts(store: Store, ref: str) -> list[str]:
     item = store.items.get(ref)
     if item is None or item.get("removed"):
         return ["the room has no such item" if item is None else "it is removed"]
-    now, marked = state(store, ref), marks(store, ref)
+    now, marked = state(store, ref), active_marks(store, ref)
     found = [] if now == "agreed" else [f"its state is {now}, not agreed"]
     if marked:
         names = ", ".join(store.people[key]["name"] for key in marked)
@@ -1593,6 +1736,7 @@ def records(store: Store, asked: list[str]) -> Json:
         ref = waiting.pop()
         item = store.items.get(ref, {})
         brings = [home(ref), *item.get("for", []), *item.get("against", []), *item.get("rests_on", [])]
+        brings += [one for one in item.get("needs", []) if kind_of(one) == "fact"]
         if kind_of(ref) == "epic":
             brings += [*store.parts(ref), *item.get("serves", [])]
         waiting += [one for one in brings if one not in wanted]
@@ -1604,7 +1748,7 @@ def records(store: Store, asked: list[str]) -> Json:
 
 def words_on(store: Store, ref: str) -> list[Json]:
     """Every word of a person on the item, oldest first; those they replaced are from the log, when the read has it."""
-    made, found = decision(store, ref), []
+    made, found = newest_decision(store, ref), []
 
     def add(who: str, word: str, entry: Json, stands: bool) -> None:
         told = {"name": store.people[who]["name"], "said": word, "words": entry["words"], "date": entry["on"]}
@@ -1617,8 +1761,7 @@ def words_on(store: Store, ref: str) -> list[Json]:
         if entry := doc["said"].get(ref):
             add(who, entry["say"], entry, counts(store, ref, entry))
         if entry := doc["decided"].get(ref):
-            opened = entry["to"] == "open" and entry["rev"] == store.marks["decided"].get(ref)
-            add(who, entry["to"], entry, opened or (made is not None and made[2] is entry))
+            add(who, entry["to"], entry, made is not None and made[2] is entry)
         for entry in [one for one in doc["kept"] if one["ref"] == ref]:
             add(who, "kept", entry, drives(store, who, entry["rev"], entry["on"]) and counts(store, ref, entry))
     return [told for _, told in sorted(found, key=lambda one: one[0])]
@@ -1632,9 +1775,13 @@ def _record(store: Store, ref: str, found: Json | None) -> Json:
     record: Json = {"ref": ref} | {key: value for key, value in item.items() if key not in BY_CODE}
     record["state"] = "removed" if item.get("removed") else item.get("status")
     if found:
-        record |= {key: value for key, value in found.items() if key not in ("yes", "no", "decided")}
+        record |= {key: value for key, value in found.items() if key not in ("yes", "no", "decided", "decided_by")}
         record["why"] = re.sub(r"\bP[0-9]+\b", lambda key: names.get(key[0], key[0]), found["why"])
         record["said"] = words_on(store, ref)
+    if "owner" in item:
+        record["owner"] = owner_of(store, ref)
+    if item["kind"] == "epic":
+        record["next"] = next_of(store, ref)
     if record["state"] == "set aside":
         record["why"] = f"{next(one for one in store.parts(home(ref)) if _is_agreed(store, one))} is agreed instead"
     if item["kind"] == "question":
@@ -1644,7 +1791,9 @@ def _record(store: Store, ref: str, found: Json | None) -> Json:
             people = record[key]
             record[key] = [names[one] for one in people] if isinstance(people, list) else names[people]
     if record.get("notes"):
-        record["notes"] = [note | {"who": names[note["who"]]} for note in record["notes"]]
+        record["notes"] = [
+            note | {key: names[note[key]] for key in ("who", "by") if key in note} for note in record["notes"]
+        ]
     return record | ({"doubts": doubts(store, ref)} if item["kind"] == "answer" else {})
 
 
@@ -1654,7 +1803,7 @@ def settled(store: Store, epic: str, link: str, day: str) -> str:
     The epic's state and next step stand above the line `---`, so the part below stays the same when only they move.
     """
     store = _unmarked(store)
-    item = store.items[epic]
+    item, owner = store.items[epic], owner_of(store, epic)
     steps = [f"- {ref} {store.items[ref]['title']}" for ref in store.parts(epic)]
     parts = [
         f"# Settled answers for {epic}",
@@ -1662,10 +1811,10 @@ def settled(store: Store, epic: str, link: str, day: str) -> str:
         f"Saved: {day}",
         f"Checked to: rev {store.rev}",
         f"Epic state: {state(store, epic)}",
-        f"Next step: {item.get('next') or 'missing'}",
+        f"Next step: {next_of(store, epic) or 'missing'}",
         "---",
         f"## {epic} {item['title']}",
-        f"Owner: {store.people[item['owner']]['name'] if item.get('owner') else 'missing'}",
+        f"Owner: {store.people[owner]['name'] if owner else 'missing'}",
         f"Result: {item.get('result') or 'missing'}",
         "\n".join(["Steps:", "", *steps]) if steps else "Steps: none",
         f"Goal: {store.main['goal']}",
@@ -1742,9 +1891,12 @@ def _new(args: argparse.Namespace) -> int:
 
 
 def _first(args: argparse.Namespace) -> int:
-    if not _is_line(args.name, 60) or not _is_line(args.title, 200):
-        raise Refused("--name is one line of at most 60 characters, and --title one of at most 200")
-    person = {"name": args.name, "uid": _whoami(args.whoami), "joined": 0, "left": None, "seen": 0}
+    name = _plain_name(args.name)
+    if not _is_line(args.title, 200):
+        raise Refused("--title is one line of at most 200 characters")
+    if fault := _name_fault(name):
+        raise Refused(f"--name: {fault}")
+    person = {"name": name, "uid": _whoami(args.whoami), "joined": 0, "left": None, "seen": 0}
     person |= {"on": today(), "spoke": None}
     main: Json = {"form": FORM, "rev": 0, "title": args.title, "goal": "", "goal_agreed": None}
     main |= {"last": {"items": 0, "sum": 0}, "counts": {"items": 0, "log": 0}, "people": {"P1": person}}
@@ -1752,7 +1904,7 @@ def _first(args: argparse.Namespace) -> int:
     store = Store(main)
     found = {"room/main": main, "room/derived": derive(store), "room/marks": store.marks}
     manifest = write_files(args.out, found, {}, uuid.uuid4().hex)
-    print(f"manifest: {manifest}: {len(found)} documents, one write. {quoted(args.name)} is P1 and drives")
+    print(f"manifest: {manifest}: {len(found)} documents, one write. {quoted(name)} is P1 and drives")
     return 0
 
 

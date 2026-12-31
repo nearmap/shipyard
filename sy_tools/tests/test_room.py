@@ -1,4 +1,4 @@
-"""The room's store against the rules of the plan: every sequence runs through the command and a stand-in database."""
+"""The store against the rules numbered in `sy_tools/room.py`: each sequence runs through the command and a stand-in."""
 
 from __future__ import annotations
 
@@ -176,6 +176,13 @@ def agree_on(ref: str) -> list[Step]:
 CAL_JOINS: Step = ("P3", {"join": {"as": "new", "name": "Cal"}}, {})
 LATE_AIM = {"add": [{"as": "new-aim", "kind": "aim", "title": "Nobody waits for a tool"}]}
 
+SET_ASIDE_AND_CHANGED: list[Step] = [
+    ("P2", change("Q1b", **{"for": ["F1"]}), {}),
+    ("P2", yes("Q1b"), {}),
+    ("P1", decide("Q1a"), {"Q1b": "set aside"}),
+    ("P1", change("F1", source="a second visit"), {"Q1b": "set aside"}),
+]
+
 SEQUENCES: dict[str, list[Step]] = {
     "a yes takes everybody needed, and sets the other answer aside": [
         ("P1", yes("Q1a"), {"Q1": "open <- P2", "Q1a": "proposed"}),
@@ -327,6 +334,45 @@ SEQUENCES: dict[str, list[Step]] = {
         *agree_on("Q1a"),
         ("P1", change("Q1a", removed=True), {"Q1": "open <- P1 P2", "Q1b": "proposed"}),
     ],
+    "an answer set aside waits on nobody until its question opens, and a change since then counts": [
+        *SET_ASIDE_AND_CHANGED,
+        ("P1", {"say": [{"ref": "Q1a", "say": "none"}]}, {"Q1b": "proposed <- P2 look F1"}),
+    ],
+    "a decision for an answer that was set aside covers who did not see a change": [
+        *SET_ASIDE_AND_CHANGED,
+        ("P1", decide("Q1b"), {"Q1b": "agreed"}),
+    ],
+    "a fact taken out of what speaks against an answer marks it": [
+        ("P1", change("Q1a", against=["F2"]), {}),
+        *agree_on("Q1a"),
+        ("P1", change("Q1a", against=[]), {"Q1a": "agreed <- P1 P2 look F2"}),
+    ],
+    "a removed fact taken out of the lists of an answer is no news": [
+        ("P1", change("Q1a", against=["F2"]), {}),
+        ("P1", {"from": "now", "change": {"F1": {"removed": True}, "F2": {"removed": True}}}, {}),
+        *agree_on("Q1a"),
+        ("P1", change("Q1a", **{"for": [], "against": []}), {"Q1a": "agreed"}),
+    ],
+    "a fact taken out in the batch that removes it marks the answer": [
+        *agree_on("Q1a"),
+        (
+            "P1",
+            {"from": "now", "change": {"F1": {"removed": True}, "Q1a": {"for": []}}},
+            {"Q1a": "agreed <- P1 P2 look F1"},
+        ),
+    ],
+    "an aim that everybody wanted is left out by somebody who came later and acts": [
+        CAL_JOINS,
+        ("P1", {"room": {"acting": {"who": "P3", "until": "2026-03-20"}}}, {}),
+        ("P3", decide("G1", "left out"), {"G1": "left out"}),
+    ],
+    "a no by who decided ends their decision": [
+        ("P1", decide("Q1a"), {"Q1a": "agreed"}),
+        ("P1", no("Q1a"), {"Q1a": "proposed", "Q1": "open <- P2"}),
+    ],
+    "a decision in the batch that hands over counts": [
+        ("P1", decide("Q1a") | {"room": {"driver": "P2"}}, {"Q1a": "agreed"}),
+    ],
     "a handover keeps what the first driver decided": [
         ("P1", decide("Q1a"), {"Q1a": "agreed"}),
         ("P1", {"room": {"driver": "P2"}}, {"Q1a": "agreed"}),
@@ -378,9 +424,69 @@ def test_rule_3_only_a_decision_made_while_driving_counts(shed: Room) -> None:
     shed.put("room/main", put_in(shed.doc("room/main"), ["people", "P2", "spoke"], 4))
     shed.put("yes/u_ben", shed.doc("yes/u_ben") | {"at": 4})
     shed.put("room/marks", shed.doc("room/marks") | {"decided": {"Q1": 4}})
-    shed.put("room/derived", put_in(shed.doc("room/derived"), ["items", "Q1", "decided"], 4))
     code, report = shed.run("check", shed.work / shed.read())
     assert (code, 'Q1a "One shared list": proposed' in report) == (0, True)
+
+
+def decided(shed: Room, ref: str) -> tuple[int | None, str | None]:
+    found = shed.doc("room/derived")["items"][ref]
+    return found["decided"], found["decided_by"]
+
+
+@pytest.mark.parametrize(
+    ("ref", "changes"),
+    [
+        ("G1", change("G1", title="Other words")),
+        ("Q1", change("Q1a", title="Other words")),
+        ("Q1", change("Q1", title="Other words")),
+        ("Q1", change("Q1a", removed=True)),
+    ],
+)
+def test_rule_3_the_rev_of_a_decision_is_shown_only_while_it_counts(shed: Room, ref: str, changes: Json) -> None:
+    shed.turn("P1", decide("G1" if ref == "G1" else "Q1a"))
+    assert decided(shed, ref) == (5, "P1")
+    shed.turn("P1", changes)
+    assert decided(shed, ref) == (None, None)
+
+
+def test_rule_3_an_open_that_nothing_followed_keeps_its_rev(shed: Room) -> None:
+    shed.turn("P1", decide("Q1a"))
+    shed.turn("P1", decide("Q1", "open"))
+    shed.turn("P1", change("Q1", title="Other words"))
+    assert decided(shed, "Q1") == (6, "P1")
+
+
+def test_rule_3_a_decision_of_somebody_who_acted_stays_when_their_time_is_over(shed: Room) -> None:
+    shed.turn("P1", {"room": {"acting": {"who": "P2", "until": START}}})
+    shed.turn("P2", decide("Q1a"))
+    shed.set_day("2026-03-11")
+    shed.turn("P1", {})
+    assert decided(shed, "Q1") == (6, "P2")
+
+
+def test_rule_8_a_settled_item_that_waits_on_the_driver_says_who_is_against_it(shed: Room) -> None:
+    for one in ("P1", "P2"):
+        shed.turn(one, yes("Q1a"))
+    shed.turn("P3", {"join": {"as": "new", "name": "Cal"}})
+    shed.turn("P3", {"say": [*no("G1")["say"], *yes("Q1b")["say"]]})
+    whys = {ref: shed.doc("room/derived")["items"][ref]["why"] for ref in ("G1", "Q1", "Q1a")}
+    assert whys == {"G1": "P3 says no to it", "Q1": "", "Q1a": "P3 says yes to Q1b"}
+    assert '"Cal" says yes to Q1b' in shed.run("check", shed.work / shed.read())[1]
+    shed.turn("P1", decide("Q1a"))
+    shed.turn("P3", no("Q1a"))
+    assert shed.doc("room/derived")["items"]["Q1a"]["why"] == "P1 decided: agreed; P3 says no to it"
+    shed.turn("P1", {"keep": [*keep("G1")["keep"], *keep("Q1")["keep"]]})
+    found = shed.doc("room/derived")["items"]
+    assert (found["G1"]["why"], found["G1"]["no"], found["Q1a"]["why"]) == ("", ["P3"], "P1 decided: agreed")
+
+
+def test_rule_8_words_that_keep_an_agreement_count_only_from_who_drives(shed: Room) -> None:
+    shed.turn("P1", decide("Q1a"))
+    shed.turn("P2", no("Q1a"))
+    entry = {"ref": "Q1", "words": "it stays", "on": START, "rev": 6, "seen": 6}
+    shed.put("yes/u_ben", shed.doc("yes/u_ben") | {"kept": [entry]})
+    code, report = shed.run("check", shed.work / shed.read())
+    assert (code, "Waits on the driver: Q1a" in report) == (0, True), report
 
 
 def test_rule_4_nothing_settles_before_the_goal(empty: Room) -> None:
@@ -501,15 +607,20 @@ def test_rule_10_the_gaps(shed: Room) -> None:
         shed.turn(person, yes("Q1a"))
     assert "Q1a: nothing rests on this answer" in shed.doc("room/derived")["gaps"]
     epic = {"as": "e", "kind": "epic", "title": "The site lends", "serves": ["G1"], "rests_on": ["Q1a"]}
-    shed.turn("P1", {"add": [epic | {"tracker": "https://tracker.example/7"}]})
+    shed.turn("P1", {"add": [epic | {"tracker": "https://tracker.example/P2-7"}]})
     assert shed.doc("room/derived")["gaps"] == []
     shed.turn("P1", decide("Q1b"))
     shed.turn("P1", decide("G1", "left out"))
     assert shed.doc("room/derived")["gaps"] == [
         "E1: it serves no aim that is still in the goal",
         "Q1b: nothing rests on this answer",
-        "E1: it is in the tracker and rests on Q1a, not agreed now: /sy:plan E1",
+        "E1: it is in the tracker and rests on Q1a, not agreed now. Its tasks go back with"
+        ' /sy:plan <this room\'s link> E1 (in the tracker: "https://tracker.example/P2-7")',
     ]
+    assert '(in the tracker: "https://tracker.example/P2-7")\n' in shed.run("check", shed.work / shed.read())[1]
+    shed.turn("P1", change("E1", owner="P1"))
+    shed.turn("P1", change("E1", status="done"))
+    assert "it is in the tracker" not in " ".join(shed.doc("room/derived")["gaps"])
 
 
 def test_rule_10_an_aim_that_nothing_serves_is_no_gap_before_the_goal_is_agreed(empty: Room) -> None:
@@ -549,6 +660,56 @@ def test_a_driver_who_is_gone_is_replaced_by_everybody_else(shed: Room) -> None:
     assert shed.says("Q1b") == "agreed"
     shed.turn("P2", {"room": {"driver": "P1"}})
     assert 'No such vote yet from "Ben", "Cal"' in shed.refused("P2", {"room": {"driver": "P3"}})
+
+
+def test_a_vote_from_before_the_last_handover_or_for_somebody_else_names_no_driver(shed: Room) -> None:
+    shed.turn("P3", {"join": {"as": "new", "name": "Cal"}})
+    shed.turn("P3", {"names_driver": "P1"})
+    shed.turn("P1", {"room": {"driver": "P2"}})
+    takes_over = {"names_driver": "P1", "room": {"driver": "P1"}}
+    assert 'No such vote yet from "Cal"' in shed.refused("P1", takes_over)
+    shed.turn("P3", {"names_driver": "P3"})
+    assert 'No such vote yet from "Cal"' in shed.refused("P1", takes_over)
+    shed.turn("P3", {"names_driver": "P1"})
+    shed.turn("P1", takes_over)
+
+
+def test_somebody_who_leaves_stops_acting(shed: Room) -> None:
+    shed.turn("P1", {"room": {"acting": {"who": "P2", "until": "2026-03-20"}}})
+    shed.turn("P1", {"room": {"left": "P2"}})
+    shed.turn("P2", {"join": {"as": "P2"}})
+    assert 'only who drives can decide: that is "Ana"' in shed.refused("P2", decide("Q1a"))
+
+
+@pytest.mark.parametrize(
+    ("before", "ends", "now", "gone"),
+    [
+        ({}, {"driver": "P2"}, "Ben", "P1"),
+        ({}, {"driver": "P2", "left": "P1"}, "Ben", "P1"),
+        ({"acting": {"who": "P2", "until": "2026-03-20"}}, {"acting": "none"}, "Ana", "P2"),
+    ],
+    ids=["a handover", "a handover by who leaves", "the end of acting"],
+)
+def test_only_the_new_driver_is_named_right_after(shed: Room, before: Json, ends: Json, now: str, gone: str) -> None:
+    shed.turn("P2", no("Q1a") | change("Q1", owner="P2", affects=[]))
+    shed.turn("P1", {"room": before})
+    shed.turn("P1", {"room": ends})
+    read = shed.work / shed.read()
+    report = shed.run("check", read)[1]
+    assert f'Drives now: "{now}".' in report
+    assert f'everybody was heard: "{now}", who drives, can decide now' in report
+    assert f'Nothing waits on "{"Ana" if gone == "P1" else "Ben"}".' in shed.run("since", read, "--for", gone)[1]
+
+
+def test_check_lists_each_epic_with_its_state_and_owner(shed: Room) -> None:
+    an_epic(shed)
+    shed.turn("P2", yes("E1"))
+    shed.turn("P1", {"add": [{"as": "e", "kind": "epic", "title": "The van lends"}]})
+    report = shed.run("check", shed.work / shed.read())[1]
+    assert 'E1 "The site lends": ready; owner "Ben"\n' in report
+    assert 'E2 "The van lends": pencilled; no owner yet\n' in report
+    shed.turn("P1", {"room": {"left": "P2"}})
+    assert 'E1 "The site lends": pencilled; no owner yet\n' in shed.run("check", shed.work / shed.read())[1]
 
 
 def test_an_acting_period_that_ends_early_ends_what_they_can_decide(shed: Room) -> None:
@@ -810,6 +971,115 @@ def test_an_epic_whose_owner_left_has_no_owner(shed: Room) -> None:
     assert shed.says("E1") == "not ready <- P1"
 
 
+def test_a_question_whose_owner_left_needs_a_new_one(shed: Room) -> None:
+    shed.turn("P1", change("Q1", owner="P2", affects=["P1"]))
+    assert shed.doc("room/derived")["items"]["Q1"]["owner"] == "P2"
+    printed = shed.turn("P1", {"room": {"left": "P2"}})
+    assert '- Q1: "Ben", who looked after it, left the room: it needs a new owner\n' in printed
+    assert shed.doc("room/derived")["items"]["Q1"]["owner"] is None
+    shed.turn("P1", change("Q1", owner="P1"))
+    assert "needs a new owner" not in " ".join(shed.doc("room/derived")["gaps"])
+
+
+def test_the_owner_of_an_epic_is_nobody_once_they_left(shed: Room) -> None:
+    an_epic(shed)
+    shed.turn("P1", {"add": [{"as": "e", "kind": "epic", "title": "Later"}]})
+    owners = [shed.doc("room/derived")["items"][ref].get("owner", "missing") for ref in ("E1", "E2")]
+    shed.turn("P1", {"room": {"left": "P2"}})
+    assert [*owners, shed.doc("room/derived")["items"]["E1"]["owner"]] == ["P2", None, None]
+
+
+def test_a_step_that_is_removed_is_not_the_next_one(shed: Room) -> None:
+    an_epic(shed)
+    assert shed.doc("room/derived")["items"]["E1"]["next"] == "E1a"
+    shed.turn("P1", change("E1a", removed=True))
+    assert (shed.doc("items/E1")["next"], shed.doc("room/derived")["items"]["E1"]["next"]) == ("E1a", None)
+    assert "it has no next step" in shed.doc("room/derived")["items"]["E1"]["why"]
+
+
+def test_a_plan_gets_no_owner_who_left_and_no_step_that_was_removed(shed: Room) -> None:
+    an_epic(shed)
+    shed.turn("P2", change("E1a", removed=True))
+    shed.turn("P1", {"room": {"left": "P2"}})
+    link, saved = "https://page.example/room", shed.work / "answers.md"
+    code, printed = shed.run("records", shed.work / shed.read(), "E1", "--save", saved, "--link", link)
+    [epic] = [item for item in json.loads(printed[: printed.rindex("}") + 1])["items"] if item["ref"] == "E1"]
+    assert (code, epic["owner"], epic["next"]) == (0, None, None)
+    text = saved.read_text(encoding="utf-8")
+    assert "\nNext step: missing\n" in text and "\nOwner: missing\n" in text
+
+
+def test_rule_9_a_fact_to_find_holds_a_step_and_each_step_that_needs_it(shed: Room) -> None:
+    an_epic(shed)
+    shed.turn("P2", yes("E1"))
+    second = {"as": "s", "kind": "step", "epic": "E1", "title": "Write to the list", "needs": ["E1a"]}
+    shed.turn("P2", {"add": [second]})
+    shed.turn("P2", yes("E1"))
+    printed = shed.turn("P1", change("E1a", needs=["F2"]))
+    epic = shed.doc("room/derived")["items"]["E1"]
+    assert (epic["next"], epic["state"], epic["why"]) == (None, "not ready", "its next step E1a waits on F2")
+    gap = 'E1: its next step E1a waits on F2 "One branch changes its tools every week", still to find'
+    assert gap in shed.doc("room/derived")["gaps"] and f"- {gap}\n" in printed
+    for step in ("E1a", "E1b"):
+        assert (
+            f'E1: `next` names {step}, which waits on F2 "One branch changes its tools every week", still to find:'
+            " name another step, or leave `next` out"
+        ) in shed.refused("P2", change("E1", next=step))
+    assert shed.doc("room/marks")["look"] == {}
+    shed.turn("P1", change("F2", status="checked", source="a call"))
+    assert (shed.doc("room/derived")["items"]["E1"]["next"], shed.says("E1")) == ("E1a", "ready")
+    shed.turn("P2", change("E1", next="E1b"))
+    shed.turn("P1", change("F2", status="to find"))
+    assert shed.doc("room/derived")["items"]["E1"]["next"] is None
+    shed.turn("P1", change("F2", removed=True))
+    assert shed.doc("room/derived")["items"]["E1"]["next"] == "E1b"
+
+
+def test_steps_that_need_each_other_hold_nothing_by_that(shed: Room) -> None:
+    an_epic(shed)
+    shed.turn("P1", {"add": [{"as": "s", "kind": "step", "epic": "E1", "title": "Write", "needs": ["E1a"]}]})
+    shed.turn("P1", change("E1a", needs=["E1b", "F1"]))
+    assert shed.doc("room/derived")["items"]["E1"]["next"] == "E1a"
+
+
+def test_a_plan_gets_the_fact_that_holds_a_step(shed: Room) -> None:
+    an_epic(shed)
+    shed.turn("P1", change("E1a", needs=["F2"]))
+    printed = json.loads(shed.run("records", shed.work / shed.read(), "E1")[1])
+    items = {item["ref"]: item for item in printed["items"]}
+    assert (items["F2"]["state"], items["E1"]["next"]) == ("to find", None)
+
+
+def test_the_driver_reads_what_one_word_of_theirs_settles_and_who_gave_no_view(shed: Room) -> None:
+    says = '"Ana", who drives, can settle these now, each with one yes or decision: '
+    shed.turn("P3", {"join": {"as": "new", "name": "Cal"}})
+    shed.turn("P1", LATE_AIM)
+    shed.turn("P2", yes("Q1a"))
+    shed.turn("P2", yes("G2"))
+    assert f'{says}Q1 (no view from "Cal")\n' in shed.run("check", shed.work / shed.read())[1]
+    shed.turn("P3", no("G2"))
+    read = shed.work / shed.read()
+    line = f'{says}G2, Q1 (no view from "Cal")\n'
+    assert line in shed.run("check", read)[1] and line in shed.run("since", read, "--for", "P1")[1]
+    assert "can settle" not in shed.run("since", read, "--for", "P2")[1]
+    shed.turn("P1", yes("G2") | yes("Q1b") | {"say": [*yes("G2")["say"], *yes("Q1b")["say"]]})
+    assert line in shed.run("check", shed.work / shed.read())[1]
+    shed.turn("P1", {"decide": [*decide("G2")["decide"], *decide("Q1a")["decide"]]})
+    assert "can settle" not in shed.run("check", shed.work / shed.read())[1]
+
+
+def test_nothing_is_said_to_settle_that_waits_for_the_goal_or_for_an_owner_or_an_answer(empty: Room) -> None:
+    question = {"kind": "question", "title": "Where", "owner": "P1"}
+    empty.turn("P1", {"add": [*LATE_AIM["add"], {"as": "q", **question}, {"as": "r", **question}]})
+    empty.turn("P1", {"add": [{"as": "a", "kind": "answer", "question": "Q1", "title": "Here"}]})
+    says = '"Ana", who drives, can settle these now, each with one yes or decision: '
+    assert f"{says}G1\n" in empty.run("check", empty.work / empty.read())[1]
+    empty.turn("P1", yes("G1"))
+    assert f"{says}Q1\n" in empty.run("check", empty.work / empty.read())[1]
+    empty.turn("P1", change("Q1", owner=None))
+    assert "can settle" not in empty.run("check", empty.work / empty.read())[1]
+
+
 def test_an_epic_that_is_done_stays_done_when_its_owner_leaves(shed: Room) -> None:
     an_epic(shed)
     shed.turn("P2", change("E1", status="done"))
@@ -829,11 +1099,34 @@ def test_the_order_of_words_in_one_batch_does_not_matter(shed: Room) -> None:
     assert shed.says("Q1b") == "agreed"
 
 
-def test_who_comes_back_to_a_name_that_is_taken_needs_another(shed: Room) -> None:
+def test_the_name_of_somebody_who_left_stays_theirs(shed: Room) -> None:
     shed.turn("P1", {"room": {"left": "P2"}})
-    shed.turn("P3", {"join": {"as": "new", "name": "Ben"}})
-    assert 'P3 is called "Ben" too: add a surname to `name`' in shed.refused("P2", {"join": {"as": "P2"}})
-    shed.turn("P2", {"join": {"as": "P2", "name": "Ben Two"}})
+    says = 'P2 is called "Ben" too: join as "P2" when that is this person, else add a surname to `name`'
+    assert says in shed.refused("P3", {"join": {"as": "new", "name": "Ben"}})
+    shed.turn("P3", {"join": {"as": "new", "name": "J. Smith"}})
+    shed.turn("P2", {"join": {"as": "P2"}})
+
+
+@pytest.mark.parametrize(
+    "name", [" ben ", "BEN", "Driver", "the  driver", "Acting driver", "agent", "everybody", "Nobody", "p2", "\uff22en"]
+)
+def test_a_name_that_reads_like_another_person_or_a_role_is_refused(shed: Room, tmp_path: Path, name: str) -> None:
+    is_ben = name not in ("Driver", "the  driver", "Acting driver", "agent", "everybody", "Nobody", "p2")
+    says = "add a surname to `name`" if is_ben else "means something else in a room, so it is no name: give the"
+    assert says in shed.refused("P3", {"join": {"as": "new", "name": name}})
+    assert says in shed.refused("P1", {"room": {"invite": [name]}})
+    if not is_ben:
+        code, printed = shed.run("new", tmp_path / "n", "--title", "x", "--name", name, "--whoami", shed.who("P1"))
+        assert (code, says in printed) == (1, True)
+
+
+def test_a_name_is_kept_with_single_spaces(shed: Room, tmp_path: Path) -> None:
+    shed.turn("P1", {"room": {"invite": ["  Dan   Two "]}})
+    shed.turn("P3", {"join": {"as": "new", "name": " Cal  Driver "}})
+    people = shed.doc("room/main")["people"]
+    assert (people["P3"]["name"], people["P4"]["name"]) == ("Dan Two", "Cal Driver")
+    shed.run("new", tmp_path / "n", "--title", "x", "--name", " Ana  One", "--whoami", shed.who("P1"))
+    assert '"name": "Ana One"' in "".join(file.read_text(encoding="utf-8") for file in (tmp_path / "n").rglob("*.json"))
 
 
 def test_an_aim_that_somebody_else_wants_is_left_out_and_not_removed(shed: Room) -> None:
@@ -892,17 +1185,41 @@ def test_a_note_that_is_there_already_is_not_written_twice(shed: Room) -> None:
     ]
 
 
+def test_a_note_of_somebody_nobody_invited_says_that_the_driver_invites_them(shed: Room) -> None:
+    for who in ("Cal", "P3"):
+        printed = shed.refused("P2", change("F1", notes=[{"who": who, "words": "One is broken"}]))
+        assert f'F1: "{who}" is not in the room: the driver can add them with `"room": {{"invite": [name]}}`' in printed
+    shed.turn("P1", change("F1", notes=[{"who": "P3", "words": "One is broken"}]) | {"room": {"invite": ["Cal"]}})
+    assert shed.doc("items/F1")["notes"][0]["who"] == "P3"
+
+
+def test_a_note_in_another_persons_name_keeps_who_wrote_it(shed: Room) -> None:
+    shed.turn("P1", change("F1", notes=[{"who": "P2", "words": "One is broken"}, {"who": "P1", "words": "Two work"}]))
+    brought, own = shed.doc("items/F1")["notes"]
+    assert (brought, "by" in own) == ({"who": "P2", "on": START, "words": "One is broken", "by": "P1"}, False)
+    shed.turn("P2", change("F1", notes=[brought, own]))
+    assert shed.doc("items/F1")["notes"] == [brought, own]
+    shed.turn("P2", change("F1", note="One is broken"))
+    shed.turn("P2", change("F1", note="One is broken"))
+    assert shed.doc("items/F1")["notes"] == [brought, own, {"who": "P2", "on": START, "words": "One is broken"}]
+    forged = {"who": "P2", "words": "I agree", "by": "P2"}
+    assert "`notes` is a list such as" in shed.refused("P1", change("F1", notes=[forged]))
+    printed = json.loads(shed.run("records", shed.work / shed.read(), "F1")[1])
+    assert [(note["who"], note.get("by")) for note in printed["items"][0]["notes"]] == [
+        ("Ben", "Ana"),
+        ("Ana", None),
+        ("Ben", None),
+    ]
+
+
 @pytest.mark.parametrize(
     ("person", "changes", "says"),
     [
         ("P2", yes("Q1b"), 'Q1 is open again: the yes of "Ben" moved from Q1a to Q1b'),
-        ("P2", no("Q1a"), 'Q1 is open again: "Ben" says no to Q1a'),
-        ("P2", {"say": [{"ref": "Q1a", "say": "none"}]}, 'Q1 is open again: the yes of "Ben" was taken back'),
-        ("P2", change("Q1a", cost="A day"), "Q1 is open again: its words changed"),
-        ("P1", decide("Q1", "open"), 'Q1 is open again: "Ana" decided open on Q1'),
-        ("P1", change("Q1a", removed=True), "Q1 is open again: Q1a was removed"),
-        ("P2", no("G1"), 'G1 is proposed again: "Ben" says no to G1'),
-        ("P1", decide("G1", "left out"), 'G1 is left out: "Ana" decided left out on G1'),
+        ("P2", no("Q1a"), "Q1 is open again"),
+        ("P1", decide("Q1", "open"), "Q1 is open again"),
+        ("P2", no("G1"), "G1 is proposed again"),
+        ("P1", decide("G1", "left out"), "G1 is left out"),
     ],
 )
 def test_a_batch_that_ends_an_agreement_says_so_first(shed: Room, person: str, changes: Json, says: str) -> None:
@@ -916,8 +1233,8 @@ def test_an_agreement_that_needs_somebody_new_says_so_first(shed: Room) -> None:
     for one in ("P1", "P2"):
         shed.turn(one, yes("Q1a"))
     printed = shed.turn("P1", change("Q1", owner="P3"))
-    assert printed.startswith("Q1 is open again: whose word it needs has changed\n")
-    assert " again: " not in shed.turn("P3", yes("Q1a"))
+    assert printed.startswith("Q1 is open again\n")
+    assert " again\n" not in shed.turn("P3", yes("Q1a"))
 
 
 def test_a_decision_and_the_same_word_of_its_author_are_one_entry(shed: Room) -> None:
@@ -1062,6 +1379,14 @@ def test_lists_from_two_moments_are_refused(shed: Room) -> None:
     assert (code, "items: the newest change is at rev 5, in this read at 2" in printed) == (1, True)
 
 
+def test_a_log_that_misses_its_newest_entry_is_refused_though_it_has_as_many(shed: Room) -> None:
+    saved = room_stand_in.read(shed.store, shed.work / "lists")
+    text = saved["log"][0].read_text(encoding="utf-8")
+    saved["log"][0].write_text(text.replace("000004", "000000").replace('"rev": 4', '"rev": 0'), encoding="utf-8")
+    code, printed = shed.run("read", "--out", shed.work / "r90", *room_stand_in.arguments(saved))
+    assert (code, "log: the newest change is at rev 4, in this read at 3" in printed) == (1, True), printed
+
+
 def test_two_pages_of_one_list_from_two_moments_are_refused(shed: Room) -> None:
     """The batch between them changes an item on each page, so the second page has the newest rev."""
     before = room_stand_in.read(shed.store, shed.work / "before")
@@ -1134,6 +1459,10 @@ def test_a_store_of_a_later_form_is_refused(shed: Room) -> None:
         ("room/marks", {"look": {"Q1a": {"/etc": 1}}}, "room/marks: look is wrong"),
         ("room/main", {"people": {"../P1": {"name": "x", "seen": 0}}}, "people is not one object with entries by"),
         ("room/main", {"people": {"P1": {"name": "x"}}}, "room/main, people.P1: uid is missing"),
+        ("room/main", {"people": {"P1": None}}, "room/main, people.P1 is not one object"),
+        ("room/main", {"drove": [None]}, "room/main: drove is wrong"),
+        ("items/F1", {"notes": [None]}, "items/F1: notes is wrong"),
+        ("items/F1", {"notes": [{"who": "P1", "on": START, "words": "x", "by": None}]}, "items/F1: notes is wrong"),
         ("room/main", {"rev": "4"}, "room/main: rev is missing or wrong"),
         ("log/000002", {"id": "../2"}, 'log: "../2" is not the id of its rev'),
     ],
@@ -1472,6 +1801,18 @@ def test_records_bring_what_each_person_said_and_whether_it_still_counts(shed: R
     assert words_of(shed, "Q1")[-1] == ("Ana", "open", "I decide Q1", True)
 
 
+def test_an_answer_that_is_set_aside_has_no_doubt_about_a_mark(shed: Room) -> None:
+    for person, changes, _ in SET_ASIDE_AND_CHANGED:
+        assert isinstance(changes, dict)
+        shed.turn(person, changes)
+    [answer] = [
+        one
+        for one in json.loads(shed.run("records", shed.work / shed.read(), "Q1b")[1])["items"]
+        if one["ref"] == "Q1b"
+    ]
+    assert answer["doubts"] == ["its state is set aside, not agreed"]
+
+
 def test_records_name_the_answer_that_won_and_the_answers_of_a_question(shed: Room) -> None:
     shed.turn("P1", decide("Q1a"))
     printed = json.loads(shed.run("records", shed.work / shed.read(), "Q1b")[1])
@@ -1553,7 +1894,7 @@ def test_a_relative_path_starts_where_the_command_was_run_and_not_in_the_plugin(
 def test_new_refuses_what_a_join_would_and_says_what_to_do(shed: Room, tmp_path: Path) -> None:
     for title, name in (("x", "Ana\nBen"), ("x", "A" * 61), (" ", "Ana")):
         code, printed = shed.run("new", tmp_path / "n", "--title", title, "--name", name, "--whoami", shed.who("P1"))
-        assert (code, "--name is one line of at most 60 characters" in printed) == (1, True)
+        assert (code, " is one line of at most " in printed) == (1, True)
     assert "a title is one line" in shed.refused("P1", {"from": "now", "room": {"title": "Two\nlines"}})
     (tmp_path / "there").mkdir()
     code, printed = shed.run("new", tmp_path / "there")

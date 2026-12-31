@@ -880,9 +880,19 @@ def parse(body: str) -> Found | None:
 
 
 def _read(kind: Kind, mark: Mark, body: str) -> Found:
-    data = _data(_blocks(body.split("\n")))
-    if data is None:
-        return Found(kind.name, *mark, state="old")
+    lines, old = body.split("\n"), Found(kind.name, *mark, state="old")
+    named = [(block, data) for block in _blocks(lines) if (data := _named(block)) is not None]
+    if not named:
+        return old
+    block, data = named[-1]
+    found = _judged(kind, mark, data)
+    # Code writes its block last: one that does not fit and has text below it is an example that the text shows.
+    below = "\n".join(lines[block.last + 1 :]).replace("</details>", "").strip()
+    return old if below and found.state != "checked" else found
+
+
+def _judged(kind: Kind, mark: Mark, data: dict[str, Any]) -> Found:
+    """What `data` is worth under a heading that says `mark`."""
     write = data.get("write")
     found = Found(kind.name, *mark, state="broken", write=write if isinstance(write, str) and write else None)
     form, owner = data.get("form"), data.get("kind")
@@ -916,10 +926,6 @@ def _named(block: _Block) -> dict[str, Any] | None:
         return parsed if parsed.get("schema") == SCHEMA_ID else None
     # A JSON object only: a longer fence that shows a whole comment names the schema too, and is no damaged block.
     return {} if block.text.lstrip().startswith("{") and SCHEMA_ID in block.text else None
-
-
-def _data(found: list[_Block]) -> dict[str, Any] | None:
-    return next((data for data in map(_named, reversed(found)) if data is not None), None)
 
 
 def _fitting(kind: Kind, data: Mapping[str, Any]) -> tuple[Record | None, list[str]]:
@@ -1068,7 +1074,11 @@ def _who(found: Found) -> str:
 
 
 def _clashes(found: list[Found]) -> dict[tuple[str, int | None], str]:
-    """What to say of each version that stands more than once and that no later record names whole."""
+    """What to say of each version that stands more than once and that no later record names whole.
+
+    Under a higher version the clash is still named, and only what to do changes. Of plans that are all in the form
+    before records, which never says what it replaces, it then says nothing.
+    """
     at: dict[tuple[str, int | None], list[Found]] = defaultdict(list)
     for read in found:
         if KINDS[read.kind].versioned:
@@ -1083,12 +1093,18 @@ def _clashes(found: list[Found]) -> dict[tuple[str, int | None], str]:
     for (kind, version), reads in at.items():
         if len(reads) < 2 or {read.comment for read in reads} <= replaced[kind, version or 0]:
             continue
+        above = max(other or 0 for name, other in at if name == kind)
+        settled = above > (version or 0)
+        if settled and all(read.state == "old" for read in reads):
+            continue
+        then = (
+            f"v{above} stands above them, so read that and save nothing for this"
+            if settled
+            else "agree on one, then save the next version on it"
+        )
         listed = ", ".join(_who(read) for read in reads[:5])
         more = f" and {len(reads) - 5} more" if len(reads) > 5 else ""
-        said[kind, version] = (
-            f"v{version} stands {len(reads)} times: {listed}{more}. None of them is chosen: agree on one, then save "
-            "the next version on it"
-        )
+        said[kind, version] = f"v{version} stands {len(reads)} times: {listed}{more}. None of them is chosen: {then}"
     return said
 
 

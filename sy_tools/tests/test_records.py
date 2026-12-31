@@ -518,6 +518,18 @@ def test_an_older_record_quoted_above_the_real_one_does_not_count():
     assert (found.state, found.record) == ("checked", record)
 
 
+@pytest.mark.parametrize(
+    "example", ['{"schema": "shipyard.record.v1", ...}', '{"schema": "shipyard.record.v1", "kind": "bail"}']
+)
+def test_a_block_with_text_below_it_that_does_not_fit_is_an_example_and_the_last_thing_is_the_records_own(example):
+    block = f"```json\n{example}\n```"
+    plan = server._two_part("human", OLD_PLAN.format(5), f"A record opens so:\n\n{block}\n\n/sy:ship X")
+    found = _read(plan)
+    assert (found.state, found.warning) == ("old", None)
+    assert _read(plan.replace("\n\n/sy:ship X", "")).state != "old", "the last block is the comment's own"
+    assert _read(_body(_record()) + "\nA person's line below it.").state == "checked"
+
+
 def test_a_record_shown_inside_a_longer_fence_is_no_data():
     shown = f"````md\n{_body(_record())}````"
     assert _read(_under("# Execution Plan v5", shown)).state == "old"
@@ -765,6 +777,33 @@ def test_two_saves_of_one_version_clash_until_a_later_record_names_both():
     assert [f.state for f in records.index([*thread, settled], "MY_PROJ-12")] == ["checked"] * 3
     edited = settled | {"edited": True}
     assert [f.state for f in records.index([*thread, edited], "MY_PROJ-12")] == ["clash", "clash", "checked"]
+
+
+def test_a_clash_below_the_highest_version_sends_the_reader_there_and_asks_for_no_save():
+    both = [{"version": 5, "comment": "1"}, {"version": 5, "comment": "2"}]
+    thread = [_comment("1", _body(_record(write="w-1"))), _comment("2", _body(_record(write="w-2")), 1)]
+    v6 = _comment("3", _body(_record(base=5, write="w-3", replaces=both)), 2, edited=True)
+    for newest in (v6, _comment("3", OLD_PLAN.format(6), 2)):
+        first = records.index([*thread, newest], "MY_PROJ-12")[0]
+        assert first.state == "clash" and str(first.warning).endswith(
+            "None of them is chosen: v6 stands above them, so read that and save nothing for this"
+        ), first
+    assert str(records.index(thread, "MY_PROJ-12")[0].warning).endswith("then save the next version on it")
+
+
+def test_two_plans_of_one_version_from_before_records_say_nothing_once_a_later_one_stands():
+    thread = [_comment(str(n), OLD_PLAN.format(version), n) for n, version in enumerate((5, 5, 6), 1)]
+    assert [(f.state, f.warning) for f in records.index(thread, "X")] == [("old", None)] * 3
+    assert [f.state for f in records.index(thread[:2], "X")] == ["clash", "clash"]
+
+
+def test_a_record_that_claims_to_replace_its_own_version_clears_no_clash():
+    claims = [{"version": 5, "comment": "1"}, {"version": 5, "comment": "2"}]
+    thread = [
+        _comment("1", _body(_record(write="w-1"))),
+        _comment("2", _body(_record(write="w-2", replaces=claims)), 1),
+    ]
+    assert [f.state for f in records.index(thread, "MY_PROJ-12")] == ["clash", "clash"]
 
 
 @pytest.mark.parametrize("other", [OLD_PLAN.format(5), _under("# Execution Plan v5", _data(_record(), dict.clear))])

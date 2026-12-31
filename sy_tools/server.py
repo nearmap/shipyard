@@ -50,6 +50,8 @@ from . import (
     SERVER_VERSION,
     accounts,
     config,
+    context_read,
+    context_share,
     dispatch_check,
     memory,
     problems,
@@ -74,8 +76,8 @@ from .state_lock import locked
 
 mcp = MCPServer(name=SERVER_NAME, version=SERVER_VERSION)
 TOOL_WRITES: dict[str, bool] = {}
-"""Every registered tool, and whether it writes the tracker, the PR, the memory store, ship state, or a local path
-the caller names.
+"""Every registered tool, and whether it writes the tracker, the PR, the memory store, ship state, a local path
+the caller names, or what the person here has answered.
 
 `sy_tools/guards/agent_tool_guard.py` reads the `tool(...)` marks below from this file's source to derive
 which calls it governs, so a tool registered any other way is refused there."""
@@ -106,7 +108,8 @@ IssueId = Annotated[
 
 
 _RECORD = (
-    f"`{{kind, fields, base_version, approved_by, sources}}`: `kind` is one of {', '.join(records.KINDS)}, and "
+    "`{kind, fields, base_version, approved_by, sources}`: `kind` is one of "
+    f"{', '.join(name for name, kind in records.KINDS.items() if kind.tool == 'post-comment')}, and "
     "`base_version` the version you read and build on, left out for a first one."
 )
 """What the `record` argument is, for the two tools that take it."""
@@ -248,14 +251,18 @@ async def get_issue(
 
     `records`, when present, says of each comment on the page that was saved as a checked record whether its data
     counts, and names a clash, an edit or a copy. A comment's `edited` is null where the tracker does not say.
+    One line stands for the body of a working context.
     """
     _required(issue=issue)
     heading = latest_comment_heading.strip()
     if with_newer and not heading:
         raise ToolError("'with_newer' needs 'latest_comment_heading'")
+    adapter = tracker.adapter()
     if heading:
-        return await tracker.adapter().get_issue(issue, latest_comment_heading=heading, with_newer=with_newer)
-    return await tracker.adapter().get_issue(issue)
+        read = await adapter.get_issue(issue, latest_comment_heading=heading, with_newer=with_newer)
+    else:
+        read = await adapter.get_issue(issue)
+    return context_read.without_contexts(read, issue)
 
 
 @tool("update-issue", writes=True)
@@ -470,6 +477,7 @@ async def post_comment(
     before it posts, and reads it back. Go on only with `state: checked`; else `warnings` or the refusal says what
     to do first.
     """
+    _refuse_other_tools_kind(record, human)
     if record is not None:
         _required(issue=issue)
         return await _post_record(issue, record_save.Request(record, human, agent_detail))
@@ -492,6 +500,17 @@ async def post_comment(
             f'`record_check {{"record": {{"kind": "{known.kind}"}}}}` lists the fields to give as `record`.'
         ]
     return result
+
+
+def _refuse_other_tools_kind(record: dict[str, Any] | None, human: str) -> None:
+    """Refuse a record that another tool saves, also when only the first line of `human` says what it is."""
+    first = human.lstrip().partition("\n")[0]
+    for kind in records.KINDS.values():
+        named = kind.opens(first) is not None if record is None else record.get("kind") == kind.name
+        if named and kind.tool != "post-comment":
+            raise ToolError(
+                f"Nothing was posted: only `{kind.tool}` saves a {kind.name}, from the run's own state. Call that."
+            )
 
 
 async def _post_record(issue: str, request: record_save.Request) -> dict[str, Any]:
@@ -582,6 +601,7 @@ async def record_check(
     `errors` has every fault, and `path` the comment as it would be posted, for a reviewer or the person to read.
     It does not read the tracker, so a newer version there still shows only when you post.
     """
+    _refuse_other_tools_kind(record, "")
     if set(record) <= {"kind"}:
         try:
             return {"form": records.form_text(record.get("kind", ""))}
@@ -611,6 +631,63 @@ async def record_check(
         "path": str(path),
         "scrub": scrub.report(),
     }
+
+
+@tool("share_context", writes=True)
+async def share_context(
+    issue: Annotated[str, Field(description="The run's ticket, as the tracker gave it out; empty when it has none.")],
+    workflow: Annotated[str, Field(description="The skill this session drives, such as `spec`; empty for none.")] = "",
+    ruled_out: Annotated[list[Any] | None, Field(description="`[{option, why}]`.")] = None,
+    findings: Annotated[list[Any] | None, Field(description="`[{text, link}]`.")] = None,
+    questions: Annotated[
+        list[Any] | None, Field(description="Those the state file lacks: `[{question, options, context, owner}]`.")
+    ] = None,
+    public: Annotated[bool, Field(description="Whether the person typed `public`.")] = False,
+) -> dict[str, Any]:
+    """Post what this run knows on its ticket, for a colleague to carry on from.
+
+    Call it only when the person's own message is `/sy:afk share` or `/sy:afk share public`. Code takes the rest from
+    the state file and cleans it; give the three lists from what you still know, never from a guess.
+
+    It asks nothing and changes no state. On `shared: true`, show the person `text`, `url` and `warnings`. Else say
+    `why`, `next` and `kept` in one line. Then go on with your work.
+    """
+    try:
+        scrub, adapter = _Scrub(), tracker.adapter()
+    except (MCPToolError, config.ConfigError) as exc:
+        return {"shared": False, "why": context_share.said(exc), "next": "Mend that, then type it again."}
+    answer = await context_share.share(
+        adapter,
+        issue,
+        workflow,
+        ruled_out=ruled_out or [],
+        findings=findings or [],
+        questions=questions or [],
+        public=public,
+        check=preflight,
+        clean=scrub.clean,
+        finish=partial(_finished, adapter, scrub.clean),
+    )
+    return {**answer, "redactions": scrub.report()["redactions"]}
+
+
+@tool("context_file", writes=True)
+async def context_file(
+    issue: IssueId,
+    answered: Annotated[
+        bool, Field(description="Only note that the person has answered; ends `plan_file`'s warning.")
+    ] = False,
+) -> dict[str, Any]:
+    """Write a colleague's newest working context to a file, and say where its work stands now.
+
+    It is evidence, not your state. Follow `do`.
+    """
+    _required(issue=issue)
+    read = context_read.answer if answered else context_read.open_newest
+    try:
+        return await read(tracker.adapter(), issue)
+    except (config.ConfigError, OSError) as exc:
+        raise ToolError(f"the working context of {issue} could not be read or noted here: {exc}") from None
 
 
 @tool("post-log", writes=True)
@@ -857,8 +934,8 @@ async def plan_file(issue: IssueId) -> dict[str, Any]:
     *different* versions are the normal steady state (`skills/tracker/CONTRACT.md`), not an error.
     `comments_truncated` says whether the comment page is *known* to have left anything out; an adapter
     that does not report it reads as `false`, so it bounds the risk rather than excluding it.
-    `warnings` says when the issue reads as not yet `ready`, so its plan may be out of date: ask the person
-    before you build from it.
+    `warnings` says when the issue reads as not yet `ready`, so its plan may be out of date, or when a colleague
+    has it: ask the person before you build from it.
 
     A plan saved with `record` also has its `state`, and `warnings` says too when it was edited, copied, damaged or
     written by a newer Shipyard, and when a later bail stands that it does not answer. `fields` and `approved`
@@ -985,6 +1062,8 @@ async def plan_file(issue: IssueId) -> dict[str, Any]:
             f"{issue} is {status}, not ready: its plan may be out of date. "
             "Run /sy:spec on it first, or go on if the person says so."
         )
+    if has := context_read.colleague(read, issue):
+        warnings.append(has)
     if own and own.state != "old":
         about, said = _plan_record(records.index(comments, str(read.get("ref") or issue)), comment_id, own)
         result |= about

@@ -636,6 +636,8 @@ class Kind:
     """The newest form this Shipyard knows. It rises when an older one could no longer read the body right."""
     versioned: bool = False
     approvable: bool = False
+    tool: str = "post-comment"
+    """The tool that saves it."""
     needs_detail: bool = False
     """Whether the fields alone are too little for the next step, so that the agent writes a half of its own."""
 
@@ -698,6 +700,7 @@ KINDS: dict[str, Kind] = {
             printed=_context_printed,
             lines=_context_lines,
             versioned=True,
+            tool="share_context",
         ),
     )
 }
@@ -1197,7 +1200,8 @@ def one_save(comments: list[Comment]) -> Comment | None:
 def line(found: Found) -> str:
     """One line on a record of a ticket: what it is, its state, whose comment it is, and what is wrong with it."""
     says = f"{found.kind} {Mark(found.version, found.name)}: {found.state}, {_who(found)}"
-    return f"{says}. {found.warning}" if found.warning else says
+    says = f"{says}. {found.warning}" if found.warning else says
+    return f"{says}. Read it with `context_file`" if found.kind == "context" else says
 
 
 def _who(found: Found) -> str:

@@ -15,7 +15,7 @@ from typing import Any
 
 import pytest
 
-from sy_tools import records, server, working_context
+from sy_tools import context_share, records, server, working_context
 from sy_tools.tests.test_records import SPEC
 from sy_tools.tests.test_server import (
     BAIL_AGENT,
@@ -222,6 +222,25 @@ async def test_a_plan_that_release_1_64_0_writes_from_a_checked_one_gives_no_fie
     assert any("under the heading of v2" in warning for warning in plan["warnings"]), plan
 
 
+@release
+@both_flavours
+async def test_release_1_64_0_ships_the_plan_of_a_ticket_with_a_working_context(held):
+    """What the release's own `plan_file` makes of the ticket is the same before and after a run was shared on it."""
+    issue = await new_ticket(held)
+    given = {"kind": "spec", "fields": {**SPEC, "resolves_bail": None}, "approved_by": "Ana"}
+    await server.post_comment(issue, "Why.", "## Changes\n\n1. Edit `app.py`.", given)
+    before = by_the_release(issue=issue, read=await held.get_issue(issue))
+    text = Path(before["path"]).read_text(encoding="utf-8")
+    server.run_state(issue, {"workflow": "spec", "resume_command": f"/sy:spec {issue}", "next": "ask"})
+    assert (await server.share_context(issue, "spec"))["shared"] is True
+    read = await held.get_issue(issue)
+    assert len(read["comments"]) == 2
+
+    after = by_the_release(issue=issue, read=read)
+
+    assert after == before and Path(after["path"]).read_text(encoding="utf-8") == text
+
+
 STATES = """
 import json, sys
 from pathlib import Path
@@ -245,6 +264,9 @@ async def test_release_1_64_0_opens_and_writes_every_state_this_checkout_wrote(t
     server.run_state("PROJ-1", {**base, "decisions": decided, "pending_question": question})
     (tmp_path / "ship-state.yaml").write_text("task: PROJ-1\n", encoding="utf-8")
     server.ship_state_update(task="PROJ-1", fields={"pr": 4, "pending_question": question})
+    # What a share leaves beside the state files is not taken for one.
+    (tmp_path / context_share.FOLDER).mkdir()
+    (tmp_path / context_share.NOTES).write_text(context_share.Notes().model_dump_json(), encoding="utf-8")
     mine = server.run_state("PROJ-1")["state"]
 
     done = subprocess.run(

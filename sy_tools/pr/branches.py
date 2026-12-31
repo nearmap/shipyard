@@ -1,0 +1,111 @@
+"""Where a branch stands on origin now, and the open pull request that goes with it. Reads only, and never raises.
+
+`NOT_KNOWN` stands for each answer that could not be had: a fetch that failed is never read as "there is no branch".
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import subprocess
+from typing import Any
+
+from .. import config
+
+TIMEOUT_SECONDS = 30
+NOT_KNOWN = "not known"
+
+_FIELDS = "number,title,headRefName,headRefOid,baseRefName,isCrossRepository"
+
+
+class _Unknown(Exception):
+    """One question has no answer."""
+
+
+def standing(branch: str | None, key: str) -> dict[str, Any]:
+    """`{branch, on_origin, head, pr, stacked_on_pr}` of `branch`; without a name, of the one open PR for `key`.
+
+    `on_origin` is `yes`, `no`, which only origin itself says, or `NOT_KNOWN`. `pr` is the open PR's number and
+    `stacked_on_pr` that of the PR below it, each null when there is none. `key` is the ticket's key or number.
+    """
+    unknown = dict.fromkeys(("branch", "on_origin", "head", "pr", "stacked_on_pr"), NOT_KNOWN)
+    if branch is None:
+        try:
+            named = [pull for pull in _pulls("--search", key) if _is_for(pull, key)]
+        except _Unknown:
+            return unknown
+        if len(named) != 1:
+            return unknown
+        branch = str(named[0]["headRefName"])
+    found: dict[str, Any] = {**unknown, "branch": branch}
+    try:
+        found["head"] = _head(branch)
+        found["on_origin"] = "yes" if found["head"] else "no"
+    except _Unknown:
+        pass
+    try:
+        pull = _pull_of(branch)
+        found["pr"] = pull["number"] if pull else None
+        base = pull["baseRefName"] if pull else None
+        below = _pull_of(base) if base and base != config.get("default_branch") else None
+        found["stacked_on_pr"] = below["number"] if below else None
+    except (_Unknown, config.ConfigError):
+        pass
+    return found
+
+
+def _is_for(pull: dict[str, Any], key: str) -> bool:
+    """Whether a pull request's branch or title names the ticket. A bare number counts in a title only behind `#`."""
+    name = rf"#{key}" if key.isdigit() else re.escape(key)
+    branch, title = str(pull["headRefName"]), str(pull["title"])
+    return bool(
+        re.match(rf"{re.escape(key)}[/-]", branch, re.IGNORECASE)
+        or re.search(rf"(?<![\w-]){name}(?![\w-])", title, re.IGNORECASE)
+    )
+
+
+def _head(branch: str) -> str | None:
+    """The commit that `branch` has on origin; None when origin has no such branch."""
+    name = f"refs/heads/{branch}"
+    # `ls-remote` takes a pattern, so only the exact name counts.
+    for line in _run(["git", "ls-remote", "origin", name]).splitlines():
+        sha, _, ref = line.partition("\t")
+        if ref == name:
+            return sha
+    return None
+
+
+def _pull_of(branch: str) -> dict[str, Any] | None:
+    pulls = _pulls(f"--head={branch}")
+    if len(pulls) > 1:
+        raise _Unknown
+    return pulls[0] if pulls else None
+
+
+def _pulls(*which: str) -> list[dict[str, Any]]:
+    """The open pull requests from this repository's own branches."""
+    listed = _run(["gh", "pr", "list", "--state", "open", "--limit", "100", "--json", _FIELDS, *which])
+    try:
+        return [pull for pull in json.loads(listed) if not pull["isCrossRepository"]]
+    except (ValueError, TypeError, KeyError):
+        raise _Unknown from None
+
+
+def _run(command: list[str]) -> str:
+    try:
+        done = subprocess.run(
+            command,
+            cwd=config.resolved_root(),
+            capture_output=True,
+            text=True,
+            errors="replace",
+            timeout=TIMEOUT_SECONDS,
+            stdin=subprocess.DEVNULL,  # the server's own carries protocol frames
+            env={**os.environ, "GIT_TERMINAL_PROMPT": "0", "GH_PROMPT_DISABLED": "1"},
+        )
+    except (OSError, ValueError, AssertionError, subprocess.SubprocessError, config.ConfigError):
+        raise _Unknown from None
+    if done.returncode != 0:
+        raise _Unknown
+    return done.stdout

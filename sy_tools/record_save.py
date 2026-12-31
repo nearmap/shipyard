@@ -43,6 +43,14 @@ class NotSaved(Exception):
     """The save ended without a comment that is known to stand. The message says what was posted and what to do."""
 
 
+class NotKnown(NotSaved):
+    """The comment of this save may stand: the tracker gave no clear answer to a post of it."""
+
+
+class Stale(NotSaved):
+    """Nothing was posted: the version that was built on is not the highest that stands."""
+
+
 Clean = Callable[[str, str], str]
 """A text without the credentials this process holds. Those that are a part of the second argument stay."""
 
@@ -101,13 +109,16 @@ class _Kept:
 
 
 async def save(
-    adapter: TrackerAdapter, issue: str, request: Request, *, clean: Clean, finish: Finish
+    adapter: TrackerAdapter, issue: str, request: Request, *, clean: Clean, finish: Finish, write: str | None = None
 ) -> dict[str, Any]:
     """Post the record that `request` asks for, unless it stands already, and say what stands now.
 
     The answer has the comment's `id`, `comment_id` and `url`, its `kind` and `version` or `name`, and `state`:
     `checked`, `clash`, `broken`, or `unconfirmed` when it does not show yet. `warnings` says what to do about it.
     Raises `NotSaved` when nothing was posted, and when that is not known.
+
+    `write` is the save's id, from a caller that notes it before the call. A copy kept under it is then this save,
+    whatever `request` says; without it, the same request is.
     """
     started = time.time_ns()
     thread = await _read(adapter, issue, request.kind)
@@ -121,19 +132,19 @@ async def save(
             ready = prepare(request, thread["issue"], clean)
         except records.Faults as exc:
             raise NotSaved(_corrections(exc.each, _old_form(request, thread["comments"], own))) from None
-        same = [copy for copy in copies if copy.digest == request.digest]
+        same = [copy for copy in copies if (copy.write == write if write else copy.digest == request.digest)]
         kept = next((copy for copy in same if _ours(copy, thread["comments"], adapter)), next(iter(same), None))
         # A post that the tracker confirmed is not sent again, even while no read shows it.
         if kept and (kept.posted or _ours(kept, thread["comments"], adapter)):
             return {**_judged(kept, thread, adapter, folder), "already_saved": True}
         if kept and thread["comments_truncated"]:
-            raise NotSaved(
+            raise NotKnown(
                 "Nothing was posted now, but this save was sent before, and the read of the ticket's comments was cut, "
                 f"so whether it stands is unresolved. Look at the ticket's newest comments. {AGAIN}"
             )
         standing = _base(ready.draft, thread["comments"], own)
         if kept is None:
-            kept = await _composed(request, ready, thread, standing, clean, finish)
+            kept = await _composed(request, ready, thread, standing, clean, finish, write)
             try:
                 kept.store(folder)
             except OSError as exc:
@@ -169,11 +180,11 @@ def prepare(request: Request, on: str, clean: Clean) -> Ready:
 
 
 async def record_for(
-    draft: records.Draft, on: str, replaces: Iterable[tuple[int, str]], clean: Clean
+    draft: records.Draft, on: str, replaces: Iterable[tuple[int, str]], clean: Clean, write: str | None = None
 ) -> records.Record:
     """The record that `draft` becomes in a save made now, over the `(version, comment)` pairs it `replaces`.
 
-    Raises `records.Faults`.
+    `write` is the save's id; without it, a new one. Raises `records.Faults`.
     """
     person = await to_thread.run_sync(_git_user)
     # `Claude` is a session's own git identity, and a record names a person or nobody.
@@ -183,7 +194,7 @@ async def record_for(
     return records.new_record(
         draft,
         on=on,
-        write=uuid.uuid4().hex,
+        write=write or uuid.uuid4().hex,
         program=session_versions.plugin_version(config.plugin_root()),
         for_=person if named else None,
         approved_at=datetime.now(UTC).isoformat(timespec="seconds"),
@@ -296,6 +307,20 @@ def _copies(folder: Path) -> list[_Kept]:
     return copies
 
 
+class Earlier(NamedTuple):
+    """What this machine kept of a save that was not confirmed."""
+
+    body: str
+    stands: bool
+    """Whether it is on the ticket, or the tracker confirmed the post of it."""
+
+
+def earlier(adapter: TrackerAdapter, thread: Mapping[str, Any], write: str) -> Earlier | None:
+    """The kept copy of the save `write` on the ticket of `thread`, or None. Raises `NotSaved` without a folder."""
+    kept = next((copy for copy in _copies(_folder(thread["issue"])) if copy.write == write), None)
+    return Earlier(kept.body, bool(kept.posted or _ours(kept, thread["comments"], adapter))) if kept else None
+
+
 def _ours(kept: _Kept, comments: list[dict[str, Any]], adapter: TrackerAdapter) -> list[dict[str, Any]]:
     """The comments that are this save: under its heading, with its `write`, or with a cut-off part of its text."""
     whole = adapter.as_read(kept.body).strip()
@@ -314,7 +339,7 @@ def _base(draft: records.Draft, comments: list[dict[str, Any]], own: set[str]) -
         return None
     standing = records.highest(comments, draft.kind)
     if (standing.version if standing else None) != draft.base_version:
-        raise NotSaved(f"Nothing was posted. {_stale(draft.kind, draft.base_version, standing, own)}")
+        raise Stale(f"Nothing was posted. {_stale(draft.kind, draft.base_version, standing, own)}")
     return standing
 
 
@@ -365,10 +390,11 @@ async def _composed(
     standing: records.Standing | None,
     clean: Clean,
     finish: Finish,
+    write: str | None,
 ) -> _Kept:
     replaces = [(standing.version, comment["id"]) for comment in standing.comments] if standing else []
     try:
-        record = await record_for(ready.draft, thread["issue"], replaces, clean)
+        record = await record_for(ready.draft, thread["issue"], replaces, clean, write)
         finished = finish(record, ready.human, ready.agent_detail)
     except records.Faults as exc:
         raise NotSaved(_corrections(exc.each)) from None
@@ -384,12 +410,12 @@ async def _posted(adapter: TrackerAdapter, issue: str, kept: _Kept, folder: Path
         kept = replace(kept, posted=await adapter.post_comment(issue, kept.body))
     except Exception as exc:
         if not getattr(exc, "refused", False):
-            raise NotSaved(
+            raise NotKnown(
                 f"It is not known whether the comment was posted. The tracker said: {_said(exc)}. {AGAIN} The text is "
                 f"kept in {kept.path(folder)}."
             ) from None
         if not first:
-            raise NotSaved(
+            raise NotKnown(
                 f"The tracker refused the comment this time: {_said(exc)}. Whether the earlier attempt at this save "
                 "was posted is not known: look for it in the ticket's comments first."
             ) from None

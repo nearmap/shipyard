@@ -742,6 +742,8 @@ class MarkdownStandIn(StandIn):
         comment = self._add_comment(state, record, github.ARTIFACT_COMMENT.format(filename=path.name, url=url))
         return {
             "artifact": path.name,
+            "id": found["id"],
+            "by_link": True,
             "gist_url": url,
             "gist_public": False,
             "comment_url": self._posted(number, comment)["url"],

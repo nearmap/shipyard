@@ -229,7 +229,11 @@ class TrackerAdapter(Protocol):
         ...
 
     async def attach_artifact(self, issue: str, path: Path) -> dict:
-        """Upload an artifact the server has already checked to `issue`; returns its evidence."""
+        """Upload an artifact the server has already checked to `issue`; returns its evidence.
+
+        `id` in it is what `attachment_download` takes. A true `by_link` means that anybody with the artifact's link
+        can open it.
+        """
         ...
 
     async def type_convert(self, issue: str, issue_type: str) -> dict:

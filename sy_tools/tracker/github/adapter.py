@@ -624,9 +624,9 @@ class GithubAdapter:
     def _sync_attach_artifact(self, issue: str, path: Path) -> dict:
         """Upload `path` as a secret gist and link it from a comment on `issue`.
 
-        Returns the transport's own evidence: the gist URL it printed, the re-read confirmation that the
-        gist is not public, and the URL of the comment that carries the link. Any step that produces no
-        output, or exits non-zero, is a failure rather than a warning.
+        Returns the gist's `id` and `by_link`, and the transport's own evidence: the gist URL it printed, the
+        re-read confirmation that the gist is not public, and the URL of the comment that carries the link. Any
+        step that produces no output, or exits non-zero, is a failure rather than a warning.
         """
         issue = _checked_ref(issue)
         _checked_artifact(path)
@@ -654,6 +654,8 @@ class GithubAdapter:
             )
         return {
             "artifact": path.name,
+            "id": gist_id,
+            "by_link": True,
             "gist_url": gist_url,
             "gist_public": False,
             "comment_url": comment_url,

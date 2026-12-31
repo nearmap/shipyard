@@ -838,10 +838,17 @@ async def test_a_takeover_of_a_ship_starts_with_a_full_review(people, monkeypatc
     assert "start fresh" not in given["do"] and "`source: owner_ruling`" in given["do"]
     # START's own seed: this session's plan, and no commit of the other run.
     seed = Path(__file__).resolve().parents[3] / "skills" / "ship" / "references" / "start-resume.md"
-    block = seed.read_text(encoding="utf-8").partition("```yaml\ntask: ")[2].partition("```")[0]
+    text = seed.read_text(encoding="utf-8")
+    block = text.partition("```yaml\ntask: ")[2].partition("```")[0]
     keys = [line.partition(":")[0] for line in f"task: {block}".splitlines() if line and line[0].isalpha()]
     fresh = {key: None for key in keys if key.endswith(("_sha", "sha")) or key in ("pr", "bail")}
     assert {"ci_green_sha", "reviewed_sha", "standards_reviewed_sha"} <= set(fresh)
+    # What tells a session that resumes before BUILD that this is a takeover, and a later share whose state it is.
+    stamped = {"taken_over_from": opened["comment"], "repo": config.repo_name()}
+    assert set(stamped) <= set(keys)
+    (takeover,) = [line for line in text.splitlines() if line.startswith("`RE-ENTRY: takeover`")]
+    assert "`base` is not the target branch" in takeover, "a PR whose blocker has landed is retargeted"
+    fresh |= stamped
     saved_ship(issue, **fresh, gate_rounds_total=0, gate_round_log=[], ship_session_started_at="2026-01-01T00:00:00Z")
     before = server.ship_gate_round(task=issue)
     assert (before["rounds_total"], before["prior_accepts"], before["next_pass_terminal"]) == (0, {}, False)
@@ -852,6 +859,8 @@ async def test_a_takeover_of_a_ship_starts_with_a_full_review(people, monkeypatc
         standards_reviewed_sha="b" * 40,
     )
     assert (first["rounds_total"], first["illegal"]) == (1, [])
+    kept = yaml.safe_load((folder(issue) / run_state.SHIP_FILENAME).read_text(encoding="utf-8"))
+    assert {key: kept[key] for key in stamped} == stamped
     assert SHA not in (folder(issue) / run_state.SHIP_FILENAME).read_text(encoding="utf-8")
 
 

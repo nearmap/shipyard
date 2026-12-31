@@ -19,11 +19,11 @@ $ARGUMENTS
 
 ## Claim
 
-Before any research, read an existing Task and, unless `done`, claim it without asking: `assign` with `unless_taken: true`, then move a `backlog` one to `ready-to-spec`. On `taken_by`, first ask through `AskUserQuestion`, naming them: stop, or take it over (`assign` without the flag). When a colleague's working context there is newer than this machine's run-state, or no run-state is here, call `context_file` first and ask its question in the same call. When its body has a `Room:` line, next follow `references/room.md`, with `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/room.md`.
+Before any research, read an existing Task and, unless `done`, claim it without asking: `assign` with `unless_taken: true`, then move a `backlog` one to `ready-to-spec`. On `taken_by`, first ask through `AskUserQuestion`, naming them: stop, or take it over (`assign` without the flag). On `taken_by`, or when a colleague's working context there is newer than this machine's run-state or no run-state is here, open that context with `context_file` before you ask, and put its question in the same call. When they carry on, call `context_file` with `answered: true`, unless it gave a `ship`: `/sy:ship` still has to ask about that branch. When its body has a `Room:` line, next follow `references/room.md`, with `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/room.md`.
 
 ## Resume a draft
 
-When `$ARGUMENTS` names an existing Task and the directory `scratch_dir {"identifier": "<key>"}` reports holds `plan-draft.md`, with no plan or `# Bail to spec` comment on the Task newer than that file, an earlier run checkpointed at sign-off per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/context-recycle.md`. Take that file as the drafted plan, with debate and spec-gate already run, and go straight to §7 Step 1. The sign-off summary names the resumed draft and its date, and any Task body or comment change made since then.
+When `$ARGUMENTS` names an existing Task and the directory `scratch_dir {"identifier": "<key>"}` reports holds `plan-draft.md`, `run_state` gives a state there, and no plan or `# Bail to spec` comment on the Task is newer than that file, an earlier run checkpointed at sign-off per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/context-recycle.md`. Take that file as the drafted plan, with debate and spec-gate already run, and go straight to §7 Step 1. The sign-off summary names the resumed draft and its date, and any Task body or comment change made since then.
 
 ## Scope before routing
 
@@ -167,5 +167,5 @@ The bar: a fresh session reading the Task and its highest plan version can imple
 ## Recycle
 
 - Boundary: §7 Step 1's sign-off question, once debate and spec-gate have both run, or a pending question.
-- Checkpoint: the run-state (`run_state`: `workflow: spec`, the Resume line as `resume_command`, and `next` on every write), and `plan-draft.md` beside it: both halves of the drafted plan, its `record`, the pre-pass sign-off half, and the dispositioned findings. Once it exists, rewrite both at every return to Step 1.
+- Checkpoint: the run-state (`run_state`: `workflow: spec`, the Resume line as `resume_command`, and `next` on every write), then `plan-draft.md` beside it: both halves of the drafted plan, its `record`, the pre-pass sign-off half, and the dispositioned findings. Once it exists, rewrite both at every return to Step 1.
 - Resume: `/sy:spec <key>`; once the plan is posted, `/sy:ship <key>`.

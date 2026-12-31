@@ -264,10 +264,10 @@ function light(id) {
   for (const node of world().querySelectorAll('.node')) node.classList.toggle('lit', lit.some(line => joins(line, node.dataset.id)));
 }
 
-/* A draw clears the lighting. When the pointer and the keyboard are on two nodes, the one that was lit stays. */
+/* A draw clears the lighting. Only what was lit is lit again: after a tap the browser keeps :hover, with no pointer there. */
 function lightAgain() {
   const held = [...world().querySelectorAll(':hover,:focus-visible')].map(element => element.closest('.node').dataset.id);
-  light(held.includes(alight) ? alight : held[0]);
+  light(held.includes(alight) ? alight : undefined);
 }
 
 /* How to find the same control again after its part of the page was drawn anew. One item can have several. */

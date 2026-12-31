@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from itertools import pairwise
 import json
 import os
 from pathlib import Path
@@ -120,15 +121,15 @@ def run(tmp_path: Path) -> Callable[..., list[dict[str, Any]]]:
             pytest.fail(missing)
         pytest.skip(missing)
 
-    def opened(plan: dict[str, Any] | str | None, *steps: tuple, clipboard: str | None = None) -> list[dict[str, Any]]:
+    def opened(plan: dict[str, Any] | str | None, *steps: tuple, **given: Any) -> list[dict[str, Any]]:
         folder = page(tmp_path, plan if isinstance(plan, dict) else shed())
         if isinstance(plan, str):
             (folder / "plan.js").write_text(plan, encoding="utf-8")
         elif plan is None:
             (folder / "plan.js").unlink()
         loaded = [str(folder / name) for name in ("plan.js", "app.js") if (folder / name).exists()]
-        given = json.dumps({"steps": steps, "clipboard": clipboard})
-        done = subprocess.run([node, str(RUN), *loaded], input=given, capture_output=True, encoding="utf-8", timeout=30)
+        text = json.dumps({"steps": steps, **given})
+        done = subprocess.run([node, str(RUN), *loaded], input=text, capture_output=True, encoding="utf-8", timeout=30)
         assert done.returncode == 0, done.stderr
         return json.loads(done.stdout)
 
@@ -435,6 +436,59 @@ def test_on_a_phone_the_map_is_one_list_for_each_step(run) -> None:
     assert "LEND-5 Hang the hooks Backlog Can start Critical path Layer 2 of 3 Builds on LEND-4" in text
     assert "LEND-8 Write the list of loans Backlog Critical path Waits for LEND-6 and LEND-7" in text
     assert "LEND-9 Open the shed Backlog Held until: The roof is repaired Critical path Waits for LEND-8" in text
+
+
+def row(*ids: str) -> dict[str, Any]:
+    """A plan of tasks that wait for nothing, so that they stand in one column of the map."""
+    return {**numbered(), "tasks": [task(ref, "Mow", "in-progress") for ref in ids]}
+
+
+def test_the_map_starts_with_the_heading_and_the_first_tasks_also_when_ids_are_numbers(run) -> None:
+    seen = run(row(*(f"#{number}" for number in range(60, 40, -1))), ("go", "map"), size=[1440, 700])[1]
+    assert seen["shown"][:3] == ["column-0", "60", "59"]
+    assert "above" not in seen["signs"] and "More below" in seen["signs"]
+
+
+def test_the_map_starts_with_the_headings_also_when_its_first_column_holds_only_done_work(run) -> None:
+    tasks = [task(f"LEND-{number}", "Mow", "in-progress", needs=["LEND-2"]) for number in range(3, 23)]
+    plan = {**numbered(), "tasks": [task("LEND-2", "Buy a mower", "done"), *tasks]}
+    seen = run(plan, ("go", "map"), size=[1440, 700])[1]
+    assert {"column-0", "column-1", "LEND-3"} <= {*seen["shown"]}
+    assert "above" not in seen["signs"] and "More below" in seen["signs"]
+
+
+def test_an_open_task_that_is_higher_than_the_window_is_shown_from_its_top(run) -> None:
+    tasks = [task("LEND-2", "Mow", "in-progress"), task("LEND-3", "Rake", "backlog", needs=["LEND-2"])]
+    plan = {**numbered(), "tasks": tasks}
+    seen = run(plan, ("go", "LEND-2"), size=[911, 300], heights={"LEND-2": 400, "LEND-3": 60})[1]
+    assert {"LEND-2", "LEND-3"} <= {*seen["shown"]}
+    assert "above" not in seen["signs"] and "More below" in seen["signs"]
+
+
+def test_the_map_is_never_empty_when_no_task_is_whole(run) -> None:
+    plan = row("LEND-3", "LEND-4")
+    plan["tasks"].append(task("LEND-2", "Count", "done"))
+    heights = {"list-done": 20, "LEND-3": 200, "LEND-4": 148}  # the done work stands beside the middle of the two
+    assert "LEND-3" in run(plan, ("go", "map"), size=[911, 275], heights=heights)[1]["shown"]
+
+
+def chain() -> dict[str, Any]:
+    """A plan of ten steps, of which a window holds the first ones."""
+    refs = [f"LEND-{number}" for number in range(2, 12)]
+    tasks = [task(ref, "Mow", "backlog", needs=[before]) for before, ref in pairwise(refs)]
+    return {**numbered(), "tasks": [task(refs[0], "Mow", "in-progress"), *tasks]}
+
+
+def test_a_task_that_is_closed_stays_on_the_map(run) -> None:
+    opened, closed = run(chain(), ("go", "map"), ("go", "LEND-11"), ("press", "Escape"), size=[1180, 700])[2:]
+    assert "LEND-11" in opened["shown"] and "LEND-11" in closed["shown"]
+
+
+def test_the_map_is_drawn_when_only_work_of_another_epic_is_done(run) -> None:
+    outside = [{"id": "PAY-2", "title": "Buy the till", "state": "done", "url": f"{TRACKER}PAY-2"}]
+    plan = {**numbered(), "tasks": [task("LEND-2", "Mow", "in-progress", needs=["PAY-2"])], "outside": outside}
+    seen = run(plan, ("go", "map"), size=[1440, 700])[1]
+    assert (seen["message"], seen["shown"]) == ("", ["column-0", "LEND-2"])
 
 
 def test_the_tasks_stand_in_groups_and_each_stands_in_one(run) -> None:

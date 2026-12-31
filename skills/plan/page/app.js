@@ -165,7 +165,7 @@ function edges() {
     const waits = item(e.from).kind === 'spike', heavy = main.some(other => same(e, other));
     return { ...e, color: heavy ? 'var(--text)' : waits ? 'var(--spike)' : 'var(--join)', cls: [heavy && 'critical', waits && 'waits'].filter(Boolean).join(' ') };
   });
-  const after = undone(t => !way(t).step && needed(t).some(done)).map(t => ({ from: 'list-done', to: t.id, color: 'var(--ok)', cls: 'after' }));
+  const after = undone(t => !way(t).step && needed(t).some(need => done(need) && need.kind !== 'outside')).map(t => ({ from: 'list-done', to: t.id, color: 'var(--ok)', cls: 'after' }));
   return [...bands.map(e => ({ ...e, color: 'var(--stack)', cls: 'stack' })), ...after, ...lines];
 }
 

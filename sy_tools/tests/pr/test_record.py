@@ -390,7 +390,8 @@ NOT_LOCAL = [
     "https://ci.example.test/home/ana/runs/7",
     "sy_tools/tests/pr/test_record.py::test_rows",
     "run 0b6c2f8e-5a1d-4f7e-9c3b-2d8e1a4f6b70, ops@example.com, 3/4 and ~2 s",
-    "db_password='north/south-9' at https://ana:n0rth/x@db.example.test/a",
+    "db_password='north/south-9' at https://db.example.test/a",
+    "clone ssh://git@db.example.test/a, or postgres://app:$DB_PASSWORD@db.example.test/a",
     "a `(local path)` was cut here",
 ]
 
@@ -429,6 +430,53 @@ def test_a_path_of_this_machine_is_refused_in_each_field_and_half(host, tmp_path
 @pytest.mark.parametrize("text", NOT_LOCAL)
 def test_an_address_an_id_and_a_path_of_the_repository_may_stand_anywhere(host, field, text):
     assert pr_record.faults(given(field, text)) == []
+
+
+CREDENTIALS = [
+    "clone https://ana:n0rth/x@db.example.test/a now",
+    "gave ghp_" + "a1B2" * 9 + " back",
+    "sent Bearer " + "a1B2" * 9 + " along",
+    "-----BEGIN PRIVATE KEY-----\nMIIx\n-----END PRIVATE KEY-----",
+]
+
+
+@pytest.mark.parametrize("field", ["human", "agent_detail", "evidence"])
+@pytest.mark.parametrize("text", CREDENTIALS)
+async def test_a_credential_that_its_form_gives_away_is_refused_and_not_shown(host, field, text):
+    (fault,) = pr_record.faults(given(field, text))
+    assert "holds a credential, `" in fault and "(credential)" in fault and "say it in words" in fault, fault
+    assert "n0rth" not in fault and "a1B2" not in fault and "MIIx" not in fault, fault
+
+
+async def test_a_value_beside_a_credentials_name_is_saved_and_named(host):
+    evidence = "with password=north-9-south it passed"
+    record = pr_record_of(checks=[{**CHECKS[0], "evidence": evidence}])
+    checked = await server.record_check(record, "", SAID, "x")
+    saved = await save(record, "Nothing in `token: str` is one.")
+    assert host.posts == 1 and saved["state"] == "checked" and checked["valid"] is True
+    for told in (saved["warnings"], checked["warnings"][:1]):
+        (warning,) = told
+        assert warning.startswith("fields.checks.0.evidence: `password= (credential) it` may stand for"), warning
+        assert "north" not in warning
+
+
+async def test_a_refusal_shows_the_words_around_a_path_and_no_credential_that_this_process_holds(host, monkeypatch):
+    monkeypatch.setenv("SY_TEST_PR_TOKEN", "old-horse-1")
+    message = await refused(pr_record_of(), "took old-horse-1 /tmp seconds")
+    assert "old-horse-1" not in message and "`<REDACTED:SY_TEST_PR_TOKEN> (local path) seconds`" in message, message
+
+
+async def test_a_check_that_stands_twice_is_refused_and_a_record_without_checks_is_told_so(host):
+    message = await refused(pr_record_of(checks=[CHECKS[0], CHECKS[0]]))
+    assert "fields.checks.1.id: `AC1` stands on an earlier check" in message
+    (warning,) = (await save(pr_record_of(checks=[])))["warnings"]
+    assert warning.startswith("`checks` is empty")
+
+
+async def test_a_comment_under_the_records_heading_without_a_record_is_refused(host):
+    with pytest.raises(server.ToolError, match="Give its fields as `record`"):
+        await server.pr_comment(PR, f"# Review and acceptance — {SHA}\n\nDone.", SESSION)
+    assert host.calls == []
 
 
 @pytest.mark.parametrize("visibility", ["public", "private"])

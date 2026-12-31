@@ -7,7 +7,7 @@ is a public one. Where that is so, or is not known, a save leaves out who the re
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -113,17 +113,54 @@ def _unsigned(body: str) -> str:
 
 
 def faults(request: record_save.Request) -> list[str]:
-    """Each text of `request` that names a path of this machine or forges the marker, by its field."""
+    """Each text of `request` with what must never be public, by its field: other words mend each of them.
+
+    What may be meant so is no fault, or a finished review could not be told: `warnings` names it.
+    """
     places = _this_machine()
+
+    def without_paths(text: str) -> str:
+        return cleaning.clean(text, places)[0]
+
     said = []
     for name, text in _texts(request):
-        if _has_path(text, places):
-            lines = [n for n, line in enumerate(text.splitlines(), 1) if _has_path(line, places)]
-            where = f"{name}, line {lines[0]}" if "\n" in text and lines else name
-            said.append(f"{where}: names a path of this machine: give it relative to the repository, or as a URL")
+        if at := _marked(name, text, cleaning.LOCAL_PATH, without_paths):
+            said.append(
+                f"{at[0]}: names a path of this machine, `{at[1]}`: give it relative to the repository or as a URL, "
+                "or in words"
+            )
+        if at := _marked(name, text, cleaning.CREDENTIAL, cleaning.without_known_credentials):
+            said.append(f"{at[0]}: holds a credential, `{at[1]}`: say it in words, and tell the person where it stood")
         if comment.ANY_MARKER.search(text):
             said.append(f"{name}: holds a shipyard:agent marker, which only the tool writes")
     return said
+
+
+def warnings(request: record_save.Request, clean: Callable[[str], str]) -> list[str]:
+    """What in `request`, its texts through `clean`, may be a credential and may be meant so."""
+    found = (
+        _marked(name, clean(text), cleaning.CREDENTIAL, cleaning.without_named_values) for name, text in _texts(request)
+    )
+    return [
+        f"{at[0]}: `{at[1]}` may stand for a credential, by the name beside it. If it is one, tell the person: it has "
+        "to be replaced, and taken out here."
+        for at in found
+        if at
+    ]
+
+
+def _marked(name: str, text: str, marker: str, without: Callable[[str], str]) -> tuple[str, str] | None:
+    """Where in the field `name` `without` puts the first new `marker` into `text`, and the words around that."""
+    if without(text).count(marker) <= text.count(marker):
+        return None
+    # A key's block runs over lines, so where no line has it alone, the field is all there is to name.
+    for number, line in enumerate(text.splitlines(), 1):
+        cut = without(line)
+        if cut.count(marker) > line.count(marker):
+            before, _, after = cut.partition(marker)
+            words = " ".join([*before.split()[-1:], marker, *after.split()[:1]]).replace("`", "").strip()
+            return f"{name}, line {number}" if "\n" in text else name, records.shown(words)
+    return name, marker
 
 
 def _texts(request: record_save.Request) -> Iterator[tuple[str, str]]:
@@ -141,12 +178,7 @@ def _within(value: Any, name: str) -> Iterator[tuple[str, str]]:
 
 
 def _this_machine() -> cleaning.Places:
-    folders = [config.resolved_root(), config.main_checkout()]
+    folders = [config.resolved_root(), config.main_checkout(), Path.home()]
     folders += [Path(str(config.get(key))) for key in ("scratch.dir", "worktree.root")]
     spelled = {str(way) for folder in folders for way in (folder, folder.resolve()) if len(way.parts) > 1}
     return cleaning.Places(private=tuple(sorted(spelled)))
-
-
-def _has_path(text: str, places: cleaning.Places) -> bool:
-    """Whether `cleaning.clean` takes a path out of `text`. It takes out more than that, which may stand here."""
-    return cleaning.clean(text, places)[0].count(cleaning.LOCAL_PATH) > text.count(cleaning.LOCAL_PATH)

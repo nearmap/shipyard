@@ -635,7 +635,10 @@ async def record_check(
         finished = _finished(adapter, scrub.clean, made, ready.human, ready.agent_detail)
     except records.Faults as exc:
         return {"valid": False, "errors": exc.each + _spared_later(scrub, issue), "scrub": scrub.report()}
-    told = records.advice(ready.draft) + ([pr_records.MAY_LEAVE_OUT] if on_pr else [])
+    told = records.advice(ready.draft)
+    if on_pr:
+        given = record_save.Request(record, human, agent_detail)
+        told += [*pr_records.warnings(given, scrub.clean), pr_records.MAY_LEAVE_OUT]
     checked = {
         "valid": not finished.faults,
         "errors": finished.faults,
@@ -980,6 +983,10 @@ async def pr_comment(
             raise ToolError("Nothing was posted: a record is a comment of its own, so leave `reply_to` or `record` out")
         return await _post_pr_record(pr_url, session, record_save.Request(record, body, agent_detail))
     _required(pr_url=pr_url, body=body, session=session)
+    if reply_to is None and records.KINDS["pr"].opens(body.lstrip().partition("\n")[0]):
+        raise ToolError(
+            "Nothing was posted: a comment under this heading is the PR record. Give its fields as `record`"
+        )
     (body, agent_detail), scrub = _scrub_texts(body, agent_detail)
     if agent_detail.strip():
         body = _two_part("body", body, agent_detail)
@@ -1003,8 +1010,10 @@ async def _post_pr_record(pr_url: str, session: str, request: record_save.Reques
         raise ToolError(str(exc)) from None
     except ToolError as exc:
         raise ToolError(f"{exc} The ticket that this speaks of is the pull request.") from None
+    told = [*saved.get("warnings", []), *pr_records.warnings(request, _Scrub().clean)]
     left_out = store.left_out(saved["comment_id"])
-    return {**saved, "session": session, **({"left_out": left_out} if left_out else {})}
+    more = {"warnings": told} if told else {}
+    return {**saved, **more, "session": session, **({"left_out": left_out} if left_out else {})}
 
 
 _AGENT_DETAIL_OPEN = (

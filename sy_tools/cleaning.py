@@ -44,7 +44,7 @@ class Places:
         return replace(self, accounts=())
 
 
-_CREDENTIAL = "(credential)"
+CREDENTIAL = "(credential)"
 LOCAL_PATH = "(local path)"
 _EMAIL = "(e-mail address)"
 _SESSION = "(session id)"
@@ -90,6 +90,8 @@ _LOGIN = re.compile(
     re.IGNORECASE,
 )
 """A user, with or without a password, before the host of an address."""
+_STANDS_IN = re.compile(r"\$[A-Z][A-Z0-9_]+|\$?\{+\w+\}+|\*+|x+")
+"""What a text puts where a password would stand."""
 
 _NAMED = re.compile(
     r"(?<![A-Za-z0-9_.-])(?!credential\))([A-Za-z0-9_.-]+)(?=[\\\"'`*\])]{0,4}"
@@ -156,7 +158,7 @@ def _without_values(text: str, paths: Iterable[re.Pattern[str]]) -> tuple[str, i
         if sep == "=" and not how and not before.endswith(("(", ",")) and close[:1] not in (",", ")"):
             how = "setting"  # and no argument of a call
         if len(shown) >= 4 and (sep.strip() != ">" or close == "</") and _is_value(words, sep.strip(), shown, how):
-            kept += [text[at:start], _CREDENTIAL]
+            kept += [text[at:start], CREDENTIAL]
             at, times = end, times + 1
     return "".join([*kept, text[at:]]), times
 
@@ -329,12 +331,12 @@ def clean(text: str, places: Places) -> tuple[str, int]:
         changed += times
         return part
 
-    text = swap(_TOKEN, _CREDENTIAL, swap(_KEY_BLOCK, _CREDENTIAL, text))
+    text = swap(_TOKEN, CREDENTIAL, swap(_KEY_BLOCK, CREDENTIAL, text))
     text = swap(_LOGIN, lambda match: match[1] or match[2], text)
     known = _known_places(places)
     text, times = _without_values(text, [_WEB, _LOCAL_BACK, _LOCAL, *([known[0]] if known else [])])
     changed += times
-    text = swap(_PART, lambda match: (match[1] or match[3]) + _CREDENTIAL, text)
+    text = swap(_PART, lambda match: (match[1] or match[3]) + CREDENTIAL, text)
     addresses: list[str] = []
 
     def held(match: re.Match[str]) -> str:
@@ -353,6 +355,22 @@ def clean(text: str, places: Places) -> tuple[str, int]:
     text = swap(names, _ACCOUNT, text) if names else text
     back = iter(addresses)
     return re.sub(_ADDRESS, lambda match: next(back), text), changed
+
+
+def without_known_credentials(text: str) -> str:
+    """`text` with a marker for each credential that its own form gives away: a vendor's token, a key, a login."""
+
+    def login(match: re.Match[str]) -> str:
+        # A user alone, as in `ssh://git@host`, gives nobody access, nor does the name of a variable.
+        password = match[0].partition("//")[2].partition(":")[2].removesuffix("@")
+        return CREDENTIAL if password and not _STANDS_IN.fullmatch(password) else match[0]
+
+    return _LOGIN.sub(login, _TOKEN.sub(CREDENTIAL, _KEY_BLOCK.sub(CREDENTIAL, text)))
+
+
+def without_named_values(text: str) -> str:
+    """`text` with a marker for each value that stands beside a credential's name, which can mean something else."""
+    return _without_values(text, [_WEB, _LOCAL_BACK, _LOCAL])[0]
 
 
 def _cut(opening: re.Pattern[str], rest: re.Pattern[str], text: str, kinds: list[str] | None) -> tuple[str, int]:

@@ -353,19 +353,28 @@ class SpecBody(Strict):
     profile: Profile = Field(description="Each phase's model, and the effort tier")
 
 
-def _spec_faults(fields: Mapping[str, Any]) -> list[str]:
-    """What is wrong between checks. It takes the raw fields, so these are named beside each field's own fault."""
+def _given_checks(fields: Mapping[str, Any]) -> list[tuple[int, Mapping[str, Any]]]:
     checks = fields.get("checks")
+    return [(at, one) for at, one in enumerate(checks if isinstance(checks, list) else []) if isinstance(one, Mapping)]
+
+
+def _same_ids(fields: Mapping[str, Any]) -> list[str]:
+    """Each check whose id an earlier one has. It takes the raw fields, so that is named beside a field's own fault."""
     faults: list[str] = []
     seen: set[str] = set()
-    for at, check in enumerate(checks if isinstance(checks, list) else []):
-        if not isinstance(check, Mapping):
-            continue
+    for at, check in _given_checks(fields):
         name = check.get("id")
         if isinstance(name, str) and name.strip():
             if name.strip() in seen:
                 faults.append(f"checks.{at}.id: `{shown(name.strip())}` stands on an earlier check")
             seen.add(name.strip())
+    return faults
+
+
+def _spec_faults(fields: Mapping[str, Any]) -> list[str]:
+    """What is wrong between checks, from the raw fields as `_same_ids`."""
+    faults = _same_ids(fields)
+    for at, check in _given_checks(fields):
         obligation = check.get("kind") == "obligation"
         if obligation and check.get("lens") is None:
             faults.append(f"checks.{at}.lens: an obligation names its lens")
@@ -1074,6 +1083,7 @@ KINDS: dict[str, Kind] = {
             strict=re.compile(r"#[ \t]+Review and acceptance[ \t]+[—\u2013-][ \t]+`?(?P<name>[^\s`]+)`?[ \t]*"),
             loose=re.compile(r"#[ \t]+Review and acceptance\b"),
             printed=_pr_printed,
+            faults=_same_ids,
             name_field="reviewed_sha",
             by_hand=None,
             tool="pr_comment",
@@ -1260,6 +1270,8 @@ def advice(checked: Draft) -> list[str]:
     """What fits the form and is likely to be missed later, for the one who saves it."""
     if checked.kind == "run" and all(source.what != "spec" for source in checked.sources):
         return ["`sources` names no `spec`, so nobody gets from this run to the plan it built."]
+    if isinstance(checked.fields, PrBody) and not checked.fields.checks:
+        return ["`checks` is empty: when the plan has checks, save this again with the result of each."]
     return []
 
 

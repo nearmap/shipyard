@@ -355,7 +355,7 @@ def _author(entry: records.Comment) -> str:
 def prepare(request: Request, on: str, clean: Clean, refuse: Refuse = nothing) -> Ready:
     """What the caller gave for a record of the ticket `on`, scrubbed and checked. Raises `records.Faults`."""
     kind, mark, human = request.kind, records.mark_of(request.record), request.human
-    faults = refuse(request)
+    faults = [clean(fault, "") for fault in refuse(request)]  # it shows the words beside what it names
     if kind and mark:
         try:
             # Before the scrub: a credential that is a part of the ticket's reference would change this line's id.

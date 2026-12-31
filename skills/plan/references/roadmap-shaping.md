@@ -19,7 +19,7 @@ Hunt hidden serialization: shared schemas/tables/config, generated artifacts, mi
 
 ## Create only near executable leaves
 
-Create only Tasks/Bugs ready to start: one PR, one spike question or one report each. Each needs goal, boundary, adjacent interfaces, blockers/dependencies, and enough project context to explain how it fits. Create direct under the Epic in `ready-to-spec`, or `backlog` while an open blocker holds it; record dependencies with the tracker's `add-dependency`.
+Create only Tasks/Bugs ready to start. Each needs goal, boundary, adjacent interfaces, blockers/dependencies, and enough project context to explain how it fits. Create direct under the Epic in `ready-to-spec`, or `backlog` while an open blocker holds it; record dependencies with the tracker's `add-dependency`.
 
 Over the cap, create only the critical/uncertainty-reducing subset and keep the rest conceptual in the checkpoint.
 

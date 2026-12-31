@@ -40,6 +40,7 @@ WORKFLOWS = frozenset(
         "pr",
         "explain",
         "whiteboard",
+        "colab",
     }
 )
 """The skills that talk to the user (`user-interaction.md`); a helper such as `/sy:ci` starts no workflow."""

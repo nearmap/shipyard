@@ -40,7 +40,7 @@ ROUTES = (
     ("ship", frozenset({"sy:ship", "sy:doit"})),
     ("mvp", frozenset({"sy:mvp"})),
     ("spec/plan", frozenset({"sy:spec", "sy:plan"})),
-    ("report/spike/whiteboard", frozenset({"sy:report", "sy:spike", "sy:whiteboard", "sy:explain"})),
+    ("report/spike/whiteboard", frozenset({"sy:report", "sy:spike", "sy:whiteboard", "sy:colab", "sy:explain"})),
 )
 ENDINGS = ("pr", "analysis", "doc", "spec", "plan", "review")
 READ_KEYS = (

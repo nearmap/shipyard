@@ -4,7 +4,7 @@ description: >-
   Turn a large objective or existing Epic into a living roadmap with a configured cap
   (plan.max_active_tasks) of active Tasks, real seams, dependency order, and flat
   tracker execution. Use when the user asks to plan or re-plan work spanning several PRs.
-argument-hint: "[large objective or existing epic key (<epic>)]"
+argument-hint: "[large objective, room link [epic reference] or existing epic key (<epic>)]"
 effort: high
 ---
 
@@ -18,7 +18,6 @@ $ARGUMENTS
 
 ## Invariants
 
-- Work backwards: North Star → capabilities → dependency order → near executable leaves.
 - Premise + prior-work check comes first: validate the objective's premise and search for existing, shipped, duplicate, or sibling work (tracker `find-issues` plus a code/PR search); prior delivery or duplication reshapes or ends the roadmap.
 - At most the resolved `plan.max_active_tasks` cap of leaves may be active (`ready-to-spec` to `in-review`) at once — resolve per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/config-values.md`.
 - One Task/Bug ≈ one coherent PR, spike or report. Keep far work conceptual until evidence justifies decomposition.
@@ -29,7 +28,7 @@ $ARGUMENTS
 
 ## Scope and delegation
 
-Use `sy:sweep` for large code/ticket/PR/docs surfaces and `sy:seam` only for one unresolved boundary that changes roadmap shape. At most the resolved `limits.max_depth_agents` cap in flight — resolve per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/config-values.md`. Agent returns are leads; verify decisive spans.
+Use `sy:sweep` for large code/ticket/PR/docs surfaces and `sy:seam` only for one unresolved boundary that changes roadmap shape. At most the resolved `limits.max_depth_agents` cap in flight. Agent returns are leads; verify decisive spans.
 
 Read durable memory early (`memory_list`), per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/memory.md`, and refute a lesson this research contradicts with `memory_refute`.
 

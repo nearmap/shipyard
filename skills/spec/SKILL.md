@@ -19,7 +19,7 @@ $ARGUMENTS
 
 ## Claim
 
-Before any research, read an existing Task and, unless `done`, claim it without asking: `assign` with `unless_taken: true`, then move a `backlog` one to `ready-to-spec`. On `taken_by`, first ask through `AskUserQuestion`, naming them: stop, or take it over (`assign` without the flag).
+Before any research, read an existing Task and, unless `done`, claim it without asking: `assign` with `unless_taken: true`, then move a `backlog` one to `ready-to-spec`. On `taken_by`, first ask through `AskUserQuestion`, naming them: stop, or take it over (`assign` without the flag). When its body has a `Room:` line, next follow `references/room.md`, with `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/room.md`.
 
 ## Resume a draft
 
@@ -59,7 +59,7 @@ When the Task carries a `# MVP reference` comment it was harvested from an `/sy:
 
 ### Revising after a bail
 
-When the Task carries a `# Bail to spec — <id>` comment whose id no plan version's `resolves bail` names (`${CLAUDE_PLUGIN_ROOT}/skills/ship/references/bail-reentry.md` § The bail record), this run writes the next plan version, starting from that record. Do not re-derive why it stopped. Read the record's `agent_detail`, the verdict and `pending_fixes` files it names, and the branch head, and state the bail's reason in one sentence before any research. Scope research to what the record invalidates. Skip the §1 prior-work search, keep the premise check for the bail's own claim, and re-resolve standards only for rules the bail cites. The §3 debate still runs, over the revised decision and seeded with the record. The revised plan's `/sy:ship` half sets `resolves bail: <bail id>` and `carried fixes`, and keeps the bailed run's branch and PR. Its `PLAN_BASE_SHA` is fresh `origin/<default_branch>`. When the record names a `branch`, its ordered changes are a delta on the record's `head_sha`; when it names none, as for a bail before the branch existed, it is a full plan from `PLAN_BASE_SHA`. When the bail turns out not to need a plan change, the revision still names it in `resolves bail`, and its sign-off says why. Its sign-off summary opens with why the ship bailed and what changed.
+When the Task carries a `# Bail to spec — <id>` comment whose id no plan version's `resolves bail` names, this run writes the next plan version, starting from that record. Do not re-derive why it stopped. Read the record's `agent_detail`, the verdict and `pending_fixes` files it names, and the branch head, and state the bail's reason in one sentence before any research. Scope research to what the record invalidates. Skip the §1 prior-work search, keep the premise check for the bail's own claim, and re-resolve standards only for rules the bail cites. The §3 debate still runs, over the revised decision and seeded with the record. The revised plan's `/sy:ship` half sets `resolves bail: <bail id>` and `carried fixes`, and keeps the bailed run's branch and PR. Its `PLAN_BASE_SHA` is fresh `origin/<default_branch>`. When the record names a `branch`, its ordered changes are a delta on the record's `head_sha`; when it names none, as for a bail before the branch existed, it is a full plan from `PLAN_BASE_SHA`. When the bail turns out not to need a plan change, the revision still names it in `resolves bail`, and its sign-off says why. Its sign-off summary opens with why the ship bailed and what changed.
 
 ## 3. Resolve standards and deep research
 
@@ -68,7 +68,6 @@ When the Task carries a `# Bail to spec — <id>` comment whose id no plan versi
 - Read durable cross-session memory early — `memory_list` (or `memory_search` on the tools/surfaces the task touches) per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/memory.md`; a lesson that bears on the task enters the plan as a known anchor, and a lesson this task's own research directly contradicts is refuted immediately (`memory_refute`, same reference).
 - When `skills.glossary` resolves non-null, take the task's vocabulary from its `terms` mode, and write both plan halves and every name the plan introduces in those terms, per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/glossary.md`.
 - Trace every load-bearing claim to code, current primary docs, or real data.
-- Use `sy:sweep` for breadth and `sy:trace` for one end-to-end path; verify decisive spans directly.
 - Verifying a decisive span means confirming one already-cited pointer with a read or a single targeted command; when that check — or a delegate's own findings — comes back inconclusive and continuing would move past what's already been pointed at (a live external system, a scratch probe script, or a second follow-up command still chasing the same question), stop and dispatch a fresh, foreground `sy:trace` for it, drawing on the same `limits.max_depth_agents` budget.
 - Pull representative data when shape/frequency matters.
 - Actively look for breaking cases and evidence against the preferred approach.
@@ -125,7 +124,7 @@ Not every spec ends in a plan. When research, at any point, shows the premise is
 
 ## 7. Capture the plan as the highest version
 
-Nothing here starts until both §3 passes have run (the debate only where §3 requires it) — the `sy:debate` pass over the core decision and the `sy:spec-gate` review of the drafted plan — with every spec-gate finding already dispositioned.
+Nothing here starts until §3's debate (where required) and spec-gate have run, with every spec-gate finding dispositioned.
 
 The plan has two labeled parts: one for a human reviewer, one for a fresh `/sy:ship` session. Both parts are drafted under `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/context-economy.md`; read it before writing either. The sign-off half is additionally written to the reader `text.reader` names — resolve it and apply `${CLAUDE_PLUGIN_ROOT}/skills/tighten/SKILL.md` § The reader. The `/sy:ship` half is agent-facing, and that setting never reaches it.
 

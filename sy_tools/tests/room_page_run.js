@@ -1,0 +1,82 @@
+/* Runs the room page's script with node alone, on a stand-in for the browser and for the database.
+   Usage: node room_page_run.js <app.js>, with { store, cached, steps } as JSON on stdin.
+   A step: ['go', address], ['store', store, cached], ['focus', region, name, value, nth], ['wait', milliseconds] or ['fail'].
+   It prints a list: what the page holds once it is open, then after each step. The window is as wide as a phone, where the
+   page draws lists; it does not run the graphs, the layout or the styles. */
+'use strict';
+const fs = require('fs'), vm = require('vm');
+
+let { store, cached = false, steps } = JSON.parse(fs.readFileSync(0, 'utf8')), hash = '', now = 0;
+const byId = {}, listeners = {}, timers = [], follows = [];
+
+class Element {
+  constructor(id, more) { Object.assign(this, { id, hidden: false, isConnected: true, dataset: {}, children: [], className: '', textContent: '', markup: '', controls: {} }, more); }
+  get innerHTML() { return this.markup; }
+  set innerHTML(text) { this.markup = text; Object.values(this.controls).flat().forEach(control => { control.isConnected = false; }); this.controls = {}; }
+  /* The controls with one data attribute, as many as the markup holds. */
+  all(data) {
+    const [, name, value] = /^data-(\w+)="(.*)"$/.exec(data);
+    return this.controls[data] ||= this.markup.split(data).slice(1).map((_, nth) => new Element('', { nth, dataset: { [name]: value }, parentElement: { closest: () => this } }));
+  }
+  focus() { document.activeElement = this; }
+  matches() { return false; }
+  closest() { return null; }
+  contains() { return false; }
+  querySelector() { return null; }
+  addEventListener() {}
+}
+
+const listen = (type, run) => { (listeners[type] ||= []).push(run); };
+const document = {
+  body: new Element('body'), activeElement: null, addEventListener: listen,
+  getElementById: id => byId[id] ||= new Element(id),
+  querySelectorAll(selector) { const [, id, data] = /^#(\w+) \[(data-.*)\]$/.exec(selector) || []; return id ? this.getElementById(id).all(data) : []; },
+  querySelector(selector) { return this.querySelectorAll(selector)[0] || null; },
+};
+document.activeElement = document.body;
+
+const snapshot = (id, data) => ({ id, exists: data !== undefined, data: () => data, metadata: { fromCache: cached } });
+const follow = (give, failed) => { follows.push({ give, failed }); setTimer(give, 1); };
+const query = name => {
+  const found = { orderBy: () => found, limit: () => found, onSnapshot: (next, failed) => follow(() => next({ docs: Object.entries(store[name]).map(([id, data]) => snapshot(id, data)), metadata: { fromCache: cached } }), failed) };
+  return found;
+};
+const db = { collection: query, doc: path => ({ onSnapshot: (next, failed) => follow(() => next(snapshot(path, store.room[path.split('/')[1]])), failed) }) };
+
+const setTimer = (run, wait = 0) => timers.push({ run, at: now + wait });
+const clearTimer = id => { if (id) timers[id - 1].at = Infinity; };
+function wait(milliseconds) {
+  for (const end = now + milliseconds; ;) {
+    const next = timers.reduce((a, b) => b.at < a.at ? b : a);
+    if (next.at > end) { now = end; return; }
+    now = next.at;
+    next.at = Infinity;
+    next.run();
+  }
+}
+
+const STEPS = {
+  go(address) { hash = `#${address}`; listeners.hashchange.forEach(run => run()); },
+  store(newer, saved = false) { store = newer; cached = saved; follows.forEach(({ give }) => give()); wait(100); },
+  focus(region, name, value, nth) { byId[region].all(`data-${name}="${value}"`)[nth].focus(); },
+  wait,
+  fail() { follows.forEach(({ failed }) => failed({ code: 'revoked' })); },
+};
+
+const seen = () => ({
+  ...Object.fromEntries(['message', 'sub', 'head', 'view', 'panel'].map(id => [id, byId[id]?.innerHTML || ''])),
+  news: byId.news?.textContent || '', notice: byId.news?.className === 'notice', focus: document.activeElement.nth ?? null,
+});
+
+const page = {
+  document, innerWidth: 400, CSS: { escape: String }, setTimeout: setTimer, clearTimeout: clearTimer, setInterval() {}, addEventListener: listen, scrollTo() {},
+  location: { get hash() { return hash; }, set hash(value) { hash = `#${value}`; } },
+  console: { error(error) { console.error(error); process.exitCode = 1; } },
+  claude: { use: async () => db },
+};
+page.window = page;
+vm.runInNewContext(fs.readFileSync(process.argv[2], 'utf8'), page, { filename: 'app.js' });
+setImmediate(() => { // the page waits for `use` first
+  wait(100);
+  console.log(JSON.stringify([seen(), ...steps.map(([name, ...values]) => { STEPS[name](...values); return seen(); })]));
+});

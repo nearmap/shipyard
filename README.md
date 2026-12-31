@@ -43,6 +43,7 @@ Three disciplines shape the workflow: challenge the decision, independently insp
 | an approved plan ready to build | `/sy:ship <task>` |
 | a small, low-risk task to spec and ship in one session | `/sy:doit <goal or task>` |
 | a design session with Claude and colleagues on a shared whiteboard, before a problem is a hunch, a roadmap or a task | `/sy:whiteboard …` |
+| people, and their agents, agreeing what to build before anyone plans it | `/sy:colab …` |
 | a hunch, or a roadmap's open question, that needs data first | `/sy:spike …` |
 | an idea you want built and demoed fast, outside the merge standards, then harvested into real tasks | `/sy:mvp <task or objective>` |
 | an analysis that ends in a report, a dashboard or a dataset, not a PR | `/sy:report <task or goal>` |
@@ -57,7 +58,7 @@ Three disciplines shape the workflow: challenge the decision, independently insp
 
 `<task>` is an issue ID — a Jira key like `PROJ-123` or a GitHub issue like `#123`. Shipyard never parses IDs; it passes them straight through to the configured tracker.
 
-**Tip:** each command runs a long session, so name it at launch — `claude -n "spec PROJ-123 add billing" "/sy:spec PROJ-123"` — and it is easy to find again later. See [`docs/usage.md`](docs/usage.md).
+**Tip:** each command runs a long session, so name it at launch — `claude -n "spec PROJ-123 add billing" "/sy:spec PROJ-123"` — to find it later. See [`docs/usage.md`](docs/usage.md).
 
 ### Plan
 
@@ -85,13 +86,13 @@ Arrows show phase order; `/sy:ship` dispatches every worker and owns the optiona
 
 ### Before the loop: whiteboard
 
-`/sy:whiteboard <problem | ticket>` is a design session for the work before there is anything to plan: a problem you cannot yet state as a hypothesis or a task. It needs a claude.ai login with Artifacts. Claude first gathers what is already known (your words, the ticket, earlier boards, the repository's docs, owners' design branches and PRs, the code path), then opens one shared Claude whiteboard. It grills you in chat, runs an idea round, draws the flow, argues the options with theory and real data, and runs the leading option through `sy:debate` before converging.
+`/sy:whiteboard <problem | ticket>` is a design session for a problem you cannot yet state as a hypothesis or a task. It needs a claude.ai login with Artifacts. Claude gathers what is known, opens one shared Claude whiteboard, grills you, draws the flow, argues the options with real data, and runs the leading one through `sy:debate`.
 
-You choose how involved to be. Involved, Claude asks one question round per turn. Delegated, Claude runs the whole pass in one turn and brings back the top decisions with recommendations. You and your colleagues can edit and comment on the board, and Claude reads it at the start of every turn, but only your answer in chat settles a decision, in either mode. It reads a ticket but never writes to the tracker.
+You choose how involved to be. Involved, Claude asks one question round per turn. Delegated, it runs the whole pass in one turn and brings back the top decisions with recommendations. You and your colleagues can edit and comment on the board, which Claude reads every turn, but in either mode only your chat answer settles a decision. It reads a ticket but never writes to the tracker.
 
 ## Working with you
 
-Good interviewing and clear explanation are separate disciplines. Shipyard supplies the context for a decision, then uses `AskUserQuestion` to offer meaningful choices and wait for your answer, with a free-text alternative kept open. `/sy:whiteboard` is the one exception: a design session is a conversation, so it asks in prose. Status updates explain progress without hiding a question in the prose; an **Action needed** block identifies external work that only you can do.
+Good interviewing and clear explanation are separate disciplines. Shipyard supplies the context for a decision, then uses `AskUserQuestion` to offer meaningful choices and wait for your answer, with a free-text alternative. `/sy:whiteboard` is the one exception: a design session is a conversation, so it asks in prose. Status updates explain progress without hiding a question; an **Action needed** block identifies external work that only you can do.
 
 The same work produces complementary communication for different readers. You get the rationale, trade-offs, risks, and decisions in clear prose. Agents get compact actions, constraints, file anchors, and evidence pointers. Facts live where their reader acts on them, with references across the boundary instead of duplicated reports.
 
@@ -119,7 +120,7 @@ claude plugin marketplace add nearmap/shipyard   # a GitHub owner/repo, cloned f
 claude plugin install sy@shipyard --scope project   # shared with this repo via .claude/settings.json (recommended)
 ```
 
-`--scope project` (recommended) declares intent in this repo's own `.claude/settings.json`, shared with collaborators via git. `--scope local` is the same idea but written to this repo's gitignored `.claude/settings.local.json` instead — just for you. Drop the flag and Claude Code installs to **user** scope instead: every project on your machine, not just this one. See [`docs/installation.md`](docs/installation.md#choose-an-install-scope) for the full scope table and the team-rollout story (a fresh clone still needs the marketplace itself known, and each collaborator confirms their own install).
+`--scope project` (recommended) declares intent in this repo's own `.claude/settings.json`, shared with collaborators via git. `--scope local` is the same idea but written to this repo's gitignored `.claude/settings.local.json` instead — just for you. Drop the flag and Claude Code installs to **user** scope instead: every project on your machine, not just this one. See [`docs/installation.md`](docs/installation.md#choose-an-install-scope) for the full scope table and the team-rollout story.
 
 `./install.sh` validates the plugin and prints these instructions with a tracker-aware preflight. The details live in the docs:
 
@@ -148,7 +149,7 @@ shipyard/
   scripts/                        # what a bash/hook path still needs: validate.py, word_count.py, context_probe.py, ci_poll.sh, stall_watch.sh
   agents/                         # sweep seam trace slice hunt gate gate-triage spec-gate img-inspector explain-author debate debater session-read comment-tag repo-{standards,review} ship-{start,build,gate}
   skills/
-    plan/ spec/ ship/ spike/ mvp/ report/ shutdown/ afk/ retro/ pr/ ci/ standards/ tighten/ explain/ whiteboard/ doit/ help/ config/ init-repo/
+    plan/ spec/ ship/ spike/ mvp/ report/ shutdown/ afk/ retro/ pr/ ci/ standards/ tighten/ explain/ whiteboard/ colab/ doit/ help/ config/ init-repo/
     tracker/
       SKILL.md CONTRACT.md        # the seam: selection + canonical vocabulary
       jira/    ADAPTER.md + references/

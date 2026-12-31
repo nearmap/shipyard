@@ -207,6 +207,15 @@ def test_a_prose_ask_is_raised_once_with_the_next_prompt(tmp_path: Path, recorde
     assert not reminded(SPEC, agent_id="a1")
 
 
+def test_a_prose_ask_in_a_colab_turn_is_flagged(tmp_path: Path, recorded, monkeypatch, capsys) -> None:
+    typed = {"type": "user", "message": {"content": "<command-name>/sy:colab</command-name>"}}
+    event = _event(tmp_path, typed, hook_event_name="Stop", last_assistant_message=ASK)
+    assert advisories.workflow(Path(event["transcript_path"])) == "colab"
+    _run(context_watch, event, monkeypatch, capsys)
+    out = _run(session_check, {**event, "prompt": "yes"}, monkeypatch, capsys)
+    assert out["hookSpecificOutput"]["additionalContext"] == advisories.ASKING
+
+
 @pytest.mark.parametrize("command", [None, ["sleep 60"], "gh pr create --body-file ~nouser/x"])
 def test_an_odd_payload_never_crashes_the_bash_hook(command: Any, tmp_path: Path, monkeypatch, capsys) -> None:
     _run(review_guard, {**_event(tmp_path, SPEC), "tool_input": {"command": command}}, monkeypatch, capsys)

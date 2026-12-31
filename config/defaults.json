@@ -93,6 +93,7 @@
       "spike": { "effort": "high" },
       "explain": { "effort": "high" },
       "whiteboard": { "effort": "high" },
+      "colab": { "effort": "high" },
       "report": { "effort": "high" }
     },
     "max_effort": null,

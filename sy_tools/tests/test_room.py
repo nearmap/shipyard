@@ -797,6 +797,34 @@ def test_a_batch_prints_the_new_gaps_and_counts_the_older(shed: Room) -> None:
     assert "- G1: no epic or Later item serves this aim\n- E1: it" in shed.run("check", shed.work / shed.read())[1]
 
 
+def test_an_item_that_only_the_driver_can_move_says_who_can_decide(shed: Room) -> None:
+    shed.turn("P1", yes("Q1a") | LATE_AIM)
+    assert 'Q1 "Where the list lives": open; waits on "Ben"' in shed.run("check", shed.work / shed.read())[1]
+    shed.turn("P1", yes("G2"))
+    heard = 'everybody was heard: "Ana", who drives, can decide now'
+    assert f'G2 "Nobody waits for a tool": proposed; {heard}' in shed.turn("P2", no("G2"))
+    says = f'Q1 "Where the list lives": open; {heard}\n'
+    assert says in shed.turn("P2", no("Q1a"))
+    read = shed.work / shed.read()
+    assert says in shed.run("check", read)[1] and says in shed.run("since", read, "--for", "P1")[1]
+    printed = shed.turn("P1", {"room": {"acting": {"who": "P2", "until": "2026-03-12"}}} | decide("Q1", "open"))
+    assert says not in printed
+    shed.turn("P2", no("Q1a"))
+    assert '"Ana" or "Ben", who drives, can decide now' in shed.turn("P1", no("Q1a"))
+
+
+def test_a_settled_answer_that_waits_on_the_driver_keeps_its_words(shed: Room) -> None:
+    shed.turn("P1", decide("Q1a"))
+    assert 'Q1a "One shared list": agreed; waits on the driver; ' in shed.turn("P2", no("Q1a"))
+
+
+def test_a_question_with_nobody_to_ask_says_that_it_needs_an_owner(shed: Room) -> None:
+    printed = shed.turn("P1", change("Q1", owner=None, affects=[]))
+    says = 'Q1 "Where the list lives": open; it needs an owner: nobody who is here is asked for a yes\n'
+    assert says in printed and says in shed.run("check", shed.work / shed.read())[1]
+    assert "can decide now" not in printed
+
+
 def test_the_database_refuses_a_yes_of_another_person(shed: Room) -> None:
     _, _, manifest = shed.batch("P2", yes("Q1a"))
     with pytest.raises(PermissionError, match="404"):

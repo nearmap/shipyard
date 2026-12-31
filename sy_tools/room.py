@@ -1234,12 +1234,22 @@ def today() -> str:
     return datetime.now(UTC).date().isoformat()
 
 
-def line(store: Store, ref: str, found: Json) -> str:
+def _turn(store: Store, ref: str, found: Json, on: str) -> str:
+    """Whose turn it is; an open item that only the driver can move says so, for nobody else is waited for."""
+    if found["waits_on"] != ["driver"] or found["state"] not in ("open", "proposed") or kind_of(ref) == "answer":
+        return f"waits on {store.names(found['waits_on'])}" if found["waits_on"] else ""
+    if not needed(store, ref):
+        return "it needs an owner: nobody who is here is asked for a yes"
+    now = [store.name(key) for key in store.people if drives(store, key, store.rev, on)]
+    return f"everybody was heard: {' or '.join(now) or 'the driver'}, who drives, can decide now"
+
+
+def line(store: Store, ref: str, found: Json, on: str) -> str:
     """One item with its state, whose turn it is and why."""
-    waits, look, without = store.names(found["waits_on"]), ", ".join(found["look"]), store.names(found["without"])
+    look, without = ", ".join(found["look"]), store.names(found["without"])
     parts = [
         found["state"],
-        waits and f"waits on {waits}",
+        _turn(store, ref, found, on),
         look and f"look again because of {look}",
         without and f"without a yes from {without}",
         store.told(found["why"]),
@@ -1299,7 +1309,7 @@ def check(store: Store, on: str) -> tuple[list[str], bool]:
         f"{quoted(store.main['title'])}, rev {store.rev}. Drives now: {store.names(now) or 'nobody'}.",
         f"Goal: {quoted(store.main['goal'])}, {'not agreed yet' if goal is None else f'first agreed at rev {goal}'}.",
         *(["Problems:", *(f"- {problem}" for problem in wrong)] if wrong else []),
-        *(line(store, ref, entry) for ref, entry in items.items()),
+        *(line(store, ref, entry, on) for ref, entry in items.items()),
     ]
     for key in dict.fromkeys(key for entry in items.values() for key in entry["waits_on"]):
         waiting = [ref for ref, entry in items.items() if key in entry["waits_on"]]
@@ -1329,7 +1339,7 @@ def since(store: Store, person: str, on: str) -> list[str]:
             if was.get(key) != item.get(key):
                 lines.append(f"  {key}: was {quoted(was.get(key))}, now {quoted(item.get(key))}")
     keys = {person, "driver"} if drives(store, person, store.rev, on) else {person}
-    mine = [line(store, ref, entry) for ref, entry in items.items() if keys & {*entry["waits_on"]}]
+    mine = [line(store, ref, entry, on) for ref, entry in items.items() if keys & {*entry["waits_on"]}]
     return [*lines, f"Waits on {store.name(person)}:" if mine else f"Nothing waits on {store.name(person)}.", *mine]
 
 
@@ -1359,7 +1369,7 @@ def ended(old: Store, new: Store, me: str) -> list[str]:
     return lines
 
 
-def changed_states(old: Store, new: Store) -> list[str]:
+def changed_states(old: Store, new: Store, on: str) -> list[str]:
     """What a batch does to the states: each item whose state, turn or mark is not what it was."""
     before, after = derive(old)["items"], derive(new)["items"]
     lines = ["The goal is agreed."] if new.main["goal_agreed"] != old.main["goal_agreed"] else []
@@ -1367,7 +1377,7 @@ def changed_states(old: Store, new: Store) -> list[str]:
         was = before.get(ref, {})
         if any(was.get(key) != entry[key] for key in ("state", "waits_on", "without", "look")):
             moved = f" (it was {was['state']})" if was and was["state"] != entry["state"] else ""
-            lines.append(line(new, ref, entry) + moved)
+            lines.append(line(new, ref, entry, on) + moved)
     return lines or ["No state changed."]
 
 
@@ -1567,7 +1577,7 @@ def _batch(args: argparse.Namespace) -> int:
     print("".join(f"{one}\n" for one in ended(old, new, entry["who"])), end="")
     print(f"manifest: {manifest}: {len(found)} documents, one write. Nothing is in the room until it lands")
     print(f"rev {entry['rev']} by {new.name(entry['who'])}: {', '.join(entry['changed']) or 'no item changed'}")
-    print("\n".join([*changed_states(old, new), *show_gaps(new, old)]))
+    print("\n".join([*changed_states(old, new, today()), *show_gaps(new, old)]))
     return 0
 
 

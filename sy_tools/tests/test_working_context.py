@@ -125,7 +125,8 @@ def folder(tmp_path) -> Path:
         "pending_question": [{"question": "Post the plan?", "options": ["yes"], "context": "step 7"}],
     }
     (tmp_path / run_state.FILENAME).write_text(json.dumps(run), encoding="utf-8")
-    ship = {"task": "T-1", "worktree": "/gone", "phase_active": "GATE", "accepted_deviations": ["no table"]}
+    ship = {"task": "T-1", "repo": "repo", "worktree": "/gone", "phase_active": "GATE"}
+    ship["accepted_deviations"] = ["no table"]
     (tmp_path / run_state.SHIP_FILENAME).write_text(yaml.safe_dump(ship), encoding="utf-8")
     os.utime(tmp_path / run_state.FILENAME, (1_000, 1_000))
     os.utime(tmp_path / run_state.SHIP_FILENAME, (2_000, 2_000))
@@ -163,10 +164,17 @@ def test_a_ship_share_takes_only_goal_and_decisions_from_the_state_that_spec_lef
 def test_a_state_of_another_repository_is_not_shared_on_a_ticket_of_the_same_name(folder, tmp_path):
     with pytest.raises(working_context.NoState, match="no state file of a spec run"):
         working_context.choose(folder, "spec", "other")
-    assert working_context.choose(folder, "ship", "other").earlier is None
+    with pytest.raises(working_context.NoState, match=f"; {run_state.SHIP_FILENAME} is of another repository, or of a"):
+        working_context.choose(folder, "ship", "other")
+    old = {"task": "T-1", "worktree": "/gone"}  # as 1.64.0 writes it: nothing says whose it is
+    (folder / run_state.SHIP_FILENAME).write_text(yaml.safe_dump(old), encoding="utf-8")
+    with pytest.raises(working_context.NoState, match=run_state.SHIP_FILENAME):
+        working_context.choose(folder, "ship", "repo")
+    assert working_context.choose(folder, "", "repo").path.name == run_state.FILENAME
     theirs = tmp_path / "theirs"
     subprocess.run(["git", "init", "-q", str(theirs)], check=True)
-    (folder / run_state.SHIP_FILENAME).write_text(yaml.safe_dump({"worktree": str(theirs)}), encoding="utf-8")
+    state = {"repo": "repo", "worktree": str(theirs)}  # a worktree that is there says more than the stamp
+    (folder / run_state.SHIP_FILENAME).write_text(yaml.safe_dump(state), encoding="utf-8")
     with pytest.raises(working_context.NoState):
         working_context.choose(folder, "ship", "repo")
     assert working_context.choose(folder, "", "repo").path.name == run_state.FILENAME
@@ -530,6 +538,13 @@ def test_a_branch_that_cleaning_would_change_is_not_named_at_all():
     made = project(source({"branch": "ana@example.com/fix", "pr": "PR #4"}, run_state.SHIP_FILENAME))
     assert (made.fields["ship"]["branch"], made.fields["ship"]["pr"]) == (None, 4)
     assert "branch" in made.left_out
+
+
+def test_a_branch_that_holds_an_accounts_name_is_still_named():
+    state = {"branch": "ana-work/t-1-x", "pregate_checkpoint_request_text": "ask ana-work"}
+    made = project(source(state, run_state.SHIP_FILENAME))
+    assert made.fields["ship"]["branch"] == "ana-work/t-1-x" and "branch" not in made.left_out
+    assert made.fields["open_threads"] == ["Changes asked for at the pre-gate checkpoint: ask (account)"]
 
 
 def test_a_tracker_record_that_is_no_id_or_address_is_left_out():

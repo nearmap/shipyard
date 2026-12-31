@@ -86,7 +86,8 @@ def saved_run(issue: str, **fields: Any) -> None:
 
 def saved_ship(issue: str, **fields: Any) -> Path:
     path = folder(issue) / run_state.SHIP_FILENAME
-    path.write_text(yaml.safe_dump({"task": issue, "branch": "t-1-x", **fields}), encoding="utf-8")
+    state = {"task": issue, "repo": config.repo_name(), "branch": "t-1-x", **fields}
+    path.write_text(yaml.safe_dump(state), encoding="utf-8")
     return path
 
 

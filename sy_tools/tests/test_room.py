@@ -1974,3 +1974,34 @@ def test_the_driver_reads_who_spoke_before_the_newest_answer(shed: Room) -> None
     assert f'"Ana", who drives, can decide now; {late}' in shed.run("check", shed.work / shed.read())[1]
     shed.turn("P2", no("Q1c"))
     assert "spoke before" not in shed.run("check", shed.work / shed.read())[1]
+
+
+def test_only_who_is_here_and_spoke_too_early_is_named(shed: Room) -> None:
+    def report() -> str:
+        return shed.run("check", shed.work / shed.read())[1]
+
+    def add(name: str) -> None:
+        answer = {"as": "new", "kind": "answer", "question": "Q1", "for": ["F1"], "title": name}
+        shed.turn("P1", {"add": [answer]})
+
+    shed.turn("P3", {"join": {"as": "new", "name": "Cal"}})
+    shed.turn("P1", yes("Q1a"))
+    shed.turn("P3", yes("Q1b"))
+    shed.turn("P2", yes("Q1b"))
+    add("In a book")
+    assert '"Ben" spoke before Q1c read as now; "Cal" spoke before Q1c read as now' in report()
+    assert '"Ana" spoke before' not in report()
+    # A yes to what the newest batch wrote is not early.
+    add("On a card")
+    shed.turn("P2", yes("Q1b"))
+    assert '"Ben" spoke before' not in report()
+    assert '"Cal" spoke before Q1c, Q1d read as now' in report()
+    # Words on what has changed since are no view any more, not an early one.
+    shed.turn("P1", change("Q1b", title="In two lists"))
+    shed.turn("P2", yes("Q1c"))
+    assert 'Q1 (no view from "Cal")\n' in report()
+    shed.turn("P3", yes("Q1b"))
+    add("On a wall")
+    assert '"Cal" spoke before Q1e read as now' in report()
+    shed.turn("P1", {"room": {"left": "P3"}})
+    assert '"Cal" spoke before' not in report()

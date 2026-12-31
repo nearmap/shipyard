@@ -1718,13 +1718,13 @@ def check_invariants(errors: list[str]) -> None:
         fail(
             "doit must route work that is not one small PR elsewhere and ship through the ship skill unchanged", errors
         )
-    if "`Approach: doit`" not in doit:
-        fail("doit must mark its plan heading with `Approach: doit` so retro can report it by approach", errors)
+    if "with `approach: doit`" not in doit:
+        fail("doit must set its plan's `approach: doit` field so retro can report it by approach", errors)
     if "preflight.md" not in doit:
         fail("doit writes the tracker and must run the tracker preflight first", errors)
     # Every handover heading names the path the work took, so runs can be told apart by approach.
     for name, text, needle in (
-        ("spec", spec, "Approach: spec"),
+        ("spec", spec, "and `approach` to `mvp`"),
         ("tracker", tracker_skill, "Every handover heading block carries an `Approach:`"),
         ("pr", pr, "`Approach:` line goes into that paragraph"),
         ("handoff-accounting", handoff, "`Approach:` line"),
@@ -1916,27 +1916,31 @@ def check_invariants(errors: list[str]) -> None:
         fail(f"spec-gate reference must define the MVP shortcut check under {reference_heading!r}", errors)
     if reference_heading in spec_gate or reference_heading in spec:
         fail("spec-gate agent or spec restates the reference section; cite spec-gate.md instead of copying it", errors)
-    # Section-scoped to §7, where the plan half's fields are defined.
-    if "`reference: " not in spec.partition("## 7.")[2].partition("\n## ")[0]:
-        fail("spec §7 must define the optional `reference` field an MVP-derived Task's plan carries", errors)
+    # Section-scoped to §2, which reads the comment the value comes from; the record's form defines the field.
+    spec_s2 = spec.partition("## 2.")[2].partition("\n## ")[0]
+    if "set the plan's `reference` field to the comment's MVP branch and reference SHA" not in spec_s2:
+        fail("spec §2 must set the optional `reference` field an MVP-derived Task's plan carries", errors)
     for name, text in (("ship-build agent", build_agent), ("implementation", impl), ("gate", gate)):
         if "never point `sy:sweep` at the tracker" not in text:
             fail(f"{name} dispatches sy:sweep and must state it never points sy:sweep at the tracker", errors)
+    # The form `record_check` prints holds each field, so §7 must send the author to it, and must still name the
+    # four fields whose value is a judgment beside the axes that judge them. Scoped to §7: §3 names some of them.
+    spec_s7 = spec.partition("## 7.")[2].partition("\n## ")[0]
     completeness = (
-        "standards exceptions",
-        "docs requiring updates",
-        "visual-debug obligations",
-        "`pre-gate checkpoint: ",
+        '`record_check {"record": {"kind": "spec"}}`',
+        "`standards exceptions`",
+        "`docs requiring updates`",
+        "`visual-debug obligations`",
+        "`pre-gate checkpoint`",
     )
-    if any(field not in spec for field in completeness):
+    if any(field not in spec_s7 for field in completeness):
         fail(
-            "spec's /sy:ship section must require the standards-exceptions, docs-sync, visual-debug, and "
-            "pre-gate-checkpoint completeness fields",
+            "spec §7 must take the plan's fields from `record_check` and name the standards-exceptions, docs-sync, "
+            "visual-debug, and pre-gate-checkpoint completeness fields",
             errors,
         )
     # Section-scoped on purpose: a whole-file check passes on §2's prose (which legitimately permits a
     # research-phase body edit), a whole-§7 one on Step 1's consent sentence. Widening either disables it.
-    spec_s7 = spec.partition("## 7.")[2].partition("\n## ")[0]
     if "update-issue" in spec_s7:
         fail("spec §7 must not reach for update-issue; after approval it posts comments and sets status only", errors)
     if "never writes the Task body" not in spec_s7.partition("### Step 2")[2]:
@@ -2471,7 +2475,7 @@ def check_invariants(errors: list[str]) -> None:
     # the composition out of the plan file, and the append at the only site that dispatches the reviewer.
     # Whole-file containment at any one hop passes while the sentence stops threading at another.
     orientation = "reviewer orientation"
-    if f"`{orientation}: " not in spec:
+    if f"`{orientation}`: one sentence" not in spec_s7:
         fail(
             "spec's /sy:ship section must define the optional `reviewer orientation` field; an orienting "
             "sentence no plan half declares is one no plan can carry",

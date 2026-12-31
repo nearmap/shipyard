@@ -55,11 +55,11 @@ Draft Summary, Context/constraints, and Out of scope. Write the body as a few se
 
 Read its body/comments directly and preserve settled decisions. Delegate only large parent-Epic or PR tails to `sy:sweep`. Edit the body only when research changes framing, and then as a full rewrite the user approves first, authored from scratch — never a merge around body content read back from the tracker, and it does not carry over rich text a description read cannot represent (see the selected adapter's `ADAPTER.md` on what that read does not guarantee).
 
-When the Task carries a `# MVP reference` comment it was harvested from an `/sy:mvp` reference: set the plan's `reference` field (§7) to the comment's MVP branch and reference SHA. Each shortcut the comment says this Task owns becomes a verification obligation (lens: reference) or an out-of-scope entry with a reason, and the design invariants gain two: port by hand from the reference, never cherry-picking or checking out reference files; no MVP names (the ticket key, the MVP branch, `mvp`/`demo`/`spike`, demo prefixes) in shipped code.
+When the Task carries a `# MVP reference` comment it was harvested from an `/sy:mvp` reference: set the plan's `reference` field to the comment's MVP branch and reference SHA, and `approach` to `mvp`. Each shortcut the comment says this Task owns becomes a verification obligation (lens: reference) or an out-of-scope entry with a reason, and the design invariants gain two: port by hand from the reference, never cherry-picking or checking out reference files; no MVP names (the ticket key, the MVP branch, `mvp`/`demo`/`spike`, demo prefixes) in shipped code.
 
 ### Revising after a bail
 
-When the Task carries a `# Bail to spec — <id>` comment whose id no plan version's `resolves bail` names, this run writes the next plan version, starting from that record. Do not re-derive why it stopped. Read the record's `agent_detail`, the verdict and `pending_fixes` files it names, and the branch head, and state the bail's reason in one sentence before any research. Scope research to what the record invalidates. Skip the §1 prior-work search, keep the premise check for the bail's own claim, and re-resolve standards only for rules the bail cites. The §3 debate still runs, over the revised decision and seeded with the record. The revised plan's `/sy:ship` half sets `resolves bail: <bail id>` and `carried fixes`, and keeps the bailed run's branch and PR. Its `PLAN_BASE_SHA` is fresh `origin/<default_branch>`. When the record names a `branch`, its ordered changes are a delta on the record's `head_sha`; when it names none, as for a bail before the branch existed, it is a full plan from `PLAN_BASE_SHA`. When the bail turns out not to need a plan change, the revision still names it in `resolves bail`, and its sign-off says why. Its sign-off summary opens with why the ship bailed and what changed.
+When the Task carries a `# Bail to spec — <id>` comment whose id no plan version's `resolves bail` names, this run writes the next plan version, starting from that record. Do not re-derive why it stopped. Read the record's `agent_detail`, the verdict and `pending_fixes` files it names, and the branch head, and state the bail's reason in one sentence before any research. Scope research to what the record invalidates. Skip the §1 prior-work search, keep the premise check for the bail's own claim, and re-resolve standards only for rules the bail cites. The §3 debate still runs, over the revised decision and seeded with the record. The revised plan sets `resolves_bail` to the bail's id and `carried_fixes` to the finding ids in its parked dispositions, and keeps the bailed run's branch and PR. Its `PLAN_BASE_SHA` is fresh `origin/<default_branch>`. When the record names a `branch`, its ordered changes are a delta on the record's `head_sha`; when it names none, as for a bail before the branch existed, it is a full plan from `PLAN_BASE_SHA`. When the bail turns out not to need a plan change, the revision still names it, and its sign-off says why. Its sign-off summary opens with why the ship bailed and what changed.
 
 ## 3. Resolve standards and deep research
 
@@ -73,7 +73,7 @@ When the Task carries a `# Bail to spec — <id>` comment whose id no plan versi
 - Actively look for breaking cases and evidence against the preferred approach.
 - Once research has settled the approach, ask yourself — in this session, never a delegate — whether, starting from scratch with what research has shown, you would build it the way the draft does. A "no" goes to the user via `AskUserQuestion` with the approach you would take instead, before the debate below.
 - Before the plan reaches sign-off (§7), pressure-test its core design decision with the debate pass `spec.debate` selects: `full` dispatches `sy:debate` per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/debate.md`; `adversary` dispatches one `sy:debater` per the same file; `off` runs none. Choose this pass's effort and the `sy:spec-gate` review's per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/review-effort.md`. A genuine fork is debated here, as soon as the choice is stated in one sentence. The exception is a ticket that changes only text or metadata: recommend the minimum change, and skip the debate unless the person asks for one.
-- Then, once the plan is fully drafted and before it is presented (§7), put the plan itself through the `sy:spec-gate` review, seeding the prompt with both §7 parts as drafted, the resolved standards contract, the activated risk lenses, `debate: off` when no debate ran, the owned shortcuts from the Task's `# MVP reference` comment verbatim when the plan sets `reference`, and the plan's base commit and repo to read against — name the inspected base explicitly (`PLAN_BASE_SHA` and the repo path, or for a delta revision the record's `head_sha` and a checkout at it) and confirm the working tree is at that commit. Triage every finding before presenting anything: a plan defect is fixed in the draft, a real risk you cannot design out becomes a "risks/edge cases" entry, and, when a debate ran, a finding whose fix is "take the rejected alternative" is dropped — the debate settled that, with the user's steer; under `debate: off` it is triaged like any other. Nothing reaches sign-off undispositioned. The checklist and the re-dispatch rule live in `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/spec-gate.md`; cite them, do not restate them.
+- Then, once the plan is fully drafted and before it is presented (§7), run `record_check` on the draft (§7) until it names no fault, and put the plan through the `sy:spec-gate` review, seeding the prompt with the `path` of the comment it composed, the resolved standards contract, the activated risk lenses, `debate: off` when no debate ran, the owned shortcuts from the Task's `# MVP reference` comment verbatim when the plan sets `reference`, and the plan's base commit and repo to read against — name the inspected base explicitly (`PLAN_BASE_SHA` and the repo path, or for a delta revision the record's `head_sha` and a checkout at it) and confirm the working tree is at that commit. Triage every finding before presenting anything: a plan defect is fixed in the draft, a real risk you cannot design out becomes a "risks/edge cases" entry, and, when a debate ran, a finding whose fix is "take the rejected alternative" is dropped — the debate settled that, with the user's steer; under `debate: off` it is triaged like any other. Nothing reaches sign-off undispositioned. The checklist and the re-dispatch rule live in `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/spec-gate.md`; cite them, do not restate them.
 
 Record standards compactly, for example:
 
@@ -86,15 +86,7 @@ Task-specific constraints / risk lenses
 - migration needs rollback evidence
 ```
 
-Convert every activated risk lens into a **verification obligation** — a claim plus named evidence `/sy:ship` must produce and `sy:gate` will verify:
-
-```text
-Verification obligations
-- lens: concurrency; claim: duplicate delivery is idempotent;
-  evidence: deterministic duplicate-delivery test, concurrent-update test
-- lens: migration; claim: old and new versions coexist safely;
-  evidence: expand/contract sequence, compatibility test
-```
+Convert every activated risk lens into a **verification obligation**, one row of the plan's `checks`: a claim plus named evidence `/sy:ship` must produce and `sy:gate` will verify, such as lens: concurrency; claim: duplicate delivery is idempotent; evidence: deterministic duplicate-delivery test, concurrent-update test.
 
 An obligation with no realistic evidence is a plan risk to surface, not a silent drop.
 
@@ -126,7 +118,7 @@ Not every spec ends in a plan. When research, at any point, shows the premise is
 
 Nothing here starts until §3's debate (where required) and spec-gate have run, with every spec-gate finding dispositioned.
 
-The plan has two labeled parts: one for a human reviewer, one for a fresh `/sy:ship` session. Both parts are drafted under `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/context-economy.md`; read it before writing either. The sign-off half is additionally written to the reader `text.reader` names — resolve it and apply `${CLAUDE_PLUGIN_ROOT}/skills/tighten/SKILL.md` § The reader. The `/sy:ship` half is agent-facing, and that setting never reaches it.
+The plan has two labeled parts, one for a human reviewer and one for a fresh `/sy:ship` session, and a record: the fields `record_check {"record": {"kind": "spec"}}` lists. Code writes the heading, the version and each field's line, so neither part repeats them. Both parts are drafted under `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/context-economy.md`; read it before writing either. The sign-off half is additionally written to the reader `text.reader` names — resolve it and apply `${CLAUDE_PLUGIN_ROOT}/skills/tighten/SKILL.md` § The reader. The `/sy:ship` half is agent-facing, and that setting never reaches it.
 
 **For your sign-off** (rationale and judgment calls):
 
@@ -136,32 +128,24 @@ The plan has two labeled parts: one for a human reviewer, one for a fresh `/sy:s
 - unverified assumptions;
 - out of scope — what this plan deliberately excludes, under the fold-in-versus-follow-up policy in `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/scope-discipline.md`.
 
-**For `/sy:ship`** (mechanical and self-contained):
+**For `/sy:ship`** (mechanical and, with the fields, self-contained):
 
 - ordered concrete changes with file anchors/key signatures;
 - existing primitives to reuse;
 - standards authority and task-specific constraints/risk lenses;
-- verification obligations (lens → claim → named evidence);
-- design invariants — the deliberately small load-bearing list `sy:gate` must protect;
-- `standards exceptions: <list, or 'none'>` — each shape the ordered changes mandate that a resolved standards rule would otherwise reject: the rule cited, the shape, and the reason the rule's own exception terms accept, so the gate round rejects a finding that the shape breaks that rule rather than escalating it;
-- `docs requiring updates: <list, or 'none'>`;
-- `visual-debug obligations: <list, or 'none'>`;
-- `pre-gate checkpoint: <channel: 'draft PR' or 'running preview'>, or 'none'` — whether `/sy:ship`'s parent pauses for a human look at the draft PR (or a running local preview) before dispatching GATE, framed as "is this the right thing", never as a correctness review; `/sy:ship` never launches a preview itself. Default when absent is `none`;
-- `reviewer orientation: <one sentence>` — optional: one sentence telling the repository's own reviewer what this ticket is really about, such as that it is a performance change rather than a feature. It reaches `repo-review` appended to that agent's instructions as orientation only, and can never override its return contract, its no-disposition rule, or its five `blocked` returns. Omit the field and nothing is appended;
-- `reference: <branch>@<sha>` — optional, present only for a Task harvested from an `/sy:mvp` reference (§2): the MVP branch and commit the Task ports from by hand;
-- tests and acceptance criteria;
-- plan base: `PLAN_BASE_SHA` of the inspected base;
-- `resolves bail: <bail id>`, written verbatim as that one line, and `carried fixes: <finding ids from the bail's parked dispositions, or 'none'>` — present only on a revision after a bail (§2 Revising after a bail); `/sy:ship` re-enters the bailed run only when the id matches.
+- design invariants — the deliberately small load-bearing list `sy:gate` must protect.
 
-Backtick every identifier, path and URL in the `/sy:ship` half that contains a `_` or a `*`: read back through `plan_file`, a rich-text tracker escapes bare Markdown punctuation, so `some_name` reaches the builder as `some\_name`. Write each `<field>:` line as its own `- ` bullet, and put `/sy:ship <task>` and the ship profile in their own paragraphs, separated by a blank line: such a tracker joins consecutive plain lines into one paragraph.
+Backtick every identifier, path and URL in this half that contains a `_` or a `*`: a rich-text tracker escapes a bare one.
 
-The standards-exceptions, docs-sync, visual-debug, and pre-gate-checkpoint fields are all required and all legitimately answerable with `none`; what counts for each, and what an honest answer looks like, is axes 4–7 of `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/spec-gate.md`. An omitted field is what `sy:spec-gate` flags; a `none` on work that plainly touches a doc or a visual is what it flags harder; a `none` on the pre-gate checkpoint is the plan author's call, and is never second-guessed that way.
+What decides a field:
 
-`reviewer orientation` is the one field collected by asking, and only when there is a reviewer to orient: resolve `skills.reviewer` (per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/config-values.md`) while drafting this half and, when it is non-null, close that drafting step with one `AskUserQuestion` — the sentence you would write / a different sentence / none — per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/user-interaction.md`. When it resolves `null`, neither ask nor write the field. Never fold it into Step 1's sign-off call.
+- `standards exceptions`, `docs requiring updates`, `visual-debug obligations` and `pre-gate checkpoint`: axes 4–7 of `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/spec-gate.md`. Name a checkpoint channel only when a person should judge "is this the right thing" before the review.
+- `checks`: every §3 obligation and every acceptance criterion.
+- `sources`: each room, spike verdict, bail or MVP reference the plan builds on.
+- `reviewer orientation`: one sentence telling the repository's own reviewer what this ticket is really about, such as that it is a performance change rather than a feature. Only when `skills.reviewer` (per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/config-values.md`) resolves non-null, close the drafting of this half with one `AskUserQuestion` — the sentence you would write / a different sentence / none — per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/user-interaction.md`, never folded into Step 1's sign-off call.
+- `profile`: every phase's model, named explicitly, printed as `START <model> / BUILD <model> / GATE <model> / effort <tier>`, such as `START cheap / BUILD standard / GATE standard / effort high`. `/sy:ship` passes each to `agent_model` as that phase's override.
 
-End the `/sy:ship` part with `/sy:ship <task>` and a one-line ship profile that names every phase's model explicitly: `START <model> / BUILD <model> / GATE <model> / effort <tier>`, such as `START cheap / BUILD standard / GATE standard / effort high`. `/sy:ship` passes each stated model, with the profile's effort, to `agent_model` as that phase's override.
-
-Model tier is a quality floor, not a cost lever. Each phase's floor is declared in `config/defaults.json` (`models.agents.<name>.min_model`/`min_effort`; the `GATE` model names the reviewer's tier rather than the lightweight GATE controller's; only a config layer's `min_model` lowers a floor, never a plan) — and a plan may state a higher model for a phase when its own judgment calls for it. A stated model below a phase's floor is clamped up to the floor, never honored downward, by the resolver rather than by anyone remembering to. See `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/model-dispatch.md`. Tune cost through **effort**, which the resolver clamps to the same floors: lower START effort, or raise BUILD effort, only with evidence the work calls for it, and never lower review effort.
+Model tier is a quality floor, not a cost lever. Each phase's floor is declared in `config/defaults.json` (`models.agents.<name>.min_model`/`min_effort`; the `GATE` model names the reviewer's tier rather than the lightweight GATE controller's). A plan may state a higher model for a phase when its own judgment calls for it; the resolver clamps a lower one up to the floor. See `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/model-dispatch.md`. Tune cost through **effort**, which the resolver clamps to the same floors: lower START effort, or raise BUILD effort, only with evidence the work calls for it, and never lower review effort.
 
 ### Step 1 — ask for sign-off on the judgment, not the mechanics
 
@@ -173,27 +157,16 @@ A `request changes` answer revises the draft and returns to this step, rewriting
 
 ### Step 2 — after approval, post the full plan
 
-This step reveals both labeled parts in full. It never writes the Task body, even one this run created. It edits no comment already on the issue either: an earlier plan version stays posted exactly as it was, and the new version corrects it by naming what it supersedes. That additive form is what the retroactive-honesty invariant in `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/write-integrity.md` takes here — an overruled record is corrected on the record that overrules it, never emptied out.
+This step reveals both labeled parts in full. It never writes the Task body, even one this run created. It edits no comment already on the issue either: the new version corrects an earlier one by naming what it supersedes, which is the form the retroactive-honesty invariant in `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/write-integrity.md` takes here — an overruled record is corrected on the record that overrules it, never emptied out.
 
-1. run `/sy:tighten` over the `/sy:ship` half alone; the sign-off half had its own pass at Step 1, before it was presented. The `/sy:tighten` pass over the `/sy:ship` half completes before any tracker mutation.
-
-   Splitting the half across comments is not the remedy for a long one, and is not available: a plan lives in exactly one comment (`${CLAUDE_PLUGIN_ROOT}/skills/tracker/CONTRACT.md`). Tightening is the remedy.
-
-2. append the new comment, carrying both labeled parts above in full. `post-comment`'s split is the plan's own split, so pass them as they are: `human` is this heading block plus **For your sign-off**, `agent_detail` is **For `/sy:ship`** — never one hand-composed body:
-
-```text
-# Execution Plan v<N>
-Supersedes: v<N-1>   # omit for v1
-Approach: spec       # mvp when the Task carries a `# MVP reference` comment
-```
-
-3. verify by rereading that this is the highest plan version on the issue and that no other comment claims it.
-4. through the `tracker` skill, set the Task `ready` and its parent Epic `in-progress`.
+1. run `/sy:tighten` over the `/sy:ship` half alone, its fields included; the sign-off half had its own pass at Step 1, before it was presented. The `/sy:tighten` pass over the `/sy:ship` half completes before any tracker mutation.
+2. append the new comment, carrying both labeled parts above in full: `post-comment` with **For your sign-off** as `human`, **For `/sy:ship`** as `agent_detail`, and the checked `record` with `approved_by` added, the name of the person who answered this session's sign-off question. Leave it out when you do not know the name.
+3. once its answer says `state: checked`, or a plan posted without `record` rereads as the only one at the highest version, set the Task `ready` and its parent Epic `in-progress` through the `tracker` skill. Any other answer says what to do first.
 
 The bar: a fresh session reading the Task and its highest plan version can implement and open the PR without missing design decisions.
 
 ## Recycle
 
 - Boundary: §7 Step 1's sign-off question, once debate and spec-gate have both run, or a pending question.
-- Checkpoint: the run-state (`run_state`: `workflow: spec`, the Resume line as `resume_command`, and `next` on every write), and `plan-draft.md` beside it: both halves of the drafted plan, the pre-pass sign-off half, and the dispositioned findings. Once it exists, rewrite both at every return to Step 1.
+- Checkpoint: the run-state (`run_state`: `workflow: spec`, the Resume line as `resume_command`, and `next` on every write), and `plan-draft.md` beside it: both halves of the drafted plan, its `record`, the pre-pass sign-off half, and the dispositioned findings. Once it exists, rewrite both at every return to Step 1.
 - Resume: `/sy:spec <key>`; once the plan is posted, `/sy:ship <key>`.

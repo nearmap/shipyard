@@ -38,9 +38,9 @@ Re-enter later with `/sy:plan <epic>` to read what shipped since the last checkp
 
 `<task>` is an issue ID — a Jira key like `PROJ-123` or a GitHub issue like `#123`. `/sy:spec` reads the ticket and the code, resolves the repo's engineering standards, pulls representative data when shape matters, and asks you only when research cannot settle a decision. It writes a complete plan — the approach, the strongest rejected alternative (pressure-tested by the same debate, which runs on every plan before sign-off), ordered changes with file anchors, tests, acceptance criteria, a verification obligation for every activated risk lens, the standards exceptions it relies on, and the docs, visual, and pre-gate-checkpoint obligations the change makes necessary — then has a separate `sy:spec-gate` reviewer read that drafted plan for architecture, simplicity, correctness, conformance to the resolved standards, and those last four fields before you ever see it.
 
-You approve the plan before anything is built, and what you are asked to approve is a short prose summary of the judgment calls rather than the full file inventory. On approval the mechanical plan lands on the ticket as the newest execution plan version, stamped with the commit it was planned against; nothing already posted is edited, and an earlier version stays readable as history. That plan comment is the only thing written — the ticket body is left untouched, so a reporter's repro steps or a PM's acceptance notes are never a target of the write, and the prose summary you just approved is not posted back as a second comment restating it. The task moves to `ready`, and the plan ends with a `/sy:ship` kickoff and a ship profile that names each phase's model explicitly (`START <model> / BUILD <model> / GATE <model> / effort <tier>`), so `/sy:ship` passes each phase's model through as an actual override instead of inferring one.
+You approve the plan before anything is built, from a short prose summary of the judgment calls. On approval the mechanical plan lands on the ticket as the newest execution plan version, stamped with the commit it was planned against; nothing already posted is edited, an earlier version stays readable as history, and the ticket body is left untouched. The task moves to `ready`, and the plan ends with a `/sy:ship` kickoff and a ship profile that names each phase's model explicitly (`START <model> / BUILD <model> / GATE <model> / effort <tier>`), which `/sy:ship` uses.
 
-Not every spec ends in a plan. When research shows the premise is already delivered, invalidated, or superseded, spec shelves the task instead: it posts the decisive evidence as a comment and closes the task rather than producing a plan for work that should not ship.
+When research shows the premise is already delivered, invalidated, or superseded, spec shelves the task instead: it posts the evidence as a comment and closes the task.
 
 ## 3. Ship
 
@@ -79,6 +79,8 @@ Merging needs your explicit word. When you authorize it, ship re-verifies the he
 ## What lands on your tracker
 
 Every shipped task leaves a paper trail on its ticket, each record its own comment: a human-readable `# Ship retrospective`, a standalone `# Claude Code usage` JSON log, and a standalone `# Claude Code ship metrics` JSON log.
+
+A plan, and the note a build leaves when it goes back to its spec, end with a small block of data that Shipyard writes and checks, so the next session does not have to guess from the text. You can ignore it, and it approves nothing. If you edit such a comment, your text counts and the data no longer does. If two people save the same version at once, both comments stay: agree on one, then save the next version.
 
 ## Cross-session memory
 

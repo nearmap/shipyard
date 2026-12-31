@@ -598,6 +598,83 @@ async def test_a_credential_that_came_after_the_copy_was_made_is_out_of_the_seco
     assert "hunter2hunter2" not in (await bodies(held, issue))[-1]
 
 
+async def urls(held: StandIn, issue: str) -> list[str]:
+    """The urls of the first person's comments, oldest first."""
+    return [c["url"] for c in (await held.read_comments(issue))["comments"] if c["author"] == "First Person"]
+
+
+@both_flavours
+@pytest.mark.parametrize("record", [spec(4), bail()], ids=["spec", "bail"])
+@pytest.mark.parametrize("secret", ["hunter2hunter2", 'hunt_er"2*x'])
+@pytest.mark.parametrize("how", ["the reply was lost", "it was confirmed", "no read shows it"])
+async def test_a_credential_that_came_after_the_comment_stood_is_named_with_the_comment_that_shows_it(
+    held, monkeypatch, how, secret, record
+):
+    issue = await ticket_at(held, 4)
+    human = f"It opens with {secret} today."
+    if how == "the reply was lost":
+        held.lose_reply()
+        await refused(issue, record, human)
+    else:
+        if how == "no read shows it":
+            held.delay_comment(50)
+        assert "A credential" not in str(await save(issue, record, human))
+    monkeypatch.setenv("SY_TEST_TOKEN", secret)
+
+    for _ in range(2):  # the first answer after a lost reply confirms the save, and the next one comes from that
+        saved = await save(issue, record, human)
+        assert saved["already_saved"] and saved["scrub"]["scrubbed_vars"] == ["SY_TEST_TOKEN"], saved
+        told = saved["warnings"][0]
+        assert told.startswith(f"A credential that `scrub` names stands in {saved['url']}, "), told
+        assert secret not in str(saved)
+    monkeypatch.delenv("SY_TEST_TOKEN")
+    assert "A credential" not in str(await save(issue, record, human))
+
+
+@both_flavours
+@pytest.mark.parametrize("record", [spec(4), bail()], ids=["spec", "bail"])
+async def test_an_earlier_try_that_shows_late_is_the_comment_named_for_its_credential(held, monkeypatch, record):
+    issue = await ticket_at(held, 4)
+    human = "It opens with hunter2hunter2."
+    held.delay_comment(1)
+    held.lose_reply()
+    await refused(issue, record, human)
+    monkeypatch.setenv("SY_TEST_TOKEN", "hunter2hunter2")
+
+    for _ in range(2):
+        told = (await save(issue, record, human))["warnings"][0]
+        early, clean = await urls(held, issue)
+        assert "A credential" in told and f"{early}," in told and f"{clean}," not in told, told
+
+
+@both_flavours
+@pytest.mark.parametrize("record", [spec(4), bail()], ids=["spec", "bail"])
+async def test_each_comment_of_a_save_that_was_posted_twice_is_named_for_its_credential(held, monkeypatch, record):
+    issue = await ticket_at(held, 4)
+    human = "It opens with hunter2hunter2."
+    held.delay_comment(1)
+    held.lose_reply()
+    await refused(issue, record, human)
+    assert (await save(issue, record, human))["state"] == "checked"
+    monkeypatch.setenv("SY_TEST_TOKEN", "hunter2hunter2")
+
+    told = (await save(issue, record, human))["warnings"][0]
+
+    assert len(await urls(held, issue)) == 2 and ", ".join(await urls(held, issue)) in told, told
+
+
+@both_flavours
+async def test_a_comment_that_the_credential_was_taken_out_of_is_not_named_again(held, monkeypatch):
+    issue = await ticket_at(held, 4)
+    human = "It opens with hunter2hunter2."
+    await save(issue, bail(), human)
+    monkeypatch.setenv("SY_TEST_TOKEN", "hunter2hunter2")
+    (mine,) = await ids(held, issue, "First Person")
+    held.edit_comment(issue, mine, (await bodies(held, issue))[-1].replace("hunter2hunter2", "it"))
+
+    assert "A credential" not in str(await save(issue, bail(), human))
+
+
 @both_flavours
 async def test_a_colleagues_comment_with_the_heading_alone_is_not_taken_for_a_lost_save(held):
     issue = await ticket_at(held, 4)

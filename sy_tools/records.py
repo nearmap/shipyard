@@ -546,11 +546,11 @@ class Kind:
 
     def match(self, line: str) -> Mark | None:
         """What `line` says when it is this kind's whole heading, else None."""
-        return self._mark(self.strict.fullmatch(_unescaped(line)))
+        return self._mark(self.strict.fullmatch(_heading(line)))
 
     def opens(self, line: str) -> Mark | None:
         """As `match`, for any heading that only opens like this kind's."""
-        return self._mark(self.loose.match(_unescaped(line)))
+        return self._mark(self.loose.match(_heading(line)))
 
     def _mark(self, found: re.Match[str] | None) -> Mark | None:
         if found is None:
@@ -599,9 +599,14 @@ KINDS: dict[str, Kind] = {
 }
 
 
-def _unescaped(line: str) -> str:
-    """A heading line without the back-slashes a rich-text tracker adds; an escaped `#` stays, as it is no heading."""
-    return re.sub(r"\\([!-/:-@\[-`{-~])", r"\1", line) if line.startswith("#") else line
+def unescaped(text: str) -> str:
+    """`text` without the back-slashes that a rich-text tracker adds."""
+    return re.sub(r"\\([!-/:-@\[-`{-~])", r"\1", text)
+
+
+def _heading(line: str) -> str:
+    # An escaped `#` stays, as it is no heading.
+    return unescaped(line) if line.startswith("#") else line
 
 
 def _first_line(body: str) -> str:

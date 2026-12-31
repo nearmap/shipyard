@@ -1,8 +1,7 @@
 """Saves one checked record as a comment, so that no text is lost, none is posted twice and no clash goes unnamed.
 
-`save` reads the ticket's thread, takes the ticket's lock on this machine, checks what it was given, looks for an
-earlier save whose answer was lost, compares the version, keeps a copy, posts, and judges what then stands. A tracker
-has no lock of its own, so two machines can still save one version at once: that is found and named, never settled.
+A tracker has no lock of its own, so two machines can still save one version at once: that is found and named, never
+settled.
 
 It names no tracker: the adapter is an argument. The caller lends what every comment shares: the scrub, and how two
 halves become one checked body.
@@ -67,10 +66,12 @@ class Request(NamedTuple):
 
     @property
     def digest(self) -> str:
+        """The whole call as a hash: equal only for the same call made again."""
         return hashlib.sha256(json.dumps(self, sort_keys=True, default=str).encode()).hexdigest()
 
     @property
     def kind(self) -> records.Kind | None:
+        """The kind that `record` names, or None when there is no such kind."""
         name = self.record.get("kind")
         return records.KINDS.get(name) if isinstance(name, str) else None
 
@@ -124,12 +125,22 @@ async def save(
         if saved := _saved_before(folder, request.digest):
             found = next((read for read in _records(thread) if read.comment == saved.comment), None)
             if found:
-                return {**_standing(saved.at, found, thread, folder), "already_saved": True}
+                # By its `write` too: `_records` leaves out a second comment of the same save.
+                stands = [
+                    comment
+                    for comment in thread["comments"]
+                    if comment["id"] == saved.comment or (found.write and found.write in str(comment["body"]))
+                ]
+                answer = _standing(saved.at, found, thread, folder)
+                return {**_exposed(answer, stands, thread["issue"], clean), "already_saved": True}
         same = [copy for copy in copies if copy.digest == request.digest]
         kept = next((copy for copy in same if _ours(copy, thread["comments"], adapter)), next(iter(same), None))
         # A post that the tracker confirmed is not sent again, even while no read shows it.
         if kept and (kept.posted or _ours(kept, thread["comments"], adapter)):
-            return {**_judged(kept, thread, adapter, folder), "already_saved": True}
+            # Until a read shows the comment, the copy says what it holds.
+            stands = _ours(kept, thread["comments"], adapter) or [{**(kept.posted or {}), "body": kept.body}]
+            answer = _judged(kept, thread, adapter, folder)
+            return {**_exposed(answer, stands, thread["issue"], clean), "already_saved": True}
         if (kept or saved) and thread["comments_truncated"]:
             raise NotSaved(
                 "Nothing was posted now, but this save was sent before, and the read of the ticket's comments was cut, "
@@ -147,7 +158,10 @@ async def save(
                     f"Nothing was posted: the copy that every save keeps could not be written. {exc}"
                 ) from None
         kept = await _posted(adapter, issue, kept, folder, first=not same)
-        return _judged(kept, await _read_back(adapter, issue, thread["issue"]), adapter, folder)
+        after = await _read_back(adapter, issue, thread["issue"])
+        # An earlier try at this save may show only now, with a text that was not yet cleaned of the credential.
+        stands = _ours(kept, after["comments"], adapter)
+        return _exposed(_judged(kept, after, adapter, folder), stands, thread["issue"], clean)
 
 
 def prepare(request: Request, on: str, clean: Clean) -> Ready:
@@ -480,6 +494,22 @@ def _judged(kept: _Kept, thread: dict[str, Any], adapter: TrackerAdapter, folder
         _Saved(kept.digest, found.comment, at).store(folder)
         kept.path(folder).unlink(missing_ok=True)
     return _standing(at, found, thread, folder, kept)
+
+
+def _exposed(answer: dict[str, Any], stands: list[dict[str, Any]], on: str, clean: Clean) -> dict[str, Any]:
+    """`answer`, with a first warning when a comment of this save shows a credential that `clean` takes out by now."""
+    urls = [
+        comment["url"]
+        for comment in stands
+        if any(clean(text, on) != text for text in (str(comment["body"]), records.unescaped(str(comment["body"]))))
+    ]
+    if not urls:
+        return answer
+    warning = (
+        f"A credential that `scrub` names stands in {', '.join(urls)}, posted before this process knew it. Tell the "
+        "person now to take it out there and to replace it."
+    )
+    return {**answer, "warnings": [warning, *answer.get("warnings", [])]}
 
 
 def _records(thread: dict[str, Any]) -> list[records.Found]:

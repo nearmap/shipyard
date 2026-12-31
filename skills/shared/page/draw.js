@@ -12,12 +12,18 @@
      legend(graph)  what the colours and lines of a graph mean
      opening(id)    sets S.expanded, and what the page itself keeps in S, before an item is drawn open
      parent(id)     the item that gets the focus when a closed one is not in the view
-     ACTIONS        what a click on data-<name> does, besides the names in ACTIONS below
+     ACTIONS        what a click on data-<name> does, besides the names in ACTIONS below: it gets the value and the button
      missing        what is said after an address that names no item
      quiet()        whether a notice stands that no smaller message may replace
+   A page can leave these out:
+     label(id)      what people read for an id, when the id itself is not that. An id has no #: an address and the search drop it
+     refs.key(text) the id that a match of refs.link means, when the text itself is not the id
+     home(item)     the tab of one item, in place of HOME, where the kind does not say it
    A node of a graph is { id, body, width, cls, color, button, expanded }: `cls` is always a text, and `button` the name of
    the action of a click, left out for a node that is no button.
    An edge is { from, to, color, cls }, and has no visible line without `color`.
+   A graph can also have `smallest`, the scale below which its nodes cannot be read, and `expanded`, the ids to show with the
+   open one: `tree` gives them, and a page can add them to `columns`, which else only brings the open one into view.
    index.html has the ids news, message, app, title, sub, search, find, hits, tabs, rail, head, view and panel, and the
    classes top and main, the latter on its one <main>. #panel stands outside <main>, which is inert under an
    open panel on a narrow window. In a graph the ids column-0, column-1 and so on belong to `columns`. */
@@ -50,12 +56,13 @@ function rich(value) {
   for (const match of text.matchAll(new RegExp(`${CODE_OR_LINK.source}|${page.refs.link.source}`, 'g'))) {
     const token = match[0].replace(/[.,;:!?)\]]+$/, '');
     out.push(text.slice(end, match.index), token[0] === '`' ? html`<code>${token.slice(1, -1)}</code>`
-      : token.startsWith('https://') ? html`<a href="${token}" target="_blank" rel="noopener noreferrer">${token}</a>` : refLink(token));
+      : token.startsWith('https://') ? html`<a href="${token}" target="_blank" rel="noopener noreferrer">${token}</a>` : refLink(page.refs.key?.(token) ?? token, token));
     end = match.index + token.length;
   }
   return html`${out}${text.slice(end)}`;
 }
-const refLink = id => item(id) && id !== S.open ? html`<a href="#${id}" data-go="${id}">${id}</a>` : id;
+const label = id => page.label?.(id) ?? id;
+const refLink = (id, shown = label(id)) => item(id) && id !== S.open ? html`<a href="#${id}" data-go="${id}">${shown}</a>` : shown;
 const refLinks = ids => ids.map((id, i) => [i > 0 && ', ', refLink(id)]);
 const prose = value => String(value ?? '').split(/\n{2,}/).filter(Boolean).map(part => html`<p class="prose">${rich(part)}</p>`);
 const bullets = lines => html`<ul>${lines.map(line => html`<li>${rich(line)}</li>`)}</ul>`;
@@ -69,7 +76,7 @@ const byRef = (a, b) => a.id.localeCompare(b.id, 'en', { numeric: true });
 
 const icon = (kind, hollow) => page.GLYPH[kind] && html`<svg class="icon ${hollow && 'hollow'}" style="--k:var(--${kind})" viewBox="0 0 18 18" aria-hidden="true"><g>${new Html(page.GLYPH[kind][0])}</g><path d="${page.GLYPH[kind][1]}"/></svg>`;
 const chip = ([tone, text]) => text && html`<span class="tag ${tone}">${text}</span>`;
-const ref = id => /\d/.test(id) && html`<span class="ref">${id}</span>`;
+const ref = id => /\d/.test(id) && html`<span class="ref">${label(id)}</span>`;
 const heading = x => html`<span class="kind">${icon(x.kind, page.hollow(x))}<span>${ref(x.id)} <b>${x.title}</b></span></span>`;
 const card = (x, note, cls) => html`<button class="card ${cls}" data-go="${x.id}">${icon(x.kind, page.hollow(x))}<span>${ref(x.id)} ${x.title}<small>${note}</small></span></button>`;
 const fold = (key, title, body, open = false) => html`<details class="fold" data-fold="${key}" ${(S.folds[key] ?? open) && new Html('open')}><summary>${title}</summary><div>${body}</div></details>`;
@@ -189,6 +196,7 @@ function moveCamera(glide) {
 }
 
 const SMALLEST = .66, PAD = 16; // below this scale a node cannot be read
+const smallest = () => graph.smallest ?? SMALLEST;
 
 /* The box round some nodes, and the scale at which it fits the viewport. */
 function frame(ids) {
@@ -201,25 +209,25 @@ function frame(ids) {
 /* Shows some nodes, or else everything. Of a drawing too large to read, a tree shows its root with the first,
    or the nearest, node of each part, and columns show as many first ones as can be read. */
 function fit(ids = Object.keys(positions), glide = false, most = 1.1) {
-  if (graph.root && frame(ids).scale < SMALLEST) {
+  if (graph.root && frame(ids).scale < smallest()) {
     const { root, parts } = graph, off = id => Math.abs(positions[id].y + positions[id].h / 2);
     const nearest = parts.map(part => part.reduce((a, b) => off(b) < off(a) ? b : a));
-    ids = [parts.map(part => part[0]), nearest].map(some => [root, ...some]).find(some => frame(some).scale >= SMALLEST);
-    if (!ids) [ids, most] = [[root], SMALLEST];
+    ids = [parts.map(part => part[0]), nearest].map(some => [root, ...some]).find(some => frame(some).scale >= smallest());
+    if (!ids) [ids, most] = [[root], smallest()];
   }
-  const heads = Object.keys(positions).filter(id => id.startsWith('column-')), tooSmall = heads.length > 0 && frame(ids).scale < SMALLEST;
-  if (tooSmall) ids = heads.map(head => ids.filter(id => positions[id].x <= positions[head].x)).findLast((some, i) => !i || frame(some).across >= SMALLEST);
-  const { width, height, left, top, right, bottom, across, scale } = frame(ids), k = Math.min(most, Math.max(SMALLEST, tooSmall ? Math.min(.9, across) : scale));
+  const heads = Object.keys(positions).filter(id => id.startsWith('column-')), tooSmall = heads.length > 0 && frame(ids).scale < smallest();
+  if (tooSmall) ids = heads.map(head => ids.filter(id => positions[id].x <= positions[head].x)).findLast((some, i) => !i || frame(some).across >= smallest());
+  const { width, height, left, top, right, bottom, across, scale } = frame(ids), k = Math.min(most, Math.max(smallest(), tooSmall ? Math.min(.9, across) : scale));
   camera = { k, x: Math.max(PAD - left * k, (width - (left + right) * k) / 2), y: Math.max(PAD - top * k, (height - (top + bottom) * k) / 2) };
   cut = k > frame(Object.keys(positions)).scale * 1.01;
   put($('view').querySelector('.legend'), legend());
   moveCamera(glide);
 }
 
-/* One node of a tree, with as much round it as can still be read: what is expanded and the root. */
+/* One node, with as much round it as can still be read: what is expanded and the root. */
 function fitAround(id) {
-  const near = [id, ...graph.expanded], { root } = graph;
-  fit([[...near, root], [id, root], near, [id]].find(ids => frame(ids).scale >= SMALLEST), true, .9);
+  const near = [id, ...graph.expanded], { root = id } = graph;
+  fit([[...near, root], [id, root], near, [id]].find(ids => frame(ids).scale >= smallest()), true, .9);
 }
 
 function zoom(factor, x, y) {
@@ -296,7 +304,7 @@ function draw(focus) {
   put($('title'), document.title);
   put($('sub'), sub);
   put($('tabs'), page.tabs().map(([id, label, count]) => html`<button data-tab="${id}" aria-current="${S.tab === id}">${label}${count != null && html` <span class="muted">${count}</span>`}</button>`));
-  put($('head'), S.missing ? html`<p class="notice">${S.missing} ${page.missing}</p>` : view.title && html`<h2>${view.title}</h2>${view.tag}${view.text && html`<p>${rich(view.text)}</p>`}`);
+  put($('head'), S.missing ? html`<p class="notice">${label(S.missing)} ${page.missing}</p>` : view.title && html`<h2>${view.title}</h2>${view.tag}${view.text && html`<p>${rich(view.text)}</p>`}`);
   put($('rail'), page.rail());
   put($('panel'), page.panel());
   const drawable = view.graph?.nodes.length > 0;
@@ -335,7 +343,7 @@ function open(id) {
   page.opening(id);
   draw('#panel');
   $('panel').scrollTop = 0;
-  if (positions?.[id] && graph.root) fitAround(id); else reveal(id);
+  if (positions?.[id] && graph.expanded) fitAround(id); else reveal(id);
 }
 
 /* The one way to any item: a link, the go-to box, or a page address that ends in its id. */
@@ -345,7 +353,7 @@ function goTo(id) {
   $('find').value = '';
   $('hits').hidden = true;
   if (S.tab !== 'start' && mainElement(id)) return open(id);
-  S.tab = page.HOME[x.kind];
+  S.tab = page.home?.(x) ?? page.HOME[x.kind];
   S.expanded = null;
   open(id);
 }
@@ -396,7 +404,7 @@ document.addEventListener('click', event => {
   const target = event.target.closest('button,a[data-go]'), actions = { ...ACTIONS, ...page.ACTIONS }, action = target && Object.keys(actions).find(name => name in target.dataset);
   if (!action) return;
   event.preventDefault();
-  if (!dragged) actions[action](target.dataset[action]);
+  if (!dragged) actions[action](target.dataset[action], target);
 });
 document.addEventListener('toggle', event => { if (event.target.dataset.fold) S.folds[event.target.dataset.fold] = event.target.open; }, true);
 

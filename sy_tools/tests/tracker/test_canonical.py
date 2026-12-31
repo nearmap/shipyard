@@ -150,6 +150,7 @@ def test_every_adapter_implements_the_whole_protocol():
     # canonical verbs — `create-child`, `post-log` and `link-pr` are `create_issue`/`post_comment` renamed.
     # `post-log` has its own *tool*; the split it added is above this seam, so no method comes with it.
     # `read_comments` and `as_read` are no verbs and have no tool: core checks its own comments with them.
+    # `is_public` is none either: core asks it who could read a comment.
     assert methods == {
         "create_issue",
         "get_issue",
@@ -169,6 +170,7 @@ def test_every_adapter_implements_the_whole_protocol():
         "attachment_update",
         "read_comments",
         "as_read",
+        "is_public",
     }, f"the Protocol's method set moved: {sorted(methods)}"
     for adapter in (GithubAdapter(), JiraAdapter()):
         assert isinstance(adapter, tracker.TrackerAdapter), f"{type(adapter).__name__} is missing a method"

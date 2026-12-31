@@ -47,8 +47,11 @@ STDERR_LIMIT = 500
 STATUS_FIELD = "Status"
 TYPE_FIELD = "Type"
 ITEM_LIMIT = "10000"
-ISSUE_FIELDS = "number,title,body,url,labels,parent,subIssues,blockedBy,comments"
+ISSUE_FIELDS = "number,title,body,url,labels,parent,subIssues,blockedBy,comments,assignees"
 SUMMARY_FIELDS = "number,title,url,labels,parent"
+
+VISIBILITY = {"PUBLIC": True, "PRIVATE": False, "INTERNAL": False}
+"""Whether each repository visibility GitHub has is public. `INTERNAL` is open to one enterprise's members only."""
 
 MAX_BOARD_READS = 500
 """How many individual `gh issue view` reads one board-filtered search may perform.
@@ -130,6 +133,10 @@ class GithubAdapter:
     def as_read(self, body: str) -> str:
         """`body` itself: this tracker keeps Markdown as it is."""
         return body
+
+    async def is_public(self, issue: str) -> bool | None:
+        """Whether GitHub calls the issue's own repository public; None for any fault or unknown word."""
+        return await to_thread.run_sync(self._sync_is_public, issue)
 
     async def update_issue(self, issue: str, body: str) -> dict:
         """Replace `issue`'s Markdown description with `body`."""
@@ -260,6 +267,7 @@ class GithubAdapter:
             "dependencies_truncated": dependencies_truncated,
             "links": _links(url),
             "comments": comments,
+            "taken_by": _taken_by(data),
         }
 
     def _sync_read_comments(self, issue: str) -> dict:
@@ -269,6 +277,19 @@ class GithubAdapter:
         if not url:
             raise TrackerError(f"gh issue view {issue} returned no issue; treat the read as failed.")
         return {"issue": url, "comments": _comments(data, with_url=True), "comments_truncated": False}
+
+    def _sync_is_public(self, issue: str) -> bool | None:
+        """Read the issue's URL, then the visibility of the repository in it."""
+        try:
+            # Asked for even when `issue` is a URL: only GitHub's answer says where a transferred issue is now.
+            url = str(_view(issue, "url").get("url") or "")
+            # The host stays in: without it `gh` would look for a repository of that name on its default host.
+            repo = re.fullmatch(r"(https://[^/\s]+/[^/\s]+/[^/\s]+)/(?:issues|pull)/\d+", url)
+            if repo is None:
+                return None
+            return VISIBILITY.get(str(_gh_json(["repo", "view", repo.group(1), "--json", "visibility"])["visibility"]))
+        except Exception:  # whatever went wrong, the caller has to take it as "not known"
+            return None
 
     def _sync_update_issue(self, issue: str, body: str) -> dict:
         """Replace the description, taking the URL `gh` prints as the confirmation of the write."""
@@ -348,7 +369,7 @@ class GithubAdapter:
             )
         # Resolved before the write, because `--add-assignee` is a zero-exit no-op on an already-assigned
         # issue: a non-empty assignee list proves someone owns it, not that this account does.
-        target = str(_gh_json(["api", "user"]).get("login") or "")
+        target = _read_login()
         if not target:
             raise TrackerError(
                 "gh reported no login for the authenticated account, so an assignment to '@me' could not "
@@ -1025,6 +1046,34 @@ def _assignee_logins(data: dict) -> list[str]:
     """The logins in a `gh issue view` read of `assignees`."""
     entries = _as_list(data.get("assignees"), "nodes")
     return [login for entry in entries if isinstance(entry, dict) and (login := str(entry.get("login") or ""))]
+
+
+def _read_login() -> str:
+    """The authenticated account's login, or an empty string where `gh` reports none."""
+    return str(_gh_json(["api", "user"]).get("login") or "")
+
+
+@functools.cache
+def _own_login() -> str:
+    """`_read_login`, kept for the life of the process. A failed read is not kept, so the next one asks again."""
+    login = _read_login()
+    if not login:
+        raise TrackerError("gh reported no login for the authenticated account.")
+    return login
+
+
+def _taken_by(data: dict[str, Any]) -> list[str] | None:
+    """The assignees in a `gh issue view` read that are not this account, or None where that is not known."""
+    entries, logins = data.get("assignees"), _assignee_logins(data)
+    if not isinstance(entries, list) or len(logins) != len(entries):
+        return None
+    if not logins:
+        return []
+    try:
+        own = _own_login()
+    except Exception:  # an issue that was read must not be lost because this account could not be
+        return None
+    return [login for login in logins if not _names([login], own)]
 
 
 def _names(logins: list[str], target: str) -> bool:

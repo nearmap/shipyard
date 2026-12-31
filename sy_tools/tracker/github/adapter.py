@@ -80,6 +80,20 @@ The board's item list is eventually consistent, so the first read after a write 
 the card entirely; the bound matters as much as the retry, since an unset field has to stay a failure
 rather than becoming a hang."""
 
+NO_COMMENT_WRITTEN = re.compile(
+    r"HTTP 4(?!08|25|29)\d\d\b"
+    r"|GraphQL: .*\(repository(?:\.[\w.]+)?\)$"
+    r"|GraphQL: (?:Body is too long \([^()]*\)|Resource not accessible by [\w ]+"
+    r"|Unable to create comment because issue is locked\.?"
+    r"|\S+ does not have the correct permissions to execute `AddComment`) \(addComment\)$",
+    re.MULTILINE,
+)
+"""What `gh issue comment` prints first when it is certain that no comment was made.
+
+That command reads the issue and then sends one write. So a 4xx answer to either proves it, and so does any
+GraphQL error on the read, whose path is `repository`. A GraphQL error on the write itself proves it only in
+the wordings listed: "Something went wrong" can follow a comment that was made."""
+
 
 class GithubAdapter:
     """Canonical tracker verbs, mapped onto the `gh` CLI.
@@ -109,6 +123,14 @@ class GithubAdapter:
         if latest_comment_heading:
             read.update(latest_comment(read["comments"][::-1], latest_comment_heading, with_newer))
         return read
+
+    async def read_comments(self, issue: str) -> dict:
+        """The whole thread, oldest first, under the issue's URL. `gh` follows the pages itself."""
+        return await to_thread.run_sync(self._sync_read_comments, issue)
+
+    def as_read(self, body: str) -> str:
+        """`body` itself: this tracker keeps Markdown as it is."""
+        return body
 
     async def update_issue(self, issue: str, body: str) -> dict:
         """Replace `issue`'s Markdown description with `body`."""
@@ -231,6 +253,7 @@ class GithubAdapter:
         comments = _comments(data)
         return {
             **_summary(data, _item_index(owner, number).get(url, {})),
+            "ref": url,
             "body": str(data.get("body") or ""),
             "children": children,
             "children_truncated": children_truncated,
@@ -239,6 +262,14 @@ class GithubAdapter:
             "links": _links(url),
             "comments": comments,
         }
+
+    def _sync_read_comments(self, issue: str) -> dict:
+        """Read the thread alone, without the board, taking the reference from `gh`'s answer."""
+        data = _view(issue, "url,comments")
+        url = str(data.get("url") or "")
+        if not url:
+            raise TrackerError(f"gh issue view {issue} returned no issue; treat the read as failed.")
+        return {"issue": url, "comments": _comments(data, with_url=True), "comments_truncated": False}
 
     def _sync_update_issue(self, issue: str, body: str) -> dict:
         """Replace the description, taking the URL `gh` prints as the confirmation of the write."""
@@ -1002,8 +1033,8 @@ def _names(logins: list[str], target: str) -> bool:
     return target.strip().lower() in (login.strip().lower() for login in logins)
 
 
-def _comments(data: dict[str, Any]) -> list[dict[str, str]]:
-    """`gh`'s comment list, reduced to the four fields the canonical shape carries.
+def _comments(data: dict[str, Any], *, with_url: bool = False) -> list[dict[str, Any]]:
+    """`gh`'s comment list, reduced to the fields the canonical shape carries, with each `url` if asked for.
 
     A shape this cannot read fails the read rather than shortening it — an entry that is not a comment
     object here, and via `_read_list` a `comments` field that is not a list at all — the refusal jira's
@@ -1011,7 +1042,7 @@ def _comments(data: dict[str, Any]) -> list[dict[str, str]]:
     and to `_artifact_gists`, which reads these same comments as the only index of which gist holds which
     artifact. An absent field is honestly no comments.
     """
-    thread: list[dict[str, str]] = []
+    thread: list[dict[str, Any]] = []
     for index, comment in enumerate(_read_list(data, "comments", "this issue's thread")):
         if not isinstance(comment, dict):
             raise TrackerError(
@@ -1019,11 +1050,14 @@ def _comments(data: dict[str, Any]) -> list[dict[str, str]]:
                 "object, so this thread cannot be read whole; it must not come back one comment short of "
                 "what gh returned. Check the installed gh version against the fields this adapter requests."
             )
+        edited = comment.get("includesCreatedEdit")
         thread.append(
             {
                 "id": str(comment.get("id") or ""),
+                **({"url": str(comment.get("url") or "")} if with_url else {}),
                 "author": _login(comment.get("author"), index),
                 "created": str(comment.get("createdAt") or ""),
+                "edited": edited if isinstance(edited, bool) else None,
                 "body": str(comment.get("body") or ""),
             }
         )
@@ -1546,7 +1580,10 @@ def _gh(args: list[str]) -> str:
             "to see what it wants."
         ) from None
     if proc.returncode != 0:
-        raise _GhFailure(f"gh {_shown(args)} failed: {_safe(proc.stderr)}")
+        failure = _GhFailure(f"gh {_shown(args)} failed: {_safe(proc.stderr)}")
+        # Read from stderr alone: the message above also carries the caller's own `--body`.
+        failure.refused = args[:2] == ["issue", "comment"] and bool(NO_COMMENT_WRITTEN.match(proc.stderr.lstrip()))
+        raise failure
     return proc.stdout.strip()
 
 

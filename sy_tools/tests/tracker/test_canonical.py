@@ -145,11 +145,12 @@ def test_every_adapter_implements_the_whole_protocol():
     from sy_tools.tracker.github.adapter import GithubAdapter
     from sy_tools.tracker.jira.adapter import JiraAdapter
 
-    verbs = {v for v in vars(tracker.TrackerAdapter) if not v.startswith("_")}
-    # pinned exactly, not counted: a lower bound let four verbs be dropped. Sixteen methods serve nineteen
+    methods = {v for v in vars(tracker.TrackerAdapter) if not v.startswith("_")}
+    # pinned exactly, not counted: a lower bound let four verbs be dropped. Sixteen of the methods serve nineteen
     # canonical verbs — `create-child`, `post-log` and `link-pr` are `create_issue`/`post_comment` renamed.
     # `post-log` has its own *tool*; the split it added is above this seam, so no method comes with it.
-    assert verbs == {
+    # `read_comments` and `as_read` are no verbs and have no tool: core checks its own comments with them.
+    assert methods == {
         "create_issue",
         "get_issue",
         "update_issue",
@@ -166,9 +167,28 @@ def test_every_adapter_implements_the_whole_protocol():
         "type_convert",
         "attachment_download",
         "attachment_update",
-    }, f"the Protocol's verb set moved: {sorted(verbs)}"
+        "read_comments",
+        "as_read",
+    }, f"the Protocol's method set moved: {sorted(methods)}"
     for adapter in (GithubAdapter(), JiraAdapter()):
-        assert isinstance(adapter, tracker.TrackerAdapter), f"{type(adapter).__name__} is missing a canonical verb"
+        assert isinstance(adapter, tracker.TrackerAdapter), f"{type(adapter).__name__} is missing a method"
+
+
+def test_a_tracker_error_does_not_claim_a_refusal_unless_an_adapter_proves_one():
+    assert tracker.TrackerError("the tracker is down").refused is False
+
+
+def test_neither_adapter_guesses_whether_a_comment_was_edited():
+    """What the tracker does not say comes back as None: `False` would vouch for a text nobody checked."""
+    from sy_tools.tracker.github import adapter as github
+    from sy_tools.tracker.jira import adapter as jira
+
+    at, later = "2026-01-01T00:00:00Z", "2026-01-02T00:00:00Z"
+    on_github = [{"includesCreatedEdit": True}, {"includesCreatedEdit": False}, {}, {"includesCreatedEdit": "no"}]
+    on_jira = [{"created": at, "updated": later}, {"created": at, "updated": at}, {"created": at}, {"updated": at}]
+
+    assert [c["edited"] for c in github._comments({"comments": on_github})] == [True, False, None, None]
+    assert [c["edited"] for c in jira._comments("AM-1", {"comments": on_jira})[0]] == [True, False, None, None]
 
 
 @pytest.mark.parametrize(

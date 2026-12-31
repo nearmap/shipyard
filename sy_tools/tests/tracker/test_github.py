@@ -856,8 +856,9 @@ async def test_get_issue_reports_board_values_relations_labels_and_comments(monk
     assert issue["labels"] == ["shipyard", "bug"], issue["labels"]
     assert issue["links"] == {}, "an issue with no relatesTo and no duplicateOf reports no links"
     assert issue["comments"] == [
-        {"id": "IC_1", "author": "octocat", "created": "2026-07-31T00:00:00Z", "body": "a note"}
+        {"id": "IC_1", "author": "octocat", "created": "2026-07-31T00:00:00Z", "edited": None, "body": "a note"}
     ], issue["comments"]
+    assert (issue["id"], issue["ref"]) == (ISSUE_URL, ISSUE_URL), "the number asked for is not the reference"
     assert issue["body"].startswith("## Context"), "this tracker is native Markdown; nothing may convert the body"
 
 
@@ -2465,6 +2466,107 @@ async def test_update_issue_and_post_comment_report_what_the_write_returned(monk
     assert fake.calls[1][1:] == ["issue", "comment", "7", *REPO_ARGS, "--body", "hello"], fake.calls[1]
     assert updated == {"id": ISSUE_URL, "updated": True, "url": ISSUE_URL}, updated
     assert posted == {"id": ISSUE_URL, "comment_id": "1", "url": COMMENT_URL}, posted
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("asked", ["7", "#7", ISSUE_URL])
+async def test_read_comments_gives_one_reference_for_every_spelling_and_reads_no_board(monkeypatch, board, asked):
+    thread = [
+        {
+            "id": "IC_1",
+            "author": {"login": "octocat"},
+            "createdAt": "2026-07-31T00:00:00Z",
+            "includesCreatedEdit": True,
+            "url": COMMENT_URL,
+            "body": "first",
+        },
+        {"id": "IC_2", "author": None, "createdAt": "2026-07-31T00:00:01Z", "body": None},
+    ]
+    fake = _install(monkeypatch, _json({"url": ISSUE_URL, "comments": thread}))
+
+    read = await adapter.GithubAdapter().read_comments(asked)
+
+    assert [c[1:] for c in fake.calls] == [["issue", "view", asked, *REPO_ARGS, "--json", "url,comments"]]
+    assert read == {
+        "issue": "https://github.com/octocat/repo/issues/7",
+        "comments": [
+            {
+                "id": "IC_1",
+                "url": "https://github.com/octocat/repo/issues/7#issuecomment-1",
+                "author": "octocat",
+                "created": "2026-07-31T00:00:00Z",
+                "edited": True,
+                "body": "first",
+            },
+            {"id": "IC_2", "url": "", "author": "", "created": "2026-07-31T00:00:01Z", "edited": None, "body": ""},
+        ],
+        "comments_truncated": False,
+    }
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "answer",
+    [{"comments": []}, {"url": ISSUE_URL, "comments": "none"}, {"url": ISSUE_URL, "comments": {"nodes": []}}],
+    ids=["no-url", "a-string", "an-unknown-wrapper"],
+)
+async def test_read_comments_fails_on_an_answer_it_cannot_read(monkeypatch, board, answer):
+    _install(monkeypatch, _json(answer))
+    with pytest.raises(TrackerError):
+        await adapter.GithubAdapter().read_comments("7")
+
+
+def test_as_read_is_the_body_itself():
+    body = "# A_b\r\n\n<details>\n\n*x*  \n"
+    assert adapter.GithubAdapter().as_read(body) == body
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("stderr", "refused"),
+    [
+        ("HTTP 401: Bad credentials (https://api.github.com/graphql)\nTry authenticating with:  gh auth login", True),
+        ("HTTP 403: Resource not accessible by integration (https://api.github.com/graphql)", True),
+        (
+            "GraphQL: Could not resolve to an issue or pull request with the number of 7. (repository.issue)\n",
+            True,
+        ),
+        ("GraphQL: Could not resolve to a Repository with the name 'octocat/repo'. (repository)", True),
+        ("GraphQL: Body is too long (maximum is 65536 characters) (addComment)", True),
+        ("GraphQL: Resource not accessible by personal access token (addComment)", True),
+        ("GraphQL: octocat does not have the correct permissions to execute `AddComment` (addComment)", True),
+        ("HTTP 408: Request Timeout (https://api.github.com/graphql)", False),
+        ("HTTP 429: Too Many Requests (https://api.github.com/graphql)", False),
+        ("HTTP 502: Bad Gateway (https://api.github.com/graphql)\nHTTP 404", False),
+        ("GraphQL: Something went wrong while executing your query. (addComment)", False),
+        ("GraphQL: Something went wrong while executing your query.", False),
+        (
+            "GraphQL: Body is too long (maximum is 65536 characters) (addComment), Something went wrong (addComment)",
+            False,
+        ),
+        ('Post "https://api.github.com/graphql": read: connection reset by peer', False),
+        ("", False),
+    ],
+)
+async def test_a_failed_comment_is_a_refusal_only_when_gh_proves_nothing_was_written(
+    monkeypatch, board, stderr, refused
+):
+    """The body quotes a refusal in each case, as a message that shows the command would: only stderr counts."""
+    _install(monkeypatch, (1, "", stderr))
+    with pytest.raises(TrackerError) as failure:
+        await adapter.GithubAdapter().post_comment("7", "HTTP 404: Not Found")
+    assert failure.value.refused is refused
+
+
+@pytest.mark.anyio
+async def test_no_failure_of_an_edit_or_an_unconfirmed_comment_is_a_refusal(monkeypatch, board):
+    """`gh issue edit` sends several writes, so a 4xx may follow one that landed."""
+    _install(monkeypatch, (1, "", "HTTP 404: Not Found (https://api.github.com/graphql)"), (0, "", ""))
+    with pytest.raises(TrackerError) as edited:
+        await adapter.GithubAdapter().add_label("7", "bug")
+    with pytest.raises(TrackerError) as unconfirmed:
+        await adapter.GithubAdapter().post_comment("7", "hello")
+    assert (edited.value.refused, unconfirmed.value.refused) == (False, False)
 
 
 @pytest.mark.anyio

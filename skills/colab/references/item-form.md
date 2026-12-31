@@ -12,7 +12,7 @@ You write one file, `changes.json`, and `room batch` makes the documents from it
 | `fact` | `F12` | `status`: checked, to find. `source`: where it was checked; needed once checked |
 | `axiom` | `A4` | `status`: held, contested |
 | `epic` | `E2` | `serves`: aims. `owner`: one person; none while it is pencilled. `result`: the one thing a person can check. `rests_on`: answers. `next`: a step. `status`: none, building, done. `tracker`: its link there |
-| `step` | `E2b` | `order`: a number. `goal`. `done_when`. `needs`: steps, of another epic too: this orders the road. `rests_on`: answers |
+| `step` | `E2b` | `order`: a number. `goal`. `done_when`. `needs`: steps, of another epic too, and facts `to find` that hold it: this orders the road. `rests_on`: answers |
 | `word` | `W5` | none; `text` is its meaning |
 | `later` | `L1` | `serves`: aims. `rests_on`: answers |
 

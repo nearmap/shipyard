@@ -184,7 +184,7 @@ const VIEWS = {
     if (finished) cols.unshift({ title: 'Before', width: 100, nodes: [{ id: 'list-done', button: 'list', width: 100, body: html`<b>${finished} done</b>`, cls: 'done', color: 'var(--ok)' }] });
     const near = t ? [...[...blockers(t), ...blocks(t)].map(other => other.id), ...lines.filter(e => [e.from, e.to].includes(t.id)).map(e => e.from === t.id ? e.to : e.from)] : [];
     const most = Math.max(...cols.map(col => col.nodes.length)), rows = Math.min(56, Math.max(12, (innerHeight - 200 - most * 150) / most)); // few tasks stand apart, many close together
-    return { title, text: 'A line goes from a task to what waits for it. Choose a task to read it.', graph: { ...columns(cols, lines, 42, rows), smallest: READABLE, expanded: near, whole: true } };
+    return { title, text: 'A line goes from a task to what waits. It fades if one is not shown.', graph: { ...columns(cols, lines, 42, rows), smallest: READABLE, expanded: near, whole: true } };
   },
   tasks() {
     const list = found => html`<div class="list">${nodes(found)}</div>`, part = (id, title, found) => found.length > 0 && section(html`${title} <span class="muted">${found.length}</span>`, list(found), id);
@@ -272,6 +272,7 @@ const title = ({ id, title: name }) => `${id} ${name}: plan`;
 Object.assign(page, {
   VIEWS, ACTIONS, GLYPH, items: () => items, label: nameOf, missing: 'is not in this plan.',
   refs: { get link() { return idPattern; }, address: /./, key, plain: text => html`<span class="whole">${text}</span>` },
+  keepsPlace: true,
   home: t => done(t) || t.kind === 'outside' && !drawnOutside().includes(t) ? 'tasks' : 'map',
   tabs: () => [['start', 'Start here'], ['map', 'Map'], ['tasks', 'Tasks', tasks.length]],
   hollow: pencilled, parent: id => id, legend, panel, rail: () => '', quiet: () => false,

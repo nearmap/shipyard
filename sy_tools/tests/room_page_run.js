@@ -3,18 +3,20 @@
    as JSON on stdin. As in a browser, a script that is broken does not stop the next one; the last one has to run.
    A step: ['go', address], ['store', store, cached], ['focus', region, name, value, nth], ['click', region, name, value, nth],
    ['wait', milliseconds], ['press', key], ['type', text], which fills in the search box, or ['fail']. On a map also
-   ['node', id], which gives a node the focus as Tab does, ['sign', side], a sign pressed by keyboard, ['drag', x, y] and
-   ['resize', width, height].
+   ['node', id], which gives a node the focus as Tab does, ['sign', side], a sign pressed by keyboard, ['drag', x, y],
+   ['fit'] and ['resize', width, height].
    `clipboard` is 'takes', 'refuses', or left out for a browser that has none.
    It prints a list: what the page holds once it is open, then after each step. The window is as wide as a phone, where the
-   page draws lists. With `size`, [width, height], it is a wide one with a map of that size: a node is 100 high, or what
-   `heights` says of its id. It has no places on the screen (getBoundingClientRect): there a map can still be in motion.
+   page draws lists. With `size`, [width, height], it is a window of that size, with a map as large as itself when it is
+   wide: a node is 100 high, or what `heights` says of its id, and a filled legend takes `legend` from the map. `camera` is
+   where the map stands, and `scrolled` the card that a list last scrolled to. It has no places on the screen (getBoundingClientRect): there a map can still be in motion.
    The styles are not run. */
 'use strict';
 const fs = require('fs'), vm = require('vm');
 
-let { store, cached = false, steps, clipboard, size, heights = {} } = JSON.parse(fs.readFileSync(0, 'utf8')), hash = '', now = 0;
+let { store, cached = false, steps, clipboard, size, heights = {}, legend = 0 } = JSON.parse(fs.readFileSync(0, 'utf8')), hash = '', now = 0;
 const byId = {}, listeners = {}, timers = [], follows = [], copied = [], selected = [];
+let scrolled = null, focused; // the card that was last scrolled into view, and what was given the focus
 
 class Element {
   constructor(id, more) { Object.assign(this, { id, hidden: false, isConnected: true, dataset: {}, children: [], className: '', textContent: '', markup: '', controls: {}, listeners: {} }, more); }
@@ -23,27 +25,42 @@ class Element {
   /* The controls with one data attribute, as many as the markup holds. */
   all(data) {
     const [, name, value] = /^data-(\w+)="(.*)"$/.exec(data);
-    return this.controls[data] ||= this.markup.split(data).slice(1).map((_, nth) => new Element('', { nth, dataset: { [name]: value }, parentElement: { closest: () => this }, previousElementSibling: `beside ${data}` }));
+    return this.controls[data] ||= this.markup.split(data).slice(1).map((_, nth) => new Control('', { nth, dataset: { [name]: value }, parentElement: { closest: () => this }, previousElementSibling: `beside ${data}` }));
   }
   focus() { document.activeElement = this; }
   matches() { return false; }
   closest() { return null; }
-  contains(other) { return other === this || Object.values(this.controls).flat().includes(other); }
+  contains(other) { return other === this || this.id === 'search' && other === byId.find || Object.values(this.controls).flat().includes(other); }
   querySelector() { return null; }
   addEventListener(type, run) { this.listeners[type] = run; }
   scrollIntoView() {}
+}
+
+/* A control in a part of the page. In a list a card is a node, as on the map. */
+class Control extends Element {
+  focus() { super.focus(); if (this.parentElement.closest() === byId.view) byId.view.listeners.focusin({ target: this }); }
+  closest(selector) { return selector === '.node' && this.dataset.open ? this : null; }
+  matches(selector) { return selector === ':focus-visible'; }
+  scrollIntoView() { scrolled = this.dataset.open; }
 }
 
 /* What the map draws on: the nodes in their order, the signs and the lines. */
 class Box extends Element {
   constructor(tag = 'div') { super('', { localName: tag, nodes: [], parts: {}, classes: new Set(), style: { setProperty() {} }, parentElement: { closest: () => byId.view } }); }
   get clientWidth() { return size?.[0]; }
-  get clientHeight() { return size?.[1]; }
+  get clientHeight() { return size?.[1] - (byId.view.parts['.legend']?.markup ? legend : 0); }
   get className() { return [...(this.classes || [])].join(' '); }
   set className(text) { this.classes = new Set(text.split(' ').filter(Boolean)); }
   get classList() { const { classes } = this; return { add: name => classes.add(name), remove: name => classes.delete(name), toggle: (name, on) => { if (on) classes.add(name); else classes.delete(name); } }; }
   get offsetWidth() { return 180; }
   get offsetHeight() { return this.classes.has('column') ? 20 : heights[this.dataset.id] || 100; }
+  get innerHTML() { return super.innerHTML; }
+  set innerHTML(text) {
+    this.nodes.forEach(node => { node.isConnected = false; });
+    Object.values(this.parts).forEach(part => { part.innerHTML = ''; });
+    this.parts = {};
+    super.innerHTML = text;
+  }
   append(node) { this.nodes.push(node); }
   appendChild(node) { return this.parts[`.${node.className}`] = node; }
   focus() { super.focus(); byId.view.listeners.focusin({ target: this }); }
@@ -51,10 +68,12 @@ class Box extends Element {
   matches(selector) { return selector === '.cut' ? this.classes.has('cut') : selector === ':focus-visible'; }
   setPointerCapture() {}
   /* The lines, as the markup of .edges holds them. */
-  get lines() { return this.drawn === this.markup ? this.paths : (this.drawn = this.markup, this.paths = [...this.markup.matchAll(/<path data-from="([^"]*)" data-to="([^"]*)"/g)].map(([, from, to]) => Object.assign(new Box('path'), { dataset: { from, to } }))); }
+  get lines() { return this.drawn === this.markup ? this.paths : (this.drawn = this.markup, this.paths = [...this.markup.matchAll(/<path data-from="([^"]*)" data-to="([^"]*)"(?: data-end="(\w+)")?.*? d="([^"]*)"/g)].map(([, from, to, end, d]) => Object.assign(new Box('path'), { d, dataset: { from, to, end } }))); }
   querySelectorAll(selector) { return selector === '.node' ? this.nodes : selector === '.edges path' ? this.querySelector('.edges').lines : []; }
   querySelector(selector) {
     if (selector === '.signs') return this.parts[selector] || null;
+    if (this.id === 'view' && selector.startsWith('[data-id=')) return document.querySelector(selector.replaceAll('[', '#view ['));
+    if (selector === '.viewport' && !this.markup.includes('class="viewport"')) return null;
     const side = /^(?:button|\[data-further="(\w+)"\])$/.exec(selector); // of the signs
     return !side ? this.parts[selector] ||= new Box() : this.all(`data-further="${side[1] || /data-further="(\w+)"/.exec(this.markup)?.[1]}"`)[0] || null;
   }
@@ -62,14 +81,16 @@ class Box extends Element {
 
 const listen = (type, run) => { (listeners[type] ||= []).push(run); };
 const document = {
-  body: new Element('body'), activeElement: null, addEventListener: listen,
+  body: new Element('body'), get activeElement() { return focused.isConnected ? focused : this.body; }, set activeElement(element) { focused = element; },
+  addEventListener: listen,
   createElement: tag => new Box(tag),
   getElementById: id => byId[id] ||= id === 'view' && size ? Object.assign(new Box(), { id }) : new Element(id),
   querySelectorAll(selector) {
-    if (selector === '#panel') return [this.getElementById('panel')];
+    if (/^#(panel|find)$/.test(selector)) return [this.getElementById(selector.slice(1))];
+    if (selector === '#tabs [aria-current=true]') return this.querySelectorAll(`#tabs [data-tab="${/data-tab="(\w+)" aria-current="true"/.exec(byId.tabs.markup)[1]}"]`);
     const map = byId.view?.parts?.['.world'], node = map && /^#view .*\[data-(?:open|id)="([^"]*)"\]/.exec(selector);
     if (node) return map.nodes.filter(one => one.dataset.id === node[1]);
-    const [, id, data] = /^#(\w+) \[(data-.*)\]$/.exec(selector) || []; return id ? this.getElementById(id).all(data) : [];
+    return selector.split(',').flatMap(one => { const [, id, data] = /^#(\w+) \[(data-.*)\]$/.exec(one) || []; return id ? this.getElementById(id).all(data) : []; });
   },
   querySelector(selector) { return this.querySelectorAll(selector)[0] || null; },
 };
@@ -112,7 +133,8 @@ const STEPS = {
   },
   resize(...wanted) { size = wanted; [page.innerWidth, page.innerHeight] = size; listeners.resize.forEach(run => run()); wait(200); },
   press(key) { listeners.keydown.forEach(run => run({ key, target: byId.view, preventDefault() {} })); },
-  type(text) { byId.find.value = text; byId.find.listeners.input(); },
+  type(text) { byId.find.focus(); byId.find.value = text; byId.find.listeners.input(); },
+  fit() { listeners.click.forEach(run => run({ target: { closest: () => ({ dataset: { fit: '' } }) }, preventDefault() {} })); },
   fail() { follows.forEach(({ failed }) => failed({ code: 'revoked' })); },
 };
 
@@ -126,10 +148,13 @@ const seen = () => ({
   ...Object.fromEntries(['message', 'title', 'sub', 'head', 'view', 'panel', 'hits'].map(id => [id, byId[id]?.innerHTML || ''])),
   news: byId.news?.textContent || '', notice: byId.news?.className === 'notice', focus: document.activeElement.nth ?? null,
   copied: [...copied], selected: [...selected],
-  ...size && { shown: byId.view.parts['.world']?.nodes.filter(inView).map(node => node.dataset.id), signs: signs()?.innerHTML,
-    on: document.activeElement.isConnected ? document.activeElement.dataset.id || document.activeElement.dataset.further || document.activeElement.id : null,
-    lines: byId.view.parts['.world']?.querySelectorAll('.edges path').filter(line => !line.matches('.cut')).map(line => [line.dataset.from, line.dataset.to]) },
+  ...size && { shown: (byId.view.parts['.world']?.nodes || []).filter(inView).map(node => node.dataset.id), signs: signs()?.innerHTML,
+    on: document.activeElement.isConnected ? document.activeElement.dataset.id || document.activeElement.dataset.open || document.activeElement.dataset.further || document.activeElement.dataset.tab || document.activeElement.id : null,
+    camera: byId.view.parts['.world']?.style.transform, scrolled,
+    lines: drawnLines().filter(line => !line.dataset.end).map(ends), pieces: drawnLines().filter(line => line.dataset.end).map(line => [...ends(line), line.dataset.end, line.d]) },
 });
+const ends = ({ dataset }) => [dataset.from, dataset.to];
+const drawnLines = () => byId.view.parts['.world']?.querySelectorAll('.edges path').filter(line => !line.matches('.cut')) || [];
 
 const page = {
   document, innerWidth: size?.[0] ?? 400, innerHeight: size?.[1], CSS: { escape: String }, setTimeout: setTimer, clearTimeout: clearTimer, setInterval() {}, addEventListener: listen, scrollTo() {},

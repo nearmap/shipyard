@@ -579,6 +579,8 @@ def test_the_open_task_keeps_its_place_when_the_window_changes(run) -> None:
     column = row(*(f"LEND-{number}" for number in range(2, 12)))
     steps = [("go", "map"), ("go", "LEND-6"), ("resize", 1000, 300)]
     assert "LEND-6" in run(column, *steps, size=[1000, 700])[-1]["shown"]
+    dragged, after = run(column, *steps[:2], ("drag", 0, 100), steps[2], size=[1000, 700])[-2:]
+    assert tasks_on(dragged)[0] != "LEND-6" and "LEND-6" in after["shown"]
 
 
 @pytest.mark.parametrize("end", [("press", "Escape"), ("go", "map")])
@@ -598,11 +600,149 @@ def test_a_task_that_has_the_focus_in_the_list_is_seen_on_the_map(run) -> None:
     assert seen["on"] == "LEND-11" and "LEND-11" in seen["shown"]
 
 
-def test_no_line_ends_at_a_card_that_is_not_shown(run, files) -> None:
-    fitted, dragged = run(chain(), ("go", "map"), ("drag", -40, 0), size=[1000, 700])[1:]
-    assert fitted["lines"] == [list(pair) for pair in pairwise(tasks_on(fitted))]
-    assert len(dragged["lines"]) == 9
+WIDE, PHONE = [1000, 700], [700, 1000]
+TO_LIST = ("resize", *PHONE)
+IN_LIST = ("click", "view", "open", "LEND-8")
+WROTE = {  # each way in which a reader makes a place, and its anchor when it has one
+    "tab": ([], None),
+    "focus": ([("node", "LEND-8")], "LEND-8"),
+    "open": ([("go", "LEND-8")], "LEND-8"),
+    "open and close": ([("go", "LEND-8"), ("press", "Escape")], "LEND-8"),
+    "open and Back": ([("go", "LEND-8"), ("go", "map")], "LEND-8"),
+    "sign": ([("sign", "right")], None),
+    "sign beside a panel": ([("go", "LEND-3"), ("sign", "right")], None),
+    "sign after a focus": ([("node", "LEND-2"), ("sign", "right")], None),
+    "drag": ([("drag", -900, 0)], None),
+    "focus in the list": ([TO_LIST, ("focus", "view", "open", "LEND-8", 0)], "LEND-8"),
+    "open in the list": ([TO_LIST, IN_LIST], "LEND-8"),
+    "open and close in the list": ([TO_LIST, IN_LIST, ("press", "Escape")], "LEND-8"),
+    "open and Back in the list": ([TO_LIST, IN_LIST, ("go", "map")], "LEND-8"),
+    "on through the panel in the list": (
+        [TO_LIST, ("click", "view", "open", "LEND-5"), ("click", "panel", "go", "LEND-6"), ("press", "Escape")],
+        "LEND-6",
+    ),
+}
+
+
+@pytest.mark.parametrize(("moves", "anchor"), WROTE.values(), ids=WROTE)
+def test_only_the_reader_changes_the_place(run, moves: list[tuple], anchor: str | None) -> None:
+    sizes = [[1000, 690], [880, 700], PHONE, [390, 800], WIDE, PHONE]
+    seen = run(chain(), ("go", "map"), *moves, *[("resize", *size) for size in sizes], size=WIDE)
+    start, lower, narrower, phone, _, back, again = seen[-7:]
+    first = start if tasks_on(start) else lower
+    assert all({anchor} if anchor else {*tasks_on(first)} & {*tasks_on(at)} for at in (lower, narrower, back))
+    assert not anchor or all(anchor in at["shown"] for at in (first, lower, narrower, back))
+    assert not anchor or phone["scrolled"] == again["scrolled"] == anchor
+    assert not anchor or {at["on"] for at in (start, lower, narrower, phone, back, again)} == {start["on"]}
+    assert ("drag", -900, 0) in moves or start is not first or tasks_on(back) == tasks_on(start)
+
+
+def test_an_open_task_that_a_sign_has_hidden_does_not_come_back(run) -> None:
+    column = row(*(f"LEND-{number}" for number in range(2, 14)))
+    steps = [("go", "map"), ("go", "LEND-6"), ("sign", "below"), ("resize", 1000, 380)]
+    on, after = run(column, *steps, size=[1000, 400])[-2:]  # an edge of its card still stands under the sign
+    assert tasks_on(on) == tasks_on(after) == ["LEND-8", "LEND-9"]
+
+
+@pytest.mark.parametrize("back", [[("fit",)], [("go", "tasks"), ("go", "map")]])
+def test_the_whole_map_and_a_tab_are_a_new_place(run, back: list[tuple]) -> None:
+    steps = [("drag", -900, 0), *back, ("resize", 1000, 690), ("resize", 1000, 700)]
+    first, *_, last = run(chain(), ("go", "map"), *steps, size=WIDE)[1:]
+    assert tasks_on(last) == tasks_on(first)
+
+
+def test_a_task_found_by_the_search_is_the_place_once_it_is_closed(run) -> None:
+    found = [("type", "LEND-3"), ("click", "hits", "go", "LEND-3")]
+    steps = [*found, ("sign", "right"), ("press", "Escape"), ("resize", 880, 700)]
+    on, closed, after = run(chain(), ("go", "map"), *steps, size=WIDE)[-3:]
+    assert closed["on"] == after["on"] == "find" and "LEND-3" not in on["shown"]
+    assert "LEND-3" in closed["shown"] and "LEND-3" in after["shown"]
+
+
+def test_a_heading_over_hidden_tasks_is_not_the_anchor(run) -> None:
+    plan = chain()
+    plan["tasks"] += [task(f"LEND-{number}", "Mow", "backlog", needs=["LEND-6"]) for number in range(20, 32)]
+    before, after = run(plan, ("go", "map"), ("resize", 900, 700), size=[1100, 700])[-2:]
+    assert "column-0" in before["shown"] and "LEND-2" not in before["shown"]
+    assert {*tasks_on(before)} & {*tasks_on(after)}
+
+
+def test_a_card_that_has_the_focus_is_in_view_on_the_next_tab(run) -> None:
+    seen = run(chain(), ("go", "map"), ("node", "LEND-11"), ("go", "tasks"), size=WIDE)[-1]
+    assert seen["on"] == seen["scrolled"] == "LEND-11"
+
+
+def test_the_card_that_a_sign_gave_the_focus_is_the_place_and_not_the_open_one(run) -> None:
+    column = row(*(f"LEND-{number}" for number in range(2, 14)))
+    steps = [("go", "map"), ("go", "LEND-9"), ("sign", "below"), ("resize", 1000, 300)]
+    on, after = run(column, *steps, size=[1000, 700])[-2:]
+    assert on["on"] == "LEND-8" and "LEND-9" in on["shown"]  # the sign has nothing more to go on to
+    assert after["on"] == "LEND-8" and "LEND-8" in after["shown"]
+
+
+def test_an_edge_of_a_task_is_the_place_before_a_heading_that_is_whole(run) -> None:
+    plan = chain()
+    plan["tasks"] += [task(f"LEND-{number}", "Mow", "backlog", needs=["LEND-6"]) for number in range(20, 32)]
+    before, after = run(plan, ("go", "map"), ("drag", 0, 620), ("resize", 860, 700), size=[1100, 700])[-2:]
+    assert "column-0" in before["shown"] and tasks_on(before) == ["LEND-7"]
+    assert "LEND-7" in after["shown"]
+
+
+@pytest.mark.parametrize(("steps", "on"), [([], "LEND-6"), ([("go", "LEND-4")], "panel")])
+def test_a_sign_with_the_focus_gives_it_on_when_the_window_becomes_a_list(run, steps: list[tuple], on: str) -> None:
+    seen = run(chain(), ("go", "map"), *steps, ("sign", "right"), TO_LIST, size=[860, 700])
+    assert seen[-2]["on"] == "right" and seen[-1]["on"] == on
+
+
+def test_the_tab_has_the_focus_when_no_task_can_and_a_reader_without_it_gets_none(run) -> None:
+    away = [("drag", -5000, 0), ("focus", "view", "zoom", "1.2", 0)]
+    assert run(chain(), ("go", "map"), *away, TO_LIST, size=WIDE)[-1]["on"] == "map"
+    assert run(chain(), ("go", "map"), TO_LIST, size=WIDE)[-1]["on"] == "body"
+
+
+def test_a_list_is_scrolled_only_when_the_window_goes_over_the_width_of_a_phone(run) -> None:
+    sizes = [[690, 1000], [690, 940], WIDE, [990, 700], PHONE]
+    steps = [("focus", "view", "open", "LEND-8", 0), *[("resize", *size) for size in sizes]]
+    seen = run(chain(), ("go", "tasks"), *steps, size=PHONE)[2:]
+    assert [at["scrolled"] for at in seen] == [None, None, None, "LEND-8", "LEND-8", "LEND-8"]
+    assert {at["on"] for at in seen} == {"LEND-8"}
+
+
+@pytest.mark.parametrize("tab", ["map", "tasks"])
+@pytest.mark.parametrize("end", ["Escape", "Back"])
+def test_a_task_closed_in_a_list_has_the_focus_there(run, tab: str, end: str) -> None:
+    close = ("press", "Escape") if end == "Escape" else ("go", tab)
+    on = ("click", "panel", "go", "LEND-9")
+    first = ("focus", "view", "open", "LEND-8", 0)
+    seen = run(chain(), ("go", tab), first, IN_LIST, on, close, size=PHONE)[-1]
+    assert (seen["panel"], seen["on"], seen["scrolled"]) == ("", "LEND-9", "LEND-9")
+
+
+def test_a_line_to_a_card_that_is_not_shown_is_a_short_piece(run, files) -> None:
+    fitted, on, dragged = run(chain(), ("go", "map"), ("sign", "right"), ("drag", -40, 0), size=[1000, 700])[1:]
+    refs = [f"LEND-{number}" for number in range(2, 12)]
+    for seen in (fitted, on):
+        shown = tasks_on(seen)
+        assert seen["lines"] == [list(pair) for pair in pairwise(shown)]
+        before, after = refs[: refs.index(shown[0])], refs[refs.index(shown[-1]) + 1 :]
+        into = [(before[-1], shown[0], "to")] if before else []
+        out = [(shown[-1], after[0], "from")] if after else []
+        assert {(*piece[:3],) for piece in seen["pieces"]} == {*into, *out} != set()
+    assert (len(dragged["lines"]), dragged["pieces"]) == (9, [])
     assert ".world :is(.node,.edges path).cut{opacity:0" in files["app.css"]
+
+
+def test_a_short_piece_goes_from_the_side_of_its_card_into_the_gap(run) -> None:
+    first, on = run(chain(), ("go", "map"), ("sign", "right"), size=[860, 700])[1:]
+    into = [piece[3] for piece in on["pieces"] if piece[2] == "to"]
+    # A card is 180 wide and 100 high, and a column begins each 222: LEND-5 stands in the fourth, LEND-6 in the fifth.
+    assert [piece[3] for piece in first["pieces"]] == [f"M846,50h{long}" for long in (20, 15, 10)]
+    assert into == [f"M888,50h-{long}" for long in (20, 15, 10)]
+
+
+def test_the_map_is_fitted_to_what_its_legend_leaves(run) -> None:
+    first, _, again = run(chain(), ("go", "map"), TO_LIST, ("resize", *WIDE), size=WIDE, legend=60)[1:]
+    assert first["camera"] == again["camera"]
 
 
 def test_the_browser_does_not_scroll_the_map_under_its_own_place(files) -> None:

@@ -1,0 +1,16 @@
+{
+ "epic": {"id": "#12", "title": "A faster search box", "url": "https://code.example.com/shop/issues/12", "goal": "Search answers while you type."},
+ "checkpoint": 1,
+ "date": "2026-12-31",
+ "by": "Ana",
+ "page": {"url": "https://pages.example.com/search", "by": "Ana", "updated": true},
+ "changed": [
+  "This is the first plan."
+ ],
+ "tasks": [
+  {"id": "#13", "title": "Measure the search we have", "url": "https://code.example.com/shop/issues/13", "state": "ready-to-spec", "outcome": "We know how long each step of a search takes.", "next": "/sy:doit #13"},
+  {"id": "#14", "title": "Keep the index in memory", "url": "https://code.example.com/shop/issues/14", "state": "backlog", "needs": ["#13"], "outcome": "A search takes less than 100 ms."},
+  {"id": "#15", "title": "Show results while typing", "url": "https://code.example.com/shop/issues/15", "state": "backlog", "needs": ["#14"], "outcome": "Results change with each letter, with no flicker."}
+ ],
+ "critical": ["#13", "#14", "#15"]
+}

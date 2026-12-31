@@ -83,16 +83,17 @@ Ask the tracker and its identifiers up front (see step 2 below). Once the plugin
 5. Name a session and start the loop: `claude -n "plan <objective>" "/sy:plan <objective>"`.
 6. Answer `/sy:plan`'s interview questions; it writes the roadmap to one Epic.
 7. Per task: `/sy:spec <task>` (review and approve the plan it proposes), then `/sy:ship <task>` (builds, gets CI green, gets gated).
-8. When ship reports head/CI-green/reviewed convergence, authorize the merge explicitly — Shipyard never does this on its own.
+8. When ship reports head/CI-green/reviewed convergence, authorize the merge explicitly.
 
 ## Diagnosis recipes
 
-Once the plugin is loaded, a question about Shipyard itself — not the recipes below, but anything else, like "what setting controls the gate model" — is `/sy:help <question>`, not a guess from memory: it reads `docs/configuration.md`, this guide, and the relevant skill/agent files, and cites its source.
+Once the plugin is loaded, a question about Shipyard itself — not the recipes below, but anything else, like "what setting controls the gate model" — is `/sy:help <question>`, not a guess from memory.
 
 - A command that needs the tracker stops immediately with a named `## Action needed` block, before doing any real work: that's the tracker preflight — config is missing or present-but-dead (revoked token, login never done, wrong project key). The message names the exact gap; the fix is usually re-running `/sy:init-repo`, or (for a teammate joining an already-configured repo) just exporting their own personal credential in the environment.
 - `/sy:colab` stops and names a missing tool: the session has no artifact tools. They come with a claude.ai login, not an API key or a third-party provider, and `/mcp` lists them. Have the user `/login`, then start a new session. A room that will not open is private or gone, and one that refuses a write needs the **Editor** role: ask whoever sent the link.
 - `/sy:colab` asks for approval on every write: in `/permissions`, allow the artifact server's `db_write_files` tool (`mcp__<server>__db_write_files`), and `db_list` and the `room` command if they ask too. That covers every artifact the user can edit, and an organization's `ask` setting still wins.
 - A room write is refused as out of date: nothing to do; the agent reads again.
+- `/sy:plan` made no page, or its page shows an earlier plan: the plan in the tracker is whole. A page needs `pixi` and the artifact tools (as `/sy:colab` above). Only the person who made it can update it, with `/sy:plan <epic>`.
 - `/sy:ship` refuses to build: the plan's base commit has drifted from `default_branch` — re-run `/sy:spec` to refresh it.
 - The reviewer seems to be running the wrong model: check `CLAUDE_CODE_SUBAGENT_MODEL` isn't set — it outranks the per-invocation model parameter when `CLAUDE_CODE_SUBAGENT_MODEL_FORCE=1`, and silently reroutes every agent off whatever the resolver decided. `validate_config` and `./install.sh` both fail on it. Otherwise call `agent_model {"name": "gate"}`, which reports the resolved model, what config asked for, and whether a floor clamped it.
 - A tracker verb is missing or behaves oddly: it belongs in `skills/tracker/<name>/ADAPTER.md` — never in a core skill or agent.
@@ -103,7 +104,7 @@ Once the plugin is loaded, a question about Shipyard itself — not the recipes 
 - A language server is the repository's own Claude Code configuration (`lspServers`), never a Shipyard setting — asked how to make Shipyard use one, point at that declaration, not at a config key.
 - So is an MCP server: agents inherit every server in the session, and there is no Shipyard key to add one.
 - Don't invent config key names, column values, or tracker fields — the authoritative list is `docs/configuration.md`; read it rather than guessing, or call `get_config {}` to see what this repo actually resolves.
-- Never suggest merging on the user's behalf or imply a merge happened automatically — nothing merges without their explicit word, by design.
+- Never suggest merging on the user's behalf or imply a merge happened automatically.
 - Keep tracker vocabulary (`jira`, `acli`, `gh issue`, ADF, …) out of anything described as core when discussing the codebase — that seam is enforced by `scripts/validate.py`.
 - Task/issue IDs (`PROJ-123`, `#123`) pass straight through to the tracker — don't reformat or reinterpret them.
 - The highest execution plan version on a task is the plan, and no posted comment is edited — flag that a new `/sy:spec` run supersedes an existing unshipped plan rather than stacking silently.

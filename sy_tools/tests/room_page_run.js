@@ -1,14 +1,16 @@
-/* Runs the room page's script with node alone, on a stand-in for the browser and for the database.
-   Usage: node room_page_run.js <app.js>, with { store, cached, steps } as JSON on stdin.
-   A step: ['go', address], ['store', store, cached], ['focus', region, name, value, nth], ['wait', milliseconds],
-   ['type', text], which fills in the search box, or ['fail'].
+/* Runs a page's script with node alone, on a stand-in for the browser and for the room's database.
+   Usage: node room_page_run.js <script>..., in the order in which the page loads them, with { store, cached, steps, clipboard }
+   as JSON on stdin. As in a browser, a script that is broken does not stop the next one; the last one has to run.
+   A step: ['go', address], ['store', store, cached], ['focus', region, name, value, nth], ['click', region, name, value, nth],
+   ['wait', milliseconds], ['type', text], which fills in the search box, or ['fail'].
+   `clipboard` is 'takes', 'refuses', or left out for a browser that has none.
    It prints a list: what the page holds once it is open, then after each step. The window is as wide as a phone, where the
    page draws lists; it does not run the graphs, the layout or the styles. */
 'use strict';
 const fs = require('fs'), vm = require('vm');
 
-let { store, cached = false, steps } = JSON.parse(fs.readFileSync(0, 'utf8')), hash = '', now = 0;
-const byId = {}, listeners = {}, timers = [], follows = [];
+let { store, cached = false, steps, clipboard } = JSON.parse(fs.readFileSync(0, 'utf8')), hash = '', now = 0;
+const byId = {}, listeners = {}, timers = [], follows = [], copied = [], selected = [];
 
 class Element {
   constructor(id, more) { Object.assign(this, { id, hidden: false, isConnected: true, dataset: {}, children: [], className: '', textContent: '', markup: '', controls: {}, listeners: {} }, more); }
@@ -17,7 +19,7 @@ class Element {
   /* The controls with one data attribute, as many as the markup holds. */
   all(data) {
     const [, name, value] = /^data-(\w+)="(.*)"$/.exec(data);
-    return this.controls[data] ||= this.markup.split(data).slice(1).map((_, nth) => new Element('', { nth, dataset: { [name]: value }, parentElement: { closest: () => this } }));
+    return this.controls[data] ||= this.markup.split(data).slice(1).map((_, nth) => new Element('', { nth, dataset: { [name]: value }, parentElement: { closest: () => this }, previousElementSibling: `beside ${data}` }));
   }
   focus() { document.activeElement = this; }
   matches() { return false; }
@@ -25,6 +27,7 @@ class Element {
   contains() { return false; }
   querySelector() { return null; }
   addEventListener(type, run) { this.listeners[type] = run; }
+  scrollIntoView() {}
 }
 
 const listen = (type, run) => { (listeners[type] ||= []).push(run); };
@@ -48,7 +51,7 @@ const setTimer = (run, wait = 0) => timers.push({ run, at: now + wait });
 const clearTimer = id => { if (id) timers[id - 1].at = Infinity; };
 function wait(milliseconds) {
   for (const end = now + milliseconds; ;) {
-    const next = timers.reduce((a, b) => b.at < a.at ? b : a);
+    const next = timers.reduce((a, b) => b.at < a.at ? b : a, { at: Infinity });
     if (next.at > end) { now = end; return; }
     now = next.at;
     next.at = Infinity;
@@ -60,14 +63,19 @@ const STEPS = {
   go(address) { hash = `#${address}`; listeners.hashchange.forEach(run => run()); },
   store(newer, saved = false) { store = newer; cached = saved; follows.forEach(({ give }) => give()); wait(100); },
   focus(region, name, value, nth) { byId[region].all(`data-${name}="${value}"`)[nth].focus(); },
+  click(region, name, value, nth = 0) {
+    const target = { closest: () => byId[region].all(`data-${name}="${value}"`)[nth] };
+    listeners.click.forEach(run => run({ target, preventDefault() {} }));
+  },
   wait,
   type(text) { byId.find.value = text; byId.find.listeners.input(); },
   fail() { follows.forEach(({ failed }) => failed({ code: 'revoked' })); },
 };
 
 const seen = () => ({
-  ...Object.fromEntries(['message', 'sub', 'head', 'view', 'panel'].map(id => [id, byId[id]?.innerHTML || ''])),
+  ...Object.fromEntries(['message', 'title', 'sub', 'head', 'view', 'panel', 'hits'].map(id => [id, byId[id]?.innerHTML || ''])),
   news: byId.news?.textContent || '', notice: byId.news?.className === 'notice', focus: document.activeElement.nth ?? null,
+  copied: [...copied], selected: [...selected],
 });
 
 const page = {
@@ -75,10 +83,20 @@ const page = {
   location: { get hash() { return hash; }, set hash(value) { hash = `#${value}`; } },
   console: { error(error) { console.error(error); process.exitCode = 1; } },
   claude: { use: async () => db },
+  navigator: clipboard ? { clipboard: { async writeText(text) { if (clipboard === 'refuses') throw new Error('refused'); copied.push(text); } } } : {},
+  getSelection: () => ({ selectAllChildren(element) { selected.push(element); } }),
 };
 page.window = page;
-vm.runInNewContext(fs.readFileSync(process.argv[2], 'utf8'), page, { filename: 'app.js' });
-setImmediate(() => { // the page waits for `use` first
-  wait(100);
-  console.log(JSON.stringify([seen(), ...steps.map(([name, ...values]) => { STEPS[name](...values); return seen(); })]));
+vm.createContext(page);
+const scripts = process.argv.slice(2);
+scripts.forEach((script, i) => {
+  try { vm.runInContext(fs.readFileSync(script, 'utf8'), page, { filename: script }); } catch (error) { if (i === scripts.length - 1) throw error; }
 });
+const settled = () => new Promise(setImmediate);
+(async () => {
+  await settled(); // the page waits for `use` first
+  wait(100);
+  const out = [seen()];
+  for (const [name, ...values] of steps) { STEPS[name](...values); await settled(); out.push(seen()); }
+  console.log(JSON.stringify(out));
+})();

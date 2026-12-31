@@ -58,11 +58,11 @@ Three disciplines shape the workflow: challenge the decision, independently insp
 
 `<task>` is an issue ID — a Jira key like `PROJ-123` or a GitHub issue like `#123`. Shipyard never parses IDs; it passes them straight through to the configured tracker.
 
-**Tip:** each command runs a long session, so name it at launch — `claude -n "spec PROJ-123 add billing" "/sy:spec PROJ-123"` — to find it later. See [`docs/usage.md`](docs/usage.md).
+**Tip:** name each session at launch, to find it later: see [`docs/usage.md`](docs/usage.md#name-your-sessions).
 
 ### Plan
 
-`/sy:plan` interviews you through `AskUserQuestion`, one question or a small batch at a time, maps the code with read-only agents, and writes a living roadmap onto one Epic. Work becomes direct child tasks, each one PR, spike or report; at most a configured cap (`plan.max_active_tasks`) are active at once, and everything further out stays as text until it is close enough to spec. Before the ladder is built, the roadmap's shape goes through a bounded proposer/adversary debate — every time, not only when the shape looks contested — and you steer the disagreement rather than the plan quietly picking one. Re-enter with `/sy:plan <epic>` to read what shipped and reshape the roadmap.
+`/sy:plan` interviews you, maps the code with read-only agents, and writes a living roadmap onto one Epic. Work becomes direct child tasks, each one PR, spike or report; at most a configured cap (`plan.max_active_tasks`) are active at once, and everything further out stays as text until it is close enough to spec. The roadmap's shape always goes through a bounded proposer/adversary debate, and you steer the disagreement. You also get a private page with a map of the tasks. Re-enter with `/sy:plan <epic>` to read what shipped and reshape the roadmap.
 
 ![One Epic contains child tasks, each one PR, spike or report; a configured cap (`plan.max_active_tasks`) limits how many are active, and future work stays as text](docs/img/jira-roadmap.png)
 
@@ -106,7 +106,7 @@ The workflow skills stay small and delegate expensive reads and builds to a flee
 
 The issue tracker is the one pluggable part. Core skills and agents speak a single [tracker contract](skills/tracker/CONTRACT.md) — canonical verbs, five lifecycle statuses (named per repo), and canonical types — and a thin adapter maps that to Jira or to GitHub Projects. The `tracker` config key selects one, and a validator keeps tracker-specific vocabulary out of every core file. The GitHub tracker needs **no organization**: it drives issue Type and Status as Projects v2 fields, which work the same on a personal board.
 
-Some lessons outlive a single ticket — a CLI flag with inverted semantics, a model that silently falls back to a default. Those go into a small, user-global memory store (the `sy` server's memory tools over one file per lesson plus a greppable index) rather than a ticket comment or a repo's `CLAUDE.md`. The planning, build and report workflows read it before decisions harden; new lessons get written, at most a few at a time, during ship's retrospective. A lesson later contradicted by direct observation is corrected or retired through the same tools (`memory_refute`), never hand-edited and never carried forward. It is cross-repo by design, so a trap learned once does not have to be relearned in the next repo next month.
+Some lessons outlive a single ticket — a CLI flag with inverted semantics, a model that silently falls back to a default. Those go into a small, user-global memory store (the `sy` server's memory tools over one file per lesson plus a greppable index) rather than a ticket comment or a repo's `CLAUDE.md`. The planning, build and report workflows read it before decisions harden; new lessons get written, at most a few at a time, during ship's retrospective. A lesson later contradicted by direct observation is corrected or retired through the same tools (`memory_refute`), never hand-edited and never carried forward.
 
 ## Install and configure
 

@@ -28,7 +28,9 @@ Every command that writes to the tracker first checks that it is configured *and
 
 `/sy:plan` interviews you through `AskUserQuestion`, one question or a small batch at a time, maps the code with read-only agents, and writes a living roadmap onto a single Epic: the goals in its body, the whole current plan in its newest `# Current plan` comment. Work becomes direct child tasks, each one PR, spike or report; at most a configured cap (`plan.max_active_tasks`) are active at once, and everything further out stays as text. The roadmap's shape always goes through a bounded debate (`sy:debate`) first, and you steer the disagreement. It ends with a table of the active tasks, what each is, its status, and the command that starts it: `/sy:spec` or `/sy:doit` for a PR, `/sy:spike` for a question the plan waits on, `/sy:report` when the output is the delivery.
 
-Re-enter later with `/sy:plan <epic>` to read what shipped since the last checkpoint and reshape the roadmap. Run it whenever the roadmap needs revisiting. `/sy:plan <room link> E2` plans an epic from a planning room: its agreed answers replace the interview, and are saved as a file on the Epic.
+You also get a private page to share: what to run next, a map of the tasks, and each task on its own, as of that day. The tracker holds the plan. The page needs `pixi` and the artifact tools (from a claude.ai login); without them only the page is missing.
+
+Re-enter later with `/sy:plan <epic>` to read what shipped since the last checkpoint and reshape the roadmap and its page. `/sy:plan <room link> E2` plans an epic from a planning room: its agreed answers replace the interview, and are saved as a file on the Epic.
 
 ## 2. Spec
 

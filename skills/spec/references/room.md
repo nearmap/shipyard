@@ -11,8 +11,8 @@ A `Room:` line without both a link and a reference is not one: go back.
 5. The plan's `/sy:ship` half quotes, since its workers cannot open the room:
    - each answer of the `Room:` line, its title, text and cost, by reference, as a design invariant; one that the person went on with in doubt, with its doubt, as an assumption instead;
    - the facts the build relies on, by reference; among them, with its id, each build's finding that holds or that the person goes on with;
-   - the `Room:` line, ending with `read at rev <checked_to>`;
+   - the `Room:` line without its driver, ending with `read at rev <checked_to>`;
    - this, with the link, the task and the references filled in: "When the build shows that an answer or a fact quoted here is wrong, name its reference, and each answer quoted here that it touches, in the bail's `invalidates`. When it goes on, add to `accepted_deviations`: 'For the person, in the retrospective and at the handoff, to paste in another session: `/sy:colab <link> <answers>, <facts>: <what the build saw>. Source: <task>/<answer>, ...`', with each answer quoted here that the finding touches. This allows no change to an answer."
 
    The sign-off half gives each answer in one line with its reference.
-6. Keep the `Room:` line in any rewrite of the task's body and in any task split from it.
+6. Keep the `Room:` line first in any rewrite of the task's body and in any task split from it.

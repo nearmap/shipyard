@@ -6,8 +6,8 @@
      hollow(x)      whether the icon of an item is drawn hollow
      tabs()         a list of [id, label] or [id, label, count]; the first is `start`, and what is chosen there opens in
                     the tab of its kind
-     VIEWS          for each tab, what it shows: { title, tag, text }, then a `graph`, or a `body` for a list. A tab that
-                    can show more than one thing says which in `part`
+     VIEWS          for each tab, a function that gives what it shows: { title, tag, text }, then a `graph`, or a `body`
+                    for a list. A tab that can show more than one thing says which in `part`
      rail(), panel(), top()   the list on the left, the open item (S.open), and { title, sub } of the header
      legend(graph)  what the colours and lines of a graph mean
      opening(id)    sets S.expanded, and what the page itself keeps in S, before an item is drawn open
@@ -15,8 +15,12 @@
      ACTIONS        what a click on data-<name> does, besides the names in ACTIONS below
      missing        what is said after an address that names no item
      quiet()        whether a notice stands that no smaller message may replace
+   A node of a graph is { id, body, width, cls, color, button, expanded }: `cls` is always a text, and `button` the name of
+   the action of a click, left out for a node that is no button.
+   An edge is { from, to, color, cls }, and has no visible line without `color`.
    index.html has the ids news, message, app, title, sub, search, find, hits, tabs, rail, head, view and panel, and the
-   classes top and main, the latter on its one <main>. In a graph the ids column-0, column-1 and so on belong to `columns`. */
+   classes top and main, the latter on its one <main>. #panel stands outside <main>, which is inert under an
+   open panel on a narrow window. In a graph the ids column-0, column-1 and so on belong to `columns`. */
 function Drawing(page) {
 'use strict';
 
@@ -228,9 +232,9 @@ function zoom(factor, x, y) {
 function drawGraph(view, same) {
   const box = world(), old = new Map([...box.querySelectorAll('.node')].map(e => [e.dataset.id, e])), size = {};
   for (const n of view.graph.nodes) {
-    const tag = n.button ? 'button' : 'div'; // one id can need another tag on the next tab
+    const tag = n.button ? 'button' : 'div'; // one id can need another tag or action on the next tab
     let element = old.get(n.id);
-    if (element?.localName === tag) old.delete(n.id);
+    if (element?.localName === tag && (!n.button || n.button in element.dataset)) old.delete(n.id);
     else {
       element = document.createElement(tag);
       element.dataset.id = n.id;
@@ -238,7 +242,7 @@ function drawGraph(view, same) {
       box.append(element);
     }
     element.className = `node ${n.cls}`;
-    if ('expanded' in n) element.ariaExpanded = n.expanded;
+    element.ariaExpanded = n.expanded ?? null;
     element.style.setProperty('--c', n.color);
     element.style.width = `${n.width}px`;
     put(element, n.body);
@@ -264,15 +268,16 @@ function light(id) {
   for (const node of world().querySelectorAll('.node')) node.classList.toggle('lit', lit.some(line => joins(line, node.dataset.id)));
 }
 
-/* A draw clears the lighting. When the pointer and the keyboard are on two nodes, the one that was lit stays. */
+/* A draw clears the lighting. Only what was lit is lit again: after a tap the browser keeps :hover, with no pointer there. */
 function lightAgain() {
   const held = [...world().querySelectorAll(':hover,:focus-visible')].map(element => element.closest('.node').dataset.id);
-  light(held.includes(alight) ? alight : held[0]);
+  light(held.includes(alight) ? alight : undefined);
 }
 
 /* How to find the same control again after its part of the page was drawn anew. One item can have several. */
 function placeOf(element) {
-  const target = element.matches('summary') ? element.parentElement : element, data = Object.entries(target.dataset);
+  const target = element.matches('summary') ? element.parentElement : element;
+  const data = Object.entries(target.dataset).filter(([key]) => key !== 'id'); // on the next tab the control can be inside the node
   const region = target.parentElement?.closest('[id]');
   if (!region || !data.length) return null;
   const selector = `#${region.id} ${data.map(([key, value]) => `[data-${key}="${CSS.escape(value)}"]`).join('')}${target === element ? '' : '>summary'}`;
@@ -294,7 +299,7 @@ function draw(focus) {
   put($('panel'), page.panel());
   const drawable = view.graph?.nodes.length > 0;
   put($('view'), drawable ? CANVAS : view.body || none('Nothing here yet.'));
-  if (drawable) drawGraph(view, same); else positions = null;
+  if (drawable) drawGraph(view, same && positions); else positions = null; // no positions: the canvas is new, and has to be fitted
   shown = key;
   scrolled.forEach(([left, top], i) => $('view').children[i]?.scrollTo(left, top));
   for (const part of document.querySelectorAll('.top,#rail,main')) part.inert = small() && !!S.open; // there the panel covers them

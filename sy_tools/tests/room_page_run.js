@@ -1,6 +1,7 @@
 /* Runs the room page's script with node alone, on a stand-in for the browser and for the database.
    Usage: node room_page_run.js <app.js>, with { store, cached, steps } as JSON on stdin.
-   A step: ['go', address], ['store', store, cached], ['focus', region, name, value, nth], ['wait', milliseconds] or ['fail'].
+   A step: ['go', address], ['store', store, cached], ['focus', region, name, value, nth], ['wait', milliseconds],
+   ['type', text], which fills in the search box, or ['fail'].
    It prints a list: what the page holds once it is open, then after each step. The window is as wide as a phone, where the
    page draws lists; it does not run the graphs, the layout or the styles. */
 'use strict';
@@ -10,7 +11,7 @@ let { store, cached = false, steps } = JSON.parse(fs.readFileSync(0, 'utf8')), h
 const byId = {}, listeners = {}, timers = [], follows = [];
 
 class Element {
-  constructor(id, more) { Object.assign(this, { id, hidden: false, isConnected: true, dataset: {}, children: [], className: '', textContent: '', markup: '', controls: {} }, more); }
+  constructor(id, more) { Object.assign(this, { id, hidden: false, isConnected: true, dataset: {}, children: [], className: '', textContent: '', markup: '', controls: {}, listeners: {} }, more); }
   get innerHTML() { return this.markup; }
   set innerHTML(text) { this.markup = text; Object.values(this.controls).flat().forEach(control => { control.isConnected = false; }); this.controls = {}; }
   /* The controls with one data attribute, as many as the markup holds. */
@@ -23,7 +24,7 @@ class Element {
   closest() { return null; }
   contains() { return false; }
   querySelector() { return null; }
-  addEventListener() {}
+  addEventListener(type, run) { this.listeners[type] = run; }
 }
 
 const listen = (type, run) => { (listeners[type] ||= []).push(run); };
@@ -60,6 +61,7 @@ const STEPS = {
   store(newer, saved = false) { store = newer; cached = saved; follows.forEach(({ give }) => give()); wait(100); },
   focus(region, name, value, nth) { byId[region].all(`data-${name}="${value}"`)[nth].focus(); },
   wait,
+  type(text) { byId.find.value = text; byId.find.listeners.input(); },
   fail() { follows.forEach(({ failed }) => failed({ code: 'revoked' })); },
 };
 

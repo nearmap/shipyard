@@ -706,6 +706,55 @@ def test_rule_9_an_epic_under_way_that_its_owner_gives_up_waits_on_the_driver_wh
     assert shed.says("E1") == "done"
 
 
+NEW_STEP = {"add": [{"as": "s", "kind": "step", "epic": "E1", "title": "Hand over the list"}]}
+
+
+def under_way(shed: Room, *then: tuple[str, Json]) -> None:
+    """Cal is here too, and Ben's epic is building with his yes; then these turns."""
+    shed.turn("P3", {"join": {"as": "new", "name": "Cal"}})
+    an_epic(shed)
+    for person, changes in (("P2", yes("E1")), ("P2", change("E1", status="building")), *then):
+        shed.turn(person, changes)
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [NEW_STEP, change("E1a", title="x"), change("E1a", removed=True), change("E1", title="x", owner="P2")]
+    + [change("E1", **{key: "x"}) for key in ("title", "text", "result")],
+)
+def test_rule_9_an_epic_under_way_that_was_given_up_takes_only_a_new_owner(shed: Room, changes: Json) -> None:
+    under_way(shed, ("P2", no("E1")))
+    for person in ("P1", "P2", "P3"):
+        assert '"Ben" says no to owning it. Give it a new `owner` in this batch' in shed.refused(person, changes)
+    assert shed.says("E1") == "building <- driver"
+    shed.turn("P2", {"say": [{"ref": "E1", "say": "none"}]})
+    shed.turn("P2", changes)
+    assert shed.says("E1") == "building"
+
+
+def test_rule_9_an_epic_under_way_that_was_given_up_gets_its_new_owner_and_new_steps_in_one_batch(shed: Room) -> None:
+    under_way(shed, ("P2", no("E1")))
+    shed.turn("P1", NEW_STEP | change("E1", owner="P1", result="A loan shows at once"))
+    assert shed.says("E1") == "building"
+    shed.turn("P1", no("E1"))
+    shed.turn("P2", change("E1", removed=True))
+    assert "E1" not in shed.doc("room/derived")["items"]
+
+
+def test_only_its_owner_removes_an_epic_under_way_also_when_it_has_no_step(shed: Room) -> None:
+    under_way(shed, ("P2", change("E1a", removed=True)))
+    assert "change only in the session of" in shed.refused("P1", change("E1", removed=True))
+    shed.turn("P2", change("E1", removed=True))
+
+
+def test_rule_10_an_epic_that_is_building_and_that_nobody_owns_is_a_gap(shed: Room) -> None:
+    under_way(shed, ("P2", no("E1")), ("P1", change("E1", owner=None)))
+    gap = "E1: it is building and nobody owns it: it needs a new owner"
+    assert (shed.says("E1"), shed.doc("room/derived")["gaps"]) == ("pencilled", [gap])
+    shed.turn("P1", change("E1", status="none"))
+    assert (shed.says("E1"), shed.doc("room/derived")["gaps"]) == ("pencilled", [])
+
+
 def test_rule_9_no_owner_is_pencil(shed: Room) -> None:
     shed.turn("P1", {"add": [{"as": "e", "kind": "epic", "title": "Later", "serves": ["G1"]}]})
     assert shed.says("E1") == "pencilled"
@@ -1310,6 +1359,22 @@ def test_a_name_that_reads_like_another_person_or_a_role_is_refused(shed: Room, 
     if not is_ben:
         code, printed = shed.run("new", tmp_path / "n", "--title", "x", "--name", name, "--whoami", shed.who("P1"))
         assert (code, says in printed) == (1, True)
+
+
+@pytest.mark.parametrize(
+    ("invited", "typed"),
+    [
+        ("Zoe O'Brien", "Zoe O\u2019Brien"),
+        ("Zoe O\u02bcBrien", "zoe o\u2018brien"),
+        ("Ann-Lee", "Ann\u2011Lee"),
+        ('Dan "Red" Lee', "Dan \u201cRed\u201d Lee"),
+    ],
+)
+def test_a_name_with_another_style_of_quote_or_hyphen_is_the_same_name(shed: Room, invited: str, typed: str) -> None:
+    shed.turn("P1", {"room": {"invite": [invited]}})
+    says = 'too: join as "P3" when that is this person, else add a surname to `name`'
+    assert says in shed.refused("P3", {"join": {"as": "new", "name": typed}})
+    shed.turn("P3", {"join": {"as": "P3", "name": typed}})
 
 
 def test_a_name_is_kept_with_single_spaces(shed: Room, tmp_path: Path) -> None:

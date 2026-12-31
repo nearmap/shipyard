@@ -321,6 +321,69 @@ def test_an_answer_that_the_driver_decided_says_so_in_its_tag():
     assert [tags(panel(room, ref)) for ref in ("Q1", "Q1a")] == [["✓ Driver decided"]] * 2
 
 
+@pytest.mark.parametrize(
+    ("holds", "shown"),
+    [
+        ({"decided": 5, "decided_by": "P1"}, "Ana decided."),
+        ({"decided": 5, "decided_by": "P2"}, "Ana decided this before, and a later decision replaced it."),
+        ({"decided": 7, "decided_by": "P1"}, "Ana decided this before, and a later decision replaced it."),
+        ({"decided": None, "decided_by": None}, "Ana decided this before, and it no longer counts."),
+    ],
+)
+def test_only_the_decision_that_the_room_holds_shows_as_decided(holds, shown):
+    items = {"Q1": {"kind": "question", "title": "Where?"}, "Q1a": {"kind": "answer", "title": "The shed"}}
+    made = {"u-Ana": {"who": "P1", "decided": {"Q1a": {"to": "agreed", "words": "The shed", "rev": 5}}}}
+    said = words(panel(store(items, {"Q1": {"state": "open"} | holds, "Q1a": {"state": "proposed"}}, made), "Q1a"))
+    assert [line for line in re.findall(r"Ana decided[^.]*\.", said)] == [shown]
+
+
+def test_a_decision_of_somebody_who_never_drove_is_not_shown():
+    items = {"Q1": {"kind": "question", "title": "Where?"}, "Q1a": {"kind": "answer", "title": "The shed"}}
+    made = {"u-Ben": {"who": "P2", "decided": {"Q1a": {"to": "agreed", "words": "The shed", "rev": 5}}}}
+    derived = {"Q1": {"state": "agreed", "decided": 5, "decided_by": "P2"}, "Q1a": {"state": "agreed"}}
+    assert "Ben decided" not in panel(store(items, derived, made), "Q1a")
+
+
+def half(room, **changed):
+    """The room with some of its documents from another batch."""
+    return room | {"room": {name: doc | changed.get(name, {}) for name, doc in room["room"].items()}}
+
+
+@pytest.mark.parametrize(
+    "changed",
+    [
+        {"main": {"rev": 10}},
+        {"derived": {"rev": 10}},
+        {"main": {"counts": {"items": 2, "log": 0}}},
+        {"main": {"last": {"items": 10, "sum": 10}}},
+    ],
+)
+def test_a_batch_that_landed_half_is_not_drawn(changed):
+    def aim(title):
+        return store({"G1": {"kind": "aim", "title": title}}, {"G1": {"state": "proposed"}})
+
+    part = half(aim("Within an hour"), **changed)
+    first, later, whole = run(aim("Within a day"), ("store", part), ("store", aim("Now")))
+    assert "Within a day" in first["view"]
+    assert later["view"] == first["view"]
+    assert "Now" in whole["view"]
+
+
+def test_words_from_a_batch_that_is_not_drawn_yet_are_not_shown():
+    items = {"Q1": {"kind": "question", "title": "Where?"}, "Q1a": {"kind": "answer", "title": "The shed"}}
+    doc = {"who": "P1", "said": {"Q1a": {"say": "yes", "words": "Fine", "rev": 10}}}
+    doc["decided"] = {"Q1a": {"to": "agreed", "words": "The shed", "rev": 10}}
+    doc["kept"] = [{"ref": "Q1a", "words": "Keep", "rev": 10}]
+    derived = {"Q1": {"state": "open", "decided": 10, "decided_by": "P1"}, "Q1a": {"state": "proposed", "yes": ["P1"]}}
+    assert "What people said" not in panel(store(items, derived, {"u-Ana": doc}), "Q1a")
+
+
+def test_a_key_in_a_quoted_title_is_no_name():
+    why = 'its next step E1a needs E2a "P1 alerts \\"P2\\"" of E2, which is not done; P2 says no to owning it'
+    room = store({"E1": {"kind": "epic", "title": "The shed"}}, {"E1": {"state": "building", "why": why}})
+    assert 'needs E2a "P1 alerts \\"P2\\"" of E2, which is not done; Ben says no' in words(panel(room, "E1"))
+
+
 def test_only_a_web_address_and_a_reference_become_a_link():
     """The one place that makes a link from text of the room."""
     typed = "javascript:run() data:text/html,x http://a.example ftp://a.example https://a.example/x Q1"

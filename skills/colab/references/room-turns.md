@@ -87,7 +87,7 @@ Do this when the aims an epic serves are agreed, the answers it needs are agreed
 
 These sizes are starting values. Say when an epic is over them, and carry on.
 
-Then show the owner the result and the steps, and ask for their yes to owning it: `say` on the epic. After that they have the Epic created per `tracker.md`, or take it to `/sy:plan <room link> E2`, and on their next turn here you set the epic's `status`, and its `tracker` to the Epic's link. Last, do § Does the road reach the goal.
+Then show the owner the result and the steps, and ask for their yes to owning it: `say` on the epic. An epic under way that gets a new owner: ask them for that yes too, because `room check` does not. After that they have the Epic created per `tracker.md`, or take it to `/sy:plan <room link> E2`, and on their next turn here you set the epic's `status`, and its `tracker` to the Epic's link. Last, do § Does the road reach the goal.
 
 ## Coming back from a build
 

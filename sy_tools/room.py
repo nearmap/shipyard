@@ -132,9 +132,14 @@ def _is_line(value: object, length: int) -> TypeGuard[str]:
     return isinstance(value, str) and bool(value.strip()) and value.isprintable() and len(value) <= length
 
 
+# The curly quotes, the letter apostrophe and the hyphen that phones and word processors put in a name.
+TYPED_PLAIN = str.maketrans("\u2018\u2019\u02bc\u201c\u201d\u2010", "'''\"\"-")
+
+
 def _plain_name(name: object) -> str:
     """The name in one way of writing it, so that two that read the same are the same."""
-    return re.sub(" +", " ", unicodedata.normalize("NFKC", name)).strip(" ") if isinstance(name, str) else ""
+    plain = unicodedata.normalize("NFKC", name).translate(TYPED_PLAIN) if isinstance(name, str) else ""
+    return re.sub(" +", " ", plain).strip(" ")
 
 
 def _name_fault(name: str) -> str:
@@ -654,8 +659,11 @@ def gaps(store: Store) -> list[str]:
     for ref in store.refs("epic"):
         if not alive & set(work[ref].get("serves", [])):
             found.append(f"{ref}: it serves no aim that is still in the goal{_needed_elsewhere(store, ref)}")
-        if work[ref]["owner"] and owner_of(store, ref) is None and work[ref]["status"] != "done":
-            found.append(f"{ref}: {work[ref]['owner']}, who owned it, left the room: it needs a new owner")
+        if work[ref]["status"] != "done" and owner_of(store, ref) is None:
+            if work[ref]["owner"]:
+                found.append(f"{ref}: {work[ref]['owner']}, who owned it, left the room: it needs a new owner")
+            elif work[ref]["status"] == "building":
+                found.append(f"{ref}: it is building and nobody owns it: it needs a new owner")
         step, held = named_next(store, ref)
         if held and work[ref]["status"] != "done":
             found.append(f"{ref}: its next step {step} waits on {_titles(store, held)}, still to find")
@@ -1376,15 +1384,23 @@ class Batch:
             if item["kind"] != "epic":
                 return [item.get(key) for key in ("title", "text", "cost")]
             steps = [(step, store.items[step]["title"]) for step in store.parts(ref)]
-            return [item.get(key) for key in ("title", "text", "result", "owner")] + steps
+            return [item.get(key) for key in ("title", "text", "result", "owner", "removed")] + steps
 
         for ref, item in self.old.items.items():
             if says(self.old, ref) == says(self.new, ref):
                 continue
-            self.new.items[ref]["words"] = self.rev
-            owner = owner_of(self.old, ref) if item["kind"] == "epic" else None
-            # An epic that its owner gave up is free: somebody else can give it a new owner.
-            if owner not in (None, self.me) and item["status"] in UNDER_WAY and not given_up(self.old, ref):
+            now, owner = self.new.items[ref], owner_of(self.old, ref) if item["kind"] == "epic" else None
+            now["words"] = self.rev
+            if owner is None or item["status"] not in UNDER_WAY:
+                continue
+            if given_up(self.old, ref):
+                # Anybody can give it a new owner. Any other change would end the owner's no without a word.
+                if now["owner"] == owner and not now.get("removed"):
+                    self._fault(
+                        f"{ref}: {self.new.name(owner)} says no to owning it. Give it a new `owner` in this batch or"
+                        " before it, or let them take their no back first"
+                    )
+            elif owner != self.me:
                 self._fault(
                     f"{ref} is {item['status']}: its title, text, result, owner and steps change only in the session of"
                     f" {self.new.name(owner)}. Write a `note` on it instead"

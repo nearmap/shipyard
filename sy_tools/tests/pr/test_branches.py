@@ -110,3 +110,28 @@ def test_a_command_that_cannot_run_or_fails_is_not_an_answer(monkeypatch, tmp_pa
     for command in (["no-such-command-here"], ["git", "no-such-verb"]):
         with pytest.raises(branches._Unknown):
             branches._run(command)
+
+
+@pytest.mark.parametrize(
+    ("answer", "found"),
+    [
+        ('{"url": "https://git.example.test/acme/widgets/pull/42", "headRefName": "t-1-x"}', True),
+        ('{"url": "https://git.example.test/acme/widgets/pull/42", "headRefName": "another"}', False),
+        ("[]", False),
+        ("no JSON", False),
+        (None, False),
+    ],
+)
+def test_a_number_has_an_address_only_when_that_pull_request_is_of_the_branch(monkeypatch, answer, found):
+    asked = []
+
+    def run(command: list[str]) -> str:
+        asked.append(command)
+        if answer is None:
+            raise branches._Unknown
+        return answer
+
+    monkeypatch.setattr(branches, "_run", run)
+    address = "https://git.example.test/acme/widgets/pull/42" if found else None
+    assert branches.address(42, "t-1-x") == address
+    assert asked == [["gh", "pr", "view", "42", "--json", "url,headRefName"]]

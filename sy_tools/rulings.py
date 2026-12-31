@@ -14,7 +14,7 @@ import os.path
 from pathlib import Path
 import re
 from string import ascii_lowercase
-from typing import Annotated, Any, Literal, NamedTuple
+from typing import Annotated, Any, Literal, NamedTuple, cast
 import uuid
 
 from pydantic import Field, ValidationError
@@ -220,7 +220,16 @@ def read(
 
 
 def _read(path: str) -> ship_events.RulingsFile | str:
-    """The file at `path`, or what is wrong with it, to stand after its name."""
+    """As `opened`, with the rows as the round log takes them."""
+    record = opened(path)
+    if isinstance(record, str):
+        return record
+    body = cast(RulingsBody, record.body)
+    return ship_events.RulingsFile(path, record.write, body.reviewed_sha, [_labels(row) for row in body.rows])
+
+
+def opened(path: str) -> Record | str:
+    """The record of the file at `path`, its `body` a `RulingsBody`, or what is wrong, to stand after its name."""
     text = Path(path)
     try:
         if not text.is_absolute():
@@ -245,7 +254,7 @@ def _read(path: str) -> ship_events.RulingsFile | str:
         return "has data that does not fit its form"
     if printed(body) != shows:
         return "was changed after it was written, and its data was not"
-    return ship_events.RulingsFile(path, record.write, body.reviewed_sha, [_labels(row) for row in body.rows])
+    return record
 
 
 def _labels(row: Row) -> dict[str, Any]:

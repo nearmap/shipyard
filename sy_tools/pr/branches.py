@@ -55,6 +55,18 @@ def standing(branch: str | None, key: str) -> dict[str, Any]:
     return found
 
 
+def address(number: int, branch: str) -> str | None:
+    """The web address of this repository's pull request `number`, when it is one of `branch`; else, or unknown, None.
+
+    A number alone could be that of another repository.
+    """
+    try:
+        pull = json.loads(_run(["gh", "pr", "view", str(number), "--json", "url,headRefName"]))
+        return str(pull["url"]) if pull["headRefName"] == branch else None
+    except (_Unknown, ValueError, TypeError, KeyError):
+        return None
+
+
 def _is_for(pull: dict[str, Any], key: str) -> bool:
     """Whether a pull request's branch or title names the ticket. A bare number counts in a title only behind `#`."""
     name = rf"#{key}" if key.isdigit() else re.escape(key)

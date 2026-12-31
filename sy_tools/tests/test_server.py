@@ -79,6 +79,7 @@ TOOL_NAMES = {
     "ship_gate_round",
     "ship_phase",
     "ship_state_update",
+    "trail",
     "type-convert",
     "update-issue",
     "usage_summarize",

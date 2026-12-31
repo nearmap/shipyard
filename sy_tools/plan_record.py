@@ -123,7 +123,7 @@ def _of_another(epic: object, on: str) -> list[str]:
     if not isinstance(name, str) or not isinstance(url, str):
         return []  # a fault of its own
     if "://" in on:
-        same = _plain_link(url) == _plain_link(on)
+        same = plain_link(url) == plain_link(on)
     else:
         own = on.rpartition("#")[2].casefold()
         same = own == name.rpartition("#")[2].casefold() and own in re.split(r"[^\w-]+", url.casefold())
@@ -133,7 +133,8 @@ def _of_another(epic: object, on: str) -> list[str]:
     return [f"it is the plan of {shown[0]}, {shown[1]}, and this record goes on {shown[2]}: give that Epic's plan"]
 
 
-def _plain_link(url: str) -> str:
+def plain_link(url: str) -> str:
+    """The address of the page that `url` leads to, without the place on it, so that two spellings compare equal."""
     return re.split(r"[?#]", url.strip(), maxsplit=1)[0].rstrip("/").casefold()
 
 

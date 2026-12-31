@@ -150,6 +150,7 @@ UNEXERCISED_TOOLS = frozenset(
         "share_context",
         "context_file",
         "plan_data",
+        "trail",
         "get_config",
         "agent_model",
         "scratch_dir",
@@ -188,11 +189,11 @@ UNEXERCISED_TOOLS = frozenset(
 
 Named rather than implied so the self-test can compare the two sets exactly: a tool the server gains
 and nobody smokes has to be an explicit decision, not an omission that passes. None is a contract verb
-and none but `share_context` and `context_file`, which need a run's own state, and `plan_data`, which needs an Epic
-with a plan saved from its file, reaches the tracker (`record_check` asks it nothing) — a live call would mutate the
-server's own config, or the operator's real memory root, or read whatever session happens to be running, or write the
-repository's scratch directory, or post on a real pull request — so `sy_tools/tests/` covers them against fixtures
-(`test_config.py`, `test_usage.py`, `test_memory.py`,
+and none but `share_context` and `context_file`, which need a run's own state, `plan_data`, which needs an Epic
+with a plan saved from its file, and `trail`, which needs a ticket with records, reaches the tracker
+(`record_check` asks it nothing) — a live call would mutate the server's own config, or the operator's real memory
+root, or read whatever session happens to be running, or write the repository's scratch directory, or post on a real
+pull request — so `sy_tools/tests/` covers them against fixtures (`test_config.py`, `test_usage.py`, `test_memory.py`,
 `test_retro.py`, `test_rulings.py`, `tests/pr/`, `tests/tracker/`) instead."""
 
 SERVER_SOURCE = PLUGIN_ROOT / "sy_tools" / "server.py"

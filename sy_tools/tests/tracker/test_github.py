@@ -2587,6 +2587,50 @@ async def test_a_failed_comment_is_a_refusal_only_when_gh_proves_nothing_was_wri
     assert failure.value.refused is refused
 
 
+@pytest.fixture
+def own_gh(monkeypatch, board, tmp_path) -> Path:
+    """An executable `gh` of the test's own, the only one on PATH: it keeps its arguments and its stdin beside it."""
+    script = tmp_path / "gh"
+    script.write_text(
+        f'#!/bin/sh\nprintf "%s\\n" "$@" > "$0.args"\n/bin/cat > "$0.stdin"\necho {COMMENT_URL}\n', encoding="utf-8"
+    )
+    script.chmod(0o755)
+    monkeypatch.setenv("PATH", str(tmp_path))
+    monkeypatch.setattr(adapter.config, "resolved_root", lambda: tmp_path)
+    return script
+
+
+@pytest.mark.anyio
+async def test_a_body_too_long_for_one_argument_reaches_gh_whole_through_its_stdin(own_gh):
+    """50,000 characters are within the tracker's limit, and 150,000 bytes over what Linux takes as one argument."""
+    body = "\u4e2d" * 50_000
+
+    posted = await adapter.GithubAdapter().post_comment("7", body)
+
+    assert posted["comment_id"] == "1"
+    assert own_gh.with_suffix(".stdin").read_text(encoding="utf-8") == body
+    assert own_gh.with_suffix(".args").read_text(encoding="utf-8").splitlines()[-2:] == ["--body-file", "-"]
+    await adapter.GithubAdapter().post_comment("7", "short")
+    assert own_gh.with_suffix(".stdin").read_text(encoding="utf-8") == ""
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("body", "break_it", "says"),
+    [
+        ("x", lambda gh: gh.unlink(), "not installed or not on PATH"),
+        ("x", lambda gh: gh.chmod(0o644), "could not be started: Permission denied"),
+        ("a\x00b", lambda gh: None, "could not be started: embedded null byte"),
+    ],
+    ids=["no gh", "gh is not executable", "a null character"],
+)
+async def test_a_gh_that_never_ran_is_a_refusal_as_nothing_was_written(own_gh, body, break_it, says):
+    break_it(own_gh)
+    with pytest.raises(TrackerError, match=says) as failure:
+        await adapter.GithubAdapter().post_comment("7", body)
+    assert failure.value.refused is True
+
+
 @pytest.mark.anyio
 async def test_no_failure_of_an_edit_or_an_unconfirmed_comment_is_a_refusal(monkeypatch, board):
     """`gh issue edit` sends several writes, so a 4xx may follow one that landed."""

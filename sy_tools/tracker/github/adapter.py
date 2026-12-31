@@ -20,6 +20,7 @@ so each offloads a synchronous `_sync_*` body to a worker thread.
 
 from __future__ import annotations
 
+import errno
 import functools
 import json
 from pathlib import Path
@@ -79,6 +80,15 @@ VERIFY_BACKOFF_SECONDS = 0.75
 The board's item list is eventually consistent, so the first read after a write can legitimately miss
 the card entirely; the bound matters as much as the retry, since an unset field has to stay a failure
 rather than becoming a hang."""
+
+ARGUMENT_BYTES = 100_000
+"""The longest `--body` that `gh` gets as an argument; a longer one goes to its stdin.
+
+Linux takes 128 KiB for one argument, which a body within `body_limit` characters passes in a script of three
+bytes a letter."""
+
+NOT_STARTED = (errno.E2BIG, errno.EACCES, errno.ENOMEM, errno.EAGAIN)
+"""The errors of a process that never ran."""
 
 NO_COMMENT_WRITTEN = re.compile(
     r"HTTP 4(?!08|25|29)\d\d\b"
@@ -1544,6 +1554,8 @@ class _GhFailure(TrackerError):
 def _gh(args: list[str]) -> str:
     """Run `gh` in the consuming repository and return its trimmed stdout. Writes nothing to stdout.
 
+    A `--body` over `ARGUMENT_BYTES`, which every caller puts last, goes to its stdin.
+
     The working directory is the repository the configuration resolved against, never this process's own:
     `_repo_args()` is empty whenever `tracker_config.repo` is unset — a documented-optional field — and an
     unqualified `gh` then resolves its target repository from wherever it runs, which for a `pixi run` launch
@@ -1558,6 +1570,9 @@ def _gh(args: list[str]) -> str:
             "so there is nowhere to run gh. This is a configuration fault, not a gh or credential one: "
             "check CLAUDE_PROJECT_DIR and the .shipyard/ layers it points at."
         )
+    given = None
+    if args[-2:-1] == ["--body"] and len(args[-1].encode(errors="replace")) > ARGUMENT_BYTES:
+        args, given = [*args[:-2], "--body-file", "-"], args[-1]
     try:
         # The timeout bounds a `gh` that never returns and with it the worker thread the verb offloaded;
         # DEVNULL because a child inherits the stdin carrying this server's JSON-RPC frames and would eat one.
@@ -1568,10 +1583,17 @@ def _gh(args: list[str]) -> str:
             check=False,
             timeout=TIMEOUT_SECONDS,
             cwd=root,
-            stdin=subprocess.DEVNULL,
+            stdin=subprocess.DEVNULL if given is None else None,
+            input=given,
         )
     except FileNotFoundError:
-        raise TrackerError("gh is not installed or not on PATH; install the GitHub CLI.") from None
+        raise _not_started("gh is not installed or not on PATH; install the GitHub CLI.") from None
+    except OSError as exc:
+        if exc.errno in NOT_STARTED:
+            raise _not_started(f"gh could not be started: {exc.strerror}.") from None
+        raise
+    except ValueError as exc:  # an argument that no process can take, such as one with a NUL character
+        raise _not_started(f"gh could not be started: {exc}.") from None
     except subprocess.TimeoutExpired:
         raise TrackerError(
             f"gh {_shown(args)} did not finish within {TIMEOUT_SECONDS}s and was killed; it may be "
@@ -1584,6 +1606,12 @@ def _gh(args: list[str]) -> str:
         failure.refused = args[:2] == ["issue", "comment"] and bool(NO_COMMENT_WRITTEN.match(proc.stderr.lstrip()))
         raise failure
     return proc.stdout.strip()
+
+
+def _not_started(message: str) -> TrackerError:
+    failure = TrackerError(message)
+    failure.refused = True
+    return failure
 
 
 def _gh_data(args: list[str]) -> Any:

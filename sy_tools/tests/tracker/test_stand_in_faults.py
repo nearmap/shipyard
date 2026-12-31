@@ -89,6 +89,14 @@ JIRA_CALLS = [
 _json = github_tests._json
 _EDITED = (0, f"{github_tests.ISSUE_URL}\n", "")
 _COMMENTED = _json({"comments": [github_tests._artifact_comment()]})
+_COMMENT = {
+    "id": "IC_1",
+    "author": {"login": "octocat"},
+    "createdAt": "2026-07-31T00:00:00Z",
+    "includesCreatedEdit": True,
+    "url": github_tests.COMMENT_URL,
+    "body": "first",
+}
 _FIELD_WRITE = [
     _json({"url": github_tests.ISSUE_URL}),
     *github_tests._resolution(),
@@ -135,6 +143,11 @@ GITHUB_CALLS = [
     ),
     ("add_label", lambda a, _: a.add_label("7", "bug"), [_EDITED, _json({"labels": [{"name": "bug"}]})]),
     ("post_comment", lambda a, _: a.post_comment("7", "hello"), [(0, f"{github_tests.COMMENT_URL}\n", "")]),
+    (
+        "read_comments",
+        lambda a, _: a.read_comments("7"),
+        [_json({"url": github_tests.ISSUE_URL, "comments": [_COMMENT]})],
+    ),
     (
         "type_convert",
         lambda a, _: a.type_convert("7", "epic"),

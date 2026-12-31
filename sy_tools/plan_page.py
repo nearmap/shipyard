@@ -31,8 +31,8 @@ Only when there is one:
   phases      the conceptual ladder: a list of title and state, both in your own words
 
 A task has id, title, state, and what else is true of it:
-  id          as people write it: SHOP-41 or #41. later-1 for work with no ticket yet; new-1, only in a draft, for a
-              ticket that this plan creates
+  id          as people write it: SHOP-41 or #41. later-1 for work with no ticket yet: a later plan keeps it for the
+              same work; new-1, only in a draft, for a ticket that this plan creates
   state       backlog, ready-to-spec, ready, in-progress, in-review, done, "ready or in progress", or "not cut yet"
               for work with no ticket
   url         its ticket. Not for "not cut yet", and not needed for new-1
@@ -70,7 +70,7 @@ from typing import Any
 from .atomic import atomic_write
 from .command_input import Refused, given_path, is_date, quoted, read_json, read_text
 from .page_files import joined
-from .plain_text import one_line, plain_line
+from .plain_text import one_line, plain_line, rich_line
 
 PAGE = Path(__file__).resolve().parents[1] / "skills" / "plan" / "page"
 DONE, NOT_CUT, IN_REVIEW, BACKLOG = "done", "not cut yet", "in-review", "backlog"
@@ -322,7 +322,7 @@ def _all_work(value: Any) -> list[Work]:
 
 
 def _named(ids: list[str]) -> str:
-    return ", ".join(map(plain_line, ids))
+    return ", ".join(map(rich_line, ids))
 
 
 def _names(plan: Plan) -> Iterator[str]:
@@ -459,15 +459,17 @@ def checkpoint(data: Json) -> str:
         *(line for stack in plan.stacks for line in _chain("Stack", " → ", stack)),
         *(line for group in open_together if len(group) > 1 for line in _chain("At the same time", ", ", group)),
     ]
-    phases = [f"- {_opening(one['title'])}: {plain_line(one['state'])}" for one in data.get("phases", [])]
+    phases = [f"- {_opening(f'{one["title"]}: {one["state"]}')}" for one in data.get("phases", [])]
     parts = [f"# Current plan (checkpoint {data['checkpoint']}, {data['date']})"]
     if page:
         parts.append(page_line(page))
         if not page["updated"]:
-            parts.append(f"It shows an earlier plan; {plain_line(page['by'])} can update it.")
+            # A page starts private, so a reader of the ticket may not be able to open it.
+            who = plain_line(page["by"])
+            parts.append(f"It shows an earlier plan; {who} can update it, and share it with anyone who cannot open it.")
     if room := data.get("room"):
         parts.append(f"Room: <{room['url']}> {plain_line(room['epic'])}")
-        if answers := [f"{plain_line(one['ref'])} {plain_line(one['title'])}" for one in room.get("answers", [])]:
+        if answers := [f"{rich_line(one['ref'])} {rich_line(one['title'])}" for one in room.get("answers", [])]:
             parts.append(f"It rests on: {'; '.join(answers)}")
     for title, lines in (
         ("What changed", [f"- {_opening(one)}" for one in data.get("changed", [])]),
@@ -485,7 +487,7 @@ def checkpoint(data: Json) -> str:
 def _opening(text: str) -> str:
     """A text that stands first in a list's line, where a mark such as `>` or `1.` would open a block and be lost."""
     marks = r"^(\d{1,9}(?=[.)](?: |$))|(?=(?:#{1,6}|[-+*])(?: |$)|>|\[[^]]*\]:|\[[ xX]\] ))"
-    return re.sub(marks, r"\1\\", plain_line(text))
+    return re.sub(marks, r"\1\\", rich_line(text))
 
 
 def _chain(title: str, between: str, ids: list[str]) -> list[str]:
@@ -494,31 +496,30 @@ def _chain(title: str, between: str, ids: list[str]) -> list[str]:
 
 def _elsewhere(work: Work) -> str:
     link = f", <{work.url}>" if work.url else ""
-    return f"- {_named([work.id])}, {plain_line(work.title)}: {work.state}{link}"
+    return f"- {_named([work.id])}, {rich_line(work.title)}: {work.state}{link}"
 
 
 def _command(text: str) -> str:
     """A command that a person can copy whole from the tracker."""
     line = one_line(text)
-    if "``" in line or plain_line(line) != line:  # A code span would show the escapes that this needs.
-        return re.sub(r"[\\`*_~\[&<]", r"\\\g<0>", line)
-    return f"`` {line} ``" if "`" in line else f"`{line}`"
+    fence = "`" * (1 + max(map(len, re.findall("`+", line)), default=0))
+    return f"{fence} {line} {fence}" if "`" in line else f"`{line}`"
 
 
 def _lines(plan: Plan, task: Work) -> str:
     said = {
         "State": task.state,
         "Builds on" if plan.builds_on(task) else "Waits for": _named(plan.open_blockers(task)),
-        "Held until": plain_line(task.held),
-        "Question": plain_line(task.question),
+        "Held until": rich_line(task.held),
+        "Question": rich_line(task.question),
         "Next": _command(task.next) if task.next else "",
-        "Person": plain_line(task.person),
+        "Person": rich_line(task.person),
         "Report" if task.kind in ("spike", "report") else "PR": f"<{task.pr}>" if task.pr else "",
     }
     # Without a ticket, this comment is the only place in the tracker that can hold the title.
-    title = "" if task.url else f", {plain_line(task.title)}"
+    title = "" if task.url else f", {rich_line(task.title)}"
     kind = f" ({task.kind})" if title and task.kind not in ("", "task") else ""
-    first = f"- {_named([task.id])}{title}{kind}: {plain_line(task.outcome)}"
+    first = f"- {_named([task.id])}{title}{kind}: {rich_line(task.outcome)}"
     return "\n".join([first, *(f"  - {name}: {text}" for name, text in said.items() if text)])
 
 
@@ -566,6 +567,9 @@ def _make(args: argparse.Namespace) -> int:
     if not files:
         why = "`page.updated` is false" if page else "the plan has no `page`"
         print(f"No page files were written: {why}")
+        if page:
+            who = one_line(page["by"])
+            print(f"  tell the person: it shows an earlier plan, and only {who} can update it, or share it")
         return 0
     _write(args.out / "page", files)
     print(f"page: {args.out / 'page'}: publish {', '.join(files)} in one call over {page['url']}")

@@ -547,17 +547,19 @@ def test_a_layer_that_was_begun_builds_on_the_open_one_below_it(command: Command
         "**Bold** stays",
         "10.5 days",
         "#41 shipped",
+        "[Alpha]",
+        "[Phase 3] <b>",
     ],
 )
 def test_a_text_that_opens_a_line_is_kept_whole_by_a_tracker_with_rich_text(command: Command, text: str) -> None:
     def said(node: Json) -> str:
         return node.get("text", "") + "".join(map(said, node.get("content", [])))
 
-    plan = small({"changed": [text], "phases": [{"title": text, "state": "in work"}]})
+    plan = small({"changed": [text], "phases": [{"title": text, "state": "done"}]})
     parts = to_adf(command.checkpoint(plan))["content"]
     after = {said(part): following for part, following in pairwise(parts) if part["type"] == "heading"}
     shown = text.replace("**", "")
-    assert [said(after[title]) for title in ("What changed", "Phases")] == [shown, f"{shown}: in work"]
+    assert [said(after[title]) for title in ("What changed", "Phases")] == [shown, f"{shown}: done"]
     assert {after[title]["type"] for title in ("What changed", "Phases")} == {"bulletList"}
 
 
@@ -591,11 +593,12 @@ def test_parts_with_nothing_in_them_are_left_out(command: Command) -> None:
     ("command_text", "line"),
     [
         ("/sy:report SHOP-4 a*b", "`/sy:report SHOP-4 a*b`"),
-        ("/sy:report SHOP-4 <why>", r"/sy:report SHOP-4 \<why>"),
+        ("/sy:report SHOP-4 <why>", "`/sy:report SHOP-4 <why>`"),
         ("/sy:report SHOP-4 `why`", "`` /sy:report SHOP-4 `why` ``"),
+        ("/sy:report SHOP-4 ```why", "```` /sy:report SHOP-4 ```why ````"),
     ],
 )
-def test_a_command_is_a_code_span_unless_it_needs_an_escape(command: Command, command_text: str, line: str) -> None:
+def test_a_command_is_a_code_span_with_a_fence_of_its_own(command: Command, command_text: str, line: str) -> None:
     found = lists(command.checkpoint(small({"SHOP-4": {"next": command_text}})))
     assert found["Active, or can start now"]["SHOP-4"]["Next"] == line
 
@@ -612,6 +615,8 @@ def test_a_command_is_a_code_span_unless_it_needs_an_escape(command: Command, co
         "[<why>](x) `a*b*` _c_",
         r"\<b> \*c",
         "```why``` &lt; ~~a~~",
+        "<why> https://tracker.example.com/a_b?c=1&d=2",
+        "<!-- a </details> b ```c",
     ],
 )
 def test_a_command_can_be_copied_whole_from_a_tracker_with_rich_text(command: Command, end: str) -> None:
@@ -621,6 +626,20 @@ def test_a_command_can_be_copied_whole_from_a_tracker_with_rich_text(command: Co
     wanted = f"/sy:report SHOP-4 {end}"
     text = said(to_adf(command.checkpoint(small({"SHOP-4": {"next": wanted}}))))
     assert f"Next: {wanted}" in text
+
+
+def test_a_lone_backtick_does_not_change_the_text_after_it(command: Command) -> None:
+    def said(node: Json) -> str:
+        return node.get("text", "") + "".join(map(said, node.get("content", [])))
+
+    answers = [{"ref": "Q1", "title": "Press the ` key"}, {"ref": "Q2 `", "title": "`<b>` is a tag"}]
+    late = new_task("later-1", "not cut yet", url=GONE, title="The ` key", outcome="`<details>` opens <b>")
+    named = new_task("van `", "not cut yet", url=GONE, title="Lend it", outcome="`<!--` is shown")
+    room = {"url": PAGE_URL, "epic": "E2", "answers": answers}
+    text = said(to_adf(command.checkpoint(small({"room": room, "more": [late, named]}))))
+    assert "It rests on: Q1 Press the ` key; Q2 ` <b> is a tag" in text
+    assert "later-1, The ` key: <details> opens <b>" in text
+    assert "van `, Lend it: <!-- is shown" in text
 
 
 def test_what_has_no_ticket_here_is_whole_in_the_checkpoint(command: Command) -> None:
@@ -692,8 +711,9 @@ def test_no_text_opens_a_comment_a_tag_or_a_fence(command: Command) -> None:
         }
     )
     text = command.checkpoint(plan)
-    assert text.count(inert) == 19
-    assert re.findall(r"(?<!\\)(?:<[!/]|```)", text) == []
+    span = f"```` /sy:spike SHOP-4 {hostile} ````"  # in a code span nothing opens
+    assert (text.count(inert), text.count(span)) == (18, 1)
+    assert re.findall(r"(?<!\\)(?:<[!/]|```)", text.replace(span, "")) == []
 
 
 # ---- the files, and what is printed ----
@@ -745,10 +765,13 @@ def test_a_page_that_this_run_cannot_update_is_named_and_not_written(command: Co
     plan = small({"page": {"url": PAGE_URL, "by": "Ben", "updated": False}})
     code, printed = command.make(plan)
     assert (code, command.written()) == (0, ["checkpoint.md"])
-    assert "No page files were written: `page.updated` is false" in printed.splitlines()
+    assert printed.splitlines()[-2:] == [
+        "No page files were written: `page.updated` is false",
+        "  tell the person: it shows an earlier plan, and only Ben can update it, or share it",
+    ]
     assert (command.out / "checkpoint.md").read_text(encoding="utf-8").split("\n\n")[1:3] == [
         "Plan page: <https://pages.example.com/shed> by Ben",
-        "It shows an earlier plan; Ben can update it.",
+        "It shows an earlier plan; Ben can update it, and share it with anyone who cannot open it.",
     ]
 
 

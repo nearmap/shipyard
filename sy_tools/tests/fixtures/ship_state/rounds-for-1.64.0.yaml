@@ -1,0 +1,105 @@
+# What this build writes for the calls in `_written_here`, and what release 1.64.0's `derive` reads in it.
+state:
+  phase_active: GATE
+  gate_rounds_total: 4
+  gate_round_log:
+  - terminal_pass: false
+    reviewed_sha: abc
+    verdict: CHANGES
+    findings:
+    - root_cause_key: k
+      source: gate
+      kind: build_defect
+      disposition: accepted
+      severity: MED
+      impact: breaking
+      finding: G1 = S1
+      file: a.py
+      line: 3-9
+      issue: One of two lines
+    - root_cause_key: 'no'
+      source: gate
+      kind: build_defect
+      disposition: rejected
+      severity: MED
+      impact: breaking
+    round: 1
+    human_thread_fix: false
+    next_round_causes:
+    - gate-finding
+  - terminal_pass: false
+    reviewed_sha: abc
+    verdict: CHANGES
+    findings:
+    - root_cause_key: low
+      source: gate
+      kind: build_defect
+      disposition: accepted
+      severity: MED
+      impact: non-breaking
+    round: 2
+    human_thread_fix: false
+    next_round_causes:
+    - gate-finding
+  - terminal_pass: false
+    reviewed_sha: abc
+    verdict: CHANGES
+    findings:
+    - root_cause_key: k
+      source: gate
+      kind: build_defect
+      disposition: accepted
+      severity: MED
+      impact: breaking
+      finding: G1 = S1
+      file: a.py
+      line: 3-9
+      issue: One of two lines
+    - root_cause_key: low
+      source: gate
+      kind: build_defect
+      disposition: accepted
+      severity: MED
+      impact: non-breaking
+    round: 3
+    human_thread_fix: false
+    next_round_causes:
+    - gate-finding
+  - terminal_pass: false
+    reviewed_sha: abc
+    verdict: CHANGES
+    findings:
+    - root_cause_key: low
+      source: gate
+      kind: build_defect
+      disposition: deferred
+      severity: MED
+      impact: non-breaking
+      reason: recurrence
+    - root_cause_key: t
+      source: human
+      kind: build_defect
+      disposition: deferred
+      severity: MED
+      impact: non-breaking
+      finding: T1
+    round: 4
+    late_calls:
+    - - 1
+      - 2
+read_by_1_64_0:
+  rounds_total: 4
+  budget:
+    used: 3
+    cap: 5
+    left: 2
+    base: 0
+  prior_accepts:
+    low: 3
+    k: 2
+    t: 1
+  breaking_recurrences: []
+  recurrence_deferred:
+  - low
+  next_pass_terminal: false
+  terminal_may_fix: true

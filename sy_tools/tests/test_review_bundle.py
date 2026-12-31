@@ -62,6 +62,39 @@ def test_a_bundle_holds_the_reviewable_diff_its_governing_docs_and_earlier_findi
         server.review_bundle(str(repo), head, base)
 
 
+def test_known_findings_carry_the_id_the_place_and_the_issue_a_round_recorded(tmp_path, monkeypatch):
+    """An issue an older build stored whole is one line here too, as every reviewer of every round reads this file."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _git(repo, "init", "-q")
+    (repo / "a.py").write_text("x = 1\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "base")
+    base = _git(repo, "rev-parse", "HEAD")
+    (repo / "a.py").write_text("x = 2\n")
+    _git(repo, "commit", "-qam", "head")
+    state = tmp_path / "scratch" / "TASK-1" / "ship-state.yaml"
+    state.parent.mkdir(parents=True)
+    ruled = {"root_cause_key": "k", "disposition": "rejected"}
+    placed = {
+        **ruled,
+        "finding": "H1",
+        "file": "a.py",
+        "line": "3-9",
+        "issue": "The lock\nis never freed. " + "x" * 400,
+    }
+    log = [{"round": 1, "reviewed_sha": base, "findings": [ruled, placed]}]
+    state.write_text(yaml.safe_dump({"gate_round_log": log}))
+    monkeypatch.setattr(config, "repo_scratch_dir", lambda start=None: tmp_path / "scratch" / "repo")
+    monkeypatch.setattr(config, "scratch_dir", lambda key: tmp_path / "scratch" / key)
+    out = server.review_bundle(str(repo), base, _git(repo, "rev-parse", "HEAD"), task="TASK-1")
+    bare, known = json.loads((Path(out["path"]) / "known.json").read_text())
+    assert bare == {"round": 1, "reviewed_sha": base, **ruled}, "a round that recorded no place has none to show"
+    assert (known["finding"], known["file"], known["line"]) == ("H1", "a.py", "3-9")
+    assert known["disposition"] == "rejected"
+    assert known["issue"] == "The lock is never freed. " + "x" * 274 + "…"
+
+
 def test_a_focused_delta_after_a_rebase_diffs_from_the_reviewed_head_that_left_the_branch(tmp_path, monkeypatch):
     repo = tmp_path / "repo"
     repo.mkdir()

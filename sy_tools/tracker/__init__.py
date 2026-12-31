@@ -119,7 +119,7 @@ class TrackerAdapter(Protocol):
         With `latest_comment_heading`, `comments` holds only the newest comment whose body starts with it,
         and with `with_newer` those posted after it, plus the counts `latest_comment` adds. `ref` is the
         tracker's own reference for the issue, the `issue` of `read_comments`, or None where the answer had
-        none. Each comment's `edited` is as in `read_comments`. `about_comments` adds `records`.
+        none. Each comment is as in `read_comments`. `about_comments` adds `records`.
         """
         ...
 

@@ -278,7 +278,13 @@ def _issue_view() -> dict:
         "subIssues": {"nodes": [{"number": 9, "url": CHILD_URL}], "totalCount": 1},
         "blockedBy": {"nodes": [{"number": 4, "url": BLOCKER_URL}], "totalCount": 1},
         "comments": [
-            {"id": "IC_1", "author": {"login": "octocat"}, "createdAt": "2026-07-31T00:00:00Z", "body": "a note"}
+            {
+                "id": "IC_1",
+                "url": COMMENT_URL,
+                "author": {"login": "octocat"},
+                "createdAt": "2026-07-31T00:00:00Z",
+                "body": "a note",
+            }
         ],
     }
 
@@ -857,7 +863,14 @@ async def test_get_issue_reports_board_values_relations_labels_and_comments(monk
     assert issue["labels"] == ["shipyard", "bug"], issue["labels"]
     assert issue["links"] == {}, "an issue with no relatesTo and no duplicateOf reports no links"
     assert issue["comments"] == [
-        {"id": "IC_1", "author": "octocat", "created": "2026-07-31T00:00:00Z", "edited": None, "body": "a note"}
+        {
+            "id": "IC_1",
+            "url": COMMENT_URL,
+            "author": "octocat",
+            "created": "2026-07-31T00:00:00Z",
+            "edited": None,
+            "body": "a note",
+        }
     ], issue["comments"]
     assert (issue["id"], issue["ref"]) == (ISSUE_URL, ISSUE_URL), "the number asked for is not the reference"
     assert issue["body"].startswith("## Context"), "this tracker is native Markdown; nothing may convert the body"
@@ -2621,14 +2634,43 @@ async def test_a_body_too_long_for_one_argument_reaches_gh_whole_through_its_std
         ("x", lambda gh: gh.unlink(), "not installed or not on PATH"),
         ("x", lambda gh: gh.chmod(0o644), "could not be started: Permission denied"),
         ("a\x00b", lambda gh: None, "could not be started: embedded null byte"),
+        ("a\ud800b", lambda gh: None, "could not be started: .*surrogates not allowed"),
     ],
-    ids=["no gh", "gh is not executable", "a null character"],
+    ids=["no gh", "gh is not executable", "a null character", "half a pair"],
 )
 async def test_a_gh_that_never_ran_is_a_refusal_as_nothing_was_written(own_gh, body, break_it, says):
     break_it(own_gh)
     with pytest.raises(TrackerError, match=says) as failure:
         await adapter.GithubAdapter().post_comment("7", body)
     assert failure.value.refused is True
+    assert not own_gh.with_suffix(".args").exists()
+
+
+@pytest.mark.anyio
+async def test_half_a_pair_in_a_text_for_stdin_is_a_refusal_before_gh_is_called(monkeypatch, board):
+    fake = _install(monkeypatch, (0, f"{COMMENT_URL}\n", ""))
+    with pytest.raises(TrackerError, match="surrogates not allowed") as failure:
+        await adapter.GithubAdapter().post_comment("7", "\ud800" * 200_000)
+    assert failure.value.refused is True and fake.calls == []
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("status", [0, 1])
+@pytest.mark.parametrize("to", ["", " >&2"], ids=["stdout", "stderr"])
+async def test_a_gh_that_ran_and_printed_a_byte_that_is_no_text_is_no_refusal(own_gh, status, to):
+    own_gh.write_text(f"#!/bin/sh\nprintf '{COMMENT_URL}\\377'{to}\nexit {status}\n", encoding="utf-8")
+    with pytest.raises(TrackerError, match=r"^gh issue comment 7 .* ran, but") as failure:
+        await adapter.GithubAdapter().post_comment("7", "x")
+    assert failure.value.refused is False
+
+
+@pytest.mark.anyio
+async def test_a_file_that_is_no_text_is_not_downloaded_as_a_changed_one(own_gh, monkeypatch, tmp_path):
+    monkeypatch.setattr(adapter, "_resolve_gist", lambda issue, name: ("g1", name, ""))
+    own_gh.write_text("#!/bin/sh\nprintf 'caf\\351'\n", encoding="utf-8")
+    with pytest.raises(TrackerError, match="is not UTF-8 text"):
+        await adapter.GithubAdapter().attachment_download("7", "a.txt", tmp_path / "a.txt")
+    assert not (tmp_path / "a.txt").exists()
 
 
 @pytest.mark.anyio

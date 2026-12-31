@@ -184,6 +184,7 @@ class JiraAdapter:
             "GET", f"{base}{API}/issue/{issue}/comment?maxResults={COMMENT_PAGE}&orderBy=-created", auth
         )
         comments, truncated = _comments(issue, thread)
+        comments = _with_urls(base, key or issue, comments)
         return {
             **_summary(base, issue, fields),
             "ref": key,
@@ -207,7 +208,7 @@ class JiraAdapter:
         comments, truncated = await _thread(base, auth, key)
         return {
             "issue": key,
-            "comments": [{**c, "url": _comment_url(base, key, c["id"]) if c["id"] else ""} for c in comments],
+            "comments": _with_urls(base, key, comments),
             "comments_truncated": truncated,
         }
 
@@ -1098,6 +1099,10 @@ def _browse(base: str, issue: str) -> str:
 def _comment_url(base: str, issue: str, comment_id: str) -> str:
     """The deep link to one comment of an issue."""
     return f"{_browse(base, issue)}?focusedCommentId={comment_id}"
+
+
+def _with_urls(base: str, issue: str, comments: list[dict]) -> list[dict]:
+    return [{**c, "url": _comment_url(base, issue, c["id"]) if c["id"] else ""} for c in comments]
 
 
 def _shape(value: object) -> str:

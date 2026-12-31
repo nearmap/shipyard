@@ -652,8 +652,9 @@ async def test_get_issue_reads_canonical_fields_markdown_and_only_the_blockers(c
     assert full["labels"] == ["decomposed", "shipyard"]
     assert full["body"].strip() == "Body line.", f"the rich-text body was not converted: {full['body']!r}"
     comment = full["comments"][0]
-    assert len(full["comments"]) == 1 and {k: comment[k] for k in ("id", "author", "created")} == {
+    assert len(full["comments"]) == 1 and {k: comment[k] for k in ("id", "url", "author", "created")} == {
         "id": "20001",
+        "url": "https://example.atlassian.net/browse/PROJ-7?focusedCommentId=20001",
         "author": "Ship Bot",
         "created": "2026-07-30T00:00:00.000+0000",
     }, f"the comment shape is part of the frozen contract: {full['comments']}"

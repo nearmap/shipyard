@@ -228,9 +228,9 @@ function zoom(factor, x, y) {
 function drawGraph(view, same) {
   const box = world(), old = new Map([...box.querySelectorAll('.node')].map(e => [e.dataset.id, e])), size = {};
   for (const n of view.graph.nodes) {
-    const tag = n.button ? 'button' : 'div'; // one id can need another tag on the next tab
+    const tag = n.button ? 'button' : 'div'; // one id can need another tag or action on the next tab
     let element = old.get(n.id);
-    if (element?.localName === tag) old.delete(n.id);
+    if (element?.localName === tag && (!n.button || n.button in element.dataset)) old.delete(n.id);
     else {
       element = document.createElement(tag);
       element.dataset.id = n.id;
@@ -238,7 +238,7 @@ function drawGraph(view, same) {
       box.append(element);
     }
     element.className = `node ${n.cls}`;
-    if ('expanded' in n) element.ariaExpanded = n.expanded;
+    element.ariaExpanded = n.expanded ?? null;
     element.style.setProperty('--c', n.color);
     element.style.width = `${n.width}px`;
     put(element, n.body);
@@ -272,7 +272,8 @@ function lightAgain() {
 
 /* How to find the same control again after its part of the page was drawn anew. One item can have several. */
 function placeOf(element) {
-  const target = element.matches('summary') ? element.parentElement : element, data = Object.entries(target.dataset);
+  const target = element.matches('summary') ? element.parentElement : element;
+  const data = Object.entries(target.dataset).filter(([key]) => key !== 'id'); // on the next tab the control can be inside the node
   const region = target.parentElement?.closest('[id]');
   if (!region || !data.length) return null;
   const selector = `#${region.id} ${data.map(([key, value]) => `[data-${key}="${CSS.escape(value)}"]`).join('')}${target === element ? '' : '>summary'}`;

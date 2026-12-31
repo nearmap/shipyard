@@ -160,7 +160,7 @@ This step reveals both labeled parts in full. It never writes the Task body, eve
 
 1. run `/sy:tighten` over the `/sy:ship` half alone, its fields included; the sign-off half had its own pass at Step 1, before it was presented. The `/sy:tighten` pass over the `/sy:ship` half completes before any tracker mutation.
 2. append the new comment, carrying both labeled parts above in full: `post-comment` with **For your sign-off** as `human`, **For `/sy:ship`** as `agent_detail`, and the checked `record` with `approved_by` added, the name of the person who answered this session's sign-off question. Leave it out when you do not know the name.
-3. once its answer says `state: checked`, or a plan posted without `record` rereads as the only one at the highest version, set the Task `ready` and its parent Epic `in-progress` through the `tracker` skill. Any other answer says what to do first.
+3. once you have done what its answer's `warnings` say, or a plan posted without `record` rereads as the only one at the highest version, set the Task `ready` and its parent Epic `in-progress` through the `tracker` skill.
 
 The bar: a fresh session reading the Task and its highest plan version can implement and open the PR without missing design decisions.
 

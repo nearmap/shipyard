@@ -1111,7 +1111,7 @@ def index(comments: Iterable[Comment], on: str) -> list[Found]:
             read = replace(
                 read,
                 state="copied",
-                warning=f"written for {shown(read.record.on)}, this ticket is {shown(on)}: moved or copied",
+                warning=f"written for {shown(read.record.on, LONG)}, this ticket is {shown(on, LONG)}: moved or copied",
             )
         found.append(read)
     clashes = _clashes(found)

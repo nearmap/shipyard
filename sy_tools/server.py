@@ -463,8 +463,8 @@ async def post_comment(
     Both halves are credential-scrubbed before the write and `scrub` names what it redacted, so a
     caller needing the posted text verbatim must read it back.
 
-    With `record`, the tool also writes the heading, each field's line and the data. Go on only with
-    `state: checked`; else do what `warnings` or the refusal says.
+    With `record`, the tool also writes the heading, each field's line and the data. Do what `warnings` or a
+    refusal says before you go on.
     """
     if record is not None:
         _required(issue=issue)

@@ -784,6 +784,13 @@ def test_a_record_of_another_ticket_is_copied():
     assert found.warning == "written for MY_PROJ-12, this ticket is OTHER-3: moved or copied"
 
 
+def test_a_copied_record_names_two_long_references_whole():
+    """Two issues of one repository differ only in the number, which stands last."""
+    on = f"https://tracker.example/{'o' * 39}/{'r' * 100}/issues/"
+    (found,) = records.index([_comment("1", _body(_record(on=f"{on}1")))], f"{on}2")
+    assert found.warning == f"written for {on}1, this ticket is {on}2: moved or copied"
+
+
 def test_one_save_posted_twice_is_one_record_and_its_oldest_comment_stands_for_it():
     body = _body(_record())
     comments = [_comment("21", body.replace("\n", "\r\n"), 2), _comment("20", body, 2), _comment("30", body, 1)]

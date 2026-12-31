@@ -18,12 +18,15 @@
    A page can leave these out:
      label(id)      what people read for an id, when the id itself is not that. An id has no #: an address and the search drop it
      refs.key(text) the id that a match of refs.link means, when the text itself is not the id
+     refs.plain(text) how an id is set in running text where it is no link
      home(item)     the tab of one item, in place of HOME, where the kind does not say it
    A node of a graph is { id, body, width, cls, color, button, expanded }: `cls` is always a text, and `button` the name of
    the action of a click, left out for a node that is no button.
    An edge is { from, to, color, cls }, and has no visible line without `color`.
    A graph can also have `smallest`, the scale below which its nodes cannot be read, and `expanded`, the ids to show with the
    open one: `tree` gives them, and a page can add them to `columns`, which else only brings the open one into view.
+   A graph of `columns` with `expanded` can have `whole`: it is then drawn with whole columns and whole nodes only, as many as
+   can be read, and a sign at each side names what is further on.
    index.html has the ids news, message, app, title, sub, search, find, hits, tabs, rail, head, view and panel, and the
    classes top and main, the latter on its one <main>. #panel stands outside <main>, which is inert under an
    open panel on a narrow window. In a graph the ids column-0, column-1 and so on belong to `columns`. */
@@ -62,7 +65,7 @@ function rich(value) {
   return html`${out}${text.slice(end)}`;
 }
 const label = id => page.label?.(id) ?? id;
-const refLink = (id, shown = label(id)) => item(id) && id !== S.open ? html`<a href="#${id}" data-go="${id}">${shown}</a>` : shown;
+const refLink = (id, shown = label(id)) => item(id) && id !== S.open ? html`<a href="#${id}" data-go="${id}">${shown}</a>` : page.refs.plain?.(shown) ?? shown;
 const refLinks = ids => ids.map((id, i) => [i > 0 && ', ', refLink(id)]);
 const prose = value => String(value ?? '').split(/\n{2,}/).filter(Boolean).map(part => html`<p class="prose">${rich(part)}</p>`);
 const bullets = lines => html`<ul>${lines.map(line => html`<li>${rich(line)}</li>`)}</ul>`;
@@ -133,8 +136,8 @@ function tree(root, sides) {
   return { nodes, edges, place, path: (edge, at) => curve(at[edge.from], at[edge.to]), ...first };
 }
 
-/* Columns from left to right, each ordered to cut crossings. */
-function columns(cols, edges, gap = 96) {
+/* Columns from left to right, each ordered to cut crossings. `rows` is the least space between two nodes of a column. */
+function columns(cols, edges, gap = 96, rows = 14) {
   const items = cols.flatMap(col => col.nodes), nodes = [...cols.map((col, i) => ({ id: `column-${i}`, body: col.title, cls: 'column', width: col.width })), ...items];
   const place = size => {
     const orders = cols.map(col => col.nodes.map(n => n.id)), rank = {}, near = {}, at = {};
@@ -146,10 +149,10 @@ function columns(cols, edges, gap = 96) {
       const wish = Object.fromEntries(ids.map(id => [id, middle(id)]));
       number(ids.sort((a, b) => wish[a] - wish[b]));
     }
-    const stack = (ids, space) => ids.reduce((sum, id) => sum + size[id].h + space, -space), tallest = Math.max(...orders.map(ids => stack(ids, 14)));
+    const stack = (ids, space) => ids.reduce((sum, id) => sum + size[id].h + space, -space), tallest = Math.max(...orders.map(ids => stack(ids, rows)));
     let x = 0;
     orders.forEach((ids, i) => {
-      const space = Math.min(44, 14 + (tallest - stack(ids, 14)) / ids.length);
+      const space = Math.min(Math.max(44, rows), rows + (tallest - stack(ids, rows)) / ids.length);
       let y = (tallest - stack(ids, space)) / 2;
       at[`column-${i}`] = { x, y: -34, ...size[`column-${i}`] };
       for (const id of ids) { at[id] = { x, y, ...size[id] }; y += size[id].h + space; }
@@ -190,9 +193,10 @@ const CANVAS = html`<div class="canvas"><div class="viewport"><div class="world"
 
 const legend = () => html`<b>Drag to ${cut ? 'see more' : 'move'}</b>${page.legend(graph)}`;
 
-function moveCamera(glide) {
+function moveCamera(glide, room) {
   world().classList.toggle('glide', !!glide);
   world().style.transform = `translate(${camera.x}px,${camera.y}px) scale(${camera.k})`;
+  if (graph.whole) showSides(room);
 }
 
 const SMALLEST = .66, PAD = 16; // below this scale a node cannot be read
@@ -208,7 +212,9 @@ function frame(ids) {
 
 /* Shows some nodes, or else everything. Of a drawing too large to read, a tree shows its root with the first,
    or the nearest, node of each part, and columns show as many first ones as can be read. */
-function fit(ids = Object.keys(positions), glide = false, most = 1.1) {
+function fit(ids, glide = false, most = 1.1) {
+  if (graph.whole) return fitWhole(ids, glide);
+  ids ||= Object.keys(positions);
   if (graph.root && frame(ids).scale < smallest()) {
     const { root, parts } = graph, off = id => Math.abs(positions[id].y + positions[id].h / 2);
     const nearest = parts.map(part => part.reduce((a, b) => off(b) < off(a) ? b : a));
@@ -227,8 +233,56 @@ function fit(ids = Object.keys(positions), glide = false, most = 1.1) {
 /* One node, with as much round it as can still be read: what is expanded and the root of a tree, or else all columns. */
 function fitAround(id) {
   const near = [id, ...graph.expanded], { root } = graph;
+  if (graph.whole) return fitWhole(near, true);
   const choices = root ? [[...near, root], [id, root], near, [id]] : [Object.keys(positions), near, [id]];
   fit(choices.find(ids => frame(ids).scale >= smallest()), true, .9);
+}
+
+const SIGN = 46; // the room of a sign, above or below the nodes
+const heads = () => Object.keys(positions).filter(id => id.startsWith('column-')), inColumn = head => Object.keys(positions).filter(id => positions[id].x === positions[head].x);
+
+/* As `fit` for a graph with `whole`: as many columns as can be read, with as many of the nodes as they can hold and always
+   the first one. Without nodes it shows what stands round the open one, or else the first columns. */
+function fitWhole(ids = positions[S.open] ? [S.open, ...graph.expanded] : inColumn(heads()[0]), glide = false) {
+  const { clientWidth: width, clientHeight: height } = viewport(), cols = heads(), runs = cols.flatMap((_, i) => cols.slice(i).map((_, j) => cols.slice(i, i + j + 1)));
+  const across = run => (width - 2 * PAD) / (positions[run.at(-1)].x + positions[run.at(-1)].w - positions[run[0]].x), has = (run, id) => run.some(head => positions[id]?.x === positions[head].x);
+  const holding = runs.filter(run => has(run, ids[0]) && (run.length === 1 || across(run) >= smallest())), worth = run => ids.filter(id => has(run, id)).length * 100 + run.length;
+  const run = holding.reduce((a, b) => worth(b) > worth(a) ? b : a);
+  const all = run.length === cols.length, { top, bottom, left, right } = frame(run.flatMap(inColumn)), near = frame(ids), tall = (room, box = { top, bottom }) => (height - room.top - room.bottom) / (box.bottom - box.top);
+  const rooms = [...all ? [{ top: PAD, bottom: PAD }] : [], { top: SIGN, bottom: PAD }, { top: SIGN, bottom: SIGN }], room = rooms.find(one => tall(one) >= smallest()) || rooms.at(-1);
+  const k = Math.min(all ? 1.1 : 1.25, across(run), Math.max(smallest(), tall(room))), middle = tall(room, near) >= k ? (near.top + near.bottom) / 2 : positions[ids[0]].y + positions[ids[0]].h / 2;
+  const y = (height + room.top - room.bottom) / 2 - (tall(room) >= k ? (top + bottom) / 2 : middle) * k;
+  camera = { k, x: (width - (left + right) * k) / 2, y: tall(room) >= k ? y : Math.min(room.top - top * k, Math.max(height - room.bottom - bottom * k, y)) };
+  moveCamera(glide, room);
+}
+
+let fitted; // the room that the last fit left for the signs, until the reader moves the drawing
+/* What is further on at each side, by the names of its columns. After a fit a node that would be cut is not shown; after a drag it is. */
+function showSides(room) {
+  fitted = room;
+  const { clientWidth: width, clientHeight: height } = viewport(), { x, y, k } = camera, sides = { left: [], right: [], above: [], below: [] };
+  for (const element of world().querySelectorAll('.node')) {
+    const { id } = element.dataset, p = positions[id];
+    const side = p.x * k + x < -1 ? 'left' : (p.x + p.w) * k + x > width + 1 ? 'right' : p.y * k + y < (room?.top ?? 0) - 1 ? 'above' : (p.y + p.h) * k + y > height - (room?.bottom ?? 0) + 1 ? 'below' : null;
+    if (side && !id.startsWith('column-')) sides[side].push(id);
+    element.classList.toggle('cut', !!side && !!room);
+  }
+  const names = side => heads().filter(head => sides[side].some(id => positions[id].x === positions[head].x)).map(head => graph.nodes.find(n => n.id === head).body);
+  const named = found => found.length > 2 ? `${found[0]} to ${found.at(-1)}` : listed(found);
+  const sign = (side, text) => sides[side].length > 0 && html`<button class="button ${side}" data-further="${side}">${text}</button>`;
+  const box = viewport().querySelector('.signs') || viewport().appendChild(Object.assign(document.createElement('div'), { className: 'signs' }));
+  put(box, html`${sign('left', `← More: ${named(names('left'))}`)}${sign('above', '↑ More above')}${sign('right', `More: ${named(names('right'))} →`)}${sign('below', '↓ More below')}`);
+  cut = Object.values(sides).some(found => found.length);
+  put($('view').querySelector('.legend'), legend());
+}
+
+/* Goes on to what a sign names. */
+function further(side) {
+  const { clientWidth: width, clientHeight: height } = viewport(), { x, y, k } = camera, off = heads().filter(head => side === 'left' ? positions[head].x * k + x < -1 : (positions[head].x + positions[head].w) * k + x > width + 1);
+  if (side === 'left' || side === 'right') return fitWhole((side === 'left' ? off.reverse() : off).flatMap(inColumn), true);
+  const { top, bottom } = frame(Object.keys(positions)), step = Math.max(80, height - 2 * SIGN - Math.max(...Object.values(positions).map(p => p.h)) * k); // no node is passed over
+  camera = { ...camera, y: side === 'above' ? Math.min(SIGN - top * k, y + step) : Math.max(height - SIGN - bottom * k, y - step) };
+  moveCamera(true, { top: SIGN, bottom: SIGN });
 }
 
 function zoom(factor, x, y) {
@@ -264,7 +318,7 @@ function drawGraph(view, same) {
   put(box.querySelector('.edges'), view.graph.edges.map(e => html`<path data-from="${e.from}" data-to="${e.to}" class="${e.cls}" style="--c:${e.color}" d="${view.graph.path(e, at)}"/>`));
   positions = at;
   graph = view.graph;
-  if (same) put($('view').querySelector('.legend'), legend()); else fit();
+  if (!same) fit(); else if (graph.whole) showSides(fitted); else put($('view').querySelector('.legend'), legend());
 }
 
 let alight; // the id that `light` was last given
@@ -330,7 +384,7 @@ function reveal(id) {
   if (!element) return;
   if (!box) return element.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   const e = element.getBoundingClientRect();
-  if (e.left >= box.left && e.right <= box.right && e.top >= box.top && e.bottom <= box.bottom) return;
+  if (e.left >= box.left && e.right <= box.right && e.top >= box.top && e.bottom <= box.bottom && !element.matches('.cut')) return;
   camera.x += box.left + box.width / 2 - (e.left + e.width / 2);
   camera.y += box.top + box.height / 2 - (e.top + e.height / 2);
   moveCamera(true);
@@ -398,6 +452,7 @@ const ACTIONS = {
   section(id) { $(id).scrollIntoView(); $(id).focus({ preventScroll: true }); },
   zoom: factor => zoom(+factor, viewport().clientWidth / 2, viewport().clientHeight / 2),
   fit: () => fit(undefined, true),
+  further,
 };
 
 let drag = null, dragged = false;

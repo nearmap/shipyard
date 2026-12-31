@@ -252,12 +252,21 @@ function drawGraph(view, same) {
   if (same) put($('view').querySelector('.legend'), legend()); else fit();
 }
 
+let alight; // the id that `light` was last given
+
 /* Light one node and its neighbours. */
 function light(id) {
+  alight = id;
   const joins = (line, node) => line.dataset.from === node || line.dataset.to === node, lines = [...world().querySelectorAll('.edges path')], lit = lines.filter(line => joins(line, id));
   world().classList.toggle('lighting', lit.length > 0);
   for (const line of lines) line.classList.toggle('lit', lit.includes(line));
   for (const node of world().querySelectorAll('.node')) node.classList.toggle('lit', lit.some(line => joins(line, node.dataset.id)));
+}
+
+/* A draw clears the lighting. When the pointer and the keyboard are on two nodes, the one that was lit stays. */
+function lightAgain() {
+  const held = [...world().querySelectorAll(':hover,:focus-visible')].map(element => element.closest('.node').dataset.id);
+  light(held.includes(alight) ? alight : held[0]);
 }
 
 /* How to find the same control again after its part of the page was drawn anew. One item can have several. */
@@ -289,6 +298,7 @@ function draw(focus) {
   scrolled.forEach(([left, top], i) => $('view').children[i]?.scrollTo(left, top));
   for (const part of document.querySelectorAll('.top,#rail,.main')) part.inert = small() && !!S.open; // there the panel covers them
   if (focus || !active.isConnected) again.map(place => place.selector ? controlAt(place) : document.querySelector(place)).some(element => { element?.focus({ preventScroll: true }); return element && element === document.activeElement; });
+  if (drawable) lightAgain(); // after the focus has moved
   if (location.hash !== `#${address()}`) location.hash = address();
 }
 

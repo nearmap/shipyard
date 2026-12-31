@@ -88,6 +88,34 @@ def blocks(body: str) -> list[str]:
     return [block.text for block in _blocks(_lf(body).split("\n")) if block.closed]
 
 
+_HTML_BLOCKS = tuple(
+    (re.compile(rf" {{0,3}}{opens}", re.IGNORECASE), re.compile(ends, re.IGNORECASE))
+    for opens, ends in (
+        (r"<(?:pre|script|style|textarea)(?:[\s>]|$)", r"</(?:pre|script|style|textarea)>"),
+        (r"<!--", r"-->"),
+        (r"<\?", r"\?>"),
+        (r"<![a-z]", r">"),
+        (r"<!\[CDATA\[", r"\]\]>"),
+    )
+)
+"""How each HTML block that runs on over empty lines opens and ends, by Markdown's rules."""
+
+
+def left_open(text: str) -> str | None:
+    """The first line outside a fence that opens HTML which nothing ends, so that a page shows nothing below it."""
+    lines = _lf(text).split("\n")
+    past = {at for block in _blocks(lines) for at in range(block.first, block.last + 1)}
+    for at, line in enumerate(lines):
+        ends = None if at in past else next((ends for opens, ends in _HTML_BLOCKS if opens.match(line)), None)
+        if ends is None:
+            continue
+        last = next((below for below in range(at, len(lines)) if ends.search(lines[below])), None)
+        if last is None:
+            return line.strip()
+        past |= set(range(at, last + 1))
+    return None
+
+
 def as_json(text: str) -> object:
     """`text` parsed as JSON, or None when it is not JSON at all (a shell sample, prose)."""
     try:

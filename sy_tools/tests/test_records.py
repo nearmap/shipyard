@@ -468,6 +468,27 @@ def test_the_file_that_the_ship_agents_take_a_bails_kind_from_lists_every_kind()
     assert len(kinds) == 7 and all(f"`{kind}`" in text for kind in kinds)
 
 
+@pytest.mark.parametrize(
+    ("text", "line"),
+    [
+        ("Why.\n\n<!-- note", "<!-- note"),
+        ("<pre>\nx\n\n   <SCRIPT src=x>", "<pre>"),
+        ("Why.\n  <style>\na {}", "<style>"),
+        ("<?php\nx", "<?php"),
+        ("<![CDATA[\nx > y", "<![CDATA["),
+        ("<!DOCTYPE\nhtml", "<!DOCTYPE"),
+        ("<!-- a -->\n\n<!-- b", "<!-- b"),
+        ("```\nx\n```\n<!-- after a fence", "<!-- after a fence"),
+        ("<!-- a\n\n<pre>\n-->\nWhy.", None),
+        ("<!-->\n<!-- a --> b\n<pre>\n\nx</pre>\n<!X>\n<?x?>", None),
+        ("```html\n<!-- x\n```\n~~~\n<pre>\n~~~", None),
+        ("a `<!-- x` and <!-- y, <div>\n<preview>\n    <!-- code\n<!1", None),
+    ],
+)
+def test_html_that_nothing_ends_is_found_by_its_first_line_and_html_that_ends_or_is_shown_is_not(text, line):
+    assert records.left_open(text) == records.left_open(text.replace("\n", "\r\n")) == line
+
+
 # --- Reading one comment --------------------------------------------------------------------------------------------
 
 

@@ -207,6 +207,44 @@ async def test_a_broken_record_is_refused_and_nothing_is_posted(held, tmp_path, 
 
 
 @both_flavours
+async def test_a_text_with_a_null_character_is_refused(held):
+    assert "a NUL character" in await refused(await new_ticket(held), bail(), "a\x00b", "")
+
+
+@both_flavours
+async def test_a_plan_over_the_limit_is_told_that_each_field_counts_twice_and_still_never_to_split(held):
+    checks = [{**CHECK, "id": f"AC{n}", "check": "x" * 160, "evidence": "y" * 160} for n in range(90)]
+    message = await refused(await new_ticket(held), spec(checks=checks))
+    for part in ("Each field counts twice, as text and as data.", "Shorten `human` or a field.", "never split across"):
+        assert part in message, message
+
+
+@pytest.mark.parametrize("flavour", ["markdown"])
+async def test_html_left_open_in_either_half_is_refused_and_html_that_ends_is_not(held):
+    issue = await new_ticket(held)
+    assert "`human` hides what stands below its line `<!-- note`" in await refused(issue, spec(), "Why.\n\n<!-- note")
+    assert "`agent_detail` hides what stands below its line `<pre>`" in await refused(
+        issue, spec(), HUMAN, "<pre>\n1. Edit"
+    )
+    ends = "Why.\n\n<!-- note -->\n\n```html\n<!-- x\n```\n\n<pre>\nx\n</pre>"
+    assert (await save(issue, spec(), ends))["state"] == "checked"
+
+
+@pytest.mark.parametrize("flavour", ["markdown"])
+async def test_a_fence_closed_with_less_indent_is_refused_with_the_rule_it_breaks(held):
+    message = await refused(await new_ticket(held), spec(), HUMAN, "1. Run\n\n  ```bash\nls\n```\n\nmore")
+    assert "close it with its own marker, indented at least as far" in message, message
+
+
+@pytest.mark.parametrize("flavour", ["rich"])
+async def test_a_second_boundary_that_only_the_tracker_makes_exact_is_refused(held):
+    """No check of the given text sees this one, and a reader would cut the comment at it."""
+    near = server._AGENT_DETAIL_TAG.replace("<details>", '<details adf="expand">')
+    message = await refused(await new_ticket(held), spec(), f"{near}\n\nx\n\n</details>")
+    assert "`human` hides the data below it" in message, message
+
+
+@both_flavours
 async def test_all_faults_of_a_record_and_its_halves_are_in_one_message(held):
     issue = await ticket_at(held, 4)
     message = await refused(issue, spec(4, plan_base_sha="x", colour="red", docs=None), "# Execution Plan v7", "")
@@ -981,3 +1019,27 @@ async def test_record_check_says_what_post_comment_would_and_posts_nothing(held,
     assert bad["valid"] is False and len(bad["errors"]) == 2 and "path" not in bad
     assert long["valid"] is False and "characters and the limit" in long["errors"][0] and Path(long["path"]).is_file()
     assert early["valid"] is True and "/sy:ship `<task>`" in Path(early["path"]).read_text(encoding="utf-8")
+
+
+@both_flavours
+async def test_record_check_writes_no_file_for_a_text_that_holds_a_credential(held, monkeypatch, tmp_path):
+    monkeypatch.setenv("SY_TEST_TOKEN", "pre-gate checkpoint: draft")
+    read = await server.record_check(spec(), "", HUMAN, DETAIL)
+    assert read["valid"] is False and "A credential this process holds" in read["errors"][0]
+    assert "path" not in read and list(tmp_path.rglob("record-check-*")) == []
+
+
+@pytest.mark.parametrize("flavour", ["markdown"])
+async def test_record_check_says_when_a_fault_may_come_from_a_value_that_post_comment_leaves_in(held, monkeypatch):
+    issue = await new_ticket(held)
+    monkeypatch.setenv("GH_AUTH_ORG", "octocat")
+    given = spec(resolves_bail="octocat-1-v1-GATE-r0")
+
+    short = await server.record_check(given, "1", HUMAN, DETAIL)
+    whole = await server.record_check(given, issue, HUMAN, DETAIL)
+
+    assert short["valid"] is False and short["errors"][0].startswith("fields.resolves_bail: "), short
+    assert "The value of GH_AUTH_ORG was taken out first." in short["errors"][-1], short
+    assert whole["valid"] is True and (await save("1", given))["state"] == "checked"
+    named = await server.record_check(spec(docs=None), "1", HUMAN, DETAIL)
+    assert len(named["errors"]) == 1, "with nothing redacted there is nothing to add"

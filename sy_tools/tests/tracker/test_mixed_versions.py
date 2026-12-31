@@ -213,6 +213,20 @@ async def test_release_1_64_0_reads_a_plan_this_checkout_saved(held):
 
 @release
 @both_flavours
+@pytest.mark.parametrize("first", ["- I1: no row is lost", "1. Edit `app.py`."])
+async def test_release_1_64_0_reads_a_list_of_the_agents_own_apart_from_the_printed_one(held, first):
+    issue = await new_ticket(held)
+    given = {"kind": "spec", "fields": SPEC, "approved_by": "Ana"}
+    await server.post_comment(issue, "Why.", f"{first}\n\nMore.", given)
+
+    there = by_the_release(issue=issue, read=await held.get_issue(issue))
+
+    assert f"\n\nIn the agent's own words:\n\n{first}\n" in Path(there["path"]).read_text(encoding="utf-8")
+    assert (await server.plan_file(issue))["state"] == "checked"
+
+
+@release
+@both_flavours
 async def test_a_plan_that_release_1_64_0_writes_from_a_checked_one_gives_no_fields(held):
     """An agent on that release copies the whole half of v1 into v2, its data included."""
     issue = await new_ticket(held)

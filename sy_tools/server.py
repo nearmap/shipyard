@@ -1867,10 +1867,11 @@ def run_state(
         BeforeValidator(_json_object),
         Field(
             description="Fields to merge: workflow, resume_command, goal, done [{item, evidence}], "
-            "decisions [{decision, why}], open_threads, next, dont_reread, tracker_record, "
+            "decisions [{decision, why, by}], open_threads, next, dont_reread, tracker_record, "
             "pending_question [{question, options, context}]. Omit to read. "
             "A first write needs workflow, resume_command and next. "
             "Write each rule or decision the user gives to `decisions` when it is given; it only appends. "
+            "Its `by` is `person` when the person settled it, `agent` when you did; leave it out when you do not know. "
             "Every other named field, a list included, replaces the stored value whole. "
             "`pending_question` is asked again on resume: save `question` and `options` exactly as put to the user, or "
             "as they would be, each option with its label and description. `context` is what a resume needs to act on "

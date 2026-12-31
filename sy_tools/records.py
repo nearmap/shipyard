@@ -16,7 +16,7 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 import json
 import re
-from typing import Annotated, Any, Literal, NamedTuple
+from typing import Annotated, Any, Literal, NamedTuple, cast
 import unicodedata
 
 from pydantic import (
@@ -353,16 +353,16 @@ def _spec_printed(body: SpecBody) -> str:
     return "\n\n".join(parts)
 
 
-def _spec_lines(body: SpecBody) -> list[str]:
-    return [f"Approach: {body.approach}"]
+def _spec_lines(record: Record) -> list[str]:
+    return [f"Approach: {cast(SpecBody, record.body).approach}"]
 
 
-def _spec_closing(body: SpecBody, on: str) -> list[str]:
-    profile = body.profile
+def _spec_closing(record: Record) -> list[str]:
+    profile = cast(SpecBody, record.body).profile
     # The approach again: the builder writes it into the PR and sees only this half.
     return [
-        *_spec_lines(body),
-        f"/sy:ship {_inline(on)}",
+        *_spec_lines(record),
+        f"/sy:ship {_inline(record.on)}",
         f"START {_inline(profile.start)} / BUILD {_inline(profile.build)} / GATE {_inline(profile.gate)}"
         f" / effort {_inline(profile.effort)}",
     ]
@@ -409,6 +409,185 @@ def _bail_printed(body: BailBody) -> str:
     return f"```yaml\n{text.strip()}\n```"
 
 
+# --- Working context -------------------------------------------------------------------------------------------------
+
+
+class Decision(Strict):
+    decision: Text
+    why: Text | None
+    by: Literal["person", "agent"] | None = Field(description="Who settled it; null when that was not recorded")
+    from_: Line = Field(alias="from", description="The workflow that recorded it")
+
+
+class Done(Strict):
+    item: Text
+    evidence: Text | None
+
+
+class Option(Strict):
+    label: Text
+    description: Text | None
+
+
+class Question(Strict):
+    question: Text
+    options: list[Option]
+    context: Text | None = Field(description="What is needed to act on the answer")
+    owner: Line | None = Field(description="Who has to answer it, or null when that is not known")
+
+
+class RuledOut(Strict):
+    option: Text
+    why: Text | None
+
+
+class Finding(Strict):
+    text: Text
+    link: Line | None
+
+
+class ShipRun(Strict):
+    """Where a `/sy:ship` run stood. In a measured field, null means that it could not be measured."""
+
+    plan_version: Version | None
+    plan_comment: Line | None
+    branch: Token | None
+    pushed_head: Sha | None = Field(description="Measured: the branch's head as this machine last saw it on origin")
+    pr: Version | None = Field(description="The PR's number")
+    running: Literal["START", "BUILD", "GATE"] | None = Field(description="The phase that ran at the time, or null")
+    unpushed_commits: Annotated[StrictInt, Field(ge=0)] | None = Field(description="Measured")
+    uncommitted: Literal["yes", "no"] | None = Field(
+        description="Measured: a changed or new file in the worktrees the state names"
+    )
+    unmerged_slices: list[Text] | None = Field(description="Measured: slices whose work is not on the branch yet")
+    bail: Line | None = Field(description="The id of the bail that no plan has resolved yet")
+
+
+class ContextDraft(Strict):
+    id: Line
+    filename: Line
+
+
+class ContextBody(Strict):
+    """What a run knew when a person shared it. Code makes it from the run's state; null means "not recorded"."""
+
+    workflow: Token | None
+    state_at: Line = Field(description="When the state was last written")
+    resume: Line | None = Field(description="The command that resumed the run on its own machine")
+    goal: Text | None
+    next: Text | None
+    decisions: list[Decision]
+    done: list[Done]
+    open_threads: list[Text]
+    questions: list[Question]
+    ruled_out: list[RuledOut]
+    findings: list[Finding]
+    ship: ShipRun | None
+    draft: ContextDraft | None = Field(description="The attached copy of the plan's draft")
+
+
+NOT_RECORDED = "not recorded"
+_NOT_KNOWN = "not known"
+_BLOCK_START = re.compile(r"(?:#{1,6}|[-+]|\d+[.)]|[-=_]{2,}|\|)(?=\s|$)")
+"""What would make the start of a line a heading, a list, a rule or a table."""
+
+
+def _items(text: str, label: str = "", depth: int = 0) -> list[str]:
+    """Free text as list items: its first line after `label`, and each further line as an item below that one.
+
+    One item a line keeps the lines apart in a rich-text tracker, and no line can open a block of its own there.
+    """
+    lines = [line.strip() for line in text.splitlines() if line.strip()] or [""]
+    shown = []
+    for at, line in enumerate(lines):
+        start = None if label and at == 0 else _BLOCK_START.match(line)
+        safe = _code(start[0]) + _inline(line[start.end() :]) if start else _inline(line)
+        lead = f"{label}: " if label and at == 0 else ""
+        shown.append(f"{'  ' * (depth + (at > 0))}- {lead}{safe}")
+    return shown
+
+
+def _part(title: str, items: Iterable[list[str]]) -> str:
+    """One labelled part of the half, each item given as its lines."""
+    lines = [line for item in items for line in item]
+    return f"{title}:\n\n" + "\n".join(lines) if lines else f"{title}: none recorded"
+
+
+_SETTLED = {"person": "settled by a person", "agent": "settled by the agent", None: "who settled it is not recorded"}
+
+
+def _ship_items(ship: ShipRun) -> list[str]:
+    slices = ship.unmerged_slices
+    listed = _NOT_KNOWN if slices is None else "; ".join(_inline(" ".join(name.split())) for name in slices) or "none"
+    comment = f", comment {_inline(ship.plan_comment)}" if ship.plan_comment else ""
+    return [
+        _bullet("plan", f"v{ship.plan_version}{comment}" if ship.plan_version else NOT_RECORDED),
+        _bullet("branch", _code(ship.branch) if ship.branch else NOT_RECORDED),
+        _bullet("pushed head", _code(ship.pushed_head) if ship.pushed_head else _NOT_KNOWN),
+        _bullet("PR", str(ship.pr) if ship.pr else NOT_RECORDED),
+        _bullet("running at the time", ship.running or "nothing"),
+        _bullet("unpushed commits", _NOT_KNOWN if ship.unpushed_commits is None else str(ship.unpushed_commits)),
+        _bullet("uncommitted changes", ship.uncommitted or _NOT_KNOWN),
+        _bullet("slices not merged", listed),
+        _bullet("unresolved bail", _inline(ship.bail) if ship.bail else "none"),
+    ]
+
+
+def _context_printed(body: ContextBody) -> str:
+    def more(text: str | None, label: str) -> list[str]:
+        return _items(text or NOT_RECORDED, label, 1)
+
+    top = [
+        _bullet("workflow", body.workflow or NOT_RECORDED),
+        _bullet("state as of", _inline(body.state_at)),
+        _bullet("resumed there with", _code(body.resume) if body.resume else NOT_RECORDED),
+        _bullet("draft", f"{_code(body.draft.filename)}, attachment {_code(body.draft.id)}" if body.draft else "none"),
+        *_items(body.goal or NOT_RECORDED, "goal"),
+        *_items(body.next or NOT_RECORDED, "next"),
+    ]
+    decisions = (
+        [*_items(d.decision), *more(d.why, "why"), f"  - {_SETTLED[d.by]}, from {_inline(d.from_)}"]
+        for d in body.decisions
+    )
+    questions = (
+        [
+            *_items(q.question),
+            *(
+                line
+                for option in q.options
+                for line in _items(
+                    f"{option.label}: {option.description}" if option.description else option.label, "option", 1
+                )
+            ),
+            *more(q.context, "context"),
+            *more(q.owner, "owner"),
+        ]
+        for q in body.questions
+    )
+    parts = [
+        "\n".join(top),
+        *([_part("ship", [_ship_items(body.ship)])] if body.ship else []),
+        _part("decisions", decisions),
+        _part("open questions", questions),
+        _part("open threads", map(_items, body.open_threads)),
+        _part("done", ([*_items(d.item), *more(d.evidence, "evidence")] for d in body.done)),
+        _part("ruled out", ([*_items(r.option), *more(r.why, "why")] for r in body.ruled_out)),
+        _part("findings", ([*_items(f.text), *more(f.link, "link")] for f in body.findings)),
+    ]
+    return "\n\n".join(parts)
+
+
+def _context_lines(record: Record) -> list[str]:
+    at = cast(ContextBody, record.body).state_at
+    whose = f"{_inline(record.for_)}'s" if record.for_ else "this"
+    return [f"What {whose} run knew at {_inline(at)}", "It is a report, not a decision for you."]
+
+
+def context_human(body: ContextBody) -> str:
+    """The `human` to save a context with: its goal and next step. The lines above them come from the record."""
+    return "\n".join([*_items(body.goal or NOT_RECORDED, "Goal"), *_items(body.next or NOT_RECORDED, "Next")])
+
+
 # --- The kinds ------------------------------------------------------------------------------------------------------
 
 
@@ -423,11 +602,7 @@ class Mark(NamedTuple):
         return " ".join(part for part in parts if part)
 
 
-def _no_lines(body: Any) -> list[str]:
-    return []
-
-
-def _no_closing(body: Any, on: str) -> list[str]:
+def _no_lines(record: Record) -> list[str]:
     return []
 
 
@@ -449,10 +624,10 @@ class Kind:
     """How any heading of this kind opens, at any level and with anything after, such as `v3 (continued)`."""
     printed: Callable[[Any], str]
     """The body as the readable text that opens the collapsed half."""
-    lines: Callable[[Any], list[str]] = _no_lines
-    """The body's own paragraphs in the open part, under the heading."""
-    closing: Callable[[Any, str], list[str]] = _no_closing
-    """The paragraphs after the agent's own text, from the body and `on`."""
+    lines: Callable[[Record], list[str]] = _no_lines
+    """The record's own paragraphs in the open part, under the heading."""
+    closing: Callable[[Record], list[str]] = _no_lines
+    """The paragraphs after the agent's own text."""
     faults: Callable[[Mapping[str, Any]], list[str]] = _no_faults
     """What is wrong between fields, from the raw fields."""
     name_field: str | None = None
@@ -513,6 +688,16 @@ KINDS: dict[str, Kind] = {
             loose=re.compile(r"#{1,6}[ \t]+Bail to spec\b"),
             printed=_bail_printed,
             name_field="id",
+        ),
+        Kind(
+            name="context",
+            model=ContextBody,
+            title="# Working context v{version}",
+            strict=re.compile(r"#[ \t]+Working context v(?P<version>\d+)[ \t]*"),
+            loose=re.compile(r"#{1,6}[ \t]+Working context v(?P<version>\d+)"),
+            printed=_context_printed,
+            lines=_context_lines,
+            versioned=True,
         ),
     )
 }
@@ -716,10 +901,10 @@ def compose(record: Record, human: str, agent_detail: str) -> Halves:
     replaced = sorted({entry.version for entry in record.replaces})
     if replaced:
         top.append(f"Supersedes: {', '.join(f'v{version}' for version in replaced)}")
-    top += kind.lines(record.body)
+    top += kind.lines(record)
     if record.approved:
         top.append(f"Approved by {record.approved.by}, as the agent reports.")
-    half = [kind.printed(record.body), agent_detail.strip(), *kind.closing(record.body, record.on), block(record)]
+    half = [kind.printed(record.body), agent_detail.strip(), *kind.closing(record), block(record)]
     return Halves("\n\n".join([*top, text]), "\n\n".join(part for part in half if part))
 
 

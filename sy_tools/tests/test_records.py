@@ -46,6 +46,44 @@ BAIL: dict[str, Any] = {
     "pr": 7,
     "head_sha": MVP_SHA,
 }
+CONTEXT: dict[str, Any] = {
+    "workflow": "spec",
+    "state_at": "2026-01-01T09:00:00+00:00",
+    "resume": "/sy:spec MY_PROJ-12",
+    "goal": "Make the import fast.",
+    "next": "Ask which cache to use.\n- then post the plan",
+    "decisions": [
+        {"decision": "Keep the old format", "why": "Two teams read it", "by": "person", "from": "spec"},
+        {"decision": "Use a queue", "why": None, "by": "agent", "from": "spec"},
+        {"decision": "No new table", "why": "speed", "by": None, "from": "spec"},
+    ],
+    "done": [{"item": "read the import", "evidence": "app/db.py:12"}, {"item": "timed it", "evidence": None}],
+    "open_threads": ["the flaky test"],
+    "questions": [
+        {
+            "question": "Which cache?",
+            "options": [{"label": "Disk", "description": "slow, cheap"}, {"label": "Memory", "description": None}],
+            "context": "step 3 rests on it",
+            "owner": "Ben",
+        }
+    ],
+    "ruled_out": [{"option": "a cron job", "why": "it hid failures"}],
+    "findings": [{"text": "p95 is 9 s", "link": "https://example.com/run/1"}],
+    "ship": None,
+    "draft": {"id": "att-7", "filename": "MY_PROJ-12-context-v1-draft.md"},
+}
+SHIP_RUN: dict[str, Any] = {
+    "plan_version": 3,
+    "plan_comment": "1001",
+    "branch": "MY_PROJ-12/fast_import",
+    "pushed_head": SHA,
+    "pr": 7,
+    "running": "GATE",
+    "unpushed_commits": 2,
+    "uncommitted": "yes",
+    "unmerged_slices": ["s2", "s3"],
+    "bail": BAIL_ID,
+}
 OLD_PLAN = "# Execution Plan v{}\n\nSupersedes: v1\nApproach: spec\n\nWhy."
 COPIED_FROM = "copied from comment 1 by Ana"
 
@@ -65,6 +103,18 @@ def _record(fields: dict[str, Any] = SPEC, *, base: int | None = 4, on: str = "M
         for_="Ana",
         approved_at="2026-01-02T03:04:05Z",
         replaces=replaces,
+    )
+
+
+def _context(**change: Any) -> Any:
+    for_ = change.pop("for_", "Ana")
+    return records.new_record(
+        records.draft({"kind": "context", "fields": {**CONTEXT, **change}}, lambda text: text),
+        on="MY_PROJ-12",
+        write="w-1",
+        program="1.65.0",
+        for_=for_,
+        approved_at="",
     )
 
 
@@ -164,6 +214,94 @@ def test_a_bail_prints_todays_yaml_and_needs_no_detail():
         "  verdict: scratch/gate_r2.md\n  branch: feat/fast_path\n  pr: 7\n"
         f"  head_sha: {MVP_SHA}\n```\n\n```json\n"
     )
+
+
+def test_a_context_opens_as_a_report_and_prints_each_part_under_its_label():
+    record = _context()
+    halves = records.compose(record, records.context_human(record.body), "")
+    assert halves.human == (
+        "# Working context v1\n\nWhat Ana's run knew at 2026-01-01T09:00:00+00:00\n\n"
+        "It is a report, not a decision for you.\n\n"
+        "- Goal: Make the import fast.\n- Next: Ask which cache to use.\n  - `-` then post the plan"
+    )
+    text, data = halves.agent_detail.split("\n\n```json\n")
+    assert text == (
+        "- workflow: spec\n"
+        "- state as of: 2026-01-01T09:00:00+00:00\n"
+        "- resumed there with: `/sy:spec MY_PROJ-12`\n"
+        "- draft: `MY_PROJ-12-context-v1-draft.md`, attachment `att-7`\n"
+        "- goal: Make the import fast.\n"
+        "- next: Ask which cache to use.\n  - `-` then post the plan\n\n"
+        "decisions:\n\n"
+        "- Keep the old format\n  - why: Two teams read it\n  - settled by a person, from spec\n"
+        "- Use a queue\n  - why: not recorded\n  - settled by the agent, from spec\n"
+        "- No new table\n  - why: speed\n  - who settled it is not recorded, from spec\n\n"
+        "open questions:\n\n"
+        "- Which cache?\n  - option: Disk: slow, cheap\n  - option: Memory\n  - context: step 3 rests on it\n"
+        "  - owner: Ben\n\n"
+        "open threads:\n\n- the flaky test\n\n"
+        "done:\n\n- read the import\n  - evidence: app/db.py:12\n- timed it\n  - evidence: not recorded\n\n"
+        "ruled out:\n\n- a cron job\n  - why: it hid failures\n\n"
+        "findings:\n\n- p95 is 9 s\n  - link: https://example.com/run/1"
+    )
+    assert json.loads(data.removesuffix("\n```"))["body"] == CONTEXT, "the data keeps the lines of a text as given"
+
+
+def test_a_context_that_names_nobody_and_holds_nothing_says_so():
+    empty = dict.fromkeys(("workflow", "resume", "goal", "next", "draft"))
+    empty |= {name: [] for name in ("decisions", "done", "open_threads", "questions", "ruled_out", "findings")}
+    record = _context(**empty, for_=None)
+    halves = records.compose(record, records.context_human(record.body), "")
+    assert "\n\nWhat this run knew at 2026-01-01T09:00:00+00:00\n\n" in halves.human
+    assert halves.human.endswith("\n\n- Goal: not recorded\n- Next: not recorded")
+    text = halves.agent_detail.split("\n\n```json")[0]
+    assert "- workflow: not recorded\n" in text and "- draft: none\n" in text
+    for part in ("decisions", "open questions", "open threads", "done", "ruled out", "findings"):
+        assert f"\n\n{part}: none recorded" in text, part
+    assert "\n\nship:" not in text
+
+
+def test_what_of_a_ship_run_could_not_be_measured_is_printed_as_not_known():
+    def ship(**change: Any) -> str:
+        record = _context(workflow="ship", ship={**SHIP_RUN, **change})
+        return records.compose(record, "x", "").agent_detail.split("\n\nship:\n\n")[1].split("\n\n")[0]
+
+    assert ship() == (
+        "- plan: v3, comment 1001\n"
+        "- branch: `MY_PROJ-12/fast_import`\n"
+        f"- pushed head: `{SHA}`\n"
+        "- PR: 7\n"
+        "- running at the time: GATE\n"
+        "- unpushed commits: 2\n"
+        "- uncommitted changes: yes\n"
+        "- slices not merged: s2; s3\n"
+        f"- unresolved bail: `{BAIL_ID}`"
+    )
+    assert ship(**dict.fromkeys(SHIP_RUN)) == (
+        "- plan: not recorded\n- branch: not recorded\n- pushed head: not known\n- PR: not recorded\n"
+        "- running at the time: nothing\n- unpushed commits: not known\n- uncommitted changes: not known\n"
+        "- slices not merged: not known\n- unresolved bail: none"
+    )
+    measured = ship(unpushed_commits=0, uncommitted="no", unmerged_slices=[])
+    assert "- unpushed commits: 0\n- uncommitted changes: no\n- slices not merged: none\n" in measured
+
+
+def test_a_context_is_versioned_and_nobody_approves_it():
+    given = {"kind": "context", "fields": CONTEXT, "base_version": 2}
+    assert records.draft(given, str).version == 3
+    with pytest.raises(ValueError, match="approved_by: a context is not approved by anybody"):
+        records.draft({**given, "approved_by": "Ana"}, str)
+    form = records.form_text("context")
+    assert form.startswith("Heading, which code writes: # Working context v<N>\n")
+    assert "\n  - `from` (one line of text; required): " in form and "`base_version`" in form
+
+
+def test_two_contexts_of_one_version_clash_and_the_next_one_settles_them():
+    first, second = _comment("1", _body(_context())), _comment("2", _body(_context(goal="another")), 1)
+    second["body"] = second["body"].replace('"w-1"', '"w-2"')
+    assert [f.state for f in records.index([first, second], "MY_PROJ-12")] == ["clash", "clash"]
+    standing = records.highest([first, second], "context")
+    assert standing and standing.version == 1 and len(standing.comments) == 2
 
 
 @pytest.mark.parametrize(

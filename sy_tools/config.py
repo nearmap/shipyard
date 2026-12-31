@@ -620,6 +620,11 @@ def repo_name(start: Path | None = None) -> str:
     return _logical_repo(Path(start) if start is not None else repo_root()).name
 
 
+def main_checkout() -> Path:
+    """The main checkout of the repository the configuration resolved against, also from a linked worktree of it."""
+    return _logical_repo(resolved_root())
+
+
 def repo_scratch_dir(start: Path | None = None) -> Path:
     """This repository's own scratch directory, resolved identically from any worktree of it.
 

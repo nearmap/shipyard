@@ -177,7 +177,9 @@ async def record_for(
     """
     person = await to_thread.run_sync(_git_user)
     # `Claude` is a session's own git identity, and a record names a person or nobody.
-    named = person is not None and person.isprintable() and person != "Claude" and clean(person, on) == person
+    # Nor does it hold an e-mail address, which some set as their name.
+    plain = person is not None and person.isprintable() and person != "Claude" and "@" not in person
+    named = person is not None and plain and clean(person, on) == person
     return records.new_record(
         draft,
         on=on,

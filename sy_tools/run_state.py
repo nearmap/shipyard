@@ -28,6 +28,9 @@ from .atomic import atomic_write
 from .guards.actor import event_agent, shipyard_skill
 
 FILENAME = "run-state.json"
+DECIDED_BY = "decided-by.json"
+"""Who settled each decision, beside the state: release 1.64.0 refuses a state file with a key inside a decision."""
+SETTLERS = ("person", "agent")
 SHIP_FILENAME = "ship-state.yaml"
 TEXT_FIELDS = ("workflow", "resume_command", "goal", "next", "tracker_record")
 LIST_FIELDS = ("open_threads", "dont_reread")
@@ -80,11 +83,13 @@ def write(directory: Path, ticket: str, fields: dict[str, Any]) -> dict[str, Any
     `decisions` only appends: an entry already recorded is skipped, and a write never drops one. Every other
     field a write names, a list included, replaces the stored value whole. A write that does not name
     `pending_question` drops the stored one: the run has moved past it. A question is saved only under a
-    `/sy:<workflow> <ticket>` resume command, the one form that asks it again.
+    `/sy:<workflow> <ticket>` resume command, the one form that asks it again. A decision's optional `by` goes to
+    `DECIDED_BY`, never into the state: the newest `by` for a decision counts.
     """
     unknown = sorted(set(fields) - set(CALLER_FIELDS))
     if unknown:
         raise ValueError(f"unknown run-state fields {unknown}; the schema is {list(CALLER_FIELDS)}")
+    fields, settled = _settled(fields)
     _check(fields)
     path = directory / FILENAME
     loaded = load(path) if path.is_file() else {}
@@ -108,13 +113,38 @@ def write(directory: Path, ticket: str, fields: dict[str, Any]) -> dict[str, Any
     if fields.get("pending_question") is None:
         merged.pop("pending_question", None)
     state = {key: merged[key] for key in ORDER if key in merged}
+    if settled:
+        # First: a row for a decision that is not in the state does no harm, and the other way round loses who.
+        known = {**decided_by(directory), **settled}
+        rows = [{"decision": decision, "why": why, "by": by} for (decision, why), by in known.items()]
+        atomic_write(directory / DECIDED_BY, json.dumps(rows, indent=2, ensure_ascii=False) + "\n")
     atomic_write(path, json.dumps(state, indent=2, ensure_ascii=False) + "\n")
     return state
 
 
 def load(path: Path) -> dict[str, Any]:
     """The mapping in one state file, refusing anything that is not one."""
-    text = path.read_text(encoding="utf-8")
+    return parsed(path.read_text(encoding="utf-8"), path)
+
+
+def decided_by(directory: Path) -> dict[tuple[str, str], str]:
+    """Who settled each decision, `person` or `agent`, by its `(decision, why)`; {} when no file says it."""
+    try:
+        rows = json.loads((directory / DECIDED_BY).read_text(encoding="utf-8"))
+    except (OSError, ValueError, RecursionError):
+        return {}
+    return {
+        (row["decision"], row["why"]): row["by"]
+        for row in (rows if isinstance(rows, list) else [])
+        if isinstance(row, dict)
+        and isinstance(row.get("decision"), str)
+        and isinstance(row.get("why"), str)
+        and row.get("by") in SETTLERS
+    }
+
+
+def parsed(text: str, path: Path) -> dict[str, Any]:
+    """The mapping that `text`, what the state file `path` holds, stands for, as `load` gives it."""
     if path.name == SHIP_FILENAME:
         return ship_scalars(text, path)
     try:
@@ -399,6 +429,28 @@ def _elapsed_line(started_at: object) -> str:
     # A run is resumable without its clock, so the block says what is missing instead of withholding the rest.
     except ValueError as exc:
         return f"elapsed: unknown; {exc}"
+
+
+def _settled(fields: dict[str, Any]) -> tuple[dict[str, Any], dict[tuple[str, str], str]]:
+    """`fields` with `by` taken out of each decision, and who settled each one that had it."""
+    given = fields.get("decisions")
+    if not isinstance(given, list):
+        return fields, {}
+    settled, bare = {}, []
+    for entry in given:
+        if isinstance(entry, dict) and "by" in entry:
+            by = entry["by"]
+            entry = {key: value for key, value in entry.items() if key != "by"}
+            if by is not None and by not in SETTLERS:
+                raise ValueError(
+                    "run-state field 'decisions' must be a list of {decision, why} strings, each with an optional "
+                    f"`by` of {' or '.join(SETTLERS)}"
+                )
+            _check({"decisions": [entry]})
+            if by is not None:
+                settled[entry["decision"], entry["why"]] = by
+        bare.append(entry)
+    return {**fields, "decisions": bare}, settled
 
 
 def _check(fields: dict[str, Any]) -> None:

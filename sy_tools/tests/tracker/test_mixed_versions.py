@@ -15,7 +15,7 @@ from typing import Any
 
 import pytest
 
-from sy_tools import records, server
+from sy_tools import records, server, working_context
 from sy_tools.tests.test_records import SPEC
 from sy_tools.tests.test_server import (
     BAIL_AGENT,
@@ -220,3 +220,41 @@ async def test_a_plan_that_release_1_64_0_writes_from_a_checked_one_gives_no_fie
 
     assert (plan["version"], plan["state"]) == (2, "copied") and not {"fields", "approved"} & set(plan)
     assert any("under the heading of v2" in warning for warning in plan["warnings"]), plan
+
+
+STATES = """
+import json, sys
+from pathlib import Path
+from sy_tools import config, run_state
+
+folder, ticket = Path(sys.argv[1]), sys.argv[2]
+assert Path(run_state.__file__).is_relative_to(Path.cwd()), run_state.__file__
+config.repo_name = lambda *_: "repo"
+read = {name: run_state.load(folder / name) for name in (run_state.FILENAME, run_state.SHIP_FILENAME)}
+run_state.write(folder, ticket, {"next": "from the release", "decisions": [{"decision": "later", "why": "x"}]})
+print(json.dumps(read))
+"""
+
+
+@release
+async def test_release_1_64_0_opens_and_writes_every_state_this_checkout_wrote(tmp_path, monkeypatch):
+    monkeypatch.setattr(server.config, "scratch_dir", lambda ticket: tmp_path)
+    decided = [{"decision": "a queue", "why": "load", "by": "person"}, {"decision": "no table", "why": "speed"}]
+    base = {"workflow": "spec", "resume_command": "/sy:spec PROJ-1", "next": "ask"}
+    question = [{"question": "Which?", "options": ["a"], "context": "step 3"}]
+    server.run_state("PROJ-1", {**base, "decisions": decided, "pending_question": question})
+    (tmp_path / "ship-state.yaml").write_text("task: PROJ-1\n", encoding="utf-8")
+    server.ship_state_update(task="PROJ-1", fields={"pr": 4, "pending_question": question})
+    mine = server.run_state("PROJ-1")["state"]
+
+    done = subprocess.run(
+        [sys.executable, "-c", STATES, str(tmp_path), "PROJ-1"], cwd=RELEASE, capture_output=True, text=True, timeout=60
+    )
+
+    assert done.returncode == 0, done.stderr
+    read = json.loads(done.stdout)
+    assert read == {"run-state.json": mine, "ship-state.yaml": {"task": "PROJ-1", "pr": "4"}}
+    assert mine["decisions"][0] == {"decision": "a queue", "why": "load"}
+    found = working_context.choose(tmp_path, "spec", "repo")
+    assert found.settled == {("a queue", "load"): "person"}, "a write by the release does not lose who settled it"
+    assert [entry["decision"] for entry in found.state["decisions"]] == ["a queue", "no table", "later"]

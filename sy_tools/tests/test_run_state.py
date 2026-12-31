@@ -461,3 +461,48 @@ def test_a_saved_question_under_any_other_file_name_never_reaches_the_hook(
     for code, out, err in beside:
         assert (code, err) == (0, "") and run_state.ASK_AGAIN not in out and stray not in out, out
         assert "Which scope?" not in out, out
+
+
+def test_who_settled_a_decision_stands_beside_the_state_and_never_in_it(scratch, checkout):
+    def by() -> list[Any]:
+        path = scratch / "PROJ-1" / run_state.DECIDED_BY
+        return json.loads(path.read_text(encoding="utf-8")) if path.exists() else []
+
+    queue, table = {"decision": "a queue", "why": "load"}, {"decision": "no table", "why": "speed"}
+    _save("PROJ-1", goal="ship it", decisions=[{**queue, "by": "agent"}, table])
+    state = server.run_state("PROJ-1")["state"]
+    assert json.loads((scratch / "PROJ-1" / run_state.FILENAME).read_text(encoding="utf-8")) == {
+        "workflow": "plan",
+        "ticket": "PROJ-1",
+        "repo": "repo",
+        "resume_command": "/sy:plan PROJ-1",
+        "updated_at": state["updated_at"],
+        "goal": "ship it",
+        "decisions": [queue, table],
+        "next": "ask the scope question",
+    }, "the stored shape that release 1.64.0 opens: no key of its own in a decision"
+    assert by() == [{**queue, "by": "agent"}]
+
+    server.run_state("PROJ-1", {"decisions": [{**queue, "by": "person"}, {**table, "by": None}]})
+    server.run_state("PROJ-1", {"decisions": [queue]})
+    assert server.run_state("PROJ-1")["state"]["decisions"] == [queue, table], "who settled it makes no second entry"
+    assert by() == [{**queue, "by": "person"}], "the newest word counts, and a write without one changes nothing"
+    assert run_state.decided_by(scratch / "PROJ-1") == {("a queue", "load"): "person"}
+
+    for refused in ({**queue, "by": "Ana"}, {**queue, "by": ["person"]}, {"decision": "x", "by": "person"}):
+        with pytest.raises(server.ToolError, match="'decisions' must be a list of"):
+            server.run_state("PROJ-1", {"decisions": [refused]})
+    with pytest.raises(server.ToolError, match="needs"):
+        server.run_state("PROJ-2", {"decisions": [{**table, "by": "person"}]})
+    assert by() == [{**queue, "by": "person"}] and not (scratch / "PROJ-2" / run_state.DECIDED_BY).exists()
+    server.run_state("PROJ-1", {"decisions": [{**table, "by": "agent"}]})
+    assert by() == [{**queue, "by": "person"}, {**table, "by": "agent"}], "what earlier writes said stays"
+
+
+@pytest.mark.parametrize("text", ["", "{", "[1]", "{}", '[{"decision": "a", "why": "b", "by": "Ana"}]', "[" * 100_000])
+def test_a_damaged_note_of_who_settled_a_decision_says_nothing_and_stops_nothing(scratch, checkout, text):
+    _save("PROJ-1")
+    (scratch / "PROJ-1" / run_state.DECIDED_BY).write_text(text, encoding="utf-8")
+    assert run_state.decided_by(scratch / "PROJ-1") == {}
+    server.run_state("PROJ-1", {"decisions": [{"decision": "a queue", "why": "load", "by": "person"}]})
+    assert run_state.decided_by(scratch / "PROJ-1") == {("a queue", "load"): "person"}

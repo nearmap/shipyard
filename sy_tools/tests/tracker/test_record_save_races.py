@@ -110,7 +110,7 @@ async def write(
                     getattr(held, fault)()
             if late and rng.random() < 0.25:
                 held.delay_comment(rng.randrange(1, 6))
-            record: dict[str, Any] = {"kind": "bail", "fields": {**BAIL, "id": f"PROJ-1-{name}-r{number}"}}
+            record: dict[str, Any] = {"kind": "bail", "fields": {**BAIL, "id": f"PROJ-1-{name}-v3-GATE-r{number}"}}
             if plan:
                 record = {"kind": "spec", "fields": SPEC, "base_version": base}
             before = sum(text in comment["body"] for comment in everything(held))

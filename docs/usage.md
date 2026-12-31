@@ -28,7 +28,9 @@ Every command that writes to the tracker first checks that it is configured *and
 
 `/sy:plan` interviews you, maps the code with read-only agents, and writes a living roadmap onto a single Epic: the goals in its body, the whole current plan in its newest `# Current plan` comment. Work becomes direct child tasks, each one PR, spike or report; at most a configured cap (`plan.max_active_tasks`) are active at once, and everything further out stays as text. The roadmap's shape always goes through a bounded debate (`sy:debate`) first, and you steer the disagreement. It ends with a table of the active tasks, what each is, its status, and the command that starts it: `/sy:spec` or `/sy:doit` for a PR, `/sy:spike` for a question the plan waits on, `/sy:report` when the output is the delivery.
 
-Re-enter later with `/sy:plan <epic>` to read what shipped since the last checkpoint and reshape the roadmap. `/sy:plan <room link> E2` plans an epic from a planning room: its agreed answers replace the interview, and are saved as a file on the Epic.
+You also get a private page to share: what to run next, a map of the tasks, and each task on its own, as of that day. The tracker holds the plan. The page needs `pixi` and the artifact tools (from a claude.ai login); without them only the page is missing.
+
+Re-enter later with `/sy:plan <epic>` to read what shipped since the last checkpoint and reshape the roadmap and its page. `/sy:plan <room link> E2` plans an epic from a planning room: its agreed answers replace the interview, and are saved as a file on the Epic.
 
 ## 2. Spec
 
@@ -80,11 +82,11 @@ Merging needs your explicit word. When you authorize it, ship re-verifies the he
 
 Every shipped task leaves a paper trail on its ticket, each record its own comment: a `# Ship retrospective` to read, and two JSON logs, `# Claude Code usage` and `# Claude Code ship metrics`.
 
-A plan, and the note a build leaves when it goes back to its spec, end with a small block of data that Shipyard writes and checks, so the next session does not have to guess from the text. You can ignore it, and it approves nothing. If you edit such a comment, your text counts and the data no longer does. If two people save the same version at once, both comments stay: agree on one, then save the next version.
+A plan, and the note a build leaves when it goes back to its spec, end with a small block of data that Shipyard writes and checks, so the next session does not have to guess from the text. You can ignore it, and it approves nothing. If you edit such a comment, keep its last lines: your text counts and the data no longer does. If two people save the same version at once, both comments stay: agree on one, then save the next version.
 
 ## Hand a run to a colleague
 
-`/sy:afk share` posts what the run knows on its ticket: the goal, the decisions and who settled each, what is done or ruled out, the open questions and the next step. It never asks or waits. The reply shows the posted text and its link, or one line that says why nothing was posted.
+`/sy:afk share` posts what the run knows on its ticket: the goal, the decisions and who settled each, what is done or ruled out, the open questions and the next step. It never asks or waits. The reply shows the posted text and its link, or why nothing was posted.
 
 - **What stays on your machine:** transcripts. Credentials, local paths, e-mail addresses and ids are cut from the text. Any other private word is not, so read what was posted.
 - **A drafted plan** goes along as an attachment. On GitHub that is a secret gist, which anybody with the link can open.

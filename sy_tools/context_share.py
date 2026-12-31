@@ -178,6 +178,12 @@ class _Made:
     state: str
     content: str
 
+    def given(self, standing: records.Standing | None) -> dict[str, Any]:
+        """The `record` argument that asks for the next version over what stands."""
+        base = standing.version if standing else None
+        about = {"fields": self.projection.fields, "sources": self.projection.sources}
+        return {"kind": KIND, "base_version": base, **about}
+
 
 def _hash(*parts: str) -> str:
     return hashlib.sha256(json.dumps(parts).encode()).hexdigest()
@@ -308,41 +314,43 @@ class _Share:
         if thread["comments_truncated"]:
             raise _Ended("not all of the ticket's comments could be read, so its newest version is not known")
         standing = records.highest(comments, KIND)
-        base = standing.version if standing else None
         may = public or held.public
-        if (answer := await self._earlier(made, held, thread, base, may)) is not None:
+        if (answer := await self._earlier(made, held, thread, standing, may)) is not None:
             return answer
         self._unsure = False
         await self._allowed(may)
-        return await self._post(made, held, thread, standing)
+        return await self._post(made, thread, standing, uuid.uuid4().hex)
 
     async def _earlier(
-        self, made: _Made, held: Notes, thread: dict[str, Any], base: int | None, may: bool
+        self, made: _Made, held: Notes, thread: dict[str, Any], standing: records.Standing | None, may: bool
     ) -> dict[str, Any] | None:
         """The answer of an earlier share that says the same, posting it when it never arrived; else None."""
+        on, base = thread["issue"], standing.version if standing else 0
         for save in reversed(held.saves):
             if save.content != made.content if not save.awaited else save.state != made.state:
                 continue
-            kept = record_save.earlier(self._adapter, thread, save.write) if save.awaited else None
-            read = records.parse(kept.body) if kept else None
-            if kept is None or read is None or read.record is None or read.version is None:
-                for found in records.index(thread["comments"], thread["issue"]):
-                    if found.write == save.write:
-                        self._seen(thread["issue"], save.write)
-                        return self._shared(made, thread, _stood(found, thread), found.record, again=True)
+            was = record_save.earlier(self._adapter, thread, save.write)
+            read = records.parse(was.body) if was else None
+            record = read.record if read else None
+            if was and was.stands:
+                self._unsure = True
+                saved = await self._save(on, made.given(standing), made.projection.human, save.write)
+                return self._shared(made, thread, saved, record, again=True, body=was.body)
+            if record is None or record.version != base + 1:
                 continue
-            if not kept.stands:
-                # What was fit to send then can hold a credential or a place that this machine knows only now.
-                if read.version != (base or 0) + 1 or not self._still_clean(read.record):
-                    continue
-                await self._allowed(may)
-            body = _body(read.record)
-            given = {"kind": KIND, "fields": body.model_dump(by_alias=True), "base_version": read.version - 1 or None}
-            saved = await self._save(thread["issue"], given, records.context_human(body), save.write)
-            return self._shared(made, thread, saved, read.record, again=kept.stands)
+            await self._allowed(may)
+            if not self._still_clean(record):
+                # The same save, so that the comment is one with the lost one, in words that are clean by now.
+                return await self._post(made, thread, standing, save.write)
+            body = _body(record)
+            given = {**made.given(standing), "fields": body.model_dump(by_alias=True)}
+            saved = await self._save(on, given, records.context_human(body), save.write)
+            return self._shared(made, thread, saved, record)
         return None
 
     def _still_clean(self, record: records.Record) -> bool:
+        """Whether nothing in a text from before is a credential or a private place that this machine knows of now."""
+
         def clean(value: object) -> bool:
             if isinstance(value, Mapping):
                 return all(map(clean, value.values()))
@@ -361,15 +369,15 @@ class _Share:
         raise _Ended(f"{why}, and nobody allowed that here yet", "Type `/sy:afk share public` to allow it.")
 
     async def _post(
-        self, made: _Made, held: Notes, thread: dict[str, Any], standing: records.Standing | None
+        self, made: _Made, thread: dict[str, Any], standing: records.Standing | None, write: str
     ) -> dict[str, Any]:
+        """Share what this run knows now as the save `write`: a new one, or one from before that nobody saw arrive."""
         on, comments = thread["issue"], thread["comments"]
-        write, base = uuid.uuid4().hex, standing.version if standing else None
         copy = made.draft if made.draft and after_the_last_plan(comments, made.draft.written) else None
-        name = f"{_slug(on)}-context-v{(base or 0) + 1}-draft.md"
+        name = f"{_slug(on)}-context-v{(standing.version if standing else 0) + 1}-draft.md"
         waiting = {"id": _PLACEHOLDER, "filename": name} if copy else None
-        given = {"kind": KIND, "fields": {**made.projection.fields, "draft": waiting}, "base_version": base}
-        given["sources"] = made.projection.sources
+        given = made.given(standing)
+        given["fields"] = {**given["fields"], "draft": waiting}
         human, replaces = made.projection.human, standing.comments if standing else []
         try:
             ready = record_save.prepare(record_save.Request(given, human, ""), on, self._clean)
@@ -383,6 +391,7 @@ class _Share:
             with noting(on) as held:
                 for save in held.saves:
                     save.awaited = False  # it is found by its text or given up: this share says something else
+                held.saves = [save for save in held.saves if save.write != write]
                 held.saves.append(Save(write=write, state=made.state, content=made.content))
         except (OSError, config.ConfigError) as exc:
             raise _Ended(f"the note that comes before a post could not be written: {said(exc)}") from None
@@ -458,7 +467,7 @@ class _Share:
 
     async def _save(self, on: str, given: dict[str, Any], human: str, write: str) -> dict[str, Any]:
         request = record_save.Request(given, human, "")
-        self._unsure = True
+        before, self._unsure = self._unsure, True
         try:
             saved = await record_save.save(
                 self._adapter, self._issue, request, clean=self._clean, finish=self._finish, write=write
@@ -466,7 +475,7 @@ class _Share:
         except record_save.NotKnown as exc:
             raise _Ended(_told(exc)) from None
         except record_save.NotSaved as exc:
-            self._unsure = False
+            self._unsure = before
             if isinstance(exc, record_save.Stale):
                 raise
             raise _Ended(_told(exc)) from None
@@ -489,8 +498,9 @@ class _Share:
         warnings: Iterable[str] = (),
         comments: int = 0,
         again: bool = False,
+        body: str = "",
     ) -> dict[str, Any]:
-        """The answer when a comment stands."""
+        """The answer when a comment stands. `body` is its text, for one whose `record` cannot be read."""
         held, cleaned, warned = notes(thread["issue"]), made.projection.cleaned, [*warnings, *_state_warnings(saved)]
         written = {str(comment["id"]): comment for comment in thread["comments"]}
         for replaced in record.replaces if record else []:
@@ -510,7 +520,7 @@ class _Share:
             **({"already_shared": True} if again else {}),
             "version": saved["version"],
             "url": saved["url"],
-            "text": _text(record) if record else str(saved.get("body", "")),
+            "text": _text(record) if record else body,
             "cleaned": cleaned,
             "left_out": made.projection.left_out,
             "needs": f"Shipyard {session_versions.plugin_version(config.plugin_root())} or newer",
@@ -527,29 +537,22 @@ def _write(comment: Mapping[str, Any]) -> str | None:
     return read.write if read else None
 
 
-def _stood(found: records.Found, thread: Mapping[str, Any]) -> dict[str, Any]:
-    """What `record_save.save` would answer of a comment that was found on the ticket."""
-    comment = next(comment for comment in thread["comments"] if str(comment["id"]) == found.comment)
-    newest = records.highest(thread["comments"], KIND)
-    above = newest and found.version and newest.version > found.version
-    warnings = [
-        *([f"{found.warning}."] if found.warning else []),
-        *([f"v{newest.version} stands above it by now."] if above and newest else []),
-    ]
-    about = {"version": found.version, "url": comment["url"], "body": comment["body"]}
-    return {**about, "state": found.state, "warnings": warnings}
-
-
 def _state_warnings(saved: Mapping[str, Any]) -> list[str]:
     if saved["state"] == "unconfirmed":
         return ["The tracker took the comment, but no read shows it yet. It is not sent a second time."]
     if saved["state"] == "broken":
         return ["The comment stands, but its data came back damaged: a colleague has only its text."]
+    warnings = list(saved.get("warnings", []))
     if saved["state"] == "clash":
         # A plan has to be settled at once. A context does not: the next person opens each one.
-        named = [text.partition(" None of them is chosen")[0] for text in saved["warnings"]]
-        return [f"Somebody shared at the same time. {text} A colleague is shown each of them." for text in named]
-    return list(saved.get("warnings", []))
+        others = [text.partition(_SETTLE)[0] for text in warnings if _SETTLE in text]
+        named = f"It is not the only v{saved['version']}. {' '.join(others)} A colleague is shown each of them."
+        return [named, *(text for text in warnings if _SETTLE not in text)]
+    return warnings
+
+
+_SETTLE = " None of them is chosen"
+"""Where a clash's own words turn to what somebody has to do about it."""
 
 
 def _told(exc: record_save.NotSaved) -> str:

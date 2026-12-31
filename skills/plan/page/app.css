@@ -1,0 +1,85 @@
+/* The colours and styles that only the page of a plan has. The stripe of a task says its state, its icon the kind. */
+:root{
+  --edge:light-dark(#828c9a,#6b788b); /* the border of a card or a control has a contrast of 3 on all that is behind it */
+  --task:light-dark(#56606c,#a3adb8);--bug:var(--bad);--spike:light-dark(#b8357f,#f08abf);--report:light-dark(#7a55d8,#b29bf5);--outside:light-dark(#0b7285,#5cc8de);
+  --held:light-dark(#8f5400,#e8a94c);--join:light-dark(#6f7b8b,#8a98aa);--stack:light-dark(#6389d2,#4a6fae);
+}
+
+/* small parts */
+.button:not(.main),.card,.fold,.hits,.tabs,.search input,.panel header .ref,.node{border-color:var(--edge)}
+.tabs button[aria-current=true]{box-shadow:0 0 0 1px var(--edge)}
+.node{border-left-color:var(--c)}
+.ref,.whole,a[data-go]{display:inline-block;max-width:100%} /* goes to the next line whole, and breaks only when it is longer than one */
+.run{display:flex;gap:8px;align-items:stretch;margin-top:10px}
+.run code{flex:1;min-width:0;padding:10px;border:1px solid var(--edge)}
+.go-on{margin-top:8px;font-size:14px;color:var(--muted)}
+.go-on code{color:var(--text)}
+.go-on .link{margin-left:6px}
+.small{margin-top:4px;font-size:13px}
+.held{color:var(--held)}
+.tag.start-now{color:var(--ok)}
+.callout.on-hold{border-color:var(--held)}
+.panel .cards + h3{margin-top:22px}
+.panel .small{margin:0 0 6px;font-size:14px}
+ol{padding-left:24px}
+
+/* start here */
+.goal h2{font-size:clamp(20px,2.4vw,32px);line-height:1.2;margin:2px 0 10px;max-width:30em}
+.next{font-size:17px}
+.next .link{display:inline;padding:4px 0}
+.two > div > * + *{margin-top:28px}
+.two h4:first-of-type{margin-top:0}
+.jobs{display:grid;gap:10px}
+.job{border:1px solid var(--edge);border-left:4px solid var(--c);border-radius:10px;padding:10px 14px;min-width:0}
+.job.first{background:var(--card)}
+.job > button{width:100%;font-size:16px;line-height:1.3}
+.job > button:hover b{text-decoration:underline}
+.job > p{margin-top:4px;font-size:14px}
+.job > .small{font-size:13px}
+@media (min-width: 1000px){.two{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,3fr);gap:44px} }
+@media (max-width: 999px){.two > * + *{margin-top:28px} }
+
+/* tasks */
+.list{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,280px),1fr));gap:10px}
+.list .node{display:flex;flex-direction:column} /* the cards of a row are as high as its highest, and their text starts at the top */
+.node > .kind{flex-wrap:wrap}
+.node > b{display:block;margin-top:3px}
+.mark{border:1px solid var(--edge);border-radius:6px;padding:0 6px}
+.node .meta{gap:4px 8px}
+.node.aside{border-left-color:var(--c);color:var(--text)}
+.node.aside .icon{opacity:1}
+.node.outside{border:3px double var(--outside);border-radius:18px}
+#list-done .fold{margin:0;border:0;background:none}
+#list-done .fold > *{padding-inline:0}
+#list-done summary{font-size:18px}
+
+/* the map */
+.world .node{font-size:16px;line-height:1.3}
+.world :is(.meta,.ref,.tag,.muted){font-size:15px}
+.key{flex:none}
+.key path{fill:none;stroke:var(--c);stroke-width:2}
+:is(.edges,.key) .stack{stroke-width:12}
+:is(.edges,.key) .critical{stroke-width:4}
+:is(.edges,.key) .waits{stroke-dasharray:7 5}
+/* the text of a task stays readable while others are lit */
+.lighting .node{opacity:1}
+.lighting .node.lit:not(.open){box-shadow:0 0 0 2px var(--join)}
+.lighting .edges .stack.lit{stroke-width:12}
+.lighting .edges .critical.lit{stroke-width:5}
+.key.bar{width:4px;height:14px;background:var(--c)}
+.key.box{width:18px;height:14px;border:2px dashed var(--muted);border-radius:4px}
+
+/* on a phone: a low header, so that the first screen has what to do */
+@media (max-width: 820px){
+  .top{position:relative;gap:6px 10px;padding:8px 14px}
+  .top h1{font-size:16px}
+  .search{position:static;flex:1 1 110px}
+  .hits{inset:calc(100% - 4px) 14px auto;width:auto}
+  .tabs{flex:none;flex-wrap:nowrap}
+  .tabs button{min-height:38px}
+  .start{padding-top:8px}
+  .start > * + *,.two > * + *,.two > div > * + *{margin-top:18px}
+  .goal > .muted:first-child{display:none}
+  .next{font-size:15px}
+  .start h3{margin-bottom:8px;font-size:17px}
+}

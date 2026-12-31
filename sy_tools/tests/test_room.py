@@ -2490,6 +2490,19 @@ def test_records_since_a_rev_name_what_is_not_there(shed: Room) -> None:
     assert (code, "--since 5 is newer than this read, which is of rev 4: read the room again" in says) == (1, True)
 
 
+def test_records_give_the_present_driver_with_their_id(shed: Room) -> None:
+    def now() -> Any:
+        return json.loads(shed.run("records", shed.work / shed.read(), "Q1a")[1])["driver"]
+
+    assert now() == {"name": "Ana", "id": "u_ana"}
+    shed.turn("P1", {"room": {"acting": {"who": "P2", "until": "2026-03-12"}}})
+    assert now() == {"name": "Ana", "id": "u_ana"}
+    shed.turn("P1", {"room": {"driver": "P2"}})
+    assert now() == {"name": "Ben", "id": "u_ben"}
+    shed.put("room/main", shed.doc("room/main") | {"drove": []})
+    assert now() is None
+
+
 def test_records_answer_for_the_ids_of_builds(shed: Room) -> None:
     shed.turn("P1", change("F1", source="a visit, PROJ-7/Q1a, https://tracker.example/PROJ-9."))
     shed.turn("P1", change("Q1b", against=["F1"]))

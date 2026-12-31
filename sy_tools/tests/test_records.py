@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from collections.abc import Callable
 import json
+from pathlib import Path
+import time
 from typing import Any
 
 import pytest
@@ -40,8 +42,8 @@ BAIL: dict[str, Any] = {
     "findings": [],
     "owner_options": ["drop I2", "keep it, and lose AC4"],
     "anchors": ["app/db.py:12"],
-    "pending_fixes": None,
-    "verdict": "scratch/gate_r2.md",
+    "pending_fixes": [],
+    "verdict": ["scratch/gate_r2.md"],
     "branch": "feat/fast_path",
     "pr": 7,
     "head_sha": MVP_SHA,
@@ -293,7 +295,7 @@ def test_a_context_is_versioned_and_nobody_approves_it():
         records.draft({**given, "approved_by": "Ana"}, str)
     form = records.form_text("context")
     assert form.startswith("Heading, which code writes: # Working context v<N>\n")
-    assert "\n  - `from` (one line of text; required): " in form and "`base_version`" in form
+    assert "\n  - `from` (text): " in form and "`base_version`" in form
 
 
 def test_two_contexts_of_one_version_clash_and_the_next_one_settles_them():
@@ -302,6 +304,16 @@ def test_two_contexts_of_one_version_clash_and_the_next_one_settles_them():
     assert [f.state for f in records.index([first, second], "MY_PROJ-12")] == ["clash", "clash"]
     standing = records.highest([first, second], "context")
     assert standing and standing.version == 1 and len(standing.comments) == 2
+
+
+def test_a_bails_lists_print_as_the_lines_of_text_that_the_last_release_wrote():
+    findings = [{"id": "F2", "root_cause_key": "wrong_name"}, {"id": "F3", "root_cause_key": "no_test"}]
+    record = _record({**BAIL, "findings": findings, "pending_fixes": ["a_r1.md", "a_r2.md"], "verdict": []})
+    text, data = records.compose(record, "Why.", "").agent_detail.split("\n\n```json\n")
+    assert "\n  findings: [F2 wrong_name, F3 no_test]\n" in text
+    assert "\n  pending_fixes: a_r1.md, a_r2.md\n  verdict: null\n" in text
+    body = json.loads(data.removesuffix("\n```"))["body"]
+    assert (body["findings"], body["pending_fixes"], body["verdict"]) == (findings, ["a_r1.md", "a_r2.md"], [])
 
 
 @pytest.mark.parametrize(
@@ -327,6 +339,40 @@ def test_a_field_that_does_not_fit_is_refused_by_its_path(change, fault):
         records.draft({"kind": "spec", "fields": {**SPEC, **change}}, str)
     assert str(raised.value).startswith(fault), str(raised.value)
     assert ";" not in str(raised.value), "one fault is one message"
+
+
+@pytest.mark.parametrize(
+    ("change", "fault"),
+    [
+        ({"plan_version": 5}, "fields.id: must end in `-v5-GATE-r<gate round, or 0>`"),
+        ({"phase": "BUILD"}, "fields.id: must end in `-v3-BUILD-r<gate round, or 0>`"),
+        ({"id": "-v3-GATE-r2"}, "fields.id: "),
+        ({"id": "MY_PROJ-12-v3-GATE-r2-again"}, "fields.id: must end in `-v3-GATE-r"),
+        ({"head_sha": None}, "fields.head_sha: is null when `branch` is, and only then"),
+        ({"branch": None}, "fields.head_sha: is null when `branch` is, and only then"),
+        ({"verdict": "a.md b.md"}, "fields.verdict: Input should be a valid list"),
+        ({"findings": ["F2 wrong_name"]}, "fields.findings.0: "),
+    ],
+)
+def test_a_bail_whose_fields_do_not_agree_or_pack_a_list_in_one_text_is_refused(change, fault):
+    with pytest.raises(ValueError) as raised:
+        records.draft({"kind": "bail", "fields": {**BAIL, **change}}, str)
+    assert str(raised.value).startswith(fault), str(raised.value)
+
+
+def test_a_bail_from_before_the_branch_names_neither_branch_nor_head():
+    record = _record({**BAIL, "id": "MY_PROJ-12-v3-START-r0", "phase": "START", "branch": None, "head_sha": None})
+    assert "\n  branch: null\n  pr: 7\n  head_sha: null\n" in _body(record, detail="")
+
+
+@pytest.mark.parametrize("ref", ["v3", "the third version", "comment 40"])
+def test_a_source_is_a_comments_id_or_a_url_when_written_and_any_line_when_read(ref):
+    given = {"kind": "bail", "fields": BAIL, "sources": [{"what": "room answers", "ref": ref}]}
+    with pytest.raises(ValueError) as raised:
+        records.draft(given, str)
+    assert str(raised.value) == "sources.0.ref: must be a comment's id, or the URL of anything else"
+    stored = _data(_record(BAIL), lambda data: data["sources"][0].update(ref=ref))
+    assert _read(_under(f"# Bail to spec — {BAIL_ID}", stored)).state == "checked"
 
 
 def test_every_fault_is_in_one_message():
@@ -495,7 +541,14 @@ def test_hostile_text_in_any_field_reads_back_as_the_same_record(text):
         "reviewer_orientation": text,
         "checks": [{"id": "V1", "kind": "obligation", "lens": text, "check": text, "evidence": text}],
     }
-    bail = {**BAIL, "reason": text, "invalidates": [text], "owner_options": [text], "anchors": [text], "verdict": text}
+    bail = {
+        **BAIL,
+        "reason": text,
+        "invalidates": [text],
+        "owner_options": [text],
+        "anchors": [text],
+        "verdict": [text],
+    }
     for record in (_record(spec), _record(bail)):
         body = _body(record, detail="")
         found = _read(body)
@@ -510,21 +563,68 @@ def test_the_words_markdown_would_change_are_in_back_ticks_and_code_stays_as_giv
     assert records._inline(text) == "(`some_name`), `a_b *c*` and `2*3` or `` `odd ``, plain (text)."
 
 
+def test_a_word_against_a_code_span_stays_as_given_so_that_their_marks_do_not_join():
+    assert records._inline("`docs/`road_map.md, x_`y` and a_b") == "`docs/`road_map.md, x_`y` and `a_b`"
+
+
+def test_a_long_run_of_marks_in_a_text_takes_no_time():
+    start = time.monotonic()
+    assert records._inline("." * 100_000 + "a_" + "." * 100_000 + "x").startswith("`...")
+    assert time.monotonic() - start < 1
+
+
 def test_the_form_names_every_field_with_its_type_and_whether_it_is_required():
     spec, bail = records.form_text("spec"), records.form_text("bail")
     for fields, text in ((SPEC, spec), (BAIL, bail)):
         for name in fields:
             assert f"\n- `{name}` (" in text, name
     assert spec.startswith("Heading, which code writes: # Execution Plan v<N>\n")
-    assert '- `pre_gate_checkpoint` ("none" | "draft PR" | "running preview"; required): ' in spec
-    assert '- `approach` (an approach id of letters, digits and `._:-`; default "spec"): ' in spec
-    assert "\n  - `evidence` (one line of text; required): " in spec
+    assert '- `pre_gate_checkpoint` ("none", "draft PR", "running preview"): ' in spec
+    assert '- `approach` (id; default "spec")\n' in spec
+    assert "\n  - `evidence` (text): " in spec
     assert "`approved_by`" in spec and "`base_version`" in spec
     assert bail.startswith("Heading, which code writes: # Bail to spec — <id>\n")
     assert "`approved_by`" not in bail and "`base_version`" not in bail, "a bail has neither"
     assert "`sources`" in bail
     with pytest.raises(ValueError, match="kind: must be one of spec, bail"):
         records.form_text("plan")
+
+
+def test_the_form_says_once_what_holds_for_every_field_and_writes_a_plain_object_on_its_own_line():
+    spec, bail = records.form_text("spec"), records.form_text("bail")
+    for form in (spec, bail):
+        assert form.count("required") == form.count("one line") == form.count("null for none") == 1, form
+    assert "\n- `reference` ({`branch`: word, `sha`: full SHA} or null): " in spec
+    assert "\n- `profile` ({`start`: word, `build`: word, `gate`: word, `effort`: word}): " in spec
+    assert "\n- `findings` (list of {`id`: text, `root_cause_key`: text})\n" in bail
+    assert "\n- `sources` (list of {`what`: text, `ref`: comment id or URL}; default []): " in bail
+
+
+def test_the_file_that_the_ship_agents_take_a_bails_kind_from_lists_every_kind():
+    text = (Path(records.__file__).parents[1] / "skills/ship/references/bail-reentry.md").read_text(encoding="utf-8")
+    kinds = records.BailBody.model_json_schema()["properties"]["kind"]["enum"]
+    assert len(kinds) == 7 and all(f"`{kind}`" in text for kind in kinds)
+
+
+@pytest.mark.parametrize(
+    ("text", "line"),
+    [
+        ("Why.\n\n<!-- note", "<!-- note"),
+        ("<pre>\nx\n\n   <SCRIPT src=x>", "<pre>"),
+        ("Why.\n  <style>\na {}", "<style>"),
+        ("<?php\nx", "<?php"),
+        ("<![CDATA[\nx > y", "<![CDATA["),
+        ("<!DOCTYPE\nhtml", "<!DOCTYPE"),
+        ("<!-- a -->\n\n<!-- b", "<!-- b"),
+        ("```\nx\n```\n<!-- after a fence", "<!-- after a fence"),
+        ("<!-- a\n\n<pre>\n-->\nWhy.", None),
+        ("<!-->\n<!-- a --> b\n<pre>\n\nx</pre>\n<!X>\n<?x?>", None),
+        ("```html\n<!-- x\n```\n~~~\n<pre>\n~~~", None),
+        ("a `<!-- x` and <!-- y, <div>\n<preview>\n    <!-- code\n<!1", None),
+    ],
+)
+def test_html_that_nothing_ends_is_found_by_its_first_line_and_html_that_ends_or_is_shown_is_not(text, line):
+    assert records.left_open(text) == records.left_open(text.replace("\n", "\r\n")) == line
 
 
 # --- Reading one comment --------------------------------------------------------------------------------------------
@@ -575,6 +675,18 @@ def test_an_older_record_quoted_above_the_real_one_does_not_count():
     quoted = f"The last one said:\n\n{records.block(older)}\n\nShown:\n\n````md\n{records.block(older)}\n````"
     found = _read(_body(record, human=quoted, detail=quoted))
     assert (found.state, found.record) == ("checked", record)
+
+
+@pytest.mark.parametrize(
+    "example", ['{"schema": "shipyard.record.v1", ...}', '{"schema": "shipyard.record.v1", "kind": "bail"}']
+)
+def test_a_block_with_text_below_it_that_does_not_fit_is_an_example_and_the_last_thing_is_the_records_own(example):
+    block = f"```json\n{example}\n```"
+    plan = server._two_part("human", OLD_PLAN.format(5), f"A record opens so:\n\n{block}\n\n/sy:ship X")
+    found = _read(plan)
+    assert (found.state, found.warning) == ("old", None)
+    assert _read(plan.replace("\n\n/sy:ship X", "")).state != "old", "the last block is the comment's own"
+    assert _read(_body(_record()) + "\nA person's line below it.").state == "checked"
 
 
 def test_a_record_shown_inside_a_longer_fence_is_no_data():
@@ -826,6 +938,33 @@ def test_two_saves_of_one_version_clash_until_a_later_record_names_both():
     assert [f.state for f in records.index([*thread, edited], "MY_PROJ-12")] == ["clash", "clash", "checked"]
 
 
+def test_a_clash_below_the_highest_version_sends_the_reader_there_and_asks_for_no_save():
+    both = [{"version": 5, "comment": "1"}, {"version": 5, "comment": "2"}]
+    thread = [_comment("1", _body(_record(write="w-1"))), _comment("2", _body(_record(write="w-2")), 1)]
+    v6 = _comment("3", _body(_record(base=5, write="w-3", replaces=both)), 2, edited=True)
+    for newest in (v6, _comment("3", OLD_PLAN.format(6), 2)):
+        first = records.index([*thread, newest], "MY_PROJ-12")[0]
+        assert first.state == "clash" and str(first.warning).endswith(
+            "None of them is chosen: v6 stands above them, so read that and save nothing for this"
+        ), first
+    assert str(records.index(thread, "MY_PROJ-12")[0].warning).endswith("then save the next version on it")
+
+
+def test_two_plans_of_one_version_from_before_records_say_nothing_once_a_later_one_stands():
+    thread = [_comment(str(n), OLD_PLAN.format(version), n) for n, version in enumerate((5, 5, 6), 1)]
+    assert [(f.state, f.warning) for f in records.index(thread, "X")] == [("old", None)] * 3
+    assert [f.state for f in records.index(thread[:2], "X")] == ["clash", "clash"]
+
+
+def test_a_record_that_claims_to_replace_its_own_version_clears_no_clash():
+    claims = [{"version": 5, "comment": "1"}, {"version": 5, "comment": "2"}]
+    thread = [
+        _comment("1", _body(_record(write="w-1"))),
+        _comment("2", _body(_record(write="w-2", replaces=claims)), 1),
+    ]
+    assert [f.state for f in records.index(thread, "MY_PROJ-12")] == ["clash", "clash"]
+
+
 @pytest.mark.parametrize("other", [OLD_PLAN.format(5), _under("# Execution Plan v5", _data(_record(), dict.clear))])
 def test_a_record_clashes_with_a_plan_of_any_form_at_its_version(other):
     found = records.index([_comment("1", other), _comment("2", _body(_record()), 1)], "MY_PROJ-12")
@@ -895,3 +1034,10 @@ def test_the_data_block_leaves_the_half_and_nothing_else_does(fields):
 )
 def test_a_half_whose_last_block_is_no_record_stays_as_it_is(half):
     assert records.without_block(half) == half
+
+
+def test_a_half_ends_in_its_record_only_when_the_record_is_whole_and_last():
+    whole = records.compose(_record(), "Why.", "1. Edit").agent_detail
+    assert records.ends_in_record(whole) and records.ends_in_record(whole + "\n \n")
+    for half in (whole + "\nmore", whole.removesuffix("```"), whole.replace('"write"', '"wrote"'), "", "```\nx\n```"):
+        assert not records.ends_in_record(half), half[-40:]

@@ -15,7 +15,7 @@ import mcp
 import pytest
 import yaml
 
-from sy_tools import config, context_share, records, run_state, server, working_context
+from sy_tools import config, context_share, records, run_state, server, ticket_session, working_context
 from sy_tools.pr import branches
 from sy_tools.tests.test_records import BAIL, SPEC
 from sy_tools.tests.test_working_context import GONE, PRIVATE_TEXT, SECRETS, USEFUL, leaks
@@ -424,6 +424,121 @@ async def test_a_kept_text_that_holds_a_new_secret_is_not_sent(people, monkeypat
     assert answer["shared"] is True, answer
     assert len(await contexts(held, issue)) == 1
     assert "hunter2" not in json.dumps(await bodies(held, issue)) + json.dumps(answer)
+
+
+@both_flavours
+async def test_a_second_text_of_a_lost_share_is_the_same_save_and_has_what_is_private_by_now_taken_out(people):
+    held = people.now("Ana")
+    issue = await new_ticket(held)
+    saved_run(issue, next="read /home/bob/notes.md, then resume sess-monday-77")
+    held.fail_post()
+    assert (await share(issue))["shared"] == "unknown"
+    (first,) = context_share.notes(issue).writes
+    (kept,) = (folder(issue) / "records").glob("*.json")
+    assert "sess-monday-77" in kept.read_text(encoding="utf-8") and "/home/bob" not in kept.read_text(encoding="utf-8")
+    (folder(issue) / ticket_session.FILENAME).write_text('{"session_id": "sess-monday-77"}', encoding="utf-8")
+
+    answer = await share(issue)
+
+    assert (answer["shared"], answer["version"]) == (True, 1), answer
+    (posted,) = await contexts(held, issue)
+    found = records.parse(posted)
+    assert found and found.record and found.record.write == first, "one save, whenever the lost one turns up"
+    body = found.record.body.model_dump(by_alias=True)
+    assert body["next"] == "read (local path), then resume (session id)"
+    assert [save.write for save in context_share.notes(issue).saves] == [first]
+    everywhere = [path.read_text(encoding="utf-8") for path in (folder(issue) / "records").rglob("*.json")]
+    for text in (posted, answer["text"], *everywhere):
+        assert "sess-monday-77" not in text and "/home/bob" not in text
+    assert (await share(issue))["already_shared"] is True
+
+
+@both_flavours
+async def test_a_lost_share_whose_version_a_colleague_took_goes_on_as_the_next_one(people):
+    held = people.now("Ana")
+    issue = await new_ticket(held)
+    saved_run(issue)
+    held.fail_post()
+    await share(issue)
+    people.now("Ben")
+    saved_run(issue, goal="Ben's")
+    assert (await share(issue))["version"] == 1
+    people.now("Ana")
+
+    answer = await share(issue)
+
+    assert (answer["shared"], answer["version"]) == (True, 2), answer
+    assert [found.state for found in records.index(await _thread(held, issue), issue)] == ["checked", "checked"]
+
+
+async def _thread(held: StandIn, issue: str) -> list[dict[str, Any]]:
+    return (await held.read_comments(issue))["comments"]
+
+
+@both_flavours
+@pytest.mark.parametrize(("lost", "cut"), [(True, False), (True, True), (False, False)])
+async def test_a_share_stays_unknown_when_the_save_cannot_look_for_the_one_before(people, monkeypatch, lost, cut):
+    held = people.now("Ana")
+    issue = await new_ticket(held)
+    saved_run(issue)
+    if lost:
+        held.fail_post()
+    await share(issue)
+    whole, reads = held.read_comments, []
+
+    async def fails_the_second_time(issue: str) -> dict[str, Any]:
+        reads.append(issue)
+        if len(reads) == 1:
+            return await whole(issue)
+        if cut:
+            return {**await whole(issue), "comments_truncated": True}
+        raise TrackerError("timed out")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(held, "read_comments", fails_the_second_time)
+        answer = await share(issue)
+
+    assert (answer["shared"], len(reads)) == ("unknown", 2), answer
+    assert ("was cut" if cut else "timed out") in answer["why"]
+    assert "agent_detail" not in answer["why"] and "without" not in answer["why"], "no context is ever posted by hand"
+    assert len(await contexts(held, issue)) == (0 if lost else 1)
+
+
+@both_flavours
+async def test_an_own_share_that_no_read_shows_yet_is_named_beside_the_next_one(people):
+    held = people.now("Ana")
+    issue = await new_ticket(held)
+    saved_run(issue)
+    held.delay_comment(50)
+    await share(issue)
+    saved_run(issue, next="Tuesday's step")
+
+    answer = await share(issue)
+
+    assert (answer["shared"], answer["version"]) == (True, 1), answer
+    (told,) = answer["warnings"]
+    assert told.startswith("It is not the only v1. This machine saved another v1 before, comment "), told
+    assert "agree on one" not in told and "delete" not in told, "nobody may be there to do it"
+    for _ in range(50):
+        await held.read_comments(issue)
+    assert len(await contexts(held, issue)) == 2
+
+
+@both_flavours
+async def test_an_equal_share_says_what_became_of_the_comment_and_sends_no_second(people):
+    held = people.now("Ana")
+    issue = await new_ticket(held)
+    saved_run(issue)
+    first = await share(issue)
+    (comment,) = (await held.read_comments(issue))["comments"]
+    held.edit_comment(issue, comment["id"], comment["body"].partition("```json")[0] + "Ben was here.")
+
+    again = await share(issue)
+
+    assert (again["shared"], again["already_shared"], again["url"]) == (True, True, first["url"]), again
+    assert again["warnings"] == ["The comment stands, but its data came back damaged: a colleague has only its text."]
+    assert "Ben was here." in again["text"]
+    assert len(await contexts(held, issue)) == 1
 
 
 @both_flavours
@@ -869,6 +984,15 @@ async def test_a_long_thread_asks_for_the_link_to_be_sent(people):
 # ---- the other tools -------------------------------------------------------------------------------------------------
 
 
+@markdown
+async def test_post_comment_names_only_the_kinds_that_it_saves(people):
+    async with mcp.Client(server.mcp) as client:
+        (tool,) = [tool for tool in (await client.list_tools()).tools if tool.name == "post-comment"]
+    assert "`kind` is one of spec, bail, and" in json.dumps(tool.input_schema)
+    with pytest.raises(server.ToolError, match=r"^kind: must be one of spec, bail$"):
+        await server.record_check(record={"kind": "plan"})
+
+
 @both_flavours
 async def test_post_comment_and_record_check_send_a_context_to_its_own_tool(people):
     held = people.now("Ana")
@@ -883,6 +1007,6 @@ async def test_post_comment_and_record_check_send_a_context_to_its_own_tool(peop
             await call
     assert await bodies(held, issue) == []
     fine = await server.post_comment(
-        issue, "Why.", "Detail.", {"kind": "bail", "fields": {**BAIL, "id": "PROJ-1-v5-x-r2"}}
+        issue, "Why.", "Detail.", {"kind": "bail", "fields": {**BAIL, "id": "PROJ-1-v3-GATE-r2"}}
     )
     assert fine["kind"] == "bail"

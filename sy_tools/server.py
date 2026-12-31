@@ -27,6 +27,7 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Callable
+import contextlib
 from datetime import date, datetime
 from functools import partial
 import json
@@ -105,14 +106,6 @@ IssueId = Annotated[
     ),
 ]
 """The one argument nearly every verb takes, described once so all of them describe it the same way."""
-
-
-_RECORD = (
-    "`{kind, fields, base_version, approved_by, sources}`: `kind` is one of "
-    f"{', '.join(name for name, kind in records.KINDS.items() if kind.tool == 'post-comment')}, and "
-    "`base_version` the version you read and build on, left out for a first one."
-)
-"""What the `record` argument is, for the two tools that take it."""
 
 
 def _json_object(value: Any) -> Any:
@@ -249,9 +242,8 @@ async def get_issue(
     history: a clipped page reads exactly like a complete short one, and an adapter that omits a flag reads
     as untruncated.
 
-    `records`, when present, says of each comment on the page that was saved as a checked record whether its data
-    counts, and names a clash, an edit or a copy. A comment's `edited` is null where the tracker does not say.
-    One line stands for the body of a working context.
+    `records` names each checked record on the page and what is wrong with it. One line stands for the body of a
+    working context.
     """
     _required(issue=issue)
     heading = latest_comment_heading.strip()
@@ -449,13 +441,17 @@ async def post_comment(
         str,
         Field(
             description="The part a future agent session needs and a human does not: pointers, SHAs, "
-            "URLs, checkpoint footers, exact identifiers. With `record`, it may be empty for a bail."
+            "URLs, checkpoint footers, exact identifiers."
         ),
     ],
     record: Annotated[
         dict[str, Any] | None,
         BeforeValidator(_json_object),
-        Field(description=f"Saves the comment as a checked record. {_RECORD}"),
+        Field(
+            description="Saves the comment as a checked record. `{kind, fields, base_version, approved_by, sources}`: "
+            f"`kind` is one of {', '.join(records.POSTED)}, and `base_version` the version you read and build on, left "
+            "out for a first one."
+        ),
     ] = None,
 ) -> dict[str, Any]:
     """Post a two-part Markdown comment on an issue: human judgment first, agent-facing detail after.
@@ -473,9 +469,8 @@ async def post_comment(
     Both halves are credential-scrubbed before the write and `scrub` names what it redacted, so a
     caller needing the posted text verbatim must read it back.
 
-    With `record`, the tool also writes the heading, the version, each field's line and the data, checks all of it
-    before it posts, and reads it back. Go on only with `state: checked`; else `warnings` or the refusal says what
-    to do first.
+    With `record`, the tool also writes the heading, each field's line and the data. Go on only with
+    `state: checked`; else do what `warnings` or the refusal says.
     """
     _refuse_other_tools_kind(record, human)
     if record is not None:
@@ -553,6 +548,17 @@ def _finished(
         faults.append("A credential this process holds stands across the finished text: change the words around it")
     if body.encode(errors="replace").decode() != body:
         faults.append("The text holds half of a surrogate pair, which is no character: take it out")
+    elif "\0" in body:
+        faults.append("The text holds a NUL character, which no tracker takes: take it out")
+    elif hidden := {
+        name: line
+        for name, half in (("human", human), ("agent_detail", agent_detail))
+        if (line := records.left_open(half))
+    }:
+        faults += [
+            f"`{name}` hides what stands below its line `{line[:80]}`: end that HTML, or take it out"
+            for name, line in hidden.items()
+        ]
     elif not reads_back(human, agent_detail):
         # With the half that holds the cause replaced, the rest reads back.
         name, half = ("agent_detail", agent_detail) if reads_back(human, "x") else ("human", human)
@@ -563,12 +569,16 @@ def _finished(
         )
         faults.append(
             f"`{name}` hides the data below it from a reader, most likely with {cause}. Start each code fence on a "
-            "line of its own, not on a list line, close it with its own marker, and take raw HTML out"
+            "line of its own, not on a list line, close it with its own marker, indented at least as far, and take raw "
+            "HTML out"
         )
     checks = (
         lambda: _validate_machine_log(body),
         lambda: _validate_body_size(
-            body, adapter.body_limit, is_plan=records.KINDS[record.kind].versioned, remedy="Shorten `human` or a field."
+            body,
+            adapter.body_limit,
+            is_plan=records.KINDS[record.kind].versioned,
+            remedy="Each field counts twice, as text and as data. Shorten `human` or a field.",
         ),
     )
     for check in checks:
@@ -584,7 +594,7 @@ async def record_check(
     record: Annotated[
         dict[str, Any],
         BeforeValidator(_json_object),
-        Field(description=f"{_RECORD} With `kind` alone, the answer is the form: every field and what it means."),
+        Field(description="As in `post-comment`. With `kind` alone, the answer is the form."),
     ],
     issue: Annotated[
         str,
@@ -598,8 +608,7 @@ async def record_check(
 ) -> dict[str, Any]:
     """List a record's fields, or check a draft as `post-comment` would, posting nothing.
 
-    `errors` has every fault, and `path` the comment as it would be posted, for a reviewer or the person to read.
-    It does not read the tracker, so a newer version there still shows only when you post.
+    `path` has the comment as it would be posted. A newer version on the tracker shows only when you post.
     """
     _refuse_other_tools_kind(record, "")
     if set(record) <= {"kind"}:
@@ -616,21 +625,33 @@ async def record_check(
         )
         finished = _finished(adapter, scrub.clean, made, ready.human, ready.agent_detail)
     except records.Faults as exc:
-        return {"valid": False, "errors": exc.each, "scrub": scrub.report()}
+        return {"valid": False, "errors": exc.each + _spared_later(scrub, issue), "scrub": scrub.report()}
+    checked = {
+        "valid": not finished.faults,
+        "errors": finished.faults,
+        "length": len(finished.body),
+        "limit": adapter.body_limit,
+    }
+    if finished.leaks:  # the text holds a credential, so it goes to no file
+        return {**checked, "scrub": scrub.report()}
     try:
         folder = config.scratch_dir(on) if issue.strip() else config.repo_scratch_dir()
         path = folder / f"record-check-{made.kind}-{made.write[:8]}.md"
         path.write_text(finished.body, encoding="utf-8", errors="replace")
     except (config.ConfigError, OSError) as exc:
         raise ToolError(f"the checked comment could not be written to a file: {exc}") from None
-    return {
-        "valid": not finished.faults,
-        "errors": finished.faults,
-        "length": len(finished.body),
-        "limit": adapter.body_limit,
-        "path": str(path),
-        "scrub": scrub.report(),
-    }
+    return {**checked, "path": str(path), "scrub": scrub.report()}
+
+
+def _spared_later(scrub: _Scrub, issue: str) -> list[str]:
+    """What `errors` adds when a value was redacted that `post-comment`, which has the ticket's reference, may keep."""
+    names = scrub.report()["scrubbed_vars"]
+    if not names or not issue.strip():
+        return []
+    return [
+        f"The value of {', '.join(names)} was taken out first. Where it is a part of the ticket's own reference, "
+        "`post-comment` leaves it in: a fault above that names a redacted value then does not stand"
+    ]
 
 
 @tool("share_context", writes=True)
@@ -906,6 +927,10 @@ def _agent_half(body: str) -> str:
             return half[: -len(_AGENT_DETAIL_CLOSE)].strip()
         if "</details>" not in half:
             return half.strip()
+        # An edit in a browser can drop the last line end. With a whole record before the close, nothing was cut.
+        inside = half.rstrip().removesuffix("</details>")
+        if records.ends_in_record(inside):
+            return inside.strip()
         raise ToolError(
             "the selected plan comment's agent-facing section carries a `</details>` that is not the outer "
             "close `post-comment` appends: cutting at it would risk dropping content after a nested "
@@ -937,9 +962,8 @@ async def plan_file(issue: IssueId) -> dict[str, Any]:
     `warnings` says when the issue reads as not yet `ready`, so its plan may be out of date, or when a colleague
     has it: ask the person before you build from it.
 
-    A plan saved with `record` also has its `state`, and `warnings` says too when it was edited, copied, damaged or
-    written by a newer Shipyard, and when a later bail stands that it does not answer. `fields` and `approved`
-    are there only while its data counts; without them, work from the file. The file leaves the data itself out.
+    `fields` and `approved` are there only while the data of a plan saved with `record` counts; without them, work
+    from the file.
 
     What lands on disk is the plan half **as the tracker gives it back**, not as it was posted: a
     rich-text tracker escapes un-backticked Markdown punctuation on the way through, so `some_name`
@@ -1065,7 +1089,14 @@ async def plan_file(issue: IssueId) -> dict[str, Any]:
     if has := context_read.colleague(read, issue):
         warnings.append(has)
     if own and own.state != "old":
-        about, said = _plan_record(records.index(comments, str(read.get("ref") or issue)), comment_id, own)
+        whole = not truncated
+        if truncated:
+            # The comment that this data was copied from, or a bail, may be off the page.
+            with contextlib.suppress(tracker.TrackerError):
+                thread = await adapter.read_comments(issue)
+                comments, whole = thread["comments"], not thread["comments_truncated"]
+        found = records.index(comments, str(read.get("ref") or issue))
+        about, said = _plan_record(found, comment_id, own, whole=whole)
         result |= about
         warnings += said
     return result | ({"warnings": warnings} if warnings else {})
@@ -1098,22 +1129,35 @@ _PLAN_FIELDS = (
 """The fields `plan_file` hands on: those a phase acts on before it reads the plan's text."""
 
 
-def _plan_record(found: list[records.Found], comment_id: str, own: records.Found) -> tuple[dict[str, Any], list[str]]:
-    """What `plan_file` answers about a plan saved with data, from its thread's records oldest first, and warnings."""
+def _plan_record(
+    found: list[records.Found], comment_id: str, own: records.Found, *, whole: bool
+) -> tuple[dict[str, Any], list[str]]:
+    """What `plan_file` answers about a plan saved with data, from its thread's records oldest first, and warnings.
+
+    `whole` says that the thread lacks no comment. When it may lack one, a copy cannot be told from its original.
+    """
     at = next((n for n, read in enumerate(found) if read.comment == comment_id), None)
     plan = own if at is None else found[at]
     about: dict[str, Any] = {"state": plan.state}
     warnings = [f"The plan's record: {plan.warning}."] if plan.warning else []
-    if at is not None and records.usable(plan) and plan.record:
+    bails = [read for read in found[at + 1 :] if read.kind == "bail"] if at is not None else []
+    but = "whose data does not count. Unless `resolves bail` in its file names that bail, run"
+    if at is not None and whole and records.usable(plan) and plan.record:
         body = plan.record.body.model_dump()
         about["fields"] = {name: body[name] for name in _PLAN_FIELDS}
         about["approved"] = plan.record.approved.model_dump() if plan.record.approved else None
-        warnings += [
-            f"Bail {read.name} (comment {read.comment}) is newer than this plan, which does not answer it. "
-            "Run /sy:spec on it first, or go on if the person says so."
-            for read in found[at + 1 :]
-            if read.kind == "bail" and read.name != body["resolves_bail"]
-        ]
+        bails = [read for read in bails if read.name != body["resolves_bail"]]
+        but = "which does not answer it. Run"
+    if not whole:
+        warnings.append(
+            "The ticket's whole thread could not be read, so whether the plan's data is its own is unresolved: work "
+            "from the file."
+        )
+    warnings += [
+        f"Bail {records.shown(read.name)} (comment {records.shown(read.comment)}) is newer than this plan, {but} "
+        "/sy:spec on it first, or go on if the person says so."
+        for read in bails
+    ]
     return about, warnings
 
 
@@ -1213,7 +1257,7 @@ def _validate_body_size(
     limit: int,
     *,
     is_plan: bool = False,
-    remedy: str = "Shorten it and send the shorter body, or split the content across writes.",
+    remedy: str = "",
 ) -> None:
     """Refuse an oversized body before the write, telling the caller what to do about it.
 
@@ -1229,12 +1273,13 @@ def _validate_body_size(
     )
     if is_plan:
         raise ToolError(
-            measured + "Tighten whichever half is largest (most often `## For /sy:ship`) and send the "
+            f"{measured}{remedy}{' ' if remedy else ''}"
+            "Tighten whichever half is largest (most often `## For /sy:ship`) and send the "
             "shorter body. A plan comment is never split across comments: the tools that read a plan read "
             "one comment, so whatever is "
             "parked in a second one is dropped without anyone being told."
         )
-    raise ToolError(measured + remedy)
+    raise ToolError(measured + (remedy or "Shorten it and send the shorter body, or split the content across writes."))
 
 
 def _validate_machine_log(body: str) -> None:

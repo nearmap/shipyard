@@ -45,7 +45,7 @@ The vision is in [`docs/vision.md`](vision.md), and the goals (P1 to P6, T1 to T
 - Every escalation has one shape: options, a recommendation and the evidence, posted where the work is. Only the owner decides.
 - Shipyard shares its handover formats with other teams' tools, not its workflow. The formats fix what each handover holds; each repo sets its exact shape. An acceptance check is never limited to a Given/When/Then scenario.
 - Records in the old form are still read, and their next version is written in the new form. The old readers, `plan_file`'s heading parser among them, stay until the owner says to remove them.
-- The formats that something writes today, and a later step or person reads, become checked records together, in Phase 6a. The others wait until something writes them.
+- The formats that something writes today, and a later step or person reads, become checked records together, in Phase 6a.
 - The transition table runs first as an observer. Run state moves to an append-only event log only when the observer data supports it.
 - Evaluation has two parts. Fixed tests run weekly on the costliest leaf agents. Retros measure real work. Replays of whole past tasks are out of scope. `claude plugin eval` runs the fixed tests.
 - Ship's BUILD and GATE workers can each run as a separate process on another claude.ai seat (`accounts.workers`), with their usage rolled up across accounts. Delivered.
@@ -143,8 +143,8 @@ Status: started. The spec, the bail and the working context are checked records.
   - the spike verdict, the report ledger, and the MVP brief, ledger, reference and manifest.
 - Leave out what nothing writes yet: the context pack, intent record, outcome check, research answer, escalation, retro record and decision record.
 - Give all of them one base: which version it is and what it replaces, who it was written for, who approved it, and which records it came from. A new tool follows one task through its records.
-- Keep each record in one tracker comment, on Jira and on GitHub. It opens with the text for people, and the data stands at its end. Only the review findings stay in a file, as they do today.
-- Refuse a broken record before it is posted, and name every fault at once. A record that somebody edited, or that comes from a newer Shipyard, gives a warning and never stops a run by itself. One in the old form is read as before.
+- Only the review findings stay in a file, as they do today.
+- Refuse a broken record before it is posted, and name every fault at once. A record that somebody edited, or that comes from a newer Shipyard, gives a warning and never stops a run by itself.
 - *Safe with two writers*: a save names the version it started from. When the ticket already holds a newer one, nothing is posted. Two people can still save the same version at the same moment, because a tracker cannot prevent it. Code finds that clash right after the save and on every later read, and names both comments and their authors. It never picks one: the people agree, and the next version replaces both.
 - Put the working context where a colleague can reach it: `/sy:afk share` posts it on its ticket.
   - *Shared by choice*: it leaves the machine only when its person types the command. Transcripts and private notes stay behind, and code cuts local paths, addresses and credentials.
@@ -179,7 +179,7 @@ Status: `/sy:doit` built early as an experiment, before the core split.
 
 ### Phase 8: Work together
 
-Status: started. `/sy:colab`'s shaping mode has shipped, on a page with a database, and agrees the goal first. `/sy:plan` and `/sy:spec` read its rooms, a room can create its Epics, and a build's findings come back to it. The rest is planned.
+Status: started. `/sy:colab`'s shaping mode has shipped, on a page with a database, and agrees the goal first. `/sy:plan` and `/sy:spec` read its rooms, a room can create its Epics, and a build's findings come back to it. `/sy:plan` draws each Epic's plan on a private page of its own, a picture of what the tracker holds. The rest is planned.
 
 - Goal: two or more people, each working through their own Claude on their own machine, can work a problem, a brief or a spec together, and nobody re-explains context by hand. Serves P1, P4, T1.
 - Build `/sy:colab`'s join mode for specs (see § Planned paths). Start from the smallest protocol that already worked between two people. It builds on the working context from Phase 6a.

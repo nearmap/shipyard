@@ -4,9 +4,9 @@ What `/sy:ship` records when a run bails to `/sy:spec`, what you see when it sto
 
 ## The bail record
 
-On every `bail-to-spec` — a worker's return, a `reason: max_gate_rounds`, `plan_contract_choice`, `plan_contract` or `breaking_recurrence` answer that picks re-spec, a pre-gate checkpoint reply that asks for a fresh `/sy:spec` revision, a closed blocker PR, or an escalation threshold reached — the parent builds one record with every field that `record_check {"record": {"kind": "bail"}}` lists. The worker's `BAIL-TO-SPEC` return supplies `kind`, `reason`, `invalidates`, `anchors` and the paths; the parent supplies the rest from state. Two need judgment: `reason` says what is wrong with the plan, not what the run did, and `invalidates` names plan steps, invariants or acceptance criteria by the plan's own labels. Take `head_sha` in the recorded build worktree, pushed first when unpushed.
+On every `bail-to-spec` — a worker's return, a `reason: max_gate_rounds`, `plan_contract_choice`, `plan_contract` or `breaking_recurrence` answer that picks re-spec, a pre-gate checkpoint reply that does so, a closed blocker PR, or an escalation threshold reached — the parent fills in what `record_check {"record": {"kind": "bail"}}` lists. The worker's `BAIL-TO-SPEC` return supplies `kind`, `reason`, `invalidates`, `anchors` and the paths; the parent supplies the rest from state. `kind` is `plan-contract`, `false-premise`, `owner-respec`, `recurrence`, `blocker-closed`, `threshold` or `pregate-respec`.
 
-The parent posts the record first, then writes it. It posts one `post-comment` on the Task with the record: `human` is the reason and what the revision must decide, in two or three sentences, and `agent_detail` is empty. Then one `ship_state_update` writes `bail` as the whole mapping, never only into `phase_checkpoint` (SHIP-S07): the record's fields, with `bail_resolved_by: null` and `reentry_pending: null`; `phase_active` is already clear, since `ship_phase` `return` ran first. A later bail in the same run replaces both fields the same way. A bail from a fresh START, before `ship-state.yaml` exists, posts the comment only.
+First `post-comment` on the Task with the `record`: `human` is the reason and what the revision must decide, in two or three sentences; `agent_detail` is empty. Then one `ship_state_update` writes `bail` as the whole mapping, never only into `phase_checkpoint` (SHIP-S07): the record's fields, with `bail_resolved_by: null` and `reentry_pending: null`; a later bail replaces both the same way. Before `ship-state.yaml` exists, post the comment only.
 
 ## The stop message
 
@@ -24,7 +24,7 @@ Run `/sy:spec <task>` — it reads bail <id> off the Task, so nothing needs past
 
 ## Planned re-entry
 
-`bail` is unresolved when it is set and `bail_resolved_by` is `null`. The new plan names the bail it resolves in `fields.resolves_bail` of the `plan_file` answer. An answer without `fields`, for a plan in an earlier form or a comment changed since, still has it in the file: read it with one `grep -i -m1 -A2 'resolves bail' <plan path>`, never the whole plan. No bail id on those lines counts as not naming it. On a resume, § State router routes here:
+`bail` is unresolved while it is set with `bail_resolved_by: null`. The new plan names the bail it resolves in `plan_file`'s `fields.resolves_bail`. Without `fields`, read one `grep -i -m1 -A2 'resolves bail' <plan path>`, never the whole plan; no bail id there counts as not naming it. On a resume, § State router routes here:
 
 - **`reentry_pending` set and pin unchanged.** A re-entry was written but START never finished it. Dispatch START with `RE-ENTRY: <reentry_pending>` again. With the pin changed, a newer plan landed first: route it by the bullets below.
 - **Pin unchanged, `bail` unresolved.** Never dispatch. Re-post the Task comment if the Task carries none for `bail.id`, then re-render the stop message.

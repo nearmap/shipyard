@@ -1804,6 +1804,29 @@ def index(comments: Iterable[Comment], on: str) -> list[Found]:
     return [_warned(read, clashes.get((read.kind, read.version))) for read in found]
 
 
+def heading(body: str) -> str:
+    """The heading that a comment opens with, or nothing."""
+    line = _unescaped(_first_line(body)).strip()
+    return line if re.match(r"#{1,6}[ \t]", line) else ""
+
+
+def headed(comments: Iterable[Comment]) -> list[Found]:
+    """The entries that `index` leaves out, oldest first: a kind's heading with more after it, and so a text alone.
+
+    It is the rule of `newest` and `highest`. The last release writes `# MVP ledger: hold released`.
+    """
+    found = []
+    for comment in _ordered(comments):
+        body = _text(comment, "body")
+        marks = ((kind.name, kind.opens(_first_line(body))) for kind in KINDS.values())
+        name, mark = next(((name, mark) for name, mark in marks if mark is not None), ("", None))
+        if mark is None or parse(body) is not None:
+            continue
+        author, created = _text(comment, "author"), _text(comment, "created")
+        found.append(Found(name, *mark, state="old", comment=_text(comment, "id"), author=author, created=created))
+    return found
+
+
 def one_save(comments: list[Comment]) -> Comment | None:
     """The oldest of `comments` when each is a checked record and all are one save with one text, else None."""
     read = [parse(_text(comment, "body")) for comment in comments]

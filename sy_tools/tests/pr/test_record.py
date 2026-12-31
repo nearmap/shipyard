@@ -466,6 +466,12 @@ async def test_a_refusal_shows_the_words_around_a_path_and_no_credential_that_th
     assert "old-horse-1" not in message and "`<REDACTED:SY_TEST_PR_TOKEN> (local path) seconds`" in message, message
 
 
+async def test_a_home_folder_in_no_usual_place_is_a_path_of_this_machine_too(host, monkeypatch):
+    monkeypatch.setenv("HOME", "/people/ana")
+    message = await refused(pr_record_of(), "The log is in /people/ana/out.txt now.")
+    assert "human: names a path of this machine, `in (local path) now.`" in message, message
+
+
 async def test_a_check_that_stands_twice_is_refused_and_a_record_without_checks_is_told_so(host):
     message = await refused(pr_record_of(checks=[CHECKS[0], CHECKS[0]]))
     assert "fields.checks.1.id: `AC1` stands on an earlier check" in message

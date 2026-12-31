@@ -788,6 +788,7 @@ async def test_an_entry_whose_state_alone_is_too_long_is_refused_before_the_post
     issue = await begun(held)
     message = await refused(issue, "Long.", await filled(held, issue, room=-1))
     assert "it was refused: 1 over" in message and "Shorten `human`, or any field but `decisions`" in message, message
+    assert "If only those are left, tell the person, and go on on a new Task." in message, message
     assert "counts twice" not in message and "without `record`" not in message
     assert len(await thread(held, issue)) == 1 and copies(tmp_path) == []
 

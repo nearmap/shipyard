@@ -882,8 +882,10 @@ def _answer(
     if found.version and newest and newest.version > found.version:
         above = f"v{newest.version} stands above it by now: read that before you go on."
         warnings = [*warnings, ("above", above)]
-    if found.comment and records.KINDS[found.kind].carries:
-        for entry in (records.passed_over(thread["comments"], found.kind, found.comment) or [])[-1:]:
+    if found.comment and records.KINDS[found.kind].single:
+        later = records.passed_over(thread["comments"], found.kind, found.comment) or []
+        # Another try at this very save can stand above it, with a credential taken out.
+        for entry in [one for one in later if not found.write or found.write not in str(one["body"])][-1:]:
             above = (
                 f"Comment {records.shown(entry['id'])} by {_author(entry)} stands above it by now: read that before "
                 "you go on. To save this once more on top of that, change a word in it."

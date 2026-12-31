@@ -732,7 +732,8 @@ def test_html_that_nothing_ends_is_found_by_its_first_line_and_html_that_ends_or
 # --- The kinds after a build, a spike, a report and an MVP: writing -------------------------------------------------
 
 PRINTED = {
-    "run": "room findings:\n\n- `PROJ-7/Q3b`: the index has no `site_id`\n\ndecisions:\n\n"
+    "run": f"- PR: `{PR_URL}`\n- reviewed SHA: `{SHA}`\n\n"
+    "room findings:\n\n- `PROJ-7/Q3b`: the index has no `site_id`\n\ndecisions:\n\n"
     "- keep `old_name`: two callers (settled by a person)\n- one more test: a gap (settled by the agent)\n"
     "- no cache: speed (who settled it is not recorded)",
     "spike": "- artifact: `scratch/q_1/README.md`\n\nroom findings: none",
@@ -740,7 +741,7 @@ PRINTED = {
     "mvp-brief": "",
     "mvp-ledger": "- change: hold\n- hold: `test_site`; since: 2026-01-02; side_effect: its users see the new page\n"
     "- harvest: none\n- rules, decisions, deploys, bugs, `read_on_resume`: in the data below",
-    "mvp-reference": f"- branch: `PROJ-1/search_page`\n- reference SHA: `{MVP_SHA}`\n\n"
+    "mvp-reference": f"- branch: `PROJ-1/search_page`\n- reference SHA: `{MVP_SHA}`\n- MVP: PROJ-1\n\n"
     "shortcuts:\n\n"
     "- a fake index `->` the live one (`a1b2c3d`, `e4f5a6b`)",
     "mvp-manifest": f"- reference SHA: `{MVP_SHA}`\n- tasks: PROJ-2, PROJ-3\n- groups: the admin pages",
@@ -765,7 +766,9 @@ def test_what_the_later_kinds_hold_nothing_of_is_printed_as_none():
     def text(kind: str, **change: Any) -> str:
         return records.compose(_after(kind, **change), "Why.", "").agent_detail.split("```json")[0].strip()
 
-    assert text("run", room_findings=[], decisions=[]) == "room findings: none\n\ndecisions: none"
+    assert text("run", pr=None, reviewed_sha=None, room_findings=[], decisions=[]) == (
+        "- PR: none\n- reviewed SHA: none\n\nroom findings: none\n\ndecisions: none"
+    )
     assert text("spike", artifact=None) == "- artifact: none\n\nroom findings: none"
     assert "\n- hold: none\n- harvest: `" in text("mvp-ledger", change="harvest", hold=None, harvest=SHA)
     assert text("mvp-reference", shortcuts=[]).endswith("\n\nshortcuts: none")

@@ -405,6 +405,16 @@ async def test_an_entry_that_follows_nothing_on_the_ticket_is_told_so_and_not_th
 
 
 @both_flavours
+async def test_a_verdict_that_was_said_before_is_told_which_one_is_current(held):
+    issue = await new_ticket(held)
+    for words in ("Stop.", "Go on."):
+        assert "warnings" not in await save(issue, of("spike"), words)
+    second = (await ids(held, issue))[-1]
+    again = await save(issue, of("spike"), "Stop.")
+    assert again["already_saved"] and again["warnings"][0].startswith(f"Comment {second} by First Person stands above")
+
+
+@both_flavours
 @pytest.mark.parametrize("arrived", [True, False], ids=["it had arrived", "it had not"])
 async def test_a_lost_entry_is_not_put_on_top_of_a_colleagues_newer_one(held, arrived):
     issue = await new_ticket(held)

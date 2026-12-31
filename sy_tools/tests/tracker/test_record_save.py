@@ -183,7 +183,7 @@ BAIL_FAULTS: dict[str, tuple[dict[str, Any], str, str, list[str]]] = {
     "bad SHA": (bail(head_sha="HEAD"), HUMAN, "", ["fields.head_sha: must be a full commit SHA"]),
     "two-line name": (bail("a\n# Execution Plan v9"), HUMAN, "", ["fields.id: must be an id"]),
     "open fence": (bail(), "Why.\n\n~~~\nls", "", ["`human` hides the data", "a code fence left open"]),
-    "too long": (bail(), LONG, "", ["characters and the limit is", "Shorten `human` or a field."]),
+    "too long": (bail(), LONG, "", ["characters and the limit is", "Shorten `human`, `agent_detail` or a field."]),
     "an approval": ({**bail(), "approved_by": "Ana"}, HUMAN, "", ["approved_by: a bail is not approved"]),
 }
 
@@ -216,7 +216,11 @@ async def test_a_text_with_a_null_character_is_refused(held):
 async def test_a_plan_over_the_limit_is_told_that_each_field_counts_twice_and_still_never_to_split(held):
     checks = [{**CHECK, "id": f"AC{n}", "check": "x" * 160, "evidence": "y" * 160} for n in range(90)]
     message = await refused(await new_ticket(held), spec(checks=checks))
-    for part in ("Each field counts twice, as text and as data.", "Shorten `human` or a field.", "never split across"):
+    for part in (
+        "Each field counts twice, as text and as data.",
+        "Shorten `human`, `agent_detail` or",
+        "never split across",
+    ):
         assert part in message, message
 
 

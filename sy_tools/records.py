@@ -721,8 +721,12 @@ class RunBody(Strict):
 
 
 def _run_printed(body: RunBody) -> str:
+    top = [
+        _bullet("PR", _inline(body.pr) if body.pr else "none"),
+        _bullet("reviewed SHA", _code(body.reviewed_sha) if body.reviewed_sha else "none"),
+    ]
     decisions = [f"{_item(one.decision)}: {_inline(one.why)} ({_SETTLED[one.by]})" for one in body.decisions]
-    return f"{_room_findings(body.room_findings)}\n\n{_titled('decisions', decisions)}"
+    return "\n\n".join(["\n".join(top), _room_findings(body.room_findings), _titled("decisions", decisions)])
 
 
 def _run_lines(record: Record) -> list[str]:
@@ -856,7 +860,11 @@ class MvpReferenceBody(Strict):
 
 def _reference_printed(body: MvpReferenceBody) -> str:
     shortcuts = [f"{_item(one.what)} ({', '.join(map(_code, one.commits))})" for one in body.shortcuts]
-    top = [_bullet("branch", _code(body.branch)), _bullet("reference SHA", _code(body.sha))]
+    top = [
+        _bullet("branch", _code(body.branch)),
+        _bullet("reference SHA", _code(body.sha)),
+        _bullet("MVP", _inline(body.mvp)),
+    ]
     return "\n".join(top) + f"\n\n{_titled('shortcuts', shortcuts)}"
 
 
@@ -1148,6 +1156,7 @@ SOURCES = (
     "spike verdict",
     "report ledger",
     "mvp brief",
+    "mvp ledger",
     "mvp reference",
     "mvp manifest",
     "other",

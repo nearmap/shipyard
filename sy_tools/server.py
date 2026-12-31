@@ -585,7 +585,7 @@ def _finished(
             body,
             adapter.body_limit,
             is_plan=kind.versioned,
-            remedy=f"{twice}Shorten `human` or a field.",
+            remedy=f"{twice}Shorten `human`, `agent_detail` or a field.",
         ),
     )
     for check in checks:

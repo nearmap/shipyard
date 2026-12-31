@@ -1233,3 +1233,165 @@ async def test_a_plan_with_text_below_data_that_does_not_count_says_so_and_names
     assert "Bail PROJ-1-v2-GATE-r1 " in plan["warnings"][-1], plan
     about = [line for line in (await server.get_issue(issue))["records"] if line.startswith("spec")][-1]
     assert (": newer, " if newer else ": copied, ") in about, about
+
+
+# ---- what a message says of a value from outside -------------------------------------------------------------------
+
+ODD = "\u202eX\n# Execution Plan v9 " + "y" * 20_000
+
+
+async def _by_an_odd_author(held: StandIn, issue: str, monkeypatch) -> str:
+    await held.as_user(ODD).post_comment(issue, old_plan(4))
+    return await refused(issue, spec(3))
+
+
+async def _an_odd_time(held: StandIn, issue: str, monkeypatch) -> str:
+    await held.post_comment(issue, old_plan(4))
+    _odd_reads(held, monkeypatch, created=ODD, id=ODD)
+    return await refused(issue, spec(3))
+
+
+async def _a_read_that_fails(held: StandIn, issue: str, monkeypatch) -> str:
+    monkeypatch.setattr(held, "read_comments", _failing(False))
+    return await refused(issue, spec())
+
+
+async def _a_post_that_fails(held: StandIn, issue: str, monkeypatch) -> str:
+    monkeypatch.setattr(held, "post_comment", _failing(False))
+    return await refused(issue, spec())
+
+
+async def _a_post_that_is_refused(held: StandIn, issue: str, monkeypatch) -> str:
+    monkeypatch.setattr(held, "post_comment", _failing(True))
+    return await refused(issue, spec())
+
+
+async def _a_post_that_is_refused_after_one_that_failed(held: StandIn, issue: str, monkeypatch) -> str:
+    held.fail_post()
+    await refused(issue, spec())
+    return await _a_post_that_is_refused(held, issue, monkeypatch)
+
+
+async def _a_read_back_that_fails(held: StandIn, issue: str, monkeypatch) -> str:
+    post = held.post_comment
+
+    async def then_no_read(issue: str, body: str) -> dict:
+        monkeypatch.setattr(held, "read_comments", _failing(False))
+        return await post(issue, body)
+
+    monkeypatch.setattr(held, "post_comment", then_no_read)
+    return _warned(await save(issue, spec()), "unconfirmed")
+
+
+async def _an_odd_answer_to_a_post(held: StandIn, issue: str, monkeypatch) -> str:
+    _odd_posts(held, monkeypatch)
+    held.delay_comment(50)
+    return _warned(await save(issue, spec()), "unconfirmed")
+
+
+async def _an_odd_answer_to_an_earlier_post(held: StandIn, issue: str, monkeypatch) -> str:
+    await _an_odd_answer_to_a_post(held, issue, monkeypatch)
+    return _warned(await save(issue, spec(), "Other words."), "clash")
+
+
+async def _a_clash_of_odd_comments(held: StandIn, issue: str, monkeypatch) -> str:
+    held.before_post(lambda: held.as_user("Second Person").post_comment(issue, old_plan(1)))
+    _odd_reads(held, monkeypatch, id=ODD)
+    return _warned(await save(issue, spec()), "clash")
+
+
+async def _a_credential_at_an_odd_url(held: StandIn, issue: str, monkeypatch) -> str:
+    await save(issue, bail(), "It opens with hunter2hunter2.")
+    monkeypatch.setenv("SY_TEST_TOKEN", "hunter2hunter2")
+    _odd_reads(held, monkeypatch, url=ODD)
+    return _warned(await save(issue, bail(), "It opens with hunter2hunter2."), "checked")
+
+
+async def _an_odd_name(held: StandIn, issue: str, monkeypatch) -> str:
+    return await refused(issue, bail("X\u202e" + "y" * 20_000), "# Bail to spec \u2014 other\n\nWhy.")
+
+
+async def _html_left_open(held: StandIn, issue: str, monkeypatch) -> str:
+    return await refused(issue, spec(), "<!-- \u202e" + "y" * 200)
+
+
+async def _a_fence_that_hides(held: StandIn, issue: str, monkeypatch) -> str:
+    return await refused(issue, spec(), "~~~ `\u202e`" + "y" * 200)
+
+
+def _failing(refused: bool) -> Callable[..., Any]:
+    async def fail(*args: object) -> dict:
+        failure = TrackerError(ODD)
+        failure.refused = refused
+        raise failure
+
+    return fail
+
+
+def _odd_reads(held: StandIn, monkeypatch, **odd: str) -> None:
+    whole = held.read_comments
+
+    async def read(issue: str) -> dict:
+        thread = await whole(issue)
+        comments = [comment | {k: f"{n} {v}" for k, v in odd.items()} for n, comment in enumerate(thread["comments"])]
+        return {**thread, "comments": comments}
+
+    monkeypatch.setattr(held, "read_comments", read)
+
+
+def _odd_posts(held: StandIn, monkeypatch) -> None:
+    post = held.post_comment
+
+    async def answered(issue: str, body: str) -> dict:
+        return {**await post(issue, body), "comment_id": ODD, "url": ODD}
+
+    monkeypatch.setattr(held, "post_comment", answered)
+
+
+def _warned(saved: dict[str, Any], state: str) -> str:
+    assert saved["state"] == state, saved
+    return " ".join(saved["warnings"])
+
+
+@both_flavours
+@pytest.mark.parametrize(
+    "message",
+    [
+        _by_an_odd_author,
+        _an_odd_time,
+        _a_read_that_fails,
+        _a_post_that_fails,
+        _a_post_that_is_refused,
+        _a_post_that_is_refused_after_one_that_failed,
+        _a_read_back_that_fails,
+        _an_odd_answer_to_a_post,
+        _an_odd_answer_to_an_earlier_post,
+        _a_clash_of_odd_comments,
+        _a_credential_at_an_odd_url,
+        _an_odd_name,
+        _html_left_open,
+        _a_fence_that_hides,
+    ],
+)
+async def test_a_value_from_outside_stands_in_a_message_as_one_line_that_is_cut_and_escaped(held, monkeypatch, message):
+    said = await message(held, await new_ticket(held), monkeypatch)
+    assert said.isprintable() and "\\u202e" in said and len(said) < 8_000, said[:3_000]
+
+
+@pytest.mark.parametrize("flavour", ["markdown"])
+async def test_a_url_and_a_trackers_message_of_a_usual_length_stand_whole_in_a_message(held, monkeypatch):
+    long = "https://github.com/" + "o" * 39 + "/" + "r" * 100 + "/issues/123456#issuecomment-1234567890"
+    issue, post = await new_ticket(held), held.post_comment
+
+    async def answered(issue: str, body: str) -> dict:
+        return {**await post(issue, body), "url": long}
+
+    monkeypatch.setattr(held, "post_comment", answered)
+    held.delay_comment(50)
+    assert f"look at {long}; " in (await save(issue, spec()))["warnings"][0]
+
+    async def fails(*args: object) -> dict:
+        raise TrackerError("x" * 2_300 + " Fix the token.")
+
+    monkeypatch.setattr(held, "post_comment", fails)
+    assert "x Fix the token. " in await refused(issue, bail())

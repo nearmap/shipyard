@@ -613,10 +613,14 @@ def _first_line(body: str) -> str:
     return body.lstrip().split("\n", 1)[0].rstrip("\r")
 
 
-def shown(value: object) -> str:
-    """A value from outside, safe to put in a message: one short line, with anything odd escaped."""
+LONG = 2_500
+"""How much `shown` keeps of a url or of a tracker's own message, which are of no use when cut as short as a name."""
+
+
+def shown(value: object, most: int = 80) -> str:
+    """A value from outside, safe to put in a message: one line of `most` characters, with anything odd escaped."""
     text = str(value)
-    clipped = text[:80] + "…" if len(text) > 80 else text
+    clipped = text[:most] + "…" if len(text) > most else text
     return clipped if clipped.isprintable() else ascii(clipped)
 
 
@@ -779,8 +783,9 @@ def without_heading(human: str, kind: str, version: int | None = None, name: str
     if owner.match(line.rstrip("\r")) == Mark(version, name):
         return rest.strip()
     if owner.opens(line) is not None:
+        own = shown(owner.heading(version, name))
         raise ValueError(
-            f"human: opens with {shown(line.strip())}, and this record's heading is {owner.heading(version, name)}. "
+            f"human: opens with {shown(line.strip())}, and this record's heading is {own}. "
             "Code writes the heading: take that line out, and check that the text is this record's"
         )
     return text
@@ -1128,8 +1133,13 @@ def line(found: Found) -> str:
     return f"{says}. {found.warning}" if found.warning else says
 
 
+def who(comment: str, author: str) -> str:
+    """How a message names a comment, from its id and its author."""
+    return f"comment {shown(comment or '(no id)')} by {shown(author or 'an unknown author')}"
+
+
 def _who(found: Found) -> str:
-    return f"comment {shown(found.comment or '(no id)')} by {shown(found.author or 'an unknown author')}"
+    return who(found.comment, found.author)
 
 
 def _clashes(found: list[Found]) -> dict[tuple[str, int | None], str]:

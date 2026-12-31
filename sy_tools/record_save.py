@@ -250,7 +250,7 @@ async def _read_back(adapter: TrackerAdapter, issue: str, on: str) -> dict[str, 
 
 def _said(exc: Exception) -> str:
     # Only an adapter's own error is written to be shown.
-    return str(exc).rstrip(".") if isinstance(exc, TrackerError) else type(exc).__name__
+    return records.shown(str(exc).rstrip("."), records.LONG) if isinstance(exc, TrackerError) else type(exc).__name__
 
 
 def _folder(on: str) -> Path:
@@ -385,7 +385,7 @@ def _stale(kind: str, base: object, standing: records.Standing | None, own: set[
     if standing is None:
         return f"The ticket has no {kind}, and {gave}. Leave `base_version` out for the first one."
     listed = ", ".join(
-        f"comment {comment['id']} by {comment['author'] or 'an unknown author'} at {comment['created']}"
+        f"{records.who(comment['id'], comment['author'])} at {records.shown(comment['created'])}"
         for comment in standing.comments
     )
     stands = f"The newest {kind} on the ticket is v{standing.version} ({listed}), and {gave}."
@@ -407,7 +407,7 @@ def _old_form(request: Request, comments: list[dict[str, Any]], own: set[str]) -
         if (standing.version if standing else None) != base:
             return _stale(kind.name, base, standing, own)
     heading = kind.heading(*mark) if mark else ""
-    if not kind.match(heading):
+    if not kind.match(heading) or records.shown(heading, records.LONG) != heading:
         heading = kind.title.format(version="<N>", name="<id>")
     return f"If you cannot give the fields, save it without the data. {_by_hand(kind, heading)}"
 
@@ -485,9 +485,9 @@ def _judged(kept: _Kept, thread: dict[str, Any], adapter: TrackerAdapter, folder
         assert written is not None  # `finish` read it before it was kept
         why = f"reading it back failed: {thread['failed']}" if "failed" in thread else "no read shows it yet"
         warning = (
-            f"The tracker took the comment ({at['comment_id']}), but {why}. Make the same call again before you go on: "
-            f"it looks again and posts nothing twice. If it never shows, look at {at['url']}; if it is gone there, "
-            f"delete {kept.path(folder)} and make the call again."
+            f"The tracker took the comment ({records.shown(at['comment_id'])}), but {why}. Make the same call again "
+            "before you go on: it looks again and posts nothing twice. If it never shows, look at "
+            f"{_url(at)}; if it is gone there, delete {kept.path(folder)} and make the call again."
         )
         return _answer(at, written, "unconfirmed", [warning], thread)
     if found.state == "checked":
@@ -496,10 +496,14 @@ def _judged(kept: _Kept, thread: dict[str, Any], adapter: TrackerAdapter, folder
     return _standing(at, found, thread, folder, kept)
 
 
+def _url(comment: Mapping[str, Any]) -> str:
+    return records.shown(comment["url"], records.LONG)
+
+
 def _exposed(answer: dict[str, Any], stands: list[dict[str, Any]], on: str, clean: Clean) -> dict[str, Any]:
     """`answer`, with a first warning when a comment of this save shows a credential that `clean` takes out by now."""
     urls = [
-        comment["url"]
+        _url(comment)
         for comment in stands
         if any(clean(text, on) != text for text in (str(comment["body"]), records.unescaped(str(comment["body"]))))
     ]
@@ -521,7 +525,7 @@ def _standing(
 ) -> dict[str, Any]:
     """The answer for a save whose comment a read shows as `found`, with its copy where one is still kept."""
     if found.state == "clash":
-        warning = f"{found.warning}. Yours is comment {found.comment}. Tell the person before you go on."
+        warning = f"{found.warning}. Yours is comment {records.shown(found.comment)}. Tell the person before you go on."
         return _answer(at, found, "clash", [warning], thread)
     if found.state != "checked":
         again = f"with `base_version: {found.version}`" if found.version else "with a word changed"
@@ -549,9 +553,10 @@ def _unseen(found: records.Found, thread: dict[str, Any], folder: Path) -> list[
             continue
         if other.version == found.version:
             said.append(
-                f"This machine saved another v{found.version} before, comment {copy.posted['comment_id']}, and no read "
-                f"shows it yet. None of them is chosen: when {copy.posted['url']} shows it, agree on one, then save "
-                f"the next version on it. If it is gone there, delete {copy.path(folder)}."
+                f"This machine saved another v{found.version} before, comment "
+                f"{records.shown(copy.posted['comment_id'])}, and no read shows it yet. None of them is chosen: when "
+                f"{_url(copy.posted)} shows it, agree on one, then save the next version on it. If it is gone there, "
+                f"delete {copy.path(folder)}."
             )
     return said
 

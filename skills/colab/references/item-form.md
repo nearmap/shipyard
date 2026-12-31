@@ -16,7 +16,7 @@ You write one file, `changes.json`, and `room batch` makes the documents from it
 | `word` | `W5` | none; `text` is its meaning |
 | `later` | `L1` | `serves`: aims. `rests_on`: answers |
 
-- Every item also takes `title`, `text`, `agent` (a list of lines for an agent), `notes` (`who` and `words`: what a person said that is not a yes or a no; a new one is added to those there; your own reason goes in `agent`) and `removed: true`.
+- Every item also takes `title`, `text`, `agent` (a list of lines for an agent), `notes` (`who` and `words`: what a person said that is not a yes or a no; your own reason goes in `agent`) and `removed: true`. A note is added to those there. Any other list that you give replaces the one there: write what stays too.
 - People are keys in fields (`P2`), and names in everything a person reads.
 - People say yes to the title, the text, and an answer's `cost`. Everything they must know before they agree stands there; the rest goes in `agent`. A changed word there ends every yes, on a question also each yes to its answers. So change an item that has one only when what it says changes, and put news about it in a fact.
 - `affects` names the people whose yes a question needs. Somebody who has no opinion, or says that it is not theirs, is taken out, with their words as a note.

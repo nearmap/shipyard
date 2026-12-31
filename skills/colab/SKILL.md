@@ -52,7 +52,7 @@ $ARGUMENTS
    - The reply is lost or unclear: send the same manifest again. Its key stops it from landing twice.
    - The person declines the write: say that it did not land, and stop.
    - Nothing to change: write nothing. Only on a session's first turn, send a batch with `did` alone, so that the person's next catch-up starts here.
-5. **Close the turn** per § Asking. Give the person each gap that this turn made or that waits on them. For an epic in the tracker whose answer is no longer agreed, also give `/sy:plan <epic>`: it sends back the tasks planned on it. When a reply to your ask comes back, start again at step 1 before you write it.
+5. **Close the turn** per § Asking. Give the person each gap that this turn made or that waits on them. When a reply to your ask comes back, start again at step 1 before you write it.
 
 Before the first write in a session, and again after a compaction, read `references/item-form.md`.
 
@@ -81,7 +81,7 @@ Anybody else who types "I decide" gets the driver's name. Their words are only t
 
 ## Asking
 
-Every turn follows `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/user-interaction.md`. Ask only what waits on this person, in one `AskUserQuestion` call, most blocking first, the one that most epics or other questions wait on; a tracker approval gets its own. After two calls in a session, not counting those for the goal and for a plan that somebody brings, ask nothing more unless they want to go on: say what is left for next time. A change they ask for is always done. Number the yeses when one call asks for more than one. Call people by name, never `P2`.
+Every turn follows `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/user-interaction.md`. Ask only what waits on this person, in one `AskUserQuestion` call, most blocking first, the one that most epics or other questions wait on; a tracker approval gets its own. After two calls in a session, not counting those for the goal and for a plan that somebody brings, ask nothing more unless they want to go on: say what is left for next time. A change they ask for is always done. Number the yeses when one call asks for more than one. When `check` says that the driver's yes settles something, say so before you ask, with who gave no view or spoke before. Call people by name, never `P2`.
 
 To ask for a yes, put the full wording in the question and end with: to agree, choose Other and type your yes. The options are the other moves: not yet, change it, show what it rests on. Never offer an option that reads as agreement or as a decision. When a question has more than one open answer, show each one's wording, and ask for a yes that names one. When these do not fit in one question, send them in full first; the question keeps each one's reference, the sentence people say yes to, and its cost. Before you ask for a yes or a decision on an answer, search in words not tried before for each thing that must not exist for it to hold, or that it or a fact under it says is not there.
 

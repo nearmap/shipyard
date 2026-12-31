@@ -1,6 +1,5 @@
 /* The planning room. It draws one database and never writes to it.
-   States, turns, owners and the words that count come from room/derived as they are. Only the goal has no entry
-   there: its state here is main.goal_agreed with the states of its aims. */
+   What room/derived says about an item is shown as it is, and never worked out again here. */
 (function () {
 'use strict';
 
@@ -78,8 +77,8 @@ function depth(epic, seen = [epic.id]) {
 const person = key => store.main.people?.[key];
 const nameOf = key => person(key)?.name || (key === 'driver' ? 'the driver' : key);
 const names = keys => listed(keys.map(nameOf));
-/* Text that code wrote names people by their keys. */
-const withNames = text => text.replace(/\bP\d+\b/g, nameOf);
+/* Text that code wrote names people by their keys. What it quotes is from the store and stays as it is. */
+const withNames = text => text.replace(/"(?:[^"\\]|\\.)*"|\bP\d+\b/g, nameOf);
 
 const today = () => new Date().toISOString().slice(0, 10);
 function driving() {
@@ -102,7 +101,7 @@ function state(x) {
   const aims = all('aim'), proposed = aims.filter(aim => state(aim) === 'proposed'), needed = [...new Set(proposed.flatMap(waitsOn))];
   if (aims.length && aims.every(aim => state(aim) === 'left out')) return 'every aim is left out';
   if (store.main.goal_agreed == null || !aims.length) return `not agreed yet${needed.length ? `: waits on ${present(needed)}` : ''}`;
-  return proposed.length ? `the goal is agreed. ${plural(proposed.length, 'new aim')} ${proposed.length === 1 ? 'waits' : 'wait'} for a yes.` : 'agreed';
+  return proposed.length ? `the goal is agreed. ${plural(proposed.length, 'aim')} ${proposed.length === 1 ? 'waits' : 'wait'} for a yes.` : 'agreed';
 }
 const agreedAnswer = question => answersOf(question).find(a => state(a) === 'agreed');
 /* A question has the marks of its agreed answer, and the people who had not said yes to it. */
@@ -132,7 +131,7 @@ function voices(x) {
     }
     if (decided && drove(who)) {
       const now = derived(root), stands = decided.rev === now.decided && who === now.decided_by, unsaid = without(x);
-      const what = decided.to === 'agreed' ? 'this' : `“${decided.to}”`, over = x.removed ? 'before it was removed' : now.decided != null ? 'before, and a later decision replaced it' : 'for older words, so it no longer counts';
+      const what = decided.to === 'agreed' ? 'this' : `“${decided.to}”`, over = x.removed ? 'before it was removed' : now.decided != null ? 'before, and a later decision replaced it' : 'before, and it no longer counts';
       out.push({ ...decided, decision: true, line: stands ? `${unsaid.length ? `${names(unsaid)} had not said yes. ` : ''}${name} decided${decided.to === 'agreed' ? '' : `: ${decided.to}`}.` : `${name} decided ${what} ${over}.` });
     }
     if (Array.isArray(data.kept) && drove(who)) out.push(...data.kept.filter(kept => known(kept)?.ref === x.id).map(kept => ({ ...kept, line: `${name} kept it as it is.` })));
@@ -175,7 +174,7 @@ function tag(x) {
   return label && html`<span class="tag ${tone}">${label}</span>`;
 }
 
-const status = x => [tag(x), state(x) === 'not ready' && why(x) && html` <span>${why(x)}</span>`];
+const status = x => [tag(x), ['not ready', 'building'].includes(state(x)) && why(x) && html` <span>${why(x)}</span>`];
 
 const ref = id => id !== 'goal' && html`<span class="ref">${id}</span>`;
 const heading = x => html`<span class="kind">${icon(x.kind, unsure(x))}<span>${ref(x.id)} <b>${x.title}</b></span></span>`;
@@ -184,7 +183,7 @@ const cards = (title, found, cls) => found.length > 0 && html`<h3>${title}</h3><
 const fold = (key, title, body, open = false) => html`<details class="fold" data-fold="${key}" ${(S.folds[key] ?? open) && new Html('open')}><summary>${title}</summary><div>${body}</div></details>`;
 const quote = v => html`<blockquote><b>${v.line || nameOf(v.who)}</b>${v.by && `, written down by ${nameOf(v.by)}`} <span class="muted">${day(v.on)}</span>${v.words && html`<p class="prose">${rich(v.words)}</p>`}</blockquote>`;
 /* An owner who left owns nothing: the item still has their name. */
-const ownerOf = x => derived(x).owner ? nameOf(derived(x).owner) : !x.owner ? 'No owner yet' : `${nameOf(x.owner)} left the room${state(x) === 'done' ? '' : ': it needs a new owner'}`;
+const ownerOf = x => derived(x).owner ? nameOf(derived(x).owner) : !x.owner ? 'No owner yet' : `${nameOf(x.owner)} left the room${['done', 'agreed'].includes(state(x)) ? '' : ': it needs a new owner'}`;
 const affects = x => list(x.affects).filter(key => person(key)?.left == null);
 const nextStep = epic => linked(derived(epic).next);
 const ownerAndNext = epic => [ownerOf(epic), nextStep(epic).map(s => `. Next: ${s.id} ${s.title}`)];
@@ -335,9 +334,12 @@ function face(x) {
   return html`${heading(x)}<span class="meta">${!plain && tag(x)}${yes && html`<span>${yes}</span>`}${no && html`<span class="bad">${no}</span>`}${x.kind === 'question' && html`<span>${chosen ? `${chosen.id} ${chosen.title}` : plural(answersOf(x.id).length, 'answer')}</span>`}${uses > 1 && html`<span>Used by ${uses} answers</span>`}</span>`;
 }
 
+/* What a step comes after: a fact only while nobody has checked it. */
+const before = step => linked(step.needs).filter(need => !need.removed && need.status !== 'checked').map(need => need.id);
+
 function epicFace(x) {
   return html`<button class="ehead" data-open="${x.id}">${heading(x)}<span class="meta">${status(x)}<span>${ownerOf(x)}</span></span></button>
-    <div class="steps">${stepsOf(x.id).map(s => html`<button data-open="${s.id}" class="${S.open === s.id && 'open'}">${ref(s.id)}<span>${s.title}</span>${derived(x).next === s.id ? html`<span class="tag go">Next</span>` : list(s.needs).length > 0 && html`<span class="tag">after ${listed(list(s.needs))}</span>`}</button>`)}</div>`;
+    <div class="steps">${stepsOf(x.id).map(s => html`<button data-open="${s.id}" class="${S.open === s.id && 'open'}">${ref(s.id)}<span>${s.title}</span>${derived(x).next === s.id ? html`<span class="tag go">Next</span>` : before(s).length > 0 && html`<span class="tag">after ${listed(before(s))}</span>`}</button>`)}</div>`;
 }
 
 function nodeOf(x, width) {

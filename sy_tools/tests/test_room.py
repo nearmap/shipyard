@@ -1906,3 +1906,71 @@ def test_wrong_arguments_are_exit_2(tmp_path: Path, arguments: list[str]) -> Non
     with pytest.raises(SystemExit) as stopped:
         room.main(["records", str(tmp_path), *arguments])
     assert stopped.value.code == 2
+
+
+def second_epic(shed: Room) -> None:
+    an_epic(shed)
+    shed.turn(
+        "P1",
+        {
+            "add": [
+                {
+                    "as": "e",
+                    "kind": "epic",
+                    "title": "Two",
+                    "owner": "P1",
+                    "rests_on": ["Q1a"],
+                    "result": "r",
+                    "next": "t",
+                },
+                {"as": "t", "kind": "step", "epic": "e", "title": "T", "needs": ["E1a"]},
+            ]
+        },
+    )
+
+
+def test_a_step_of_a_done_epic_holds_nothing(shed: Room) -> None:
+    second_epic(shed)
+    shed.turn("P1", change("E1a", needs=["F2"]))
+    assert shed.doc("room/derived")["items"]["E2"]["next"] is None
+    printed = json.loads(shed.run("records", shed.work / shed.read(), "E2")[1])
+    assert "F2" in {item["ref"] for item in printed["items"]}
+    shed.turn("P2", change("E1", status="done"))
+    assert shed.doc("room/derived")["items"]["E2"]["next"] == "E2a"
+    shed.turn("P1", change("E2", next="E2a"))
+    shed.turn("P2", change("E1", status="building"))
+    assert shed.doc("room/derived")["items"]["E2"]["next"] is None
+
+
+def test_an_epic_under_way_says_what_holds_its_next_step(shed: Room) -> None:
+    an_epic(shed)
+    shed.turn("P2", yes("E1"))
+    shed.turn("P2", change("E1", status="building"))
+    shed.turn("P1", change("E1a", needs=["F2"]))
+    epic = shed.doc("room/derived")["items"]["E1"]
+    assert (epic["state"], epic["next"], epic["why"]) == ("building", None, "its next step E1a waits on F2")
+    saved = shed.work / "answers.md"
+    shed.run("records", shed.work / shed.read(), "E1", "--save", saved, "--link", "https://page.example/room")
+    assert "\nNext step: E1a, which waits on F2\n" in saved.read_text(encoding="utf-8")
+    shed.turn("P2", change("E1", status="done"))
+    assert shed.doc("room/derived")["items"]["E1"]["why"] == ""
+
+
+def test_records_of_an_epic_that_is_not_there(shed: Room) -> None:
+    an_epic(shed)
+    code, _ = shed.run("records", shed.work / shed.read(), "E9")
+    assert code == 0
+
+
+def test_the_driver_reads_who_spoke_before_the_newest_answer(shed: Room) -> None:
+    shed.turn("P2", yes("Q1a"))
+    assert "spoke before" not in shed.run("check", shed.work / shed.read())[1]
+    shed.turn("P1", {"add": [{"as": "new", "kind": "answer", "question": "Q1", "title": "In a book", "for": ["F1"]}]})
+    read = shed.work / shed.read()
+    late = '"Ben" spoke before Q1c read as now'
+    says = f'"Ana", who drives, can settle these now, each with one yes or decision: Q1 ({late})\n'
+    assert says in shed.run("check", read)[1] and says in shed.run("since", read, "--for", "P1")[1]
+    shed.turn("P1", no("Q1a"))
+    assert f'"Ana", who drives, can decide now; {late}' in shed.run("check", shed.work / shed.read())[1]
+    shed.turn("P2", no("Q1c"))
+    assert "spoke before" not in shed.run("check", shed.work / shed.read())[1]

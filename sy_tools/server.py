@@ -2191,7 +2191,7 @@ def ship_gate_round(
         dict[str, Any] | None,
         BeforeValidator(_json_object),
         Field(
-            description="Record a pass: `reviewed_sha`, `verdict`, `findings` (each `root_cause_key`, "
+            description="Record a pass: `reviewed_sha`, `verdict`, `findings` (each `finding` id, `root_cause_key`, "
             "`source` gate|repo-review|automated-reviewer|human, `kind` spec_gap|build_defect|taste, "
             "`disposition` accepted|rejected|deferred|escalated, `severity`, `impact` breaking|non-breaking), and "
             "`terminal_pass` when it is one. The tool numbers the round."
@@ -2224,7 +2224,7 @@ def ship_gate_round(
         BeforeValidator(_json_object),
         Field(
             description="The files `rulings_file` wrote, in place of `findings`: with `entry`, or alone as late ones. "
-            "Findings that stand in no file go in a later call."
+            "A pass without findings sends `findings: []`."
         ),
     ] = None,
     deferred: Annotated[
@@ -2239,9 +2239,9 @@ def ship_gate_round(
     """Record one GATE pass (`entry`), add late `findings` or `rulings` to it, finish it (`human_thread_fix`), or
     with none of those just read, and return what the loop reads next.
 
-    Recording appends the round to `gate_round_log`; the same `entry` again changes nothing, nor does a late call
-    whose rows the round's `late_calls` or `rulings` has. `recorded` lists the findings that an `entry`'s round now
-    holds, or that a late call added. Every call returns the budget against `ship.escalation.max_gate_rounds`
+    Recording appends the round to `gate_round_log`; the same `entry` again changes nothing, nor does the same late
+    call of files, or of rows that each have a `finding`. `recorded` lists the findings that an `entry`'s round holds,
+    or that a late call added. Every call returns the budget against `ship.escalation.max_gate_rounds`
     (substantive rounds only), each root cause's count of rounds that accepted it, the breaking recurrences in the
     last round, the `recurrence_deferred` keys (accepted non-breaking after two rounds accepted it, so recorded
     `deferred` with `reason: recurrence`), whether the next pass is terminal, and `elapsed_seconds` since the run's
@@ -2275,7 +2275,7 @@ def ship_gate_round(
             if rulings is not None:
                 own = None if entry is None or "reviewed_sha" not in entry else str(entry["reviewed_sha"])
                 sha = ship_events.last_reviewed_sha(loaded) if entry is None else own
-                files = rulings_module.read(rulings, sha, deferred)
+                files = rulings_module.read(rulings, sha, deferred, ship_events.recorded_files(loaded))
             if entry is not None:
                 fields = ship_events.record_round(
                     loaded,

@@ -36,7 +36,7 @@ WORDS = {
 SHOWN_IDS = 10
 INLINE = (
     "Nothing was written. Give the right path, or that file's rows from the return that named it: as `entry.findings` "
-    "with no `rulings`, or, when other files are recorded, after them as late `findings`."
+    "with no `rulings`, or, once the pass is recorded, as late `findings`."
 )
 """The way out of every file that a round cannot take."""
 
@@ -175,27 +175,37 @@ def printed(body: RulingsBody) -> str:
 
 
 def read(
-    paths: list[str], reviewed_sha: str | None, deferred: list[dict[str, str]] | None
+    paths: list[str],
+    reviewed_sha: str | None,
+    deferred: list[dict[str, str]] | None,
+    recorded: Mapping[str, ship_events.RulingsFile] | None = None,
 ) -> list[ship_events.RulingsFile]:
     """The files at `paths` for the round over `reviewed_sha`, each accepted row that `deferred` names now `deferred`.
 
     Raises one `Unusable` that names every file that is missing, cut, changed, without data or of another commit,
-    with the other way to give its rows. A None `reviewed_sha` is not compared.
+    with the other way to give its rows. A None `reviewed_sha` is not compared. A path in `recorded` is one that a
+    round has: it is not read again, and which round may name it is for `ship_events` to say.
     """
     files: dict[str, ship_events.RulingsFile] = {}
     faults = []
     for path in dict.fromkeys(os.path.normpath(path.strip()) for path in paths):
-        found = _read(path)
+        held = (recorded or {}).get(path)
+        found = held or _read(path)
         if isinstance(found, str):
             faults.append(f"{shown(path, 300)} {found}")
-        elif reviewed_sha is not None and found.reviewed_sha != reviewed_sha:
+        elif held is None and reviewed_sha is not None and found.reviewed_sha != reviewed_sha:
             faults.append(
                 f"{shown(path, 300)} rules on {found.reviewed_sha}, and this round reviews {shown(reviewed_sha)}"
             )
         elif found.write not in {file.write for file in files.values()}:  # a copy of one that is in already
             files[path] = found
-    if faults or not files:
-        raise Unusable(f"{'; '.join(faults) or '`rulings` names no file'}. {INLINE}")
+    if not paths:
+        raise Unusable(
+            "`rulings` names no file. Nothing was written. Leave it out: a pass that found nothing says so with "
+            "`findings: []` in `entry`."
+        )
+    if faults:
+        raise Unusable(f"{'; '.join(faults)}. {INLINE}")
     for given in deferred or []:
         path, finding = os.path.normpath(given.get("path", "").strip()), _one_line(given.get("finding", ""))
         row = next((row for row in files[path].rows if row["finding"] == finding), None) if path in files else None

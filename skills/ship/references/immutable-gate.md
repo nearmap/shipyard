@@ -114,13 +114,13 @@ A round returning `plan_contract` or `breaking_recurrence` applies none of its a
 
 ### Round record
 
-**SHIP-G05.** As soon as `sy:gate`'s verdict and `sy:gate-triage`'s dispositions are in hand, before any fix dispatch or promote, the pass records itself with one `ship_gate_round` call carrying `entry`, every `DISPOSITIONS_FILE:` as `rulings` in place of its `findings`, and `phase_checkpoint`. Under `dispositions: gate`, the verdict's own blocks are those dispositions, plus any thread triage. Findings in no file follow into `gate_round_log` as late `findings`. An answer without `recorded` took no file: send its rows inline. A focused delta records like any other pass, and a `SPLIT_REQUIRED` re-run once, after the last partition.
+**SHIP-G05.** As soon as `sy:gate`'s verdict and `sy:gate-triage`'s dispositions are in hand, before any fix dispatch or promote, the pass records itself with one `ship_gate_round` call carrying `entry`, every `DISPOSITIONS_FILE:` as `rulings` in place of its `findings`, and `phase_checkpoint`. Under `dispositions: gate`, the verdict's own blocks are those dispositions, plus any thread triage. Findings in no file, and a file's when the answer lacks `recorded`, follow into `gate_round_log` as late `findings`. A focused delta records like any other pass, and a `SPLIT_REQUIRED` re-run once, after the last partition.
 
 Pass `standards_reviewed_sha` (this pass's `REVIEWED_SHA`) when `STANDARDS_SCOPE` is `full` or `since …`. A focused delta passes it only on `since …`, because its `full` covers the delta alone; a split, only when every partition qualifies.
 
 This checkpoint is durable before the return; its SHA is pre-fix, so the return's own supersedes it.
 
-`next_round_causes` names every reason another pass follows, and is `[]` only when the round converged, with every human thread settled first. A `ship_gate_round` that refuses returns `blocked` with the pinned SHAs, because the cap cannot see a round that never landed. Only one over `ship_session_started_at`, `rulings` or missing `findings` is put right as it says and retried. Name a non-empty `illegal` in your return.
+`next_round_causes` names every reason another pass follows, and is `[]` only when the round converged, with every human thread settled first. A `ship_gate_round` that refuses returns `blocked` with the pinned SHAs, because the cap cannot see a round that never landed. Only one over `ship_session_started_at`, `rulings`, `deferred` or missing `findings` is put right as it says and retried. Name a non-empty `illegal` in your return.
 
 ### Review threads
 

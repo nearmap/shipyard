@@ -896,3 +896,10 @@ def test_the_data_block_leaves_the_half_and_nothing_else_does(fields):
 )
 def test_a_half_whose_last_block_is_no_record_stays_as_it_is(half):
     assert records.without_block(half) == half
+
+
+def test_a_half_ends_in_its_record_only_when_the_record_is_whole_and_last():
+    whole = records.compose(_record(), "Why.", "1. Edit").agent_detail
+    assert records.ends_in_record(whole) and records.ends_in_record(whole + "\n \n")
+    for half in (whole + "\nmore", whole.removesuffix("```"), whole.replace('"write"', '"wrote"'), "", "```\nx\n```"):
+        assert not records.ends_in_record(half), half[-40:]

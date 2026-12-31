@@ -27,6 +27,7 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Callable
+import contextlib
 from datetime import date, datetime
 from functools import partial
 import json
@@ -850,6 +851,10 @@ def _agent_half(body: str) -> str:
             return half[: -len(_AGENT_DETAIL_CLOSE)].strip()
         if "</details>" not in half:
             return half.strip()
+        # An edit in a browser can drop the last line end. With a whole record before the close, nothing was cut.
+        inside = half.rstrip().removesuffix("</details>")
+        if records.ends_in_record(inside):
+            return inside.strip()
         raise ToolError(
             "the selected plan comment's agent-facing section carries a `</details>` that is not the outer "
             "close `post-comment` appends: cutting at it would risk dropping content after a nested "
@@ -881,9 +886,8 @@ async def plan_file(issue: IssueId) -> dict[str, Any]:
     `warnings` says when the issue reads as not yet `ready`, so its plan may be out of date: ask the person
     before you build from it.
 
-    A plan saved with `record` also has its `state`, and `warnings` says too when it was edited, copied, damaged or
-    written by a newer Shipyard, and when a later bail stands that it does not answer. `fields` and `approved`
-    are there only while its data counts; without them, work from the file. The file leaves the data itself out.
+    `fields` and `approved` are there only while the data of a plan saved with `record` counts; without them, work
+    from the file.
 
     What lands on disk is the plan half **as the tracker gives it back**, not as it was posted: a
     rich-text tracker escapes un-backticked Markdown punctuation on the way through, so `some_name`
@@ -1007,7 +1011,14 @@ async def plan_file(issue: IssueId) -> dict[str, Any]:
             "Run /sy:spec on it first, or go on if the person says so."
         )
     if own and own.state != "old":
-        about, said = _plan_record(records.index(comments, str(read.get("ref") or issue)), comment_id, own)
+        whole = not truncated
+        if truncated:
+            # The comment that this data was copied from, or a bail, may be off the page.
+            with contextlib.suppress(tracker.TrackerError):
+                thread = await adapter.read_comments(issue)
+                comments, whole = thread["comments"], not thread["comments_truncated"]
+        found = records.index(comments, str(read.get("ref") or issue))
+        about, said = _plan_record(found, comment_id, own, whole=whole)
         result |= about
         warnings += said
     return result | ({"warnings": warnings} if warnings else {})
@@ -1040,22 +1051,35 @@ _PLAN_FIELDS = (
 """The fields `plan_file` hands on: those a phase acts on before it reads the plan's text."""
 
 
-def _plan_record(found: list[records.Found], comment_id: str, own: records.Found) -> tuple[dict[str, Any], list[str]]:
-    """What `plan_file` answers about a plan saved with data, from its thread's records oldest first, and warnings."""
+def _plan_record(
+    found: list[records.Found], comment_id: str, own: records.Found, *, whole: bool
+) -> tuple[dict[str, Any], list[str]]:
+    """What `plan_file` answers about a plan saved with data, from its thread's records oldest first, and warnings.
+
+    `whole` says that the thread lacks no comment. When it may lack one, a copy cannot be told from its original.
+    """
     at = next((n for n, read in enumerate(found) if read.comment == comment_id), None)
     plan = own if at is None else found[at]
     about: dict[str, Any] = {"state": plan.state}
     warnings = [f"The plan's record: {plan.warning}."] if plan.warning else []
-    if at is not None and records.usable(plan) and plan.record:
+    bails = [read for read in found[at + 1 :] if read.kind == "bail"] if at is not None else []
+    but = "whose data does not count. Unless `resolves bail` in its file names that bail, run"
+    if at is not None and whole and records.usable(plan) and plan.record:
         body = plan.record.body.model_dump()
         about["fields"] = {name: body[name] for name in _PLAN_FIELDS}
         about["approved"] = plan.record.approved.model_dump() if plan.record.approved else None
-        warnings += [
-            f"Bail {read.name} (comment {read.comment}) is newer than this plan, which does not answer it. "
-            "Run /sy:spec on it first, or go on if the person says so."
-            for read in found[at + 1 :]
-            if read.kind == "bail" and read.name != body["resolves_bail"]
-        ]
+        bails = [read for read in bails if read.name != body["resolves_bail"]]
+        but = "which does not answer it. Run"
+    if not whole:
+        warnings.append(
+            "The ticket's whole thread could not be read, so whether the plan's data is its own is unresolved: work "
+            "from the file."
+        )
+    warnings += [
+        f"Bail {records.shown(read.name)} (comment {records.shown(read.comment)}) is newer than this plan, {but} "
+        "/sy:spec on it first, or go on if the person says so."
+        for read in bails
+    ]
     return about, warnings
 
 

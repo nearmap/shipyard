@@ -18,6 +18,7 @@ import pytest
 from sy_tools import record_save, server
 from sy_tools.tests.test_records import BAIL, HOSTILE, SHA, SPEC
 from sy_tools.tests.tracker.test_stand_in import PROJECT, REPO, StandIn, bodies, new_ticket, stand_in, use_config
+from sy_tools.tracker import TrackerError
 
 PLUGIN_ROOT = Path(__file__).resolve().parents[3]
 HUMAN = "Why this way."
@@ -979,6 +980,87 @@ async def test_a_plan_is_told_of_a_later_bail_that_it_does_not_answer(held):
     (warning,) = plan["warnings"]
     assert warning.startswith("Bail PROJ-1-v1-GATE-r1 (comment ") and "does not answer it" in warning
     assert "fields" in plan
+
+
+@both_flavours
+async def test_a_plan_whose_data_does_not_count_is_still_told_of_a_later_bail_in_a_line_that_can_be_shown(held):
+    issue = await new_ticket(held)
+    await held.set_status(issue, "ready")
+    await save(issue, spec())
+    (first,) = await ids(held, issue, "First Person")
+    held.edit_comment(issue, first, (await bodies(held, issue))[0] + "\n")
+    await held.post_comment(issue, "# Bail to spec — X\u202e" + "y" * 20_000 + "\n\nWhy.")
+
+    plan = await server.plan_file(issue)
+
+    assert "fields" not in plan and len(plan["warnings"]) == 2, plan
+    line = plan["warnings"][1]
+    assert line.startswith("Bail 'X\\u202ey") and "is newer than this plan, whose data does not count." in line, line
+    assert "Unless `resolves bail` in its file names that bail, run /sy:spec on it first" in line
+    assert len(line) < 500 and line.isprintable(), line
+
+
+@both_flavours
+async def test_a_plan_on_a_cut_page_is_judged_on_the_whole_thread_or_gives_no_fields(held, monkeypatch):
+    """The newest page has only v6, which a session of release 1.64.0 made from v5's text, data and version included."""
+    issue = await ticket_at(held, 4)
+    await held.set_status(issue, "ready")
+    await save(issue, spec(4))
+    v5 = (await bodies(held, issue))[-1] + "\n"
+    await held.post_comment(issue, _next_version(v5).replace('"version": 5', '"version": 6'))
+    whole, thread = held.get_issue, held.read_comments
+
+    async def newest(issue: str) -> dict:
+        read = await whole(issue)
+        return {**read, "comments": [c for c in read["comments"] if "Plan v6" in c["body"]], "comments_truncated": True}
+
+    async def cut(issue: str) -> dict:
+        return {**await thread(issue), "comments_truncated": True}
+
+    async def fails(issue: str) -> dict:
+        raise TrackerError("the read timed out")
+
+    monkeypatch.setattr(held, "get_issue", newest)
+    plan = await server.plan_file(issue)
+    assert (plan["version"], plan["state"], plan["comments_truncated"]) == (6, "copied", True), plan
+    assert "fields" not in plan and "copied from comment " in plan["warnings"][0], plan
+    for read in (cut, fails):
+        monkeypatch.setattr(held, "read_comments", read)
+        plan = await server.plan_file(issue)
+        assert plan["version"] == 6 and not {"fields", "approved"} & set(plan), plan
+        assert sum("whole thread could not be read" in warning for warning in plan["warnings"]) == 1, plan
+
+
+@both_flavours
+async def test_a_plan_on_a_cut_page_keeps_its_fields_when_the_whole_thread_says_they_are_its_own(held, monkeypatch):
+    issue = await ticket_at(held, 4)
+    await held.set_status(issue, "ready")
+    await save(issue, spec(4))
+    whole = held.get_issue
+
+    async def newest(issue: str) -> dict:
+        read = await whole(issue)
+        return {**read, "comments": [c for c in read["comments"] if "Plan v5" in c["body"]], "comments_truncated": True}
+
+    monkeypatch.setattr(held, "get_issue", newest)
+    plan = await server.plan_file(issue)
+    assert plan["fields"]["plan_base_sha"] == SHA and "warnings" not in plan, plan
+
+
+@both_flavours
+async def test_a_plan_edited_without_its_last_line_end_is_read_by_its_text(held):
+    issue = await new_ticket(held)
+    await held.set_status(issue, "ready")
+    await save(issue, spec())
+    (first,) = await ids(held, issue, "First Person")
+    changed = (await bodies(held, issue))[0].rstrip().replace("Edit `app.py`", "Edit `main.py`")
+    held.edit_comment(issue, first, changed)
+
+    plan = await server.plan_file(issue)
+
+    assert plan["state"] == "checked" and "fields" not in plan, plan
+    text = Path(plan["path"]).read_text(encoding="utf-8")
+    assert "Edit `main.py`" in text and text.endswith("GATE standard / effort high\n"), text
 
 
 @both_flavours

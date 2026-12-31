@@ -357,7 +357,7 @@ def _spec_faults(fields: Mapping[str, Any]) -> list[str]:
         name = check.get("id")
         if isinstance(name, str) and name.strip():
             if name.strip() in seen:
-                faults.append(f"checks.{at}.id: `{_shown(name.strip())}` stands on an earlier check")
+                faults.append(f"checks.{at}.id: `{shown(name.strip())}` stands on an earlier check")
             seen.add(name.strip())
         obligation = check.get("kind") == "obligation"
         if obligation and check.get("lens") is None:
@@ -460,7 +460,7 @@ def _bail_faults(fields: Mapping[str, Any]) -> list[str]:
     if isinstance(name, str) and isinstance(phase, str) and type(version) is int:
         ends = f"-v{version}-{phase}-r"
         if not re.fullmatch(rf".+{re.escape(ends)}[0-9]+", name.strip()):
-            faults.append(f"id: must end in `{_shown(ends)}<gate round, or 0>`, as `plan_version` and `phase` say")
+            faults.append(f"id: must end in `{shown(ends)}<gate round, or 0>`, as `plan_version` and `phase` say")
     if {"branch", "head_sha"} <= fields.keys() and (fields["branch"] is None) != (fields["head_sha"] is None):
         faults.append("head_sha: is null when `branch` is, and only then")
     return faults
@@ -486,7 +486,7 @@ class Mark(NamedTuple):
     name: str | None = None
 
     def __str__(self) -> str:
-        parts = [f"v{self.version}" if self.version is not None else "", _shown(self.name) if self.name else ""]
+        parts = [f"v{self.version}" if self.version is not None else "", shown(self.name) if self.name else ""]
         return " ".join(part for part in parts if part)
 
 
@@ -603,7 +603,7 @@ def _first_line(body: str) -> str:
     return body.lstrip().split("\n", 1)[0].rstrip("\r")
 
 
-def _shown(value: object) -> str:
+def shown(value: object) -> str:
     """A value from outside, safe to put in a message: one short line, with anything odd escaped."""
     text = str(value)
     clipped = text[:80] + "…" if len(text) > 80 else text
@@ -662,7 +662,7 @@ def _validated[M: BaseModel](
     except ValidationError as exc:
         plain = {"missing": "is missing", "extra_forbidden": "is not a field of this form"}
         return None, [
-            f"{at}{'.'.join(_shown(part) for part in error['loc'])}".rstrip(".")
+            f"{at}{'.'.join(shown(part) for part in error['loc'])}".rstrip(".")
             + f": {plain.get(error['type'], error['msg'])}"
             for error in exc.errors(include_url=False, include_input=False, include_context=False)
         ]
@@ -769,7 +769,7 @@ def without_heading(human: str, kind: str, version: int | None = None, name: str
         return rest.strip()
     if owner.opens(line) is not None:
         raise ValueError(
-            f"human: opens with {_shown(line.strip())}, and this record's heading is {owner.heading(version, name)}. "
+            f"human: opens with {shown(line.strip())}, and this record's heading is {owner.heading(version, name)}. "
             "Code writes the heading: take that line out, and check that the text is this record's"
         )
     return text
@@ -935,12 +935,12 @@ def _judged(kind: Kind, mark: Mark, data: dict[str, Any]) -> Found:
     if not data:
         return replace(found, warning="its data block is damaged or cut: read its text")
     if isinstance(owner, str) and owner != kind.name:
-        return replace(found, state="copied", warning=f"its data is a {_shown(owner)}'s, under this heading")
+        return replace(found, state="copied", warning=f"its data is a {shown(owner)}'s, under this heading")
     if type(form) is int and form > kind.form:
         return replace(
             found,
             state="newer",
-            warning=f"written in form {_shown(form)}, and this Shipyard knows form {kind.form}: read its text, and "
+            warning=f"written in form {shown(form)}, and this Shipyard knows form {kind.form}: read its text, and "
             "update Shipyard",
         )
     record, faults = _fitting(kind, data)
@@ -979,18 +979,31 @@ def _fitting(kind: Kind, data: Mapping[str, Any]) -> tuple[Record | None, list[s
     return (None if faults else record), faults
 
 
+def _last_record(lines: list[str]) -> _Block | None:
+    """The last closed fenced block of a text, when that is a record that fits its form."""
+    closed = [block for block in _blocks(lines) if block.closed]
+    data = _named(closed[-1]) if closed else None
+    kind = KINDS.get(data["kind"]) if data and isinstance(data.get("kind"), str) else None
+    return closed[-1] if data and kind and _fitting(kind, data)[0] else None
+
+
+def ends_in_record(half: str) -> bool:
+    """Whether a whole record is the last thing in `half`. Code writes it last, so then nothing below it was cut."""
+    lines = _lf(half).rstrip().split("\n")
+    last = _last_record(lines)
+    return last is not None and last.last == len(lines) - 1
+
+
 def without_block(half: str) -> str:
     """`half` without its last fenced block, when that block is a record that fits; else `half` as it came.
 
     It does not ask whose record it is: call it for a comment whose state you know.
     """
     lines = _lf(half).split("\n")
-    closed = [block for block in _blocks(lines) if block.closed]
-    data = _named(closed[-1]) if closed else None
-    kind = KINDS.get(data["kind"]) if data and isinstance(data.get("kind"), str) else None
-    if not data or not kind or _fitting(kind, data)[0] is None:
+    own = _last_record(lines)
+    if own is None:
         return half
-    parts = ("\n".join(lines[: closed[-1].first]).rstrip(), "\n".join(lines[closed[-1].last + 1 :]).lstrip("\n"))
+    parts = ("\n".join(lines[: own.first]).rstrip(), "\n".join(lines[own.last + 1 :]).lstrip("\n"))
     return "\n\n".join(part for part in parts if part.strip())
 
 
@@ -1083,7 +1096,7 @@ def index(comments: Iterable[Comment], on: str) -> list[Found]:
             read = replace(
                 read,
                 state="copied",
-                warning=f"written for {_shown(read.record.on)}, this ticket is {_shown(on)}: moved or copied",
+                warning=f"written for {shown(read.record.on)}, this ticket is {shown(on)}: moved or copied",
             )
         found.append(read)
     clashes = _clashes(found)
@@ -1106,7 +1119,7 @@ def line(found: Found) -> str:
 
 
 def _who(found: Found) -> str:
-    return f"comment {_shown(found.comment or '(no id)')} by {_shown(found.author or 'an unknown author')}"
+    return f"comment {shown(found.comment or '(no id)')} by {shown(found.author or 'an unknown author')}"
 
 
 def _clashes(found: list[Found]) -> dict[tuple[str, int | None], str]:

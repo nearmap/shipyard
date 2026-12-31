@@ -391,8 +391,10 @@ function placeOf(element, without) {
 }
 const controlAt = ({ selector, nth }) => { const found = document.querySelectorAll(selector); return found[nth] || found[0]; };
 
+const keyOf = view => [S.tab, view.part, small()].join();
+
 function draw(focus) {
-  const view = page.VIEWS[S.tab](), key = [S.tab, view.part, small()].join();
+  const view = page.VIEWS[S.tab](), key = keyOf(view);
   const same = key === shown, active = document.activeElement;
   const again = [focus || placeOf(active, 'id')].flat().filter(Boolean); // on the next tab the control can be inside the node
   const scrolled = same ? [...$('view').children].map(e => [e.scrollLeft, e.scrollTop]) : [];
@@ -483,8 +485,11 @@ function followAddress() {
   const wanted = location.hash.slice(1);
   if (wanted === address()) return;
   if (named(wanted)) goTo(named(wanted));
-  else if (S.open && wanted === S.tab && page.keepsPlace) close(); // the way back from an open one
-  else if (Object.hasOwn(page.VIEWS, wanted)) goToTab(wanted);
+  else if (S.open && Object.hasOwn(page.VIEWS, wanted) && page.keepsPlace) { // the way back from an open one, which can stand in another tab
+    S.tab = wanted;
+    close();
+    if (!positions && !mainElement(place[0])) document.activeElement.scrollIntoView({ block: 'nearest' }); // the start holds no node for `settle` to show
+  } else if (Object.hasOwn(page.VIEWS, wanted)) goToTab(wanted);
   else if (page.refs.address.test(wanted)) goToTab('start', { missing: wanted });
 }
 
@@ -563,17 +568,18 @@ document.addEventListener('keydown', event => {
 });
 
 addEventListener('hashchange', () => { if (shown) followAddress(); });
-/* A change of the window can take the control with the focus away, or lay the panel over it: the panel has it then, or a card of the place, or the tab. */
+/* A change of the window can take the control with the focus away, or lay the panel over it: beside a list the open panel has it then, or else a card of the place, or the tab. */
 function holdFocus() {
   const at = document.activeElement;
-  if (at === document.body || at.closest('[inert]')) (S.open && small() ? $('panel') : mainElement(place.find(mainElement)) || document.querySelector('#tabs [aria-current=true]'))?.focus({ preventScroll: true });
+  if (at === document.body || at.closest('[inert]')) (S.open && !positions ? $('panel') : mainElement(place.find(mainElement)) || document.querySelector('#tabs [aria-current=true]'))?.focus({ preventScroll: true });
 }
 
 let resizing, width = innerWidth;
 addEventListener('resize', () => {
   clearTimeout(resizing);
   const refits = () => positions && graph.whole; // it shows the open one by itself
-  if (!shown || width === innerWidth && !refits()) return; // a phone's address bar changes only the height
+  const turns = () => page.keepsPlace && keyOf(page.VIEWS[S.tab]()) !== shown; // the height alone can make a list of a map
+  if (!shown || width === innerWidth && !refits() && !turns()) return; // a phone's address bar changes only the height
   resizing = setTimeout(() => {
     const before = shown, kept = place, held = document.activeElement;
     width = innerWidth;

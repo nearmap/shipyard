@@ -4,19 +4,20 @@
    A step: ['go', address], ['store', store, cached], ['focus', region, name, value, nth], ['click', region, name, value, nth],
    ['wait', milliseconds], ['press', key], ['type', text], which fills in the search box, or ['fail']. On a map also
    ['node', id], which gives a node the focus as Tab does, ['sign', side], a sign pressed by keyboard, ['drag', x, y],
-   ['fit'] and ['resize', width, height].
+   ['fit'] and ['resize', width, height, milliseconds until the next step], and on a list ['scroll'], by hand, away from the card it was scrolled to.
    `clipboard` is 'takes', 'refuses', or left out for a browser that has none.
    It prints a list: what the page holds once it is open, then after each step. The window is as wide as a phone, where the
    page draws lists. With `size`, [width, height], it is a window of that size, with a map as large as itself when it is
-   wide: a node is 100 high, or what `heights` says of its id, and a filled legend takes `legend` from the map. `camera` is
-   where the map stands, and `scrolled` the card that a list last scrolled to. It has no places on the screen (getBoundingClientRect): there a map can still be in motion.
+   wide: a node is 100 high, or what `heights` says of its id, and a filled legend takes `legend` from the map, and the
+   rest of the page `around`: a window too low for a map draws a list, and a map can still be lower than that. `camera` is
+   where the map stands, and `scrolled` what was last scrolled into view, mostly a card of a list. It has no places on the screen (getBoundingClientRect): there a map can still be in motion.
    The styles are not run. */
 'use strict';
 const fs = require('fs'), vm = require('vm');
 
-let { store, cached = false, steps, clipboard, size, heights = {}, legend = 0 } = JSON.parse(fs.readFileSync(0, 'utf8')), hash = '', now = 0;
+let { store, cached = false, steps, clipboard, size, heights = {}, legend = 0, around = 0 } = JSON.parse(fs.readFileSync(0, 'utf8')), hash = '', now = 0;
 const byId = {}, listeners = {}, timers = [], follows = [], copied = [], selected = [];
-let scrolled = null, focused; // the card that was last scrolled into view, and what was given the focus
+let scrolled = null, focused; // what was last scrolled into view, and what was given the focus
 
 class Element {
   constructor(id, more) { Object.assign(this, { id, hidden: false, isConnected: true, dataset: {}, children: [], className: '', textContent: '', markup: '', controls: {}, listeners: {} }, more); }
@@ -33,7 +34,7 @@ class Element {
   contains(other) { return other === this || this.id === 'search' && other === byId.find || Object.values(this.controls).flat().includes(other); }
   querySelector() { return null; }
   addEventListener(type, run) { this.listeners[type] = run; }
-  scrollIntoView() {}
+  scrollIntoView() { scrolled = this.id; }
 }
 
 /* A control in a part of the page. In a list a card is a node, as on the map. */
@@ -41,14 +42,14 @@ class Control extends Element {
   focus() { super.focus(); if (this.parentElement.closest() === byId.view) byId.view.listeners.focusin({ target: this }); }
   closest(selector) { return selector === '.node' && this.dataset.open ? this : null; }
   matches(selector) { return selector === ':focus-visible'; }
-  scrollIntoView() { scrolled = this.dataset.open; }
+  scrollIntoView() { scrolled = this.dataset.open || this.dataset.go || this.dataset.tab; }
 }
 
 /* What the map draws on: the nodes in their order, the signs and the lines. */
 class Box extends Element {
   constructor(tag = 'div') { super('', { localName: tag, nodes: [], parts: {}, classes: new Set(), style: { setProperty() {} }, parentElement: { closest: () => byId.view } }); }
   get clientWidth() { return size?.[0]; }
-  get clientHeight() { return size?.[1] - (byId.view.parts['.legend']?.markup ? legend : 0); }
+  get clientHeight() { return size?.[1] - around - (byId.view.parts['.legend']?.markup ? legend : 0); }
   get className() { return [...(this.classes || [])].join(' '); }
   set className(text) { this.classes = new Set(text.split(' ').filter(Boolean)); }
   get classList() { const { classes } = this; return { add: name => classes.add(name), remove: name => classes.delete(name), toggle: (name, on) => { if (on) classes.add(name); else classes.delete(name); } }; }
@@ -131,7 +132,8 @@ const STEPS = {
     const { pointerdown, pointermove } = byId.view.listeners, target = { closest: () => null };
     pointerdown({ clientX: 0, clientY: 0, target }); pointermove({ clientX: x, clientY: y }); listeners.pointerup.forEach(run => run()); wait(1);
   },
-  resize(...wanted) { size = wanted; [page.innerWidth, page.innerHeight] = size; listeners.resize.forEach(run => run()); wait(200); },
+  resize(width, height, time = 200) { size = [width, height]; [page.innerWidth, page.innerHeight] = size; listeners.resize.forEach(run => run()); wait(time); },
+  scroll() { scrolled = null; },
   press(key) { listeners.keydown.forEach(run => run({ key, target: byId.view, preventDefault() {} })); },
   type(text) { byId.find.focus(); byId.find.value = text; byId.find.listeners.input(); },
   fit() { listeners.click.forEach(run => run({ target: { closest: () => ({ dataset: { fit: '' } }) }, preventDefault() {} })); },
@@ -141,7 +143,7 @@ const STEPS = {
 /* Whether a node stands on the map, in part at least. */
 function inView(node) {
   const [[x, y, k], [left, top]] = [byId.view.parts['.world'], node].map(one => one.style.transform.match(/-?[\d.]+/g).map(Number));
-  return !node.matches('.cut') && left * k + x < size[0] && (left + node.offsetWidth) * k + x > 0 && top * k + y < size[1] && (top + node.offsetHeight) * k + y > 0;
+  return !node.matches('.cut') && left * k + x < size[0] && (left + node.offsetWidth) * k + x > 0 && top * k + y < size[1] - around && (top + node.offsetHeight) * k + y > 0;
 }
 const signs = () => byId.view.parts['.viewport']?.parts['.signs'];
 const seen = () => ({
@@ -149,7 +151,7 @@ const seen = () => ({
   news: byId.news?.textContent || '', notice: byId.news?.className === 'notice', focus: document.activeElement.nth ?? null,
   copied: [...copied], selected: [...selected],
   ...size && { shown: (byId.view.parts['.world']?.nodes || []).filter(inView).map(node => node.dataset.id), signs: signs()?.innerHTML,
-    on: document.activeElement.isConnected ? document.activeElement.dataset.id || document.activeElement.dataset.open || document.activeElement.dataset.further || document.activeElement.dataset.tab || document.activeElement.id : null,
+    on: document.activeElement.isConnected ? document.activeElement.dataset.id || document.activeElement.dataset.open || document.activeElement.dataset.further || document.activeElement.dataset.tab || document.activeElement.dataset.go || document.activeElement.id : null,
     camera: byId.view.parts['.world']?.style.transform, scrolled,
     lines: drawnLines().filter(line => !line.dataset.end).map(ends), pieces: drawnLines().filter(line => line.dataset.end).map(line => [...ends(line), line.dataset.end, line.d]) },
 });

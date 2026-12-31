@@ -129,6 +129,8 @@ blockquote p{margin-top:2px}
 .steps button.open{background:var(--hover);box-shadow:inset 3px 0 var(--accent)}
 .steps .tag{max-width:100px}
 .columns{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(212px,1fr);gap:14px;padding:16px 18px;align-items:start}
+.sheet{padding:14px 16px 60px}
+.sheet section{margin-top:20px}
 .columns h3,.sheet h3{font-size:15px;padding-bottom:8px;border-bottom:3px solid var(--c)}
 .columns .node,.sheet .node,.sheet .card{margin-top:9px}
 
@@ -169,8 +171,6 @@ blockquote p{margin-top:2px}
   .body,.main,.view{display:block}
   .view > *{overflow:visible}
   .columns{grid-auto-flow:row}
-  .sheet{padding:14px 16px 60px}
-  .sheet section{margin-top:20px}
   .steps button{padding:12px 14px}
   .panel{position:fixed;inset:12dvh 0 0;z-index:10;width:auto;border:0;border-top:3px solid var(--accent);border-radius:16px 16px 0 0;box-shadow:0 -10px 40px #0006}
 }

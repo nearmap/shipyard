@@ -62,7 +62,7 @@ def store(items: dict[str, Any], derived: dict[str, Any], yes: dict[str, Any] | 
     return {"room": room, "items": items, "yes": yes or {}, "log": {}}
 
 
-def run(room: dict[str, Any], *steps: tuple, cached: bool = False) -> list[dict[str, Any]]:
+def run(room: dict[str, Any], *steps: tuple, cached: bool = False, **more: Any) -> list[dict[str, Any]]:
     """What the page holds once it is open, and after each step; room_page_run.js says what a step can be."""
     node = shutil.which("node")
     if node is None:
@@ -70,7 +70,7 @@ def run(room: dict[str, Any], *steps: tuple, cached: bool = False) -> list[dict[
         if os.environ.get("CI"):
             pytest.fail(missing)
         pytest.skip(missing)
-    given = json.dumps({"store": room, "cached": cached, "steps": steps})
+    given = json.dumps({"store": room, "cached": cached, "steps": steps, **more})
     done = subprocess.run(
         [node, str(RUN), str(PAGE / "app.js")], input=given, capture_output=True, encoding="utf-8", timeout=30
     )
@@ -887,3 +887,29 @@ def test_a_page_that_lost_the_room_still_tells_the_message_that_takes_its_place(
     lost, newer_form = run(room, ("fail",), ("store", half(room, main={"form": 2})))[1:]
     assert lost["notice"]
     assert (newer_form["news"], newer_form["notice"]) == ("This room needs a newer page", False)
+
+
+def test_a_line_of_the_room_is_drawn_whole_and_in_one_piece() -> None:
+    road = run(street(), ("go", "road"), size=[1440, 900])[1]
+    assert (road["lines"], road["pieces"]) == ([["E1", "E2"]], [])
+
+
+CARD = [("focus", "view", "open", "Q1", 0), ("click", "view", "open", "Q1")]
+
+
+def test_a_closed_panel_of_the_room_gives_the_focus_to_the_card_that_opened_the_first() -> None:
+    on = ("click", "panel", "go", "G1")
+    seen = run(street(), ("go", "map"), *CARD, on, ("scroll",), ("press", "Escape"), size=[700, 900])
+    assert "Within a day" in seen[-2]["panel"]
+    assert (seen[-1]["on"], seen[-1]["panel"], seen[-1]["scrolled"]) == ("Q1", "", None)
+
+
+def test_a_map_of_the_room_that_becomes_a_list_gives_the_focus_to_nothing_else() -> None:
+    steps = [("focus", "view", "zoom", "1.2", 0), ("resize", 700, 900)]
+    pressed, narrow = run(street(), ("go", "map"), *steps, size=[1440, 900])[2:]
+    assert pressed["on"] is not None and narrow["on"] == "body"
+
+
+def test_back_to_a_tab_of_the_room_gives_no_card_the_focus() -> None:
+    seen = run(street(), ("go", "map"), *CARD, ("go", "map"), size=[700, 900])[-1]
+    assert (seen["on"], seen["panel"]) == ("panel", "")  # an empty one, and a browser takes the focus from that

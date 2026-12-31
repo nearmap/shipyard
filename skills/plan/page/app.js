@@ -18,6 +18,7 @@ const GLYPH = {
 const BEGUN = ['in-progress', 'ready or in progress', 'in-review'], ACTIVE = ['ready-to-spec', 'ready', ...BEGUN];
 const UNCUT = 'Not cut yet: there is no ticket yet';
 const READABLE = .8; // below this scale the small text of a node is under 12 px
+const asList = () => small() || innerHeight < 500; // a phone held sideways is wide, but beside a panel its map would hold no whole task
 
 /* ---- the plan ---- */
 
@@ -179,7 +180,7 @@ const VIEWS = {
   start: () => ({ body: start() }),
   map() {
     const title = 'What comes before what', finished = tasks.filter(done).length;
-    if (small()) return { title, text: `A task in step 1 needs no other open task. A later one needs a task of the step before it.${undone(pencilled).length ? ` ${UNCUT}.` : ''}`, body: html`<div class="sheet">${finished > 0 && html`<p><button class="link" data-list="list-done">${finished} done</button></p>`}${steps().map(({ title: step, list }) => group(step, 'var(--edge)', nodes(list)))}</div>` };
+    if (asList()) return { title, part: 'list', text: `A task in step 1 needs no other open task. A later one needs a task of the step before it.${undone(pencilled).length ? ` ${UNCUT}.` : ''}`, body: html`<div class="sheet">${finished > 0 && html`<p><button class="link" data-list="list-done">${finished} done</button></p>`}${steps().map(({ title: step, list }) => group(step, 'var(--edge)', nodes(list)))}</div>` };
     const cols = steps().map(({ title: step, list }) => ({ title: step, width: 180, nodes: list.map(t => nodeOf(t, 180)) })), lines = edges(), t = S.open && item(S.open);
     if (finished) cols.unshift({ title: 'Before', width: 100, nodes: [{ id: 'list-done', button: 'list', width: 100, body: html`<b>${finished} done</b>`, cls: 'done', color: 'var(--ok)' }] });
     const near = t ? [...[...blockers(t), ...blocks(t)].map(other => other.id), ...lines.filter(e => [e.from, e.to].includes(t.id)).map(e => e.from === t.id ? e.to : e.from)] : [];

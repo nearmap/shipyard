@@ -659,11 +659,11 @@ async def test_a_retro_takes_the_record_for_an_agents_and_finds_its_session(host
     assert (read["author_kind"], read["session_id"]) == ("agent", SESSION)
 
 
-async def test_a_reader_of_the_coverage_labels_finds_all_four_in_the_record(host):
-    await save(pr_record_of())
+async def test_the_reviewed_sha_stands_in_the_text_under_the_label_of_the_last_release(host):
+    """Code writes this one. What else the review ran with is the agent's text, and nothing reads that by a label."""
+    await save(pr_record_of(), detail="x")
     text = host.comments[0]["body"].split("```json")[0]
-    for label, value in zip(LABELS, (BASE, SHA, "standard", "high"), strict=True):
-        assert re.findall(rf"^(?:- )?{label}: `?([\w-]+)`?$", text, re.MULTILINE) == [value]
+    assert re.findall(r"^- REVIEWED_SHA: `(\w+)`$", text, re.MULTILINE) == [SHA]
 
 
 @release

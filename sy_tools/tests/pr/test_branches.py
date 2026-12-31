@@ -147,6 +147,8 @@ def test_pull_requests_that_cannot_be_listed_are_not_known(origin, monkeypatch):
     found = branches.standing("t-1-x", "T-1")
     assert (found["on_origin"], found["pr"], found["stacked_on_pr"]) == ("yes", UNKNOWN, UNKNOWN)
     assert set(branches.standing(None, "T-1").values()) == {UNKNOWN}
+    assert set(branches.of_ticket("T-1", []) or []) == {"t-1-x", "old/t-1-y"}
+    assert branches.of_ticket("T-2", []) is None, "a PR can name it in its title alone"
 
 
 def test_without_a_name_the_one_pull_request_of_the_ticket_gives_it(origin, pulls):

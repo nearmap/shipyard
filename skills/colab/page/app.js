@@ -265,11 +265,12 @@ function waiting() {
 
 const aimed = epic => linked(epic.serves).some(aim => !aim.removed && state(aim) !== 'left out');
 const readyEpics = () => all('epic', e => state(e) === 'ready' && aimed(e));
+const freeEpics = () => all('epic', e => state(e) === 'pencilled' && aimed(e));
 
 function pickUp() {
   const groups = [
     ['Ready to start: ask the owner', readyEpics(), ownerAndNext],
-    ['Epics that need an owner', all('epic', e => state(e) === 'pencilled' && aimed(e))],
+    ['Epics that need an owner', freeEpics()],
     ['Questions that need an owner', all('question', q => !derived(q).owner && state(q) !== 'agreed'), q => q.owner ? ownerOf(q) : 'nobody looks after it yet'],
     ['Facts to find', all('fact', f => state(f) === 'to find')],
   ].filter(([, found]) => found.length);
@@ -279,10 +280,11 @@ function pickUp() {
 
 /* One line for somebody new: what there is to do, each part a link to its section below. */
 function nextLine() {
-  const ready = readyEpics().length, on = onSomebody(), people = [...new Set(on.flatMap(waitsOn))].sort(), changes = new Set(on.flatMap(look)).size;
+  const ready = readyEpics().length, free = freeEpics().length, on = onSomebody(), people = [...new Set(on.flatMap(waitsOn))].sort(), changes = new Set(on.flatMap(look)).size;
   const kind = on.every(x => x.kind === on[0].kind) ? on[0]?.kind : 'item';
   const found = [
     ready && ['pickup', `${plural(ready, 'epic')} ${ready === 1 ? 'is' : 'are'} ready`],
+    !ready && free && ['pickup', `${plural(free, 'epic')} ${free === 1 ? 'needs' : 'need'} an owner`],
     on.length && ['waits', `${plural(on.length, kind)} ${on.length === 1 ? 'waits' : 'wait'} on ${people.length > 3 ? `${people.length} people` : names(people)}`],
     changes && ['waits', `${plural(changes, 'change')} to look at`],
   ].filter(Boolean);

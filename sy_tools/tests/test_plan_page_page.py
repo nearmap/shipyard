@@ -13,15 +13,15 @@ from typing import Any
 
 import pytest
 
-from sy_tools.page_files import joined
+from sy_tools.plan_page import main
 
 from .test_room_page import RUN, words
 
-OWN = Path(__file__).resolve().parents[2] / "skills" / "plan" / "page"
-FILES = joined(OWN)
+PLANS = Path(__file__).with_name("fixtures") / "plan_page"
 TRACKER = "https://tracker.example.com/browse/"
 EVIL = """</script><img src=x onerror=run()>"' & <!-- more"""
 SHOWN_EVIL = "&#60;/script&#62;&#60;img src=x onerror=run()&#62;&#34;&#39; &#38; &#60;!-- more"
+PAGE = {"url": "https://pages.example.com/shed", "by": "Ana", "updated": True}
 EPIC = {"id": "LEND-1", "title": "A shed for tools", "url": f"{TRACKER}LEND-1", "goal": "Tools are easy to borrow."}
 
 
@@ -38,6 +38,7 @@ def shed() -> dict[str, Any]:
         "checkpoint": 3,
         "date": "2026-03-10",
         "by": "Ana",
+        "page": PAGE,
         "tasks": [
             task("LEND-2", "Count the tools", "done", pr="https://code.example.com/shed/pull/2"),
             task("LEND-3", "Label the tools", "in-review", needs=["LEND-2"], pr="https://code.example.com/shed/pull/3"),
@@ -76,14 +77,41 @@ def numbered() -> dict[str, Any]:
         task("#41", "Mow the lawn", "ready", next="/sy:ship #41"),
         task("#4", "Water the lawn", "backlog", needs=["#41"], outcome="After #41 the lawn is green, not before #99."),
     ]
-    return {"epic": {**EPIC, "id": "#40"}, "checkpoint": 1, "date": "2026-03-10", "by": "Ana", "tasks": tasks}
+    return {
+        "epic": {**EPIC, "id": "#40"},
+        "checkpoint": 1,
+        "date": "2026-03-10",
+        "by": "Ana",
+        "page": PAGE,
+        "tasks": tasks,
+    }
+
+
+def page(out: Path, plan: dict[str, Any]) -> Path:
+    """The folder that people publish for a plan, or for an Epic that has none yet, as the command writes it."""
+    if "tasks" not in plan:
+        named = [word for name, text in plan["epic"].items() for word in (f"--{name}", text)]
+        assert main(["empty", str(out), *named]) == 0
+        return out / "page"
+    file = out / "plan.json"
+    file.write_text(json.dumps(plan), encoding="utf-8")
+    assert main(["make", str(file), "--out", str(out), "--max-active", "99"]) == 0
+    return out / "page"
+
+
+@pytest.fixture(scope="module")
+def files(tmp_path_factory: pytest.TempPathFactory) -> dict[str, str]:
+    """The text of each file that is published, without a plan yet."""
+    epic = {"id": "LEND-1", "title": "A shed", "url": f"{TRACKER}LEND-1"}
+    folder = page(tmp_path_factory.mktemp("empty"), {"epic": epic})
+    return {file.name: file.read_text(encoding="utf-8") for file in folder.iterdir()}
 
 
 @pytest.fixture
 def run(tmp_path: Path) -> Callable[..., list[dict[str, Any]]]:
     """What the page of a plan holds once it is open, and after each step; room_page_run.js says what a step can be.
 
-    A plan given as text is written to plan.js as it is, and none at all leaves that file out.
+    Text stands in plan.js in place of a plan that the command would refuse, and None leaves that file out.
     """
     node = shutil.which("node")
     if node is None:
@@ -92,18 +120,24 @@ def run(tmp_path: Path) -> Callable[..., list[dict[str, Any]]]:
             pytest.fail(missing)
         pytest.skip(missing)
 
-    def page(plan: dict[str, Any] | str | None, *steps: tuple, clipboard: str | None = None) -> list[dict[str, Any]]:
-        script = plan if isinstance(plan, str) else f"const PLAN = {json.dumps(plan)};"
-        (tmp_path / "app.js").write_text(FILES["app.js"], encoding="utf-8")
-        if plan is not None:
-            (tmp_path / "plan.js").write_text(script, encoding="utf-8")
-        loaded = [str(tmp_path / name) for name in ("plan.js", "app.js") if (tmp_path / name).exists()]
+    def opened(plan: dict[str, Any] | str | None, *steps: tuple, clipboard: str | None = None) -> list[dict[str, Any]]:
+        folder = page(tmp_path, plan if isinstance(plan, dict) else shed())
+        if isinstance(plan, str):
+            (folder / "plan.js").write_text(plan, encoding="utf-8")
+        elif plan is None:
+            (folder / "plan.js").unlink()
+        loaded = [str(folder / name) for name in ("plan.js", "app.js") if (folder / name).exists()]
         given = json.dumps({"steps": steps, "clipboard": clipboard})
         done = subprocess.run([node, str(RUN), *loaded], input=given, capture_output=True, encoding="utf-8", timeout=30)
         assert done.returncode == 0, done.stderr
         return json.loads(done.stdout)
 
-    return page
+    return opened
+
+
+def refused(plan: dict[str, Any]) -> str:
+    """A plan that the command would not take, as plan.js could hold it."""
+    return f"const PLAN = {json.dumps(plan)};"
 
 
 def part(view: str, title: str) -> str:
@@ -124,33 +158,117 @@ def ids(markup: str) -> list[str]:
     return re.findall(r'data-open="([^"]*)"', markup)
 
 
-def test_the_page_loads_its_own_files_and_the_plan_before_the_script() -> None:
-    loaded = re.findall(r"""(?:src|href)\s*=\s*["']([^"']*)["']""", FILES["index.html"])
+# Written by hand from fixtures/plan_page/twelve.json: what a person has to read of each task that is not done.
+TWELVE = {
+    "SHOP-43": {"State": "in-review", "Person": "Ben reviews the pull request"},
+    "SHOP-44": {"State": "in-progress", "Next": "/sy:ship SHOP-44"},
+    "SHOP-45": {"State": "backlog", "Waits for": "SHOP-44", "Next": "/sy:spec SHOP-45"},
+    "SHOP-46": {"State": "backlog", "Waits for": "SHOP-45"},
+    "SHOP-47": {
+        "State": "ready-to-spec",
+        "Question": "What size and weight does the carrier take back, and what does it cost above that?",
+        "Next": "/sy:spike SHOP-47",
+    },
+    "SHOP-48": {"State": "backlog", "Waits for": "SHOP-44, SHOP-47"},
+    "SHOP-49": {"State": "backlog", "Waits for": "SHOP-46"},
+    "SHOP-50": {"State": "backlog", "Waits for": "SHOP-49", "Held until": "Legal has approved the new return terms"},
+    "later-1": {"State": "not cut yet", "Waits for": "SHOP-49"},
+    "later-2": {"State": "not cut yet", "Waits for": "SHOP-50"},
+}
+
+
+def in_checkpoint(text: str) -> dict[str, dict[str, str]]:
+    """What the lists of a checkpoint say of each task."""
+    tasks = text.partition("## Active, or can start now")[2].partition("## Order")[0]
+    found = {}
+    for entry in re.split(r"^- ", tasks, flags=re.MULTILINE)[1:]:
+        lines = dict(re.findall(r"^  - ([^:]+): (.+)$", entry, re.MULTILINE))
+        found[re.split("[,:]", entry)[0]] = {name: value.strip("`") for name, value in lines.items() if name != "PR"}
+    return found
+
+
+def in_panel(panel: str) -> dict[str, str]:
+    """The same, as the panel of one task shows it."""
+    parts = dict(re.findall(r"<h3>([^<]*)</h3>(.*?)(?=<h3>|$)", panel, re.DOTALL))
+    cards = parts.get("Blocked by") or parts.get("Builds on") or ""
+    said = {
+        "State": re.findall(r'<p class="meta"><span class="tag [^"]*">([^<]*)', panel)[0].lower(),
+        "Waits for": ", ".join(re.findall(r'<button class="card" data-go="([^"]*)"', cards)),
+        "Held until": "".join(re.findall(r"Held until:</b>(.*?)</p>", panel)),
+        "Question": "".join(re.findall(r"The question:</b>(.*?)</p>", panel)),
+        "Next": "".join(re.findall(r'data-copy="([^"]*)"', panel)),
+        "Person": "".join(re.findall(r"<p[^>]*>(.*?)</p>", parts.get("Waits for a person", ""))),
+    }
+    return {name: words(text) for name, text in said.items() if text}
+
+
+def test_the_checkpoint_and_the_page_say_the_same_of_each_task(run, tmp_path: Path) -> None:
+    plan = json.loads((PLANS / "twelve.json").read_text(encoding="utf-8"))
+    start, *opened = run(plan, *(("go", ref) for ref in TWELVE))
+    assert in_checkpoint((tmp_path / "checkpoint.md").read_text(encoding="utf-8")) == TWELVE
+    shown = {ref: {**said, "State": said["State"].replace("-", " ")} for ref, said in TWELVE.items()}
+    assert {ref: in_panel(seen["panel"]) for ref, seen in zip(TWELVE, opened, strict=True)} == shown
+    assert "Next: 2 tasks can start · 1 waits for a person · 1 is held As of" in words(start["view"])
+    assert jobs(start["view"], "Can start now") == ["SHOP-45", "SHOP-47"]
+
+
+def test_each_task_of_a_plan_is_on_the_page(run) -> None:
+    plan = json.loads((PLANS / "twelve.json").read_text(encoding="utf-8"))
+    tasks = run(plan, ("go", "tasks"))[1]["view"]
+    assert sorted(ids(tasks)) == sorted([*TWELVE, "SHOP-41", "SHOP-42"])
+
+
+def left_out(value: Any, checkpoint: str, place: str = "") -> set[str]:
+    """The places in a plan whose text the checkpoint does not have. An entry of a list goes by its id."""
+    if isinstance(value, dict | list):
+        entries = value.items() if isinstance(value, dict) else ((value_id(one), one) for one in value)
+        return {found for name, one in entries for found in left_out(one, checkpoint, f"{place} {name}".strip())}
+    return set() if not isinstance(value, str) or value in checkpoint else {place}
+
+
+def value_id(entry: Any) -> str:
+    return entry["id"] if isinstance(entry, dict) and "id" in entry else ""
+
+
+def test_the_page_shows_nothing_that_the_tracker_does_not_hold(run, tmp_path: Path) -> None:
+    plan = json.loads((PLANS / "twelve.json").read_text(encoding="utf-8"))
+    plan["room"] = {"url": "https://room.example.com/r", "epic": "E2", "answers": [{"ref": "Q3b", "title": "By post"}]}
+    plan["outside"] = [{"id": "PAY-7", "title": "Open the till", "state": "backlog", "url": f"{TRACKER}PAY-7"}]
+    run(plan)
+    in_the_epic = {f"epic {field}" for field in ("id", "title", "url", "goal")}
+    in_tickets = {f"tasks SHOP-{number} {field}" for number in range(41, 51) for field in ("title", "url")}
+    in_tickets_of_done_work = {"tasks SHOP-41 pr", "tasks SHOP-42 pr"}
+    found = left_out(plan, (tmp_path / "checkpoint.md").read_text(encoding="utf-8"))
+    assert found == in_the_epic | in_tickets | in_tickets_of_done_work
+
+
+def test_the_page_loads_its_own_files_and_the_plan_before_the_script(files) -> None:
+    loaded = re.findall(r"""(?:src|href)\s*=\s*["']([^"']*)["']""", files["index.html"])
     assert loaded == ["app.css", "plan.js", "app.js"]
 
 
-def test_no_file_reaches_the_network_or_keeps_anything() -> None:
-    for text in FILES.values():
+def test_no_file_reaches_the_network_or_keeps_anything(files) -> None:
+    for text in (files["index.html"], files["app.css"], files["app.js"]):
         assert re.findall(r"https?://\w|@import|url\(|\bfetch\(|XMLHttpRequest|WebSocket|\bimport\b", text) == []
         assert re.findall(r"localStorage|sessionStorage|indexedDB|\.cookie|claude\.", text) == []
 
 
-def test_no_text_is_run_as_code() -> None:
-    script = FILES["app.js"]
+def test_no_text_is_run_as_code(files) -> None:
+    script = files["app.js"]
     assert re.findall(r"\beval\b|new Function|document\.write|insertAdjacentHTML|outerHTML", script) == []
     assert script.count("innerHTML") == 1
-    assert re.findall(r"<script(?! src=)|\son\w+=|javascript:", FILES["index.html"]) == []
+    assert re.findall(r"<script(?! src=)|\son\w+=|javascript:", files["index.html"]) == []
 
 
-def test_the_search_is_the_only_place_to_type() -> None:
-    assert re.findall(r"<(?:input|textarea|select|form)\b[^>]*", FILES["index.html"] + FILES["app.js"]) == [
+def test_the_search_is_the_only_place_to_type(files) -> None:
+    assert re.findall(r"<(?:input|textarea|select|form)\b[^>]*", files["index.html"] + files["app.js"]) == [
         '<input id="find" type="search" placeholder="Find a task…" autocomplete="off" spellcheck="false"'
     ]
-    assert "contenteditable" not in "".join(FILES.values())
+    assert "contenteditable" not in "".join(files.values())
 
 
-def test_the_head_of_the_page_sends_an_agent_to_the_tracker() -> None:
-    [note] = re.findall(r"<!--(.*?)-->", FILES["index.html"], re.DOTALL)
+def test_the_head_of_the_page_sends_an_agent_to_the_tracker(files) -> None:
+    [note] = re.findall(r"<!--(.*?)-->", files["index.html"], re.DOTALL)
     assert "Never read the plan from here." in note
     assert 'the Epic\'s body, and its newest comment that starts with "# Current plan"' in note
 
@@ -172,18 +290,29 @@ def test_the_start_has_a_card_for_each_task_that_somebody_can_move(run) -> None:
     start = part(seen["view"], "Can start now")
     assert jobs(seen["view"], "Can start now") == ["LEND-5", "LEND-7"]
     assert (
-        "Hang the hooks, and it works. It can start before the layer below is done: LEND-4 /sy:spec LEND-5 Copy"
-        in start
+        "Hang the hooks, and it works. Builds on LEND-4 before that is done. /sy:spec LEND-5 Copy"
+        " Run it while the ticket still says Backlog." in start
     )
-    assert "Written while the state was: backlog." in start
     person = part(seen["view"], "Waits for a person")
     assert jobs(seen["view"], "Waits for a person") == ["LEND-3", "LEND-10"]
-    assert "Waits for a person: Ana signs the lease" in person
+    assert "Who: Ana signs the lease" in person
     assert '<a href="https://code.example.com/shed/pull/3" target="_blank"' in seen["view"]
     assert jobs(seen["view"], "Also active") == ["LEND-4"]
     active = part(seen["view"], "Also active")
     assert active.startswith("LEND-4 Build the shelves In progress")
-    assert "/sy:ship LEND-4 Copy Written while the state was: in progress." in active
+    assert active.endswith("To go on, while the ticket says In progress: /sy:ship LEND-4 Copy")
+    assert part(seen["view"], "Held") == "LEND-9 Open the shed Held until: The roof is repaired"
+
+
+def test_only_the_command_of_a_task_that_can_start_stands_out(run) -> None:
+    [seen] = run(shed())
+    buttons = re.findall(r'<button class="([^"]*)" data-copy="([^"]*)"', seen["view"])
+    assert buttons == [
+        ("button main", "/sy:spec LEND-5"),
+        ("button main", "/sy:spike LEND-7"),
+        ("link", "/sy:ship LEND-4"),
+        ("link", "/sy:plan LEND-1"),
+    ]
 
 
 def test_the_start_says_what_changed_the_order_and_how_to_get_a_newer_plan(run) -> None:
@@ -201,8 +330,7 @@ def test_a_plan_without_lists_shows_no_empty_part(run) -> None:
     [seen] = run(numbered())
     titles = re.findall(r"<h3[^>]*>([^<]*)</h3>", seen["view"])
     assert titles == ["Can start now", "For a newer plan"]
-    assert "Next: 1 task can start As" not in words(seen["view"])
-    assert re.search(r"Next: 1 task can start (?!·)", words(seen["view"]))
+    assert "Next: 1 task can start As of 10 March 2026" in words(seen["view"])
 
 
 def test_a_plan_from_a_room_links_to_the_epic_and_the_answers_there(run) -> None:
@@ -240,7 +368,7 @@ def test_a_plan_from_a_room_links_to_the_epic_and_the_answers_there(run) -> None
 def test_a_task_can_start_by_the_rule_of_the_plan(run, changed: dict[str, dict[str, Any]], starts: list[str]) -> None:
     plan = shed()
     plan["tasks"] = [{**one, **changed.get(one["id"], {})} for one in plan["tasks"]]
-    [seen] = run(plan)
+    [seen] = run(refused(plan))  # `next` stays on a task that cannot start, so that only the rule decides
     assert jobs(seen["view"], "Can start now") == starts
     assert f"Next: {len(starts)} task{'' if len(starts) == 1 else 's'} can start" in words(seen["view"])
 
@@ -251,7 +379,7 @@ def test_a_task_can_start_by_the_rule_of_the_plan(run, changed: dict[str, dict[s
         ([task("LEND-2", "Count", "done")], "Next: every task is done"),
         ([task("LEND-2", "Count", "in-progress")], "Next: nothing can start now"),
         ([task("LEND-2", "Count", "backlog", held="Rain")], "Next: 1 is held"),
-        ([task("LEND-2", "Count", "in-review")], "Next: 1 waits for a person"),
+        ([task("LEND-2", "Count", "in-review", person="Ana reviews")], "Next: 1 waits for a person"),
         (
             [task("LEND-2", "Count", "done", person="Ana counts"), task("LEND-3", "Sort", "backlog", held="Rain")],
             "Next: 1 is held",
@@ -265,22 +393,23 @@ def test_what_is_next_leaves_out_what_there_is_none_of(run, tasks: list[dict[str
 
 
 @pytest.mark.parametrize(
-    ("state", "shown"),
+    ("state", "shown", "note"),
     [
-        ("backlog", "Backlog"),
-        ("ready-to-spec", "Ready to spec"),
-        ("ready", "Ready"),
-        ("in-progress", "In progress"),
-        ("ready or in progress", "Ready or in progress"),
-        ("in-review", "In review"),
-        ("done", "✓ Done"),
-        ("not cut yet", "Not cut yet"),
+        ("backlog", "Backlog", ""),
+        ("ready-to-spec", "Ready to spec", ""),
+        ("ready", "Ready", ""),
+        ("in-progress", "In progress", ""),
+        ("ready or in progress", "Ready or in progress", ""),
+        ("in-review", "In review", ""),
+        ("done", "✓ Done", ""),
+        ("not cut yet", "Not cut yet", "no ticket yet "),
     ],
 )
-def test_each_state_stands_in_words_on_the_card_and_in_the_panel(run, state: str, shown: str) -> None:
-    _, tasks, opened = run({**numbered(), "tasks": [task("LEND-2", "Count", state)]}, ("go", "tasks"), ("go", "LEND-2"))
+def test_each_state_stands_in_words_on_the_card_and_in_the_panel(run, state: str, shown: str, note: str) -> None:
+    one = task("LEND-2", "Count", state, person="Ana counts")
+    _, tasks, opened = run({**numbered(), "tasks": [one]}, ("go", "tasks"), ("go", "LEND-2"))
     assert f">{shown}</span>" in tasks["view"]
-    assert f">{shown}</span><span>as of 10 March 2026</span>" in opened["panel"]
+    assert f"Count {shown} {note}as of 10 March 2026" in words(opened["panel"])
 
 
 def test_on_a_phone_the_map_is_one_list_for_each_step(run) -> None:
@@ -297,6 +426,10 @@ def test_on_a_phone_the_map_is_one_list_for_each_step(run) -> None:
         ("Step 5", ["LEND-9"]),
         ("Step 6", ["later-1"]),
     ]
+    assert words(seen["head"]) == (
+        "What comes before what A task in step 1 needs no other open task. A later one needs a task of the step before"
+        " it. Not cut yet: there is no ticket yet."
+    )
     text = words(seen["view"])
     assert text.startswith("1 done Step 1 PAY-7 Other epic Open the till In progress")
     assert "LEND-5 Hang the hooks Backlog Can start Critical path Layer 2 of 3 Builds on LEND-4" in text
@@ -313,7 +446,7 @@ def test_the_tasks_stand_in_groups_and_each_stands_in_one(run) -> None:
         "Active",
         "Queue",
         "Held",
-        "Not cut yet",
+        "Not cut yet: there is no ticket yet",
         "Work of other epics",
         "Done",
     ]
@@ -344,20 +477,32 @@ def test_a_long_list_of_done_tasks_is_closed_until_one_is_wanted(run, count: int
     [
         (
             "LEND-2",
-            ["Task LEND-2", "Blocks LEND-3 Label the tools In review LEND-4 Build the shelves", "The pull request"],
+            [
+                "Task LEND-2",
+                "Came after it LEND-3 Label the tools In review LEND-4 Build the shelves",
+                "The pull request",
+            ],
         ),
-        ("LEND-3", ["Blocked by LEND-2 Count the tools ✓ Done", "LEND-3 in the tracker The pull request"]),
+        ("LEND-3", ["Came before it LEND-2 Count the tools ✓ Done", "LEND-3 in the tracker The pull request"]),
         (
             "LEND-5",
             [
                 "Hang the hooks, and it works.",
-                "Start it with /sy:spec LEND-5 Copy Written while the state was: backlog.",
-                "Blocked by LEND-4 Build the shelves In progress Blocks LEND-6 Paint the outlines Backlog",
-                "Layer 2 of 3 of a stack: LEND-4 → LEND-5 → LEND-6",
+                "Start it with /sy:spec LEND-5 Copy Run it while the ticket still says Backlog.",
+                "Builds on LEND-5 can start now, before LEND-4 is done. LEND-4 Build the shelves In progress",
+                "Blocks LEND-6 Paint the outlines Backlog",
+                "The order Layer 2 of 3 of a stack: LEND-4 → LEND-5 → LEND-6",
                 "On the critical path",
             ],
         ),
-        ("LEND-4", ["Its command /sy:ship LEND-4", "Can run at the same time as LEND-7 ."]),
+        (
+            "LEND-4",
+            [
+                "To go on, while the ticket says In progress: /sy:ship LEND-4",
+                "Next layer LEND-5 builds on it and can start now. LEND-5 Hang the hooks Backlog Came before it LEND-2",
+                "Can run at the same time as LEND-7 .",
+            ],
+        ),
         ("LEND-6", ["What to run Nothing yet. It waits for LEND-5 ."]),
         ("LEND-7", ["Spike LEND-7", "The question: Which five people borrow most?", "Start it with /sy:spike LEND-7"]),
         ("LEND-9", ["Held until: The roof is repaired"]),
@@ -366,8 +511,10 @@ def test_a_long_list_of_done_tasks_is_closed_until_one_is_wanted(run, count: int
             "later-1",
             [
                 "Report later-1",
-                "Nothing yet. It has no ticket. It waits for LEND-9 , PAY-7 .",
-                "PAY-2 Buy the till ✓ Done",
+                "Not cut yet no ticket yet",
+                "Nothing yet. It waits for LEND-9 , PAY-7 .",
+                "Blocked by LEND-9 Open the shed Backlog PAY-7 Open the till In progress",
+                "Came before it PAY-2 Buy the till ✓ Done",
             ],
         ),
         ("PAY-7", ["Other epic PAY-7", "Blocks later-1 Take a deposit Not cut yet", "PAY-7 in the tracker"]),
@@ -406,7 +553,8 @@ def test_an_address_finds_a_task_in_any_case_and_says_when_there_is_none(run) ->
 
 
 def test_an_id_with_strange_signs_opens(run) -> None:
-    plan = {**numbered(), "tasks": [task('shed/yard#4 "b"', "Count", "ready", next="/sy:ship x")]}
+    odd = 'shed/yard#4 "b"'
+    plan = {**numbered(), "tasks": [{**task(odd, "Count", "ready", next=f"/sy:ship {odd}"), "url": f"{TRACKER}4"}]}
     key = "shed%2Fyard%234%20%22b%22"
     _, tasks, opened = run(plan, ("go", "tasks"), ("click", "view", "open", key))
     assert ids(tasks["view"]) == [key]
@@ -454,7 +602,7 @@ def test_hostile_text_is_text_in_every_place(run) -> None:
 @pytest.mark.parametrize("url", ["javascript:run()", "http://example.com", '"onclick="run()'])
 def test_only_a_safe_web_address_becomes_a_link(run, url: str) -> None:
     plan = {**numbered(), "tasks": [{**task("LEND-2", "Count", "in-review"), "url": url, "pr": url}]}
-    opened = run(plan, ("go", "LEND-2"))[1]["panel"]
+    opened = run(refused(plan), ("go", "LEND-2"))[1]["panel"]
     assert "Links" not in opened and "<a " not in opened
 
 
@@ -480,7 +628,7 @@ def test_a_plan_that_is_missing_or_broken_is_said_in_words(run, script: str | No
     assert ("tracker: LEND-1 ." in words(seen["message"])) is ("LEND-1" in (script or ""))
 
 
-def test_a_script_that_never_runs_leaves_words_on_the_page() -> None:
+def test_a_script_that_never_runs_leaves_words_on_the_page(files) -> None:
     assert (
-        "If this text stays, the page cannot be drawn here. The plan itself is in the tracker." in FILES["index.html"]
+        "If this text stays, the page cannot be drawn here. The plan itself is in the tracker." in files["index.html"]
     )

@@ -4,7 +4,7 @@
 'use strict';
 
 const page = {}, drawing = Drawing(page);
-const { $, small, html, plural, listed, day, rich, refLinks, prose, bullets, S, item, icon, chip, fold, nodeHtml, group, columns, goToTab, refresh, message, tell } = drawing;
+const { $, small, html, plural, day, rich, refLinks, prose, bullets, S, item, icon, chip, fold, nodeHtml, group, columns, goToTab, refresh, message, tell } = drawing;
 
 const KINDS = { task: 'Task', bug: 'Bug', spike: 'Spike', report: 'Report', outside: 'Other epic' };
 const RING = '<circle cx="9" cy="9" r="8"/>', PAPER = '<path d="M2 1h11l4 4v12H2z"/>', DIAMOND = '<path d="M9 .6 17.4 9 9 17.4.6 9z"/>', SQUARE = '<rect x="1" y="1" width="16" height="16" rx="3"/>';
@@ -16,6 +16,7 @@ const GLYPH = {
   outside: [RING, 'M6 12l6-6M7.4 6H12v4.6'],
 };
 const ACTIVE = ['ready-to-spec', 'ready', 'in-progress', 'ready or in progress', 'in-review'];
+const UNCUT = 'Not cut yet: there is no ticket yet';
 const READABLE = .8; // below this scale the small text of a node is under 12 px
 
 /* ---- the plan ---- */
@@ -35,7 +36,7 @@ function take(given) {
   plan = given;
   tasks = plan.tasks.map(t => entry(t, t.kind || 'task'));
   items = new Map([...tasks, ...(plan.outside || []).map(t => entry(t, 'outside'))].map(t => [t.id, t]));
-  const names = [...items.values()].map(t => t.name.replace(/[^\w\s]/g, '\\$&')).sort((a, b) => b.length - a.length);
+  const names = [plan.epic.id, ...[...items.values()].map(t => t.name)].map(name => name.replace(/[^\w\s]/g, '\\$&')).sort((a, b) => b.length - a.length);
   idPattern = new RegExp(`(?<![\\w-])(?:${names.join('|')})(?![\\w-])`);
 }
 
@@ -58,6 +59,9 @@ function startable(t) {
 const canStart = t => startable(t) && !!t.next;
 const onPerson = t => !!t.person || t.state === 'in-review';
 const held = t => !!t.held;
+/* What this one can start on although it is not done, and what can start on this one. */
+const under = t => startable(t) ? blockers(t) : [];
+const upon = t => blocks(t).filter(other => under(other).includes(t));
 
 /* All that comes before a task, and by how many steps. It is remembered, for `depth` and `edgesOf` walk every path, and a
    plan in dense layers has too many. A plan has no circle: the command refuses one. */
@@ -74,11 +78,16 @@ function way(t) {
 const inWords = state => state[0].toUpperCase() + state.slice(1).replaceAll('-', ' ');
 const state = t => chip([done(t) ? 'ok' : active(t) && 'go', `${done(t) ? '✓ ' : ''}${inWords(t.state)}`]);
 const color = t => `var(--${done(t) ? 'ok' : t.held ? 'held' : t.kind === 'outside' ? 'outside' : active(t) ? 'accent' : 'join'})`;
-const code = t => html`<span class="ref">${t.name}</span>`;
+const whole = name => html`<span class="ref">${name}</span>`; // it goes to the next line as one piece
+const names = found => found.map((t, i) => [i > 0 && (i === found.length - 1 ? ' and ' : ', '), whole(t.name)]);
+const code = t => whole(t.name);
 const heading = t => html`<span class="kind">${icon(t.kind, pencilled(t))}<span>${code(t)} <b>${t.title}</b></span></span>`;
 const link = (url, label) => /^https:\/\//.test(url) && html`<a href="${url}" target="_blank" rel="noopener noreferrer">${label}</a>`;
-const command = text => html`<div class="run"><code>${text}</code><button class="button" data-copy="${text}" aria-label="Copy ${text}">Copy</button></div>`;
-const next = t => t.next && html`${command(t.next)}<p class="muted small">Written while the state was: ${inWords(t.state).toLowerCase()}.</p>`;
+const command = (text, look) => html`<code>${text.split(new RegExp(`(${idPattern.source})`)).map((piece, i) => i % 2 ? html`<span class="whole">${piece}</span>` : piece)}</code><button class="${look}" data-copy="${text}" aria-label="Copy ${text}">Copy</button>`;
+/* The command of a task that can start stands out. Any other may be running already, so it is only the way to go on. */
+const next = t => t.next && (canStart(t)
+  ? html`<div class="run">${command(t.next, 'button main')}</div><p class="muted small">Run it while the ticket still says ${inWords(t.state)}.</p>`
+  : html`<p class="go-on"><span>To go on, while the ticket says ${inWords(t.state)}:</span> ${command(t.next, 'link')}</p>`);
 const chain = ids => ids.map((id, i) => [i > 0 && ' → ', refLinks([id])]);
 const layers = t => lists('stacks').filter(ids => ids.includes(t.id)).map(ids => ({ ids, text: `Layer ${ids.indexOf(t.id) + 1} of ${ids.length}` }));
 const inTracker = () => link(plan.epic.url, `${plan.epic.id} in the tracker`);
@@ -87,7 +96,7 @@ const result = t => link(t.pr, { task: 'The pull request', bug: 'The pull reques
 /* What a card says below the title. A list has no lines, so there it also says what the task waits for. */
 function marks(t, listing) {
   if (done(t)) return [];
-  const waits = listing && blockers(t).length > 0 && `${startable(t) ? 'Builds on' : 'Waits for'} ${listed(blockers(t).map(need => need.name))}`;
+  const waits = listing && blockers(t).length > 0 && html`${under(t).length ? 'Builds on' : 'Waits for'} ${names(blockers(t))}`;
   return [canStart(t) && chip(['start-now', 'Can start']), t.held && html`<span><b class="held">Held</b> until: ${t.held}</span>`, onPerson(t) && 'Waits for a person',
     critical().includes(t.id) && 'Critical path', ...layers(t).map(layer => layer.text), waits].filter(Boolean);
 }
@@ -101,17 +110,19 @@ const nodes = found => found.map(t => nodeHtml(nodeOf(t)));
 /* ---- the views ---- */
 
 const section = (title, body, id) => html`<section><h3 ${id && html`id="${id}" tabindex="-1"`}>${title}</h3>${body}</section>`;
-const job = t => html`<article class="job" style="--c:${color(t)}"><button data-go="${t.id}">${heading(t)}</button><p class="meta">${state(t)}${t.held && html`<span><b class="held">Held</b> until: ${t.held}</span>`}</p>
-  <p>${rich(t.outcome)}</p>${t.question && html`<p><b>The question:</b> ${rich(t.question)}</p>`}${t.person && html`<p><b>Waits for a person:</b> ${rich(t.person)}</p>`}${t.pr && html`<p>${result(t)}</p>`}
-  ${blockers(t).length > 0 && html`<p>${startable(t) ? 'It can start before the layer below is done:' : 'Waits for'} ${refLinks(blockers(t).map(need => need.id))}</p>`}${next(t)}</article>`;
-const jobs = (id, title, found, empty) => (found.length > 0 || empty) && section(title, found.length ? html`<div class="jobs">${found.map(job)}</div>` : html`<p>${empty}</p>`, id);
+const waiting = t => blockers(t).length > 0 && html`<p>${under(t).length ? 'Builds on' : 'Waits for'} ${refLinks(blockers(t).map(need => need.id))}${under(t).length > 0 && ' before that is done'}.</p>`;
+const job = t => html`<article class="job ${canStart(t) && 'first'}" style="--c:${color(t)}"><button data-go="${t.id}">${heading(t)}</button><p class="meta">${state(t)}</p>
+  ${t.question && html`<p><b>The question:</b> ${rich(t.question)}</p>`}<p>${rich(t.outcome)}</p>${t.person && html`<p><b>Who:</b> ${rich(t.person)}</p>`}${t.pr && html`<p>${result(t)}</p>`}
+  ${waiting(t)}${next(t)}</article>`;
+const heldJob = t => html`<article class="job" style="--c:${color(t)}"><button data-go="${t.id}">${heading(t)}</button><p><b class="held">Held until:</b> ${rich(t.held)}</p></article>`;
+const jobs = (id, title, found, empty, one = job) => (found.length > 0 || empty) && section(title, found.length ? html`<div class="jobs">${found.map(one)}</div>` : html`<p>${empty}</p>`, id);
 
 function nextLine() {
   const count = keep => undone(keep).length, [start, person, aside] = [canStart, onPerson, held].map(count);
   const parts = [
     start && html`<button class="link" data-section="can-start">${plural(start, 'task')} can start</button>`,
     person && html`<button class="link" data-section="person">${person} ${person === 1 ? 'waits' : 'wait'} for a person</button>`,
-    aside && html`<button class="link" data-list="list-held">${aside} ${aside === 1 ? 'is' : 'are'} held</button>`,
+    aside && html`<button class="link" data-section="held">${aside} ${aside === 1 ? 'is' : 'are'} held</button>`,
   ].filter(Boolean);
   return html`<p class="next"><b>Next:</b> ${parts.length ? parts.map((part, i) => [i > 0 && ' · ', part]) : undone().length ? 'nothing can start now' : 'every task is done'}</p>`;
 }
@@ -131,12 +142,12 @@ function room() {
 }
 
 const start = () => html`<div class="start">
-  <section class="goal"><p class="muted">The goal</p><h2>${plan.epic.goal}</h2><p>As of ${day(plan.date)}, checkpoint ${plan.checkpoint}. The tracker has the present state. ${inTracker()}</p>${nextLine()}</section>
+  <section class="goal"><p class="muted">The goal</p><h2>${plan.epic.goal}</h2>${nextLine()}<p class="muted small">As of ${day(plan.date)}, checkpoint ${plan.checkpoint}. The tracker has the present state. ${inTracker()}</p></section>
   <div class="two"><div>${jobs('can-start', 'Can start now', undone(canStart), 'Nothing can start now.')}${jobs('person', 'Waits for a person', undone(onPerson))}
-    ${jobs('active', 'Also active', undone(t => active(t) && !canStart(t) && !onPerson(t)))}</div>
+    ${jobs('active', 'Also active', undone(t => active(t) && !canStart(t) && !onPerson(t) && !held(t)))}${jobs('held', 'Held', undone(held), '', heldJob)}</div>
   <div>${plan.changed?.length > 0 && section('What changed since the last plan', bullets(plan.changed))}${order()}
-    ${plan.phases?.length > 0 && section('The phases', html`<ol>${plan.phases.map(phase => html`<li>${phase.title} <span class="muted">(${phase.state})</span></li>`)}</ol>`)}${room()}</div></div>
-  ${section('For a newer plan', html`<p>${plan.by} made this plan. To plan again, run:</p>${command(`/sy:plan ${plan.epic.id}`)}`)}</div>`;
+    ${plan.phases?.length > 0 && section('The phases', html`<ol>${plan.phases.map(phase => html`<li>${phase.title} <span class="muted">(${phase.state})</span></li>`)}</ol>`)}${room()}
+    ${section('For a newer plan', html`<p>${plan.by} made this plan. To plan again, run:</p><p class="go-on">${command(`/sy:plan ${plan.epic.id}`, 'link')}</p>`)}</div></div></div>`;
 
 /* What is not done, by how many steps come before it. */
 function steps() {
@@ -154,7 +165,7 @@ function edges() {
     const waits = item(e.from).kind === 'spike', heavy = main.some(other => same(e, other));
     return { ...e, color: heavy ? 'var(--text)' : waits ? 'var(--spike)' : 'var(--join)', cls: [heavy && 'critical', waits && 'waits'].filter(Boolean).join(' ') };
   });
-  const after = undone(t => !way(t).step && needed(t).some(done)).map(t => ({ from: 'list-done', to: t.id, color: 'var(--ok)', cls: '' }));
+  const after = undone(t => !way(t).step && needed(t).some(done)).map(t => ({ from: 'list-done', to: t.id, color: 'var(--ok)', cls: 'after' }));
   return [...bands.map(e => ({ ...e, color: 'var(--stack)', cls: 'stack' })), ...after, ...lines];
 }
 
@@ -162,24 +173,25 @@ const VIEWS = {
   start: () => ({ body: start() }),
   map() {
     const title = 'What comes before what', finished = tasks.filter(done).length;
-    if (small()) return { title, text: 'Each step waits for one before it. Choose a task to read it.', body: html`<div class="sheet">${finished > 0 && html`<p><button class="link" data-list="list-done">${finished} done</button></p>`}${steps().map(({ title: step, list }) => group(step, 'var(--edge)', nodes(list)))}</div>` };
-    const cols = steps().map(({ title: step, list }) => ({ title: step, width: 190, nodes: list.map(t => nodeOf(t, 190)) }));
+    if (small()) return { title, text: `A task in step 1 needs no other open task. A later one needs a task of the step before it.${undone(pencilled).length ? ` ${UNCUT}.` : ''}`, body: html`<div class="sheet">${finished > 0 && html`<p><button class="link" data-list="list-done">${finished} done</button></p>`}${steps().map(({ title: step, list }) => group(step, 'var(--edge)', nodes(list)))}</div>` };
+    const cols = steps().map(({ title: step, list }) => ({ title: step, width: 180, nodes: list.map(t => nodeOf(t, 180)) })), lines = edges(), t = S.open && item(S.open);
     if (finished) cols.unshift({ title: 'Before', width: 100, nodes: [{ id: 'list-done', button: 'list', width: 100, body: html`<b>${finished} done</b>`, cls: 'done', color: 'var(--ok)' }] });
-    const near = S.open && item(S.open) ? [...blockers(item(S.open)), ...blocks(item(S.open))].map(t => t.id) : [];
-    return { title, text: 'A line goes from a task to what waits for it. Choose a task to read it.', graph: { ...columns(cols, edges(), 46), smallest: READABLE, expanded: near } };
+    const near = t ? [...[...blockers(t), ...blocks(t)].map(other => other.id), ...lines.filter(e => [e.from, e.to].includes(t.id)).map(e => e.from === t.id ? e.to : e.from)] : [];
+    const most = Math.max(...cols.map(col => col.nodes.length)), rows = Math.min(56, Math.max(12, (innerHeight - 200 - most * 150) / most)); // few tasks stand apart, many close together
+    return { title, text: 'A line goes from a task to what waits for it. Choose a task to read it.', graph: { ...columns(cols, lines, 42, rows), smallest: READABLE, expanded: near, whole: true } };
   },
   tasks() {
     const list = found => html`<div class="list">${nodes(found)}</div>`, part = (id, title, found) => found.length > 0 && section(html`${title} <span class="muted">${found.length}</span>`, list(found), id);
     const free = keep => undone(t => !t.held && keep(t)), finished = tasks.filter(done);
     return { title: 'Every task', text: 'In the order of the plan.', body: html`<div class="start">${part('list-active', 'Active', free(active))}${part('list-queue', 'Queue', free(t => !active(t) && !pencilled(t)))}
-      ${part('list-held', 'Held', undone(held))}${part('list-pencilled', 'Not cut yet', free(pencilled))}${part('list-outside', 'Work of other epics', outside())}
+      ${part('list-held', 'Held', undone(held))}${part('list-pencilled', UNCUT, free(pencilled))}${part('list-outside', 'Work of other epics', outside())}
       ${finished.length > 0 && html`<section id="list-done" tabindex="-1">${fold('done', `Done (${finished.length})`, list(finished), finished.length <= 5)}</section>`}</div>` };
   },
 };
 
 /* ---- what stands round a view ---- */
 
-const cards = (title, found) => found.length > 0 && html`<h3>${title}</h3><div class="cards">${found.map(t => html`<button class="card" data-go="${t.id}">${icon(t.kind, pencilled(t))}<span>${code(t)} ${t.title}<small>${state(t)}</small></span></button>`)}</div>`;
+const cards = (title, found, note) => found.length > 0 && html`<h3>${title}</h3>${note && html`<p class="small">${note}</p>`}<div class="cards">${found.map(t => html`<button class="card" data-go="${t.id}">${icon(t.kind, pencilled(t))}<span>${code(t)} ${t.title}<small>${state(t)}</small></span></button>`)}</div>`;
 
 function panel() {
   const t = S.open && item(S.open);
@@ -191,22 +203,30 @@ function panel() {
   ].filter(Boolean);
   const links = [link(t.url, `${t.name} in the tracker`), result(t)].filter(Boolean);
   const idle = !done(t) && t.kind !== 'outside' && !t.next && !t.person && ['backlog', 'ready-to-spec', 'ready', 'not cut yet'].includes(t.state);
+  const base = under(t), layer = upon(t), later = blocks(t).filter(other => done(t) || done(other)), waits = blocks(t).filter(other => ![...layer, ...later].includes(other));
   return html`<header><span class="tag">${icon(t.kind, pencilled(t))}${KINDS[t.kind]}</span>${code(t)}<button class="button" data-close>Close</button></header>
-    <h2>${t.title}</h2><p class="meta">${state(t)}<span>as of ${day(plan.date)}</span>${canStart(t) && chip(['start-now', 'Can start'])}</p>
-    ${prose(t.outcome)}${t.question && html`<div class="callout"><p><b>The question:</b> ${rich(t.question)}</p></div>`}${t.held && html`<div class="callout on-hold"><p><b>Held until:</b> ${rich(t.held)}</p></div>`}
-    ${t.person && html`<h3>Waits for a person</h3>${prose(t.person)}`}${t.next && html`<h3>${canStart(t) ? 'Start it with' : 'Its command'}</h3>${next(t)}`}
-    ${idle && html`<h3>What to run</h3><p>Nothing yet.${pencilled(t) && ' It has no ticket.'}${blockers(t).length > 0 && html` It waits for ${refLinks(blockers(t).map(need => need.id))}.`}</p>`}
-    ${cards('Blocked by', needed(t))}${cards('Blocks', blocks(t))}${place.length > 0 && html`<h3>Its place in the plan</h3><ul>${place.map(line => html`<li>${line}</li>`)}</ul>`}
+    <h2>${t.title}</h2><p class="meta">${state(t)}${pencilled(t) && html`<span>no ticket yet</span>`}<span>as of ${day(plan.date)}</span>${canStart(t) && chip(['start-now', 'Can start'])}</p>
+    ${prose(t.outcome)}${t.question && html`<div class="callout"><p><b>The question:</b> ${rich(t.question)}</p></div>`}${t.held && html`<div class="callout on-hold"><p><b class="held">Held until:</b> ${rich(t.held)}</p></div>`}
+    ${t.person && html`<h3>Waits for a person</h3>${prose(t.person)}`}${canStart(t) && html`<h3>Start it with</h3>`}${next(t)}
+    ${idle && html`<h3>What to run</h3><p>Nothing yet.${blockers(t).length > 0 && html` It waits for ${refLinks(blockers(t).map(need => need.id))}.`}</p>`}
+    ${base.length ? cards('Builds on', base, html`${code(t)} can start now, before ${names(base)} is done.`) : cards('Blocked by', blockers(t))}
+    ${cards('Next layer', layer, html`${names(layer)} ${layer.length > 1 ? 'build' : 'builds'} on it and can start now.`)}${cards('Blocks', waits)}
+    ${cards('Came before it', needed(t).filter(done))}${cards('Came after it', later)}${place.length > 0 && html`<h3>The order</h3><ul>${place.map(line => html`<li>${line}</li>`)}</ul>`}
     ${links.length > 0 && html`<h3>Links</h3><ul>${links.map(one => html`<li>${one}</li>`)}</ul>`}`;
 }
 
-/* Names only what this drawing holds. */
+/* Names only what this drawing holds. A line is drawn here by the same styles as on the map. */
+const LINES = [['stack', 'Stack'], ['critical', 'Critical path'], ['critical waits', 'Critical path, waits for an answer'], ['waits', 'Waits for an answer'], ['', 'Waits for it'], ['after', 'After done work']];
 function legend({ nodes: drawn, edges: lines }) {
-  const found = drawn.map(n => item(n.id)).filter(Boolean), has = look => lines.some(e => e.cls.split(' ').includes(look));
-  const stripe = (tone, text, keep) => found.some(keep) && html`<span><i class="key bar" style="--c:var(--${tone})"></i>${text}</span>`, line = (look, text) => has(look) && html`<span><i class="key ${look}"></i>${text}</span>`;
-  return html`${stripe('accent', 'Active', t => color(t) === 'var(--accent)')}${stripe('join', 'Not active yet', t => color(t) === 'var(--join)')}${stripe('held', 'Held', held)}
-    ${Object.keys(GLYPH).filter(kind => found.some(t => t.kind === kind)).map(kind => html`<span>${icon(kind)}${KINDS[kind]}</span>`)}${found.some(pencilled) && html`<span>${icon('task', true)}Not cut yet</span>`}
-    ${line('critical', 'Critical path')}${line('stack', 'Stack')}${line('waits', 'Waits for an answer')}`;
+  const found = drawn.map(n => item(n.id)).filter(Boolean);
+  const stripe = (tone, text) => drawn.some(n => n.color === `var(--${tone})`) && html`<span><i class="key bar" style="--c:var(--${tone})"></i>${text}</span>`;
+  const line = (look, text) => {
+    const [one] = lines.filter(e => e.cls === look), path = (cls, tone) => html`<path class="${cls}" style="--c:${tone}" d="M1,8H29"/>`;
+    return one && html`<span><svg class="key" width="30" height="16" aria-hidden="true">${path(look, one.color)}${look === 'stack' && path('', 'var(--join)')}</svg>${text}</span>`;
+  };
+  return html`${stripe('ok', 'Done')}${stripe('accent', 'Active')}${stripe('join', 'Not active yet')}${stripe('held', 'Held')}
+    ${Object.keys(GLYPH).map(kind => [kind, found.filter(t => t.kind === kind)]).filter(([, some]) => some.length).map(([kind, some]) => html`<span>${kind === 'outside' && html`<i class="key bar" style="--c:var(--outside)"></i>`}${icon(kind, some.every(pencilled))}${KINDS[kind]}</span>`)}${found.some(pencilled) && html`<span><i class="key box"></i>Not cut yet: no ticket</span>`}
+    ${LINES.map(([look, text]) => line(look, text))}`;
 }
 
 /* ---- what a click does ---- */
@@ -244,7 +264,7 @@ const ACTIONS = {
 const title = ({ id, title: name }) => `${id} ${name}: plan`;
 Object.assign(page, {
   VIEWS, ACTIONS, GLYPH, items: () => items, label: nameOf, missing: 'is not in this plan.',
-  refs: { get link() { return idPattern; }, address: /./, key },
+  refs: { get link() { return idPattern; }, address: /./, key, plain: text => html`<span class="whole">${text}</span>` },
   home: t => done(t) || t.kind === 'outside' && !drawnOutside().includes(t) ? 'tasks' : 'map',
   tabs: () => [['start', 'Start here'], ['map', 'Map'], ['tasks', 'Tasks', tasks.length]],
   hollow: pencilled, parent: id => id, legend, panel, rail: () => '', quiet: () => false,

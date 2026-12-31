@@ -150,7 +150,7 @@ def save(
 
 
 def printed(body: RulingsBody) -> str:
-    """The rulings in the form that a reviewer without the `sy` server writes by hand, one block for each finding.
+    """The blocks that a reviewer without the `sy` server writes by hand, each with its finding's place and issue.
 
     A text's later lines are indented, so that no line of it opens a field or a block.
     """
@@ -370,7 +370,7 @@ def _missing(row: Mapping[str, Any]) -> list[str]:
     for name, words in WORDS.items():
         if row.get(name) is None:
             says.append(f"no `{name}`" + (", which counts as breaking" if name == "impact" else ""))
-        elif row[name] not in words:
+        elif isinstance(row[name], str) and row[name] not in words:
             says.append(f"`{name}` is not one of {', '.join(sorted(words))}")
     return says + [f"{shown(name)} is no field, and went into `notes`" for name in row.get("unknown", [])]
 

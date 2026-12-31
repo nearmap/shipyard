@@ -105,7 +105,7 @@ On `SPLIT_REQUIRED`, re-dispatch in the delegate's own partitions. For `VERDICT_
 **Escalations.** Return one `needs-decision` per round, carrying every reason that applies, all its findings, and a checkpoint of dispositioned vs pending findings and the pushed SHA:
 
 - SHIP-G03: a finding exposing a plan-contract problem, or one the delegate returned tagged `ESCALATE: plan-contract`, returns `needs-decision` tagged `reason: plan_contract` rather than converging over it.
-- SHIP-G02: A non-empty `breaking_recurrences` in the round's recording `ship_gate_round` return — a breaking finding whose key two earlier rounds accepted, whatever triage's disposition — returns `needs-decision` tagged `reason: breaking_recurrence`.
+- SHIP-G02: A non-empty `breaking_recurrences` in a `ship_gate_round` return that records findings — a breaking finding whose key two earlier rounds accepted, whatever triage's disposition — returns `needs-decision` tagged `reason: breaking_recurrence`.
 - A finding tagged `ESCALATE: owner-choice` is the owner's pick, not a broken plan: apply and push the other accepted fixes, then return `reason: plan_contract_choice` with every such finding and its `OPTIONS`.
 - Every `repo-review` finding the round declined, whoever dispositioned it, returns at the end of the round tagged `reason: reviewer_findings`, because waiving a team's own review rules is the ticket owner's call. A rejection the owner accepts counts as dispositioned.
 - A genuinely ambiguous finding returns untagged.

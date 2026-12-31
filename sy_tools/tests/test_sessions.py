@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from datetime import UTC, datetime
 import json
 import os
@@ -9,8 +10,9 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import yaml
 
-from sy_tools import retro, sessions
+from sy_tools import retro, server, sessions
 
 FIXTURES = Path(__file__).parent / "fixtures" / "sessions"
 
@@ -164,6 +166,56 @@ def test_retro_counts_a_round_whose_findings_stand_in_the_call(tmp_path):
     assert out["accepted_breaking_by_source"] == {"gate": 1, "human": 1}
     assert out["accepted_by_kind"] == {"spec_gap": 1, "taste": 1, "build_defect": 1}
     assert (out["by_round"]["1"]["accepted_breaking"], out["by_round"]["1"]["rounds_with_breaking"]) == (2, 1)
+
+
+def test_retro_counts_a_round_from_files_as_the_answers_name_it(tmp_path, monkeypatch):
+    """The calls hold paths alone. File one, late two, both again, a thread, late three: each finding counts once."""
+    monkeypatch.setattr(server.config, "get", lambda key: 3)
+    monkeypatch.setattr(server.config, "repo_scratch_dir", lambda: tmp_path)
+    monkeypatch.setattr(server.config, "repo_name", lambda: "app")
+    state, sha = tmp_path / "ship-state.yaml", "0123456789abcdef0123456789abcdef01234567"
+    state.write_text('phase_active: GATE\nship_session_started_at: "2026-01-05T09:00:00Z"\n')
+
+    def saved(*rows: dict[str, Any]) -> str:
+        words = {"accepted": "accept", "rejected": "reject"}
+        named = [
+            {**row, "finding": f"G{n}", "issue": "x", "severity": "MED", "disposition": words[row["disposition"]]}
+            for n, row in enumerate(rows, 1)
+        ]
+        return server.rulings_file(sha, named)["path"]
+
+    low = {**RULED[1], "root_cause_key": "low"}
+    waits = {**RULED[0], "root_cause_key": "w", "disposition": "accepted", "source": "automated-reviewer"}
+    one, two, three = saved(*RULED, low), saved(waits), saved({**THREAD, "source": "repo-review"})
+    entry = {"reviewed_sha": sha, "verdict": "CHANGES"}
+    deferred = [{"path": one, "finding": "G4"}]
+    calls: list[dict[str, Any]] = [
+        {"entry": entry, "rulings": [one]},
+        {"rulings": [two]},
+        {"entry": entry, "rulings": [one], "deferred": deferred},
+        {"rulings": [two]},
+        {"findings": [{**THREAD, "finding": "T1"}]},
+        {"rulings": [three]},
+    ]
+    out = _retro_of(tmp_path, *[(call, server.ship_gate_round(str(state), **call)) for call in calls])
+    assert out["accepted_breaking_by_source"] == {"gate": 1, "automated-reviewer": 1, "human": 1, "repo-review": 1}
+    assert out["accepted_by_kind"] == {"spec_gap": 2, "taste": 1, "build_defect": 2}
+    assert (out["by_round"]["1"]["accepted_breaking"], out["by_round"]["1"]["rounds_with_breaking"]) == (4, 1)
+    [held] = yaml.safe_load(state.read_text())["gate_round_log"]
+    assert Counter(f["severity"] for f in held["findings"] if "severity" in f) == {"MED": 6}
+    read = sessions._labels(server.ship_gate_round(str(state), **calls[0])["recorded"])
+    assert Counter(f["disposition"] for f in read) == {"accepted": 5, "rejected": 1, "deferred": 1}
+
+
+@pytest.mark.parametrize(
+    ("answer", "breaking"),
+    [({"recorded": []}, {}), ({"recorded": "?"}, {"gate": 1}), ({}, {"gate": 1})],
+    ids=["none", "no-list", "left-out"],
+)
+def test_the_answer_says_what_was_recorded_before_the_call_does(tmp_path, answer, breaking):
+    entry = {"entry": {"reviewed_sha": "abc", "verdict": "CHANGES", "findings": RULED}}
+    out = _retro_of(tmp_path, (entry, {"rounds_total": 1, **answer}))
+    assert out["accepted_breaking_by_source"] == breaking
 
 
 def test_a_failed_pr_create_mentions_the_existing_pr_without_creating_it(tmp_path):

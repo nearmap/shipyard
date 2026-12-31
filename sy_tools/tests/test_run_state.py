@@ -278,6 +278,7 @@ def test_a_gate_call_with_only_late_findings_is_a_write_for_the_hook(tmp_path, s
 
     assert "PROJ-2 next" in after({"task": "PROJ-2", "findings": [{"root_cause_key": "late"}]})
     assert "PROJ-2 next" in after({"task": "PROJ-2", "findings": []})
+    assert "PROJ-2 next" in after({"task": "PROJ-2", "rulings": ["/r/rulings.md"]})
     assert after({"task": "PROJ-2"}) == "", "a call that only reads names no run"
 
 

@@ -2198,7 +2198,7 @@ def ship_gate_round(
         Field(
             description="Record a pass: `reviewed_sha`, `verdict`, `findings` (each `root_cause_key`, "
             "`source` gate|repo-review|automated-reviewer|human, `kind` spec_gap|build_defect|taste, "
-            "`disposition` accepted|rejected|deferred, `severity`, `impact` breaking|non-breaking), and "
+            "`disposition` accepted|rejected|deferred|escalated, `severity`, `impact` breaking|non-breaking), and "
             "`terminal_pass` when it is one. The tool numbers the round."
         ),
     ] = None,
@@ -2224,26 +2224,44 @@ def ship_gate_round(
         list[dict[str, Any]] | None,
         Field(description="Add a late triage's findings, shaped as in `entry`, to the last round before it finishes."),
     ] = None,
+    rulings: Annotated[
+        list[str] | None,
+        BeforeValidator(_json_object),
+        Field(
+            description="The files `rulings_file` wrote, in place of `findings`: with `entry`, or alone as late ones. "
+            "Findings that stand in no file go in a later call."
+        ),
+    ] = None,
+    deferred: Annotated[
+        list[dict[str, str]] | None,
+        BeforeValidator(_json_object),
+        Field(
+            description="With `rulings`: each accepted finding you defer, as `{path, finding}`. While the round is "
+            "open, the `entry` call again with every file and the whole list changes it."
+        ),
+    ] = None,
 ) -> dict[str, Any]:
-    """Record one GATE pass (`entry`), add late `findings` to it, finish it (`human_thread_fix`), or with none of
-    those just read, and return what the loop reads next.
+    """Record one GATE pass (`entry`), add late `findings` or `rulings` to it, finish it (`human_thread_fix`), or
+    with none of those just read, and return what the loop reads next.
 
-    Recording appends the round to `gate_round_log` and bumps `gate_rounds_total` in one atomic write; an
-    entry missing `reviewed_sha`, `verdict` or `findings`, or with non-list `findings`, is refused and writes
-    nothing, and a re-send of the last recorded round changes nothing. Every call returns the budget against
-    `ship.escalation.max_gate_rounds` (substantive rounds only), each root cause's count of rounds that
-    accepted it, the breaking recurrences in the last round, the `recurrence_deferred` keys (those whose accepting
-    findings, in the latest round that accepted them, are all recurrence deferrals: accepted non-breaking, two
-    earlier rounds accepted it, recorded `deferred` with `reason: recurrence`), whether the next pass is
-    terminal, and `elapsed_seconds` since the run's `ship_session_started_at`: pace a wait against a deadline by
-    it. A state file with no such time is refused, and nothing is written. A transition the contract forbids is
-    logged in `transition_log` and still applied.
+    Recording appends the round to `gate_round_log`; the same `entry` again changes nothing, nor does a late call
+    whose rows the round's `late_calls` or `rulings` has. `recorded` lists the findings that an `entry`'s round now
+    holds, or that a late call added. Every call returns the budget against `ship.escalation.max_gate_rounds`
+    (substantive rounds only), each root cause's count of rounds that accepted it, the breaking recurrences in the
+    last round, the `recurrence_deferred` keys (accepted non-breaking after two rounds accepted it, so recorded
+    `deferred` with `reason: recurrence`), whether the next pass is terminal, and `elapsed_seconds` since the run's
+    `ship_session_started_at`: pace a wait against a deadline by it. A transition the contract forbids is logged in
+    `transition_log` and still applied.
     """
     if sum(x is not None for x in (entry, findings, human_thread_fix)) > 1:
         raise ToolError(
             "'ship_gate_round' takes one of 'entry' to record a pass, 'findings' to add to it, or "
             "'human_thread_fix' to finish it"
         )
+    if rulings is not None and (findings is not None or human_thread_fix is not None):
+        raise ToolError("'rulings' goes with 'entry' or alone: send 'findings' in a call after it; nothing was written")
+    if deferred is not None and rulings is None:
+        raise ToolError("'deferred' needs 'rulings'; nothing was written")
     if next_round_causes is not None and human_thread_fix is None:
         raise ToolError("'next_round_causes' needs 'human_thread_fix'; nothing was written")
     if entry is None and phase_checkpoint is not None:
@@ -2257,24 +2275,44 @@ def ship_gate_round(
             elapsed = run_states.elapsed_seconds(loaded.get("ship_session_started_at"))
         except ValueError as exc:
             raise ToolError(f"{exc}. Nothing was written.") from None
+        files = None
         try:
+            if rulings is not None:
+                own = None if entry is None or "reviewed_sha" not in entry else str(entry["reviewed_sha"])
+                sha = ship_events.last_reviewed_sha(loaded) if entry is None else own
+                files = rulings_module.read(rulings, sha, deferred)
             if entry is not None:
-                fields = ship_events.record_round(loaded, entry, phase_checkpoint, standards_reviewed_sha or None)
+                fields = ship_events.record_round(
+                    loaded,
+                    entry,
+                    phase_checkpoint,
+                    standards_reviewed_sha or None,
+                    files=files,
+                    deferring=deferred is not None,
+                )
+            elif files is not None:
+                fields = ship_events.add_rulings(loaded, files, deferring=deferred is not None)
             elif findings is not None:
                 fields = ship_events.add_findings(loaded, findings)
             elif human_thread_fix is not None:
                 fields = ship_events.finish_round(loaded, human_thread_fix, next_round_causes or [])
             else:
                 fields = {}
-        except ship_events.MalformedField as exc:
+        except (ship_events.MalformedField, rulings_module.Unusable) as exc:
             raise ToolError(str(exc)) from None
         after = {**loaded, **fields}
         if fields:
             atomic_write(state, yaml.safe_dump(after, sort_keys=False))
     cap = int(str(config.get("ship.escalation.max_gate_rounds")))
+    recorded = {}
+    if entry is not None or files is not None or findings is not None:
+        # The whole round for an entry, also on a repeat, and what a late call added.
+        held = 0 if entry is not None else len(ship_events.recorded(loaded))
+        recorded = {"recorded": ship_events.recorded(after)[held:]}
     return {
         "path": str(state),
         **ship_events.derive(after, cap),
+        **recorded,
         "elapsed_seconds": elapsed,
         "illegal": _new_illegal(loaded, after),
     }

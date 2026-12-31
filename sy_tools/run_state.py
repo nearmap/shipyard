@@ -537,7 +537,7 @@ def _writes(tool: str, arguments: dict[str, Any]) -> bool:
     if tool.endswith("__run_state"):
         return bool(arguments.get("fields"))
     if tool.endswith("__ship_gate_round"):
-        return any(arguments.get(name) is not None for name in ("entry", "findings", "human_thread_fix"))
+        return any(arguments.get(name) is not None for name in ("entry", "findings", "rulings", "human_thread_fix"))
     return True
 
 

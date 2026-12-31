@@ -34,7 +34,7 @@ SOURCES = frozenset({"gate", "repo-review", "automated-reviewer", "human"})
 KINDS = frozenset({"spec_gap", "build_defect", "taste"})
 FINDING_VOCABULARIES = {"source": SOURCES, "kind": KINDS, "disposition": frozenset(RULINGS.values())}
 RULES = {
-    "SHIP-S01": "A GATE round entry carries reviewed_sha, verdict and findings.",
+    "SHIP-S01": "A GATE round entry carries reviewed_sha, verdict, and findings or, beside it, files of rulings.",
     "SHIP-S02": "A GATE round is recorded only while phase_active is GATE.",
     "SHIP-S03": "gate_rounds_total equals the number of logged rounds.",
     "SHIP-S04": "gate_round_log is an append-only list of mappings; no write shrinks or rewrites it.",
@@ -50,7 +50,7 @@ RULES = {
     "SHIP-P04": "`phase_active` is the parent's own, never a worker's",
     "SHIP-G01": "At `budget.left` `0` the pass does not start: return `needs-decision` tagged "
     "`reason: max_gate_rounds`",
-    "SHIP-G02": "A non-empty `breaking_recurrences` in the round's recording `ship_gate_round` return — a breaking "
+    "SHIP-G02": "A non-empty `breaking_recurrences` in a `ship_gate_round` return that records findings — a breaking "
     "finding whose key two earlier rounds accepted, whatever triage's disposition — returns `needs-decision` "
     "tagged `reason: breaking_recurrence`",
     "SHIP-G03": "a finding exposing a plan-contract problem, or one the delegate returned tagged "
@@ -120,17 +120,32 @@ def record_round(
     entry: dict[str, Any],
     phase_checkpoint: dict[str, Any] | None,
     standards_reviewed_sha: str | None,
+    files: list[RulingsFile] | None = None,
+    deferring: bool = False,
 ) -> dict[str, Any]:
     """Fields for one GATE pass: its log entry appended and `gate_rounds_total` bumped in the same write.
 
     When the last round is one `open_round` opened for the same `reviewed_sha` and nothing has finished it,
-    the entry fills that round in instead, so the worker's record and the hook's never count one pass twice.
+    the entry fills that round in instead, so the worker's record and the hook's never count one pass twice. Findings
+    that came late to that round stay, after the entry's.
     Findings are recorded `as_logged`, and an accepted non-breaking one whose key two earlier rounds accepted as
     `deferred` with `reason: recurrence`. A re-send of the last recorded, unfinished round, equal in that form on
     every `ROUND_KEYS` value, returns no fields.
+    With `files`, the entry has no findings of its own. The last round, still open, is then known again by its SHA, its
+    verdict and its files; `deferring` says that the rows of `files` carry the caller's deferrals, which replace those
+    in the round.
     An entry missing one of `ROUND_KEYS`, or whose `findings` is not a list, raises `MalformedField`.
     A None `phase_checkpoint` or `standards_reviewed_sha` leaves the saved value as it is.
     """
+    if misplaced := [k for k in ("rulings", "deferred") if k in entry]:
+        raise MalformedField(f"{', '.join(misplaced)}: beside `entry`, not in it. Nothing was written.")
+    if files is not None:
+        if entry.get("findings"):
+            raise MalformedField(
+                "SHIP-S01 `entry` has no `findings` beside `rulings`: send them after it, as late `findings`. Nothing "
+                "was written."
+            )
+        entry = {**entry, "findings": []}
     missing = [k for k in ROUND_KEYS if k not in entry]
     if missing:
         raise MalformedField(f"SHIP-S01 round entry missing {', '.join(missing)}. Nothing was written.")
@@ -139,16 +154,24 @@ def record_round(
     _check_findings(entry["findings"])
     log = _log(state)
     earlier = _accept_rounds(log[:-1])
-    entry = {**entry, "findings": _for_log(entry["findings"], earlier)}
-    if _resent(log, entry, earlier):
-        return {}
-    total = int(state.get("gate_rounds_total") or 0)
-    illegal: list[str] = []
     given = {"phase_checkpoint": phase_checkpoint, "standards_reviewed_sha": standards_reviewed_sha}
     kept = {k: v for k, v in given.items() if v is not None}
+    entry = {**entry, "findings": _for_log(entry["findings"], earlier)}
+    if files is None and _resent(log, entry, earlier):
+        return {}
+    if files is not None and _files_resent(log, entry, files):
+        again = _with_files(log[-1], files, earlier, deferring=deferring)
+        return {} if again == log[-1] else {"gate_round_log": [*log[:-1], again], **kept}
+    total = int(state.get("gate_rounds_total") or 0)
+    illegal: list[str] = []
     if _opened_for(log, entry.get("reviewed_sha")):
-        illegal += _finding_labels(entry.get("findings"))
-        log[-1] = {**log[-1], **entry, "round": log[-1].get("round"), "recorded": True}
+        opened = log[-1]
+        if files is not None:
+            here = _files_of(opened)
+            opened = _with_files(opened, [f for f in files if f.write in here], earlier, deferring=deferring)
+            entry = _with_files(entry, [f for f in files if f.write not in here], earlier)
+        illegal += _finding_labels(entry["findings"])
+        log[-1] = {**opened, **entry, **_followed(entry, opened), "round": opened.get("round"), "recorded": True}
         return _with_log(state, {"gate_round_log": log, **kept}, "gate_round", illegal)
     if not isinstance(state.get("gate_round_log") or [], list):
         illegal.append("SHIP-S04 gate_round_log was not a list and is restarted")
@@ -156,7 +179,9 @@ def record_round(
         illegal.append(f"SHIP-S02 GATE round recorded while phase_active is {state.get('phase_active')!r}")
     if total != len(log):
         illegal.append(f"SHIP-S03 gate_rounds_total {total} disagreed with {len(log)} logged rounds before this one")
-    illegal += _finding_labels(entry.get("findings"))
+    if files is not None:
+        entry = _with_files(entry, files, _accept_rounds(log))
+    illegal += _finding_labels(entry["findings"])
     _cap_recurrences(entry["findings"], _accept_rounds(log))
     round_no = max(total, len(log)) + 1
     fields = {
@@ -245,6 +270,55 @@ def add_findings(state: dict[str, Any], findings: list[dict[str, Any]]) -> dict[
         # Where each such call's rows stand: an equal row of the entry, or a part of a call, is no repeat.
         log[-1]["late_calls"] = [*calls, [len(held), len(held) + len(findings)]]
     return _with_log(state, {"gate_round_log": log}, "gate_round_findings", illegal)
+
+
+def add_rulings(state: dict[str, Any], files: list[RulingsFile], deferring: bool = False) -> dict[str, Any]:
+    """Fields appending the rows of a late triage's `files` to the last logged round, which must not be finished yet.
+
+    A file that the round has is skipped. Raises `MalformedField` when no round is logged, since the rows would be lost,
+    and when `deferring` changes a row that the round has: only a call that answers with the whole round may, so that
+    its readers see the change.
+    """
+    log = _log(state)
+    if not log or not isinstance(log[-1], dict):
+        raise MalformedField(
+            "SHIP-S08 no round is logged for `rulings` to join: send `entry` too. Nothing was written."
+        )
+    last, earlier = log[-1], _accept_rounds(log[:-1])
+    finished = "human_thread_fix" in last
+    after = _with_files(last, files, earlier, deferring=deferring, late=True)
+    held = len(last.get("findings") or [])
+    fresh = after["findings"][held:]
+    if after["findings"][:held] != (last.get("findings") or []):
+        then = (
+            "the round is finished, so leave them as they are"
+            if finished
+            else "send new files alone, then `entry` again with every file of the round and the whole `deferred`"
+        )
+        raise MalformedField(f"`deferred` would change rows that the round has: {then}. Nothing was written.")
+    if after == last:
+        return {}
+    illegal = _finding_labels(fresh)
+    if finished:
+        illegal.append(f"SHIP-S08 findings added to round {last.get('round')} after it finished")
+    return _with_log(state, {"gate_round_log": [*log[:-1], after]}, "gate_round_findings", illegal)
+
+
+def last_reviewed_sha(state: dict[str, Any]) -> str | None:
+    """The commit that the last logged round reviewed, or None when no round is logged."""
+    log = _log(state)
+    return str(log[-1].get("reviewed_sha")) if log and isinstance(log[-1], dict) else None
+
+
+def recorded(state: dict[str, Any]) -> list[dict[str, Any]]:
+    """The labels of each finding that the last logged round holds, late ones last."""
+    log = _log(state)
+    last = log[-1] if log and isinstance(log[-1], dict) else {}
+    labels = ("source", "kind", "severity", "impact", "disposition")
+    return [
+        {"finding": f.get("finding"), "key": f.get("root_cause_key"), **{name: f.get(name) for name in labels}}
+        for f in _findings(last, keyed=False)
+    ]
 
 
 def phase(state: dict[str, Any], action: str, name: str, outcome: str | None = None) -> dict[str, Any]:
@@ -410,6 +484,64 @@ def _resent(log: list[Any], entry: dict[str, Any], earlier: Counter[str]) -> boo
         and all(last.get(k) == entry[k] for k in ("reviewed_sha", "verdict"))
         and held == sent
     )
+
+
+def _files_of(entry: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """The files of rulings that a round names, by the id of their save."""
+    return {f["write"]: f for f in entry.get("rulings") or [] if isinstance(f, dict) and "write" in f}
+
+
+def _files_resent(log: list[Any], entry: dict[str, Any], files: list[RulingsFile]) -> bool:
+    """Whether `entry` with `files` repeats the last round, recorded and not finished: the same `reviewed_sha` and
+    `verdict`, each file that its entry brought, and no file that the round lacks. Rows are not compared."""
+    last = log[-1] if log and isinstance(log[-1], dict) else {}
+    here, sent = _files_of(last), {f.write for f in files}
+    return (
+        bool(last.get("recorded") or last.get("opened_by") != "gate_stop")
+        and "human_thread_fix" not in last
+        and all(last.get(k) == entry[k] for k in ("reviewed_sha", "verdict"))
+        and {write for write, f in here.items() if not f.get("late")} <= sent <= here.keys()
+    )
+
+
+def _with_files(
+    entry: dict[str, Any],
+    files: list[RulingsFile],
+    earlier: Counter[str],
+    *,
+    deferring: bool = False,
+    late: bool = False,
+) -> dict[str, Any]:
+    """`entry` with the rows of each file it lacks at its end, and with `deferring` those of the others as given now.
+
+    `rulings` names each file once, with the `rows` it stands on. What code deferred for recurrence it defers again.
+    """
+    rows, named = list(entry.get("findings") or []), list(entry.get("rulings") or [])
+    here = _files_of(entry)
+    for file in files:
+        given = _for_log(file.rows, earlier)
+        if file.write not in here:
+            at = [len(rows), len(rows) + len(given)]
+            here[file.write] = {"file": file.path, "write": file.write, "rows": at} | ({"late": True} if late else {})
+            named.append(here[file.write])
+            rows += given
+        elif deferring:
+            start, end = here[file.write]["rows"]
+            rows[start:end] = given
+    return {**entry, "findings": rows, "rulings": named} if named else entry
+
+
+def _followed(entry: dict[str, Any], opened: dict[str, Any]) -> dict[str, Any]:
+    """The `findings` of an entry with the late ones of the round it fills in after them, and where each now stands."""
+    by = len(entry["findings"])
+    calls = [[start + by, end + by] for start, end in opened.get("late_calls") or []]
+    files = [{**f, "rows": [at + by for at in f["rows"]]} for f in _files_of(opened).values()]
+    after: dict[str, Any] = {"findings": [*entry["findings"], *(opened.get("findings") or [])]}
+    if calls:
+        after["late_calls"] = calls
+    if named := [*(entry.get("rulings") or []), *files]:
+        after["rulings"] = named
+    return after
 
 
 def _round_no(entry: dict[str, Any], position: int) -> int:

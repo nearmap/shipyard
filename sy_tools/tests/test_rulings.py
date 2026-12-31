@@ -137,6 +137,7 @@ def _row(**changes: object) -> dict[str, Any]:
         (_row(disposition=None, escalate=" None "), "row 1 (X): has no ruling"),
         (_row(options="a; b"), "row 1 (X): `options`: Input should be a valid list"),
         (_row(fix={"a": 1}), "row 1 (X): `fix`: Input should be a valid string"),
+        (_row(kind=["taste"]), "row 1 (X): `kind`: Input should be a valid string"),
         ("G1: accept", "row 1 (None): must be an object with the finding's fields"),
         ({}, "row 1 (F1): has no `issue`; row 1 (F1): has no ruling"),
     ],
@@ -224,7 +225,8 @@ def test_hostile_text_in_a_field_opens_no_other_block_and_reads_back(folder, fie
         return
     saved = _saved(folder, row, REJECTED, notes=HOSTILE)
     lines = saved.path.read_text(encoding="utf-8").split("\n")
-    assert sum(line.startswith("FINDING:") for line in lines) == 2
+    heads = [line for line in lines if line.startswith("FINDING:")]
+    assert [len(head.split("; ")) for head in heads] == [7, 7], "one label each, and no label more"
     assert all(line.split(":")[0].isupper() for line in lines if line and not line.startswith("  "))
     [file] = rulings.read([str(saved.path)], SHA, None)
     assert [row["disposition"] for row in file.rows] == ["accept", "reject"]

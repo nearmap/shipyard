@@ -106,7 +106,7 @@ const look = x => x.kind === 'question' ? look(agreedAnswer(x.id) || {}) : state
 /* Everything people typed about one item. A document that is not its person's own is left out.
    Only a word that room/derived names still counts. */
 function voices(x) {
-  const out = [], decidedAt = (x.kind === 'answer' && item(parent(x.id)) || x).decided;
+  const out = [], decidedAt = derived(x.kind === 'answer' ? item(parent(x.id)) || x : x).decided;
   for (const { id, data } of store.yes) {
     const { who } = data, name = nameOf(who), said = data.said?.[x.id], decided = data.decided?.[x.id];
     if (person(who)?.uid !== id) continue;

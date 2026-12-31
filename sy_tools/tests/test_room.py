@@ -499,6 +499,29 @@ def test_rule_10_the_gaps(shed: Room) -> None:
     ]
 
 
+def test_rule_10_an_aim_that_nothing_serves_is_no_gap_before_the_goal_is_agreed(empty: Room) -> None:
+    empty.turn("P1", {"add": [{"as": "a", "kind": "aim", "title": "One"}, {"as": "b", "kind": "aim", "title": "Two"}]})
+    empty.turn("P1", yes("G1"))
+    assert (empty.says("G1"), empty.doc("room/derived")["gaps"]) == ("agreed", [])
+    empty.turn("P1", yes("G2"))
+    assert empty.doc("room/derived")["gaps"] == [
+        "G1: no epic or Later item serves this aim",
+        "G2: no epic or Later item serves this aim",
+    ]
+
+
+def test_rule_10_an_epic_without_an_aim_names_the_steps_that_need_it(shed: Room) -> None:
+    an_epic(shed)
+    shed.turn("P1", LATE_AIM)
+    other = {"as": "e", "kind": "epic", "title": "The van lends", "serves": ["G2"], "rests_on": ["Q1a"]}
+    step = {"as": "s", "kind": "step", "epic": "e", "title": "Load the van", "needs": ["E1a"]}
+    shed.turn("P1", {"add": [other, step, {"as": "own", "kind": "step", "epic": "E1", "title": "x", "needs": ["E1a"]}]})
+    shed.turn("P1", decide("G1", "left out"))
+    assert shed.doc("room/derived")["gaps"] == [
+        "E1: it serves no aim that is still in the goal, and E2a needs E1a: move what is still needed to another epic",
+    ]
+
+
 # ---- people and who drives ----
 
 
@@ -713,6 +736,65 @@ def test_the_manifest_names_each_document_with_the_version_that_was_read(shed: R
     assert re.fullmatch("[0-9a-f]{32}", write["idempotencyKey"])
     room_stand_in.apply(shed.store, manifest, "u_ben")
     assert "same key" in room_stand_in.apply(shed.store, manifest, "u_ben")
+
+
+def test_a_note_that_is_there_already_is_not_written_twice(shed: Room) -> None:
+    shed.turn("P1", change("F1", note="Two are at the desk"))
+    there = shed.doc("items/F1")["notes"]
+    shed.turn("P1", change("F1", notes=[*there, {"who": "P2", "words": "One is broken"}]))
+    shed.turn("P1", change("F1", note="Two are at the desk"))
+    assert [(note["who"], note["words"]) for note in shed.doc("items/F1")["notes"]] == [
+        ("P1", "Two are at the desk"),
+        ("P2", "One is broken"),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("person", "changes", "says"),
+    [
+        ("P2", yes("Q1b"), 'Q1 is open again: the yes of "Ben" moved from Q1a to Q1b'),
+        ("P2", no("Q1a"), 'Q1 is open again: "Ben" says no to Q1a'),
+        ("P2", {"say": [{"ref": "Q1a", "say": "none"}]}, 'Q1 is open again: the yes of "Ben" was taken back'),
+        ("P2", change("Q1a", cost="A day"), "Q1 is open again: its words changed"),
+        ("P1", decide("Q1", "open"), 'Q1 is open again: "Ana" decided open on Q1'),
+        ("P1", change("Q1a", removed=True), "Q1 is open again: Q1a was removed"),
+        ("P2", no("G1"), 'G1 is proposed again: "Ben" says no to G1'),
+        ("P1", decide("G1", "left out"), 'G1 is left out: "Ana" decided left out on G1'),
+    ],
+)
+def test_a_batch_that_ends_an_agreement_says_so_first(shed: Room, person: str, changes: Json, says: str) -> None:
+    for one in ("P1", "P2"):
+        shed.turn(one, yes("Q1a"))
+    assert shed.turn(person, changes).splitlines()[0] == says
+
+
+def test_an_agreement_that_needs_somebody_new_says_so_first(shed: Room) -> None:
+    shed.turn("P3", {"join": {"as": "new", "name": "Cal"}})
+    for one in ("P1", "P2"):
+        shed.turn(one, yes("Q1a"))
+    printed = shed.turn("P1", change("Q1", owner="P3"))
+    assert printed.startswith("Q1 is open again: whose word it needs has changed\n")
+    assert " again: " not in shed.turn("P3", yes("Q1a"))
+
+
+def test_a_decision_and_the_same_word_of_its_author_are_one_entry(shed: Room) -> None:
+    shed.turn("P1", decide("Q1a") | yes("Q1a"))
+    words = shed.doc("yes/u_ana")
+    assert (words["decided"]["Q1a"]["words"], [*words["said"]]) == ("I decide Q1a", ["G1"])
+    shed.turn("P1", decide("G1", "left out") | no("G1"))
+    assert shed.says("G1") == "left out"
+    for to, say in (("agreed", "no"), ("agreed", "none"), ("left out", "yes")):
+        assert "G1 gets two words of one person" in shed.refused("P1", decide("G1", to) | yes("G1", say=say))
+
+
+def test_a_batch_prints_the_new_gaps_and_counts_the_older(shed: Room) -> None:
+    epic = {"as": "e", "kind": "epic", "title": "The site lends"}
+    printed = shed.turn("P1", {"add": [epic]})
+    assert "New gaps:\n- E1: it serves no aim that is still in the goal\n" in printed
+    assert printed.endswith("Older gaps that still stand: 1. `room check` lists them.\n")
+    printed = shed.turn("P1", {})
+    assert "gaps:" not in printed and "Older gaps that still stand: 2." in printed
+    assert "- G1: no epic or Later item serves this aim\n- E1: it" in shed.run("check", shed.work / shed.read())[1]
 
 
 def test_the_database_refuses_a_yes_of_another_person(shed: Room) -> None:
@@ -999,6 +1081,28 @@ def test_records_bring_what_an_epic_rests_on_with_names_and_doubts(
     }
     assert (items["E1"]["owner"], items["E1"]["state"], items["F2"]["state"]) == ("Ana", "ready", "to find")
     assert items["Q9a"] == {"ref": "Q9a", "kind": "answer", "doubts": ["the room has no such item"]}
+
+
+def test_a_relative_path_starts_where_the_command_was_run_and_not_in_the_plugin(
+    shed: Room, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A pixi task's own folder is the plugin's, and pixi gives the person's in `INIT_CWD`."""
+    plugin, here = shed.work / "plugin", shed.work
+    plugin.mkdir()
+    monkeypatch.chdir(plugin)
+    monkeypatch.setenv("INIT_CWD", str(here))
+    (here / "changes.json").write_text('{"did": "x"}', encoding="utf-8")
+    lists = room_stand_in.read(shed.store, here / "lists")
+    saved = [str(Path(one).relative_to(here)) if one[0] == "/" else one for one in room_stand_in.arguments(lists)]
+    page = shed.run("new", "sub/new")
+    assert page[0] == 0 and f"page: {here}/sub/new/page: " in page[1]
+    assert shed.run("read", "--out", "r90", *saved) == (0, f"{here}/r90 is whole: rev 4, 6 items, 2 people.\n")
+    code, printed = shed.run("batch", "r90", "changes.json", "--whoami", "u_ana.json", "--out", "b90")
+    assert (code, f"manifest: {here}/b90/manifest.json: " in printed) == (0, True)
+    assert [*plugin.iterdir()] == []
+    monkeypatch.delenv("INIT_CWD")
+    monkeypatch.chdir(here)
+    assert shed.run("check", "r90")[0] == 0
 
 
 @pytest.mark.parametrize("arguments", [[], ["E1", "--save", "x"], ["Q1a", "--save", "x", "--link", "y"], ["../E1"]])

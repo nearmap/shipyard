@@ -4,7 +4,8 @@
 The room is an artifact page with a database. This tool never calls the server: it reads replies saved to files and
 writes files for one atomic write. Kinds and fields are in `skills/colab/references/item-form.md`.
 
-Commands (`pixi run --manifest-path "${CLAUDE_PLUGIN_ROOT}/pyproject.toml" room ...`, all paths absolute):
+Commands (`pixi run --manifest-path "${CLAUDE_PLUGIN_ROOT}/pyproject.toml" room ...`; a relative path
+starts at the folder the command is run from):
   room new <out>
       The page's files and its declaration.
   room new <out> --title TITLE --name NAME --whoami FILE
@@ -34,6 +35,7 @@ from copy import deepcopy
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 import json
+import os
 from pathlib import Path
 import re
 import sys
@@ -488,16 +490,26 @@ def gaps(store: Store) -> list[str]:
     carried = {answer for item in work.values() for answer in item.get("rests_on", [])}
     alive = {aim for aim in store.refs("aim") if state(store, aim) != "left out"}
     agreed = {kind: [ref for ref in store.refs(kind) if _is_agreed(store, ref)] for kind in ("aim", "answer")}
-    found = [f"{ref}: no epic or Later item serves this aim" for ref in agreed["aim"] if ref not in served]
+    aims = agreed["aim"] if store.main["goal_agreed"] is not None else []
+    found = [f"{ref}: no epic or Later item serves this aim" for ref in aims if ref not in served]
     for ref in store.refs("epic"):
         if not alive & set(work[ref].get("serves", [])):
-            found.append(f"{ref}: it serves no aim that is still in the goal")
+            found.append(f"{ref}: it serves no aim that is still in the goal{_needed_elsewhere(store, ref)}")
     found += [f"{ref}: nothing rests on this answer" for ref in agreed["answer"] if ref not in carried]
     for ref in store.refs("epic"):
         lost = [answer for answer in work[ref].get("rests_on", []) if answer not in agreed["answer"]]
         if work[ref].get("tracker") and lost:
             found.append(f"{ref}: it is in the tracker and rests on {', '.join(lost)}, not agreed now: /sy:plan {ref}")
     return found
+
+
+def _needed_elsewhere(store: Store, epic: str) -> str:
+    """The steps of other epics that need a step of this one, which would be stuck without it."""
+    own, found = store.parts(epic), []
+    for step in store.refs("step"):
+        needs = [one for one in store.items[step].get("needs", []) if one in own]
+        found += [f"{step} needs {', '.join(needs)}"] if needs and step not in own else []
+    return f", and {'; '.join(found)}: move what is still needed to another epic" if found else ""
 
 
 def why(store: Store, ref: str) -> str:
@@ -675,6 +687,7 @@ class Batch:
         self.spoken: set[str] = set()
         self.touched: set[str] = set()
         self.said_was: Json = {}
+        self.decided: dict[str, str] = {}
 
     def run(self) -> tuple[Store, Json]:
         stages = (self._read_top, self._join, self._room, self._add, self._change, self._reword, self._mark)
@@ -964,6 +977,10 @@ class Batch:
         item[key] = value
 
     def _add_notes(self, name: str, item: Json, notes: object) -> None:
+        there = [(note["who"], note["words"]) for note in item.get("notes") or []]
+        if isinstance(notes, list):
+            known = [one for one in notes if isinstance(one, dict) and (one.get("who"), one.get("words")) in there]
+            notes = [one for one in notes if one not in known]
         form = {"who": PERSON, "words": Type(lambda value, _: _is_words(value))}
         if not isinstance(notes, list) or any(wrong("", one, form, self.new.main) or len(one) > 2 for one in notes):
             self._fault(f'{name}: `note` is text; `notes` is a list such as [{{"who": "P2", "words": "It rains"}}]')
@@ -1114,6 +1131,7 @@ class Batch:
             if doc["said"].get(ref, {}).get("say") == {"agreed": "no", "left out": "yes"}.get(to):
                 self._take("said", ref)
             whole |= {"decided": self.rev} | ({"words": self.rev} if to == "open" else {})
+            self.decided[ref] = to
             doc["decided"][ref] = {"to": to, "for": self._decides_for(ref) if to != "open" else [], **entry}
 
     def _decides_for(self, ref: str) -> list[str]:
@@ -1129,6 +1147,8 @@ class Batch:
             if say not in ("yes", "no", "none") or kind_of(ref) not in ("aim", "answer", "epic"):
                 self._fault(f"{ref}: `say` is yes, no or none, on an aim, an answer or an epic")
                 continue
+            if (self.decided.get(ref), say) in (("agreed", "yes"), ("left out", "no")):
+                continue  # The decision is its author's own word already.
             entry = self._entry(ref, given) if say != "none" else {}
             if not self._speaks_once(ref, on_question=say == "yes") or entry is None:
                 continue
@@ -1198,12 +1218,12 @@ def write_files(out: Path, found: Mapping[str, Json | None], versions: dict[str,
     out.mkdir(parents=True)
     files = []
     for number, (path, data) in enumerate(found.items(), start=1):
-        file = out.resolve() / f"{number:02}.json"
+        file = out / f"{number:02}.json"
         atomic_write(file, json.dumps(data, indent=1) + "\n")
         version = {"ifVersion": versions[path]} if path in versions else {}
         files.append({"op": "set", "path": path, "file_path": str(file)} | version)
     atomic_write(out / "manifest.json", json.dumps({"files": files, "idempotencyKey": key}, indent=1) + "\n")
-    return out.resolve() / "manifest.json"
+    return out / "manifest.json"
 
 
 # ---- what the commands print ----
@@ -1261,10 +1281,14 @@ def sizes(store: Store) -> Iterator[str]:
             yield f"{quoted(person['name'])} owns {', '.join(epics)}, and one or two at a time is usual"
 
 
-def show_gaps(store: Store) -> list[str]:
-    """The gaps, one to a line, or that there are none."""
-    found = [*gaps(store), *sizes(store)]
-    return ["Gaps:", *(f"- {gap}" for gap in found)] if found else ["No gaps."]
+def show_gaps(store: Store, old: Store | None = None) -> list[str]:
+    """The gaps, one to a line; beside an older store only the new ones, and how many it had already."""
+    found, before = [*gaps(store), *sizes(store)], [*gaps(old), *sizes(old)] if old else []
+    new = [gap for gap in found if gap not in before]
+    lines = ["New gaps:" if old else "Gaps:", *(f"- {gap}" for gap in new)] if new else []
+    if stand := len(found) - len(new):
+        lines.append(f"Older gaps that still stand: {stand}. `room check` lists them.")
+    return lines or ["No gaps."]
 
 
 def check(store: Store, on: str) -> tuple[list[str], bool]:
@@ -1307,6 +1331,32 @@ def since(store: Store, person: str, on: str) -> list[str]:
     keys = {person, "driver"} if drives(store, person, store.rev, on) else {person}
     mine = [line(store, ref, entry) for ref, entry in items.items() if keys & {*entry["waits_on"]}]
     return [*lines, f"Waits on {store.name(person)}:" if mine else f"Nothing waits on {store.name(person)}.", *mine]
+
+
+def ended(old: Store, new: Store, me: str) -> list[str]:
+    """Each question and aim that this batch takes its agreement from, with whose word or which change did it."""
+    lines = []
+    for ref in new.refs("aim", "question"):
+        if ref not in old.items or state(old, ref) != "agreed" or (now := state(new, ref)) == "agreed":
+            continue
+        was = next((part for part in old.parts(ref) if state(old, part) == "agreed"), ref)
+        moved = [part for part in new.parts(ref) if part != was and me in yeses(new, part)]
+        mine = new.own().get(me, {}).get("decided", {})
+        made = [on for on, entry in mine.items() if home(on) == ref and entry["rev"] == new.rev]
+        if made:
+            cause = f"{new.name(me)} decided {mine[made[0]]['to']} on {made[0]}"
+        elif new.items[was].get("removed"):
+            cause = f"{was} was removed"
+        elif new.rev in (new.items[was]["words"], new.items[ref]["words"]):
+            cause = "its words changed"
+        elif me in said(new, was, "no"):
+            cause = f"{new.name(me)} says no to {was}"
+        elif me in yeses(old, was) and me not in yeses(new, was):
+            cause = f"the yes of {new.name(me)} " + (f"moved from {was} to {moved[0]}" if moved else "was taken back")
+        else:
+            cause = "whose word it needs has changed"
+        lines.append(f"{ref} is {now if now == 'left out' else now + ' again'}: {cause}")
+    return lines
 
 
 def changed_states(old: Store, new: Store) -> list[str]:
@@ -1455,8 +1505,8 @@ def _new(args: argparse.Namespace) -> int:
     for name in PAGE_FILES:
         atomic_write(args.out / "page" / name, _text(PAGE / name))
     atomic_write(args.out / "declaration.json", json.dumps(DECLARATION, indent=1) + "\n")
-    print(f"page: {args.out.resolve() / 'page'}: publish its {len(PAGE_FILES)} files")
-    print(f"declaration: {args.out.resolve() / 'declaration.json'}: declare it next, whole")
+    print(f"page: {args.out / 'page'}: publish its {len(PAGE_FILES)} files")
+    print(f"declaration: {args.out / 'declaration.json'}: declare it next, whole")
     print("Then, for a new room only, save the reply that gives the person's id, and make the first store:")
     print("room new <another folder> --title TITLE --name NAME --whoami <that file>")
     return 0
@@ -1511,12 +1561,13 @@ def _batch(args: argparse.Namespace) -> int:
         raise Refused(f"{args.changes} is not JSON: {error}") from None
     if not isinstance(changes, dict):
         raise Refused(f"{args.changes} holds no JSON object")
-    new, entry = Batch(old, changes, _whoami(args.whoami), args.read.resolve().parent, today()).run()
+    new, entry = Batch(old, changes, _whoami(args.whoami), args.read.parent, today()).run()
     found = documents(old, new, entry)
     manifest = write_files(args.out, found, old.versions, entry["id"])
+    print("".join(f"{one}\n" for one in ended(old, new, entry["who"])), end="")
     print(f"manifest: {manifest}: {len(found)} documents, one write. Nothing is in the room until it lands")
     print(f"rev {entry['rev']} by {new.name(entry['who'])}: {', '.join(entry['changed']) or 'no item changed'}")
-    print("\n".join([*changed_states(old, new), *show_gaps(new)]))
+    print("\n".join([*changed_states(old, new), *show_gaps(new, old)]))
     return 0
 
 
@@ -1549,6 +1600,11 @@ def _whoami(path: Path) -> str:
     return uid
 
 
+def _path(text: str) -> Path:
+    # A pixi task runs in the plugin's folder, and `INIT_CWD` is the folder that the person was in.
+    return Path(os.environ.get("INIT_CWD") or Path.cwd(), text).resolve()
+
+
 def _reference(text: str) -> str:
     if kind_of(text) is None:
         raise argparse.ArgumentTypeError(f"not a reference: {quoted(text)}")
@@ -1563,30 +1619,30 @@ def _parser() -> argparse.ArgumentParser:
         made = commands.add_parser(name, help=about)
         made.set_defaults(run=run)
         if name not in ("new", "read"):
-            made.add_argument("read", type=Path, help="the folder of a read")
+            made.add_argument("read", type=_path, help="the folder of a read")
         return made
 
     new = command("new", _new, "make the page's files, or with --whoami an empty first store")
-    new.add_argument("out", type=Path)
+    new.add_argument("out", type=_path)
     new.add_argument("--title")
     new.add_argument("--name", help="the person who opens the room, and drives it")
-    new.add_argument("--whoami", type=Path, metavar="FILE")
+    new.add_argument("--whoami", type=_path, metavar="FILE")
     read = command("read", _read, "copy one read into a new folder, once it is whole")
-    read.add_argument("--out", type=Path, required=True, metavar="WORK/rN")
-    read.add_argument("--room", type=Path, nargs="+", required=True, metavar="FILE")
-    read.add_argument("--items", type=Path, nargs="*", default=[], metavar="FILE")
-    read.add_argument("--yes", type=Path, nargs="*", default=[], metavar="FILE")
-    read.add_argument("--log", type=Path, nargs="*", metavar="FILE")
+    read.add_argument("--out", type=_path, required=True, metavar="WORK/rN")
+    read.add_argument("--room", type=_path, nargs="+", required=True, metavar="FILE")
+    read.add_argument("--items", type=_path, nargs="*", default=[], metavar="FILE")
+    read.add_argument("--yes", type=_path, nargs="*", default=[], metavar="FILE")
+    read.add_argument("--log", type=_path, nargs="*", metavar="FILE")
     command("check", _check, "states, turns, problems and gaps")
     news = command("since", _since, "what changed since a person's last batch")
     news.add_argument("--for", dest="person", required=True, metavar="P2")
     batch = command("batch", _batch, "make the documents of one write")
-    batch.add_argument("changes", type=Path)
-    batch.add_argument("--whoami", type=Path, required=True, metavar="FILE")
-    batch.add_argument("--out", type=Path, required=True)
+    batch.add_argument("changes", type=_path)
+    batch.add_argument("--whoami", type=_path, required=True, metavar="FILE")
+    batch.add_argument("--out", type=_path, required=True)
     items = command("records", _records, "print items for a plan, and save an epic's answers")
     items.add_argument("refs", nargs="+", type=_reference, metavar="REF")
-    items.add_argument("--save", type=Path, metavar="FILE")
+    items.add_argument("--save", type=_path, metavar="FILE")
     items.add_argument("--link", metavar="URL")
     return parser
 

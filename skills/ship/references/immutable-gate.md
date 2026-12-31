@@ -177,12 +177,6 @@ A plain focused delta runs `sy:gate` at `REVIEW_DELTA_EFFORT` when non-null, rec
 
 ### Promote
 
-When the first two **Done** items hold, post the PR record: `pr_comment` with the `record` that `record_check {"record": {"kind": "pr"}}` lists. `body`: what was reviewed and what stays open. `agent_detail`: this block, then any substitution a round's `verdict` names. On a public repository, § Review threads' `PUBLIC` rule binds all of it.
-
-```text
-REVIEW_BASE_SHA: <sha>
-REVIEW_MODEL_REQUESTED: <model>
-REVIEW_EFFORT: <effort>
-```
+When the first two **Done** items hold, post the PR record: `pr_comment` with the `record` that `record_check {"record": {"kind": "pr"}}` lists. `body`: what was reviewed and what stays open. `agent_detail`: the review's base SHA, model and effort, then any substitution a round's `verdict` names. On a public repository, § Review threads' `PUBLIC` rule binds all of it. Save its `url` as state's `pr_record`.
 
 Then promote through `/sy:pr`, then `set-status` the Task to `in-review` directly: the parent already ran the `tracker` skill's preamble, and this is your only tracker write. Request no review at promotion and wait for none a ruleset triggers then; `${CLAUDE_PLUGIN_ROOT}/skills/ship/references/merge-accounting.md` § Revalidate step 2 reconciles what that leaves.

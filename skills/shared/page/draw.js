@@ -239,10 +239,12 @@ function fitAround(id) {
 }
 
 const SIGN = 46; // the room of a sign, above or below the nodes
-const heads = () => Object.keys(positions).filter(id => id.startsWith('column-')), inColumn = head => Object.keys(positions).filter(id => positions[id].x === positions[head].x);
+const isHead = id => id.startsWith('column-'), heads = () => Object.keys(positions).filter(isHead);
+const higher = (a, b) => positions[a].y - positions[b].y; // the keys of an object are in no order: those like numbers come first
+const inColumn = head => Object.keys(positions).filter(id => positions[id].x === positions[head].x).sort(higher);
 
 /* As `fit` for a graph with `whole`: as many columns as can be read, with as many of the nodes as they can hold and always
-   the first one. Without nodes it shows what stands round the open one, or else the first columns. */
+   the first one, or for a heading the highest below it. Without nodes it shows what stands round the open one, or else the first columns. */
 function fitWhole(ids = positions[S.open] ? [S.open, ...graph.expanded] : inColumn(heads()[0]), glide = false) {
   const { clientWidth: width, clientHeight: height } = viewport(), cols = heads(), runs = cols.flatMap((_, i) => cols.slice(i).map((_, j) => cols.slice(i, i + j + 1)));
   const across = run => (width - 2 * PAD) / (positions[run.at(-1)].x + positions[run.at(-1)].w - positions[run[0]].x), has = (run, id) => run.some(head => positions[id]?.x === positions[head].x);
@@ -250,28 +252,34 @@ function fitWhole(ids = positions[S.open] ? [S.open, ...graph.expanded] : inColu
   const run = holding.reduce((a, b) => worth(b) > worth(a) ? b : a);
   const all = run.length === cols.length, { top, bottom, left, right } = frame(run.flatMap(inColumn)), near = frame(ids), tall = (room, box = { top, bottom }) => (height - room.top - room.bottom) / (box.bottom - box.top);
   const rooms = [...all ? [{ top: PAD, bottom: PAD }] : [], { top: SIGN, bottom: PAD }, { top: SIGN, bottom: SIGN }], room = rooms.find(one => tall(one) >= smallest()) || rooms.at(-1);
-  const k = Math.min(all ? 1.1 : 1.25, across(run), Math.max(smallest(), tall(room))), middle = tall(room, near) >= k ? (near.top + near.bottom) / 2 : positions[ids[0]].y + positions[ids[0]].h / 2;
+  const k = Math.min(all ? 1.1 : 1.25, across(run), Math.max(smallest(), tall(room)));
+  const first = positions[[ids[0], ...run.flatMap(inColumn).sort(higher)].find(id => !isHead(id))];
+  const middle = tall(room, near) >= k ? (near.top + near.bottom) / 2 : first.y + Math.min(first.h, (height - room.top - room.bottom) / k) / 2; // of one that is too high, the top is seen
   const y = (height + room.top - room.bottom) / 2 - (tall(room) >= k ? (top + bottom) / 2 : middle) * k;
   camera = { k, x: (width - (left + right) * k) / 2, y: tall(room) >= k ? y : Math.min(room.top - top * k, Math.max(height - room.bottom - bottom * k, y)) };
   moveCamera(glide, room);
 }
 
 let fitted; // the room that the last fit left for the signs, until the reader moves the drawing
-/* What is further on at each side, by the names of its columns. After a fit a node that would be cut is not shown; after a drag it is. */
+/* What is further on at each side, by the names of its columns. After a fit a node that would be cut is not shown, but for one that is too high
+   to be seen whole, and for all of them when no task is seen whole. After a drag each one is shown. */
 function showSides(room) {
   fitted = room;
-  const { clientWidth: width, clientHeight: height } = viewport(), { x, y, k } = camera, sides = { left: [], right: [], above: [], below: [] };
-  for (const element of world().querySelectorAll('.node')) {
-    const { id } = element.dataset, p = positions[id];
-    const side = p.x * k + x < -1 ? 'left' : (p.x + p.w) * k + x > width + 1 ? 'right' : p.y * k + y < (room?.top ?? 0) - 1 ? 'above' : (p.y + p.h) * k + y > height - (room?.bottom ?? 0) + 1 ? 'below' : null;
-    if (side && !id.startsWith('column-')) sides[side].push(id);
-    element.classList.toggle('cut', !!side && !!room);
-  }
+  const { clientWidth: width, clientHeight: height } = viewport(), { x, y, k } = camera, { top, bottom } = room || { top: 0, bottom: 0 }, sides = { left: [], right: [], above: [], below: [] };
+  const found = [...world().querySelectorAll('.node')].map(element => {
+    const { id, open } = element.dataset, p = positions[id];
+    const side = p.x * k + x < -1 ? 'left' : (p.x + p.w) * k + x > width + 1 ? 'right' : p.y * k + y < top - 1 ? 'above' : (p.y + p.h) * k + y > height - bottom + 1 ? 'below' : null;
+    if (side && !isHead(id)) sides[side].push(id);
+    return { element, side, task: !!open, high: (side === 'above' || side === 'below') && p.h * k > height - top - bottom };
+  }), whole = found.find(one => one.task && !one.side);
+  for (const { element, side, high } of found) element.classList.toggle('cut', !!(room && whole && side && !high));
   const names = side => heads().filter(head => sides[side].some(id => positions[id].x === positions[head].x)).map(head => graph.nodes.find(n => n.id === head).body);
   const named = found => found.length > 2 ? `${found[0]} to ${found.at(-1)}` : listed(found);
   const sign = (side, text) => sides[side].length > 0 && html`<button class="button ${side}" data-further="${side}">${text}</button>`;
   const box = viewport().querySelector('.signs') || viewport().appendChild(Object.assign(document.createElement('div'), { className: 'signs' }));
+  const pressed = box.contains(document.activeElement) && document.activeElement.dataset.further;
   put(box, html`${sign('left', `← More: ${named(names('left'))}`)}${sign('above', '↑ More above')}${sign('right', `More: ${named(names('right'))} →`)}${sign('below', '↓ More below')}`);
+  if (pressed) (box.querySelector(`[data-further="${pressed}"]`) || whole?.element || world().querySelector('[data-open]'))?.focus({ preventScroll: true }); // that sign can be gone
   cut = Object.values(sides).some(found => found.length);
   put($('view').querySelector('.legend'), legend());
 }
@@ -424,7 +432,7 @@ function close() {
   const id = S.open;
   S.open = S.expanded = null;
   draw([S.opener, `#view [data-open="${id}"],#view [data-go="${id}"]`, `#view [data-open="${page.parent(id)}"]`, '#tabs [aria-current=true]']);
-  if (positions) fit(undefined, true);
+  if (positions) fit(graph.whole && positions[id] ? [id] : undefined, true);
 }
 
 const named = text => [...page.items().keys()].find(key => key.toLowerCase() === text?.toLowerCase());
@@ -513,8 +521,9 @@ addEventListener('hashchange', () => { if (shown) followAddress(); });
 let resizing, width = innerWidth;
 addEventListener('resize', () => {
   clearTimeout(resizing);
-  if (!shown || width === innerWidth) return; // a phone's address bar changes only the height
-  resizing = setTimeout(() => { width = innerWidth; shown = 'resized'; draw(); if (S.open) reveal(S.open); }, 120);
+  const refits = () => positions && graph.whole; // it shows the open one by itself
+  if (!shown || width === innerWidth && !refits()) return; // a phone's address bar changes only the height
+  resizing = setTimeout(() => { width = innerWidth; shown = 'resized'; draw(); if (S.open && !refits()) reveal(S.open); }, 120);
 });
 
 /* ---- notices ---- */

@@ -77,8 +77,9 @@ PLAN_HUMAN = "# Execution Plan v2\nSupersedes: v1\n\nTL;DR: smoke-test plan comm
 A v2 with `Supersedes:` on the line directly under the heading, no blank line between them, because plans
 posted in that form are on real boards and `plan_file` must go on reading them. What that buys is narrow
 enough to be worth stating rather than overclaiming: a `version` of 2 read back proves the heading's
-version number parses off this shape after a real store and read. It proves nothing about the human half's own round trip — `plan_file` materialises the agent-facing
-half alone, so no assertion on this path can reach the `Supersedes:` line at all."""
+version number parses off this shape after a real store and read. It proves nothing about the human
+half's own round trip — `plan_file` materialises the agent-facing half alone, so no assertion on this path
+can reach the `Supersedes:` line at all."""
 
 PLAN_AGENT_HALF = (
     "## For /sy:ship\n\n"

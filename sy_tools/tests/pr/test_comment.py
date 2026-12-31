@@ -218,6 +218,22 @@ def test_only_an_answer_that_proves_it_says_that_nothing_was_posted(gh, monkeypa
     assert ("may already be posted" in str(raised.value)) is not refused, raised.value
 
 
+@pytest.mark.parametrize("host_says", ["to the read", "to the post"])
+def test_a_gh_that_printed_a_byte_that_is_no_text_is_an_error_and_no_refusal(gh, monkeypatch, host_says):
+    answer = comment.subprocess.run
+
+    def garbled(args, **kwargs):
+        if ("POST" in args) is (host_says == "to the post"):
+            b"\xff".decode()
+        return answer(args, **kwargs)
+
+    monkeypatch.setattr(comment.subprocess, "run", garbled)
+    with pytest.raises(comment.CommentError, match="not UTF-8 text") as raised:
+        comment.post(PR, "x", SESSION)
+    assert raised.value.refused is False
+    assert ("may already be posted" in str(raised.value)) is (host_says == "to the post"), raised.value
+
+
 def test_a_credential_before_the_host_is_refused_and_not_repeated(gh):
     with pytest.raises(comment.CommentError, match="not a pull request URL") as raised:
         comment.post("https://ana:abc123@git.example.test/acme/widgets/pull/42", "x", SESSION)

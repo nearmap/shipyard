@@ -169,6 +169,8 @@ def _gh(host: str, endpoint: str, payload: dict[str, str] | None, *options: str)
         )
     except FileNotFoundError:
         raise CommentError("gh is not installed or not on PATH; install the code host's CLI", refused=True) from None
+    except UnicodeDecodeError:
+        raise CommentError(f"gh api {endpoint} ran, but what it printed is not UTF-8 text") from None
     except subprocess.TimeoutExpired:
         raise CommentError(f"gh api {endpoint} did not finish within {TIMEOUT_SECONDS}s and was killed") from None
     if proc.returncode != 0:

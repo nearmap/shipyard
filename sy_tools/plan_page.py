@@ -50,7 +50,8 @@ also start when all that it needs is done but the stack layer directly below it,
 needs nothing that is not done.
 - A task that can start has next or person. A task in review has pr or person.
 - A task has no next when it is held, done, not cut yet, or in backlog and cannot start.
-- ready-to-spec to in-review is active. Over N active tasks, those not yet in progress go back to backlog.
+- ready-to-spec to in-review is active. Over N active tasks, those not yet in progress go back to backlog,
+  held until another is done.
 """
 
 from __future__ import annotations
@@ -58,6 +59,7 @@ from __future__ import annotations
 import argparse
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
+import io
 from itertools import combinations, pairwise
 import json
 from pathlib import Path
@@ -73,10 +75,11 @@ from .plain_text import plain_line
 PAGE = Path(__file__).resolve().parents[1] / "skills" / "plan" / "page"
 DONE, NOT_CUT, IN_REVIEW, BACKLOG = "done", "not cut yet", "in-review", "backlog"
 NOT_BEGUN = ("ready-to-spec", "ready")
-ACTIVE = (*NOT_BEGUN, "in-progress", "ready or in progress", IN_REVIEW)
+BEGUN = ("in-progress", "ready or in progress", IN_REVIEW)
+ACTIVE = (*NOT_BEGUN, *BEGUN)
 STATES = (BACKLOG, *ACTIVE, DONE, NOT_CUT)
 KINDS = ("task", "bug", "spike", "report")
-NEW = re.compile(r"(?<![\w-])new-[0-9]+(?![\w-])", re.IGNORECASE)
+NEW = re.compile(r"(?<![\w-])new-[0-9]+(?![\w-])")
 NO_POST = "This is a draft of the plan, for the go-ahead. Do not post it."
 
 Json = dict[str, Any]
@@ -263,20 +266,21 @@ class Plan:
         """What the task waits for now, each once."""
         return [one for one in dict.fromkeys(task.needs) if one not in self.known or self.known[one].state != DONE]
 
+    def layer_below(self, task: Work) -> Work | None:
+        """The stack layer directly below, when that is all the task still needs."""
+        blockers = self.open_blockers(task)
+        return self.own.get(blockers[0]) if len(blockers) == 1 and (blockers[0], task.id) in self._layers else None
+
     def startable(self, task: Work) -> bool:
         """Whether nothing but a command or a person is missing for the task to start."""
         if task.state not in (BACKLOG, *NOT_BEGUN) or task.held:
             return False
-        blockers = self.open_blockers(task)
-        if len(blockers) != 1:
-            return not blockers
-        below = self.own.get(blockers[0])
-        return (
-            below is not None
-            and (below.id, task.id) in self._layers
-            and not below.held
-            and not self.open_blockers(below)
-        )
+        below = self.layer_below(task)
+        return not self.open_blockers(below or task) and not (below and below.held)
+
+    def builds_on(self, task: Work) -> bool:
+        """Whether the task goes on, or can start, although the layer below it is not done."""
+        return self.layer_below(task) is not None and (task.state in BEGUN or self.startable(task))
 
     def both_open(self, one: str, other: str) -> bool:
         """Whether both ids are tasks that are not done: once either is, no blocker has to join them."""
@@ -396,7 +400,10 @@ def _cap(plan: Plan, most: int) -> Iterator[str]:
     can_wait = [task.id for task in plan.tasks if task.state in NOT_BEGUN]
     if over > 0 and can_wait:
         many = min(over, len(can_wait))
-        yield f"{over + most} tasks are active and the cap is {most}: put {many} of {_named(can_wait)} back in backlog"
+        yield (
+            f"{over + most} tasks are active and the cap is {most}: put {many} of {_named(can_wait)} back in backlog,"
+            " held until another is done"
+        )
 
 
 def _next_steps(plan: Plan) -> Iterator[str]:
@@ -446,12 +453,13 @@ def checkpoint(data: Json) -> str:
     plan, page = Plan(data), data.get("page")
     undone = [task for task in plan.tasks if task.state != DONE]
     now = [task for task in undone if task.state in ACTIVE or plan.startable(task)]
+    open_together = [[one for one in group if plan.own[one].state != DONE] for group in plan.together]
     order = [
         *_chain("Critical path", " → ", plan.critical),
         *(line for stack in plan.stacks for line in _chain("Stack", " → ", stack)),
-        *(line for group in plan.together for line in _chain("At the same time", ", ", group)),
+        *(line for group in open_together if len(group) > 1 for line in _chain("At the same time", ", ", group)),
     ]
-    phases = [f"- {plain_line(one['title'])}: {plain_line(one['state'])}" for one in data.get("phases", [])]
+    phases = [f"- {_opening(one['title'])}: {plain_line(one['state'])}" for one in data.get("phases", [])]
     parts = [f"# Current plan (checkpoint {data['checkpoint']}, {data['date']})"]
     if page:
         parts.append(page_line(page))
@@ -462,7 +470,7 @@ def checkpoint(data: Json) -> str:
         if answers := [f"{plain_line(one['ref'])} {plain_line(one['title'])}" for one in room.get("answers", [])]:
             parts.append(f"It rests on: {'; '.join(answers)}")
     for title, lines in (
-        ("What changed", [f"- {plain_line(one)}" for one in data.get("changed", [])]),
+        ("What changed", [f"- {_opening(one)}" for one in data.get("changed", [])]),
         ("Active, or can start now", [_lines(plan, task) for task in now] or ["No task is active."]),
         ("Queue", [_lines(plan, task) for task in undone if task not in now]),
         ("Work of other epics", [_elsewhere(one) for one in plan.outside]),
@@ -472,6 +480,12 @@ def checkpoint(data: Json) -> str:
         if lines:
             parts += [f"## {title}", "\n".join(lines)]
     return "\n\n".join(parts) + "\n"
+
+
+def _opening(text: str) -> str:
+    """A text that stands first in a list's line, where a mark such as `>` or `1.` would open a block and be lost."""
+    marks = r"^(\d{1,9}(?=[.)](?: |$))|(?=(?:#{1,6}|[-+*])(?: |$)|>|\[[^]]*\]:|\[[ xX]\] ))"
+    return re.sub(marks, r"\1\\", plain_line(text))
 
 
 def _chain(title: str, between: str, ids: list[str]) -> list[str]:
@@ -489,7 +503,7 @@ def _lines(plan: Plan, task: Work) -> str:
     safe = command == task.next and "`" not in command
     said = {
         "State": task.state,
-        "Waits for": _named(plan.open_blockers(task)),
+        "Builds on" if plan.builds_on(task) else "Waits for": _named(plan.open_blockers(task)),
         "Held until": plain_line(task.held),
         "Question": plain_line(task.question),
         "Next": f"`{command}`" if command and safe else command,
@@ -551,8 +565,8 @@ def _make(args: argparse.Namespace) -> int:
     _write(args.out / "page", files)
     print(f"page: {args.out / 'page'}: publish {', '.join(files)} in one call over {page['url']}")
     print("  base_version: the version that was read first")
-    print("  shared_live: by what `get_artifact` gave as `read`. `owner`: leave it out. `users` or `org`: that value.")
-    print("  `public`: that value, and `artifact_title` with the page's title")
+    print("  shared_live: what `get_artifact` gave as `read`; leave it out when that is `owner`")
+    print("  artifact_title: the page's title, only when `read` is `public`")
     return 0
 
 
@@ -583,6 +597,8 @@ def _parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     """CLI entry point; see the module docstring for the commands and exit codes."""
+    if isinstance(sys.stdout, io.TextIOWrapper):
+        sys.stdout.reconfigure(errors="backslashreplace")  # a console of one language cannot print every name
     args = _parser().parse_args(argv)
     try:
         return args.run(args)

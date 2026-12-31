@@ -614,7 +614,7 @@ async def test_a_record_over_the_adapters_limit_is_refused_and_one_at_it_still_w
     assert checked["valid"] is (overflow == 0) and result.is_error is (overflow == 1), _text(result)
     if overflow:
         assert posts == [] and f"{length} characters and the limit is {length - 1}" in _text(result)
-        assert _text(result).endswith("Shorten `human` or a field."), _text(result)
+        assert _text(result).endswith("Shorten `human`, `agent_detail` or a field."), _text(result)
     else:
         ((issue, body),) = posts
         assert (issue, len(body)) == ("PROJ-1", length)

@@ -17,8 +17,9 @@ import yaml
 
 from sy_tools import gate_stop, run_state, server, ship_events
 from sy_tools.state_lock import locked
+from sy_tools.tests.tracker.test_mixed_versions import RELEASE, release
 
-SEED = {
+SEED: dict[str, Any] = {
     "phase_active": "GATE",
     "gate_rounds_total": 0,
     "gate_round_log": [],
@@ -556,7 +557,7 @@ def _finished(*rounds: dict[str, Any]) -> dict[str, Any]:
 
 
 def test_a_ruling_word_outside_the_list_is_kept_and_counts_for_nothing(state):
-    """Holds today's behaviour, also where it is wrong: no label names the word."""
+    """The round lands and each call names the word in a label."""
     p = str(state)
     unknown = [server.ship_gate_round(p, entry=_round(_finding("k", "fix-later")))["illegal"]]
     unknown.append(server.ship_gate_round(p, findings=[_finding("late", "fix-later")])["illegal"])
@@ -564,35 +565,36 @@ def test_a_ruling_word_outside_the_list_is_kept_and_counts_for_nothing(state):
     held = yaml.safe_load(state.read_text())["gate_round_log"][0]["findings"]
     assert [f["disposition"] for f in held] == ["fix-later", "fix-later"]
     assert out["budget"]["used"] == 0 and out["prior_accepts"] == {} and not out["next_pass_terminal"], out
-    assert unknown == [[], []]
+    named = "disposition 'fix-later' not in ['accepted', 'deferred', 'escalated', 'rejected']"
+    assert unknown == [[f"SHIP-S10 finding k {named}"], [f"SHIP-S10 finding late {named}"]]
 
 
 def test_what_a_ruling_written_accept_does_to_the_budget_and_recurrences():
-    """Holds today's behaviour, which is wrong: a worker that writes `accept` spends no budget and has no recurrence."""
+    """`accept`, the word reviewers are told to write, counts as `accepted` does."""
     three = _finished(*[_round(_finding("k", "accept"))] * 3)
     derived = ship_events.derive(three, cap=3)
-    assert [r["findings"][0]["disposition"] for r in three["gate_round_log"]] == ["accept"] * 3
-    assert derived["budget"] == {"used": 0, "cap": 3, "left": 3, "base": 0}
-    assert derived["prior_accepts"] == {} and derived["breaking_recurrences"] == []
+    assert [r["findings"][0]["disposition"] for r in three["gate_round_log"]] == ["accepted"] * 3
+    assert derived["budget"] == {"used": 3, "cap": 3, "left": 0, "base": 0}
+    assert derived["prior_accepts"] == {"k": 3} and derived["breaking_recurrences"] == ["k"]
     low = _round(_finding("low", "accept", impact="non-breaking"))
-    assert ship_events.derive(_finished(low), cap=3)["next_pass_terminal"] is False
+    assert ship_events.derive(_finished(low), cap=3)["next_pass_terminal"] is True
     third = _finished(low, low, low)["gate_round_log"][-1]["findings"][0]
-    assert (third["disposition"], third.get("reason")) == ("accept", None)
+    assert (third["disposition"], third.get("reason")) == ("deferred", "recurrence")
 
 
 @pytest.mark.parametrize("named", [{"finding": "T1"}, {"issue": "the lock is never freed"}], ids=["finding", "issue"])
 def test_a_late_call_sent_twice_whose_rows_say_which_finding_they_are(state, named):
-    """Holds today's behaviour, which is wrong: the repeat stands in the log a second time."""
+    """The repeat changes nothing."""
     p = str(state)
     server.ship_gate_round(p, entry=_round(_finding("a")))
     late = [{**_finding("late"), **named}, {**_finding("late", "rejected"), **named}]
     server.ship_gate_round(p, findings=late)
     server.ship_gate_round(p, findings=late)
-    assert yaml.safe_load(state.read_text())["gate_round_log"][0]["findings"] == [_finding("a"), *late, *late]
+    assert yaml.safe_load(state.read_text())["gate_round_log"][0]["findings"] == [_finding("a"), *late]
 
 
 def test_two_late_calls_with_equal_rows_that_name_no_finding_both_stand(state):
-    """Holds today's behaviour: labels alone cannot tell a repeat from a second thread with the same cause."""
+    """Labels alone cannot tell a repeat from a second thread with the same cause."""
     p = str(state)
     server.ship_gate_round(p, entry=_round(_finding("a")))
     server.ship_gate_round(p, findings=[_finding("late")])
@@ -602,15 +604,244 @@ def test_two_late_calls_with_equal_rows_that_name_no_finding_both_stand(state):
 
 
 def test_an_escalation_without_a_ruling_in_a_finished_round():
-    """Holds today's behaviour, which is wrong: a breaking finding that waits for the owner counts for nothing."""
+    """A breaking finding that waits for the owner keeps the review open, as an accepted one does."""
     waiting = {**_finding("k"), "disposition": None, "escalate": "owner-choice"}
     low = _finding("low", "deferred", impact="non-breaking")
     run = _finished(_round(waiting, low))
     derived = ship_events.derive(run, cap=3)
-    assert run["gate_round_log"][0]["findings"][0] == waiting
-    assert derived["budget"]["used"] == 0
-    assert derived["next_pass_terminal"] is True
+    assert run["gate_round_log"][0]["findings"][0] == {**waiting, "disposition": "escalated"}
+    assert derived["budget"]["used"] == 1
+    assert derived["next_pass_terminal"] is False
+    assert derived["prior_accepts"] == {"k": 1, "low": 1}
+
+
+@pytest.mark.parametrize(
+    ("sent", "held"),
+    [
+        ("accept", "accepted"),
+        ("accepted", "accepted"),
+        ("reject", "rejected"),
+        ("rejected", "rejected"),
+        ("defer", "deferred"),
+        ("deferred", "deferred"),
+        ("escalated", "escalated"),
+    ],
+)
+def test_the_log_holds_one_word_for_each_ruling_from_an_entry_and_from_a_late_call(state, sent, held):
+    p = str(state)
+    assert server.ship_gate_round(p, entry=_round(_finding("a", sent)))["illegal"] == []
+    assert server.ship_gate_round(p, findings=[_finding("late", sent)])["illegal"] == []
+    rows = yaml.safe_load(state.read_text())["gate_round_log"][0]["findings"]
+    assert rows == [_finding("a", held), _finding("late", held)]
+
+
+@pytest.mark.parametrize("escalate", [{}, {"escalate": None}, {"escalate": "none"}], ids=["left-out", "null", "none"])
+def test_a_finding_nobody_ruled_on_or_escalated_is_named(escalate):
+    unruled = {**_finding("k"), "disposition": None, **escalate}
+    run = ship_events.record_round(SEED, _round(unruled), None, None)
+    assert run["gate_round_log"][0]["findings"] == [unruled]
+    assert [label.split(" not in")[0] for label in run["transition_log"][0]["illegal"]] == [
+        "SHIP-S10 finding k disposition None"
+    ]
+
+
+def test_an_escalated_key_recurs_and_leaves_the_deferred_list_only_when_it_is_breaking():
+    waiting = {**_finding("k"), "disposition": None, "escalate": "plan-contract"}
+    mild = {**waiting, "impact": "non-breaking"}
+    assert ship_events.derive(_finished(*[_round(waiting)] * 2, _round(K)), 5)["prior_accepts"] == {"k": 3}
+    twice = _finished(*[_round(waiting)] * 2)
+    again = twice | ship_events.record_round(twice, _round(_finding("k", "rejected")), None, None)
+    assert ship_events.derive(again, 5)["breaking_recurrences"] == ["k"], "two rounds left it with the owner"
+    capped = _finished(_round(K), _round(K), _round(K))
+    assert ship_events.derive(capped, 5)["recurrence_deferred"] == ["k"]
+    back = capped | ship_events.record_round(capped, _round(waiting), None, None)
+    assert ship_events.derive(back, 5)["recurrence_deferred"] == [], "a breaking one is no longer the capped one"
+    derived = ship_events.derive(_finished(_round(mild, _finding("low", "deferred", impact="non-breaking"))), 5)
+    assert derived["budget"]["used"] == 0 and derived["next_pass_terminal"], "a non-breaking one holds nothing up"
     assert derived["prior_accepts"] == {"low": 1}
+
+
+def test_a_breaking_finding_the_round_deferred_spends_no_budget_and_still_counts_for_recurrence():
+    derived = ship_events.derive(_finished(_round(_finding("k", "defer"))), 5)
+    assert derived["budget"]["used"] == 0 and derived["prior_accepts"] == {"k": 1}
+    assert derived["next_pass_terminal"] is False
+
+
+STORED_ACCEPT = {**_round(_finding("k", "accept")), "terminal_pass": False}
+"""A round as release 1.64.0 stores it when its worker wrote `accept`."""
+
+
+def test_accept_in_rounds_an_older_build_stored_counts_once_each_and_is_not_rewritten():
+    log = [{**STORED_ACCEPT, "round": n, "human_thread_fix": False} for n in (1, 2)]
+    run: dict[str, Any] = {**SEED, "gate_rounds_total": 3, "gate_round_log": [*log, {**STORED_ACCEPT, "round": 3}]}
+    derived = ship_events.derive(run, cap=3)
+    assert derived["budget"]["used"] == 3 and derived["breaking_recurrences"] == ["k"], derived
+    for word in ("accept", "accepted"):
+        assert ship_events.record_round(run, _round(_finding("k", word)), None, None) == {}, "the open round, re-sent"
+    run |= ship_events.finish_round(run, False, ["gate-finding"])
+    run |= ship_events.record_round(run, _round(_finding("new")), None, None)
+    assert run["gate_round_log"][:2] == log, "a finished round stays as it was stored"
+    assert ship_events.derive(run, cap=5)["budget"]["used"] == 4
+
+
+def test_an_open_round_an_older_build_capped_for_one_word_only_is_known_again():
+    """1.64.0 capped the key ruled `accepted`, and not the one ruled `accept`, in one round."""
+    nb = {key: _finding(key, word, impact="non-breaking") for key, word in (("a", "accepted"), ("b", "accept"))}
+    run = _twice_accepted(nb["a"], nb["b"])
+    capped = {**nb["a"], "disposition": "deferred", "reason": "recurrence"}
+    run["gate_round_log"].append({**_round(capped, nb["b"]), "terminal_pass": False, "round": 3})
+    run["gate_rounds_total"] = 3
+    assert ship_events.record_round(run, _round(nb["a"], nb["b"]), None, None) == {}
+
+
+def test_a_ruling_that_is_no_word_in_a_hand_written_log_does_not_stop_a_read():
+    log = [{"round": 1, "human_thread_fix": False, "findings": [{**_finding("k"), "disposition": ["accepted"]}]}]
+    assert ship_events.derive({"gate_round_log": log}, 5)["budget"]["used"] == 0
+
+
+@pytest.mark.parametrize(
+    ("issue", "held"),
+    [
+        ("The lock\r\n  is never\tfreed.\n", "The lock is never freed."),
+        ("x" * 300, "x" * 300),
+        ("x" * 301, "x" * 299 + "…"),
+        ("x" * 298 + " yy zz", "x" * 298 + "…"),
+    ],
+    ids=["lines", "fits", "cut", "cut-at-a-space"],
+)
+def test_the_log_holds_one_line_of_an_issue_and_knows_the_whole_one_again(state, issue, held):
+    p = str(state)
+    a, late = ({**_finding(key), "finding": f"{key} = S1", "issue": issue} for key in ("a", "late"))
+    server.ship_gate_round(p, entry=_round(a))
+    server.ship_gate_round(p, findings=[late])
+    log = yaml.safe_load(state.read_text())["gate_round_log"]
+    assert log[0]["findings"] == [{**a, "issue": held}, {**late, "issue": held}]
+    server.ship_gate_round(p, entry=_round(a))
+    server.ship_gate_round(p, findings=[late])
+    server.ship_gate_round(p, entry=_round({**a, "issue": held}))
+    assert yaml.safe_load(state.read_text())["gate_round_log"] == log, "sent whole or as stored, it is the same round"
+
+
+def test_an_open_round_an_older_build_stored_with_whole_issues_is_known_again():
+    whole = {**_finding("a"), "issue": "first line\n" + "x" * 400}
+    log = [{**_round(whole), "terminal_pass": False, "round": 1}]
+    run = {**SEED, "gate_rounds_total": 1, "gate_round_log": log}
+    assert ship_events.record_round(run, _round(whole), None, None) == {}
+
+
+def test_only_a_whole_late_call_that_names_its_findings_is_a_repeat():
+    t1, t2, t3 = ({**_finding("late", impact="non-breaking"), "finding": f"T{n}"} for n in (1, 2, 3))
+    run = {**SEED, **ship_events.record_round(SEED, _round(t3), None, None)}
+
+    def added(*rows: dict[str, Any]) -> list[str]:
+        nonlocal run
+        before = len(run["gate_round_log"][-1]["findings"])
+        run |= ship_events.add_findings(run, list(rows))
+        return [f.get("finding", "-") for f in run["gate_round_log"][-1]["findings"][before:]]
+
+    assert added(t1, t2) == ["T1", "T2"]
+    assert added(t3) == ["T3"], "the entry brought an equal row, and no late call did"
+    assert added(t1, t2) == [], "also when another call came between"
+    assert added(t2) == ["T2"], "a part of a call is no repeat of it"
+    assert added(t2, t1) == ["T2", "T1"]
+    unnamed = _finding("late")
+    assert added(t1, unnamed) == ["T1", "-"] and added(t1, unnamed) == ["T1", "-"], "one row names no finding"
+    assert added() == []
+    run |= ship_events.finish_round(run, False, ["gate-finding"])
+    assert added(t1, t2) == ["T1", "T2"], "a finished round takes no repeat"
+    assert run["transition_log"][-1]["illegal"] == ["SHIP-S08 findings added to round 1 after it finished"]
+
+
+def test_a_repeated_late_call_whose_rows_were_deferred_for_recurrence_changes_nothing():
+    run = _twice_accepted(K)
+    run |= ship_events.record_round(run, _round(_finding("a")), None, None)
+    late = {**K, "finding": "T1"}
+    run |= ship_events.add_findings(run, [late])
+    assert run["gate_round_log"][-1]["findings"][-1] == {**late, "disposition": "deferred", "reason": "recurrence"}
+    assert ship_events.add_findings(run, [late]) == {}
+
+
+ROUNDS = Path(__file__).parent / "fixtures" / "ship_state" / "rounds-for-1.64.0.yaml"
+RELEASE_RUN = """
+import json, sys
+from pathlib import Path
+from sy_tools import ship_events
+
+assert Path(ship_events.__file__).is_relative_to(Path.cwd()), ship_events.__file__
+version = json.loads(Path(".claude-plugin/plugin.json").read_text())["version"]
+assert version == "1.64.0", version
+state, calls = json.load(sys.stdin)
+answers = [ship_events.derive(state, 5)]
+for verb, *arguments in calls:
+    state |= getattr(ship_events, verb)(state, *arguments)
+    answers.append(ship_events.derive(state, 5))
+print(json.dumps([state, answers]))
+"""
+
+
+def _by_the_release(state: dict[str, Any], *calls: list[Any]) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """The state after `calls` by release 1.64.0's own verbs, and what its `derive` reads before them and after each."""
+    done = subprocess.run(
+        [sys.executable, "-c", RELEASE_RUN],
+        cwd=RELEASE,
+        input=json.dumps([state, calls]),
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert done.returncode == 0, done.stderr
+    after, answers = json.loads(done.stdout)
+    return after, answers
+
+
+def _written_here() -> dict[str, Any]:
+    """Four rounds with every ruling but an escalation, in the words a reviewer writes, the last one still open."""
+    k = {**_finding("k", "accept"), "finding": "G1 = S1", "file": "a.py", "line": "3-9", "issue": "One\nof two lines"}
+    low = _finding("low", "accept", impact="non-breaking")
+    late = {**_finding("t", "defer", impact="non-breaking"), "source": "human", "finding": "T1"}
+    run = _finished(_round(k, _finding("no", "reject")), _round(low), _round(k, low))
+    run |= ship_events.record_round(run, _round(low), None, None)
+    return run | ship_events.add_findings(run, [late])
+
+
+def test_the_rounds_this_build_writes_have_the_stored_shape_and_count():
+    """The stored `read_by_1_64_0` is what that release's `derive` answered on the stored state."""
+    stored = yaml.safe_load(ROUNDS.read_text(encoding="utf-8"))
+    assert _written_here() == stored["state"], "the shape changed: run 1.64.0's derive on it, and store both again"
+    assert ship_events.derive(stored["state"], 5) == stored["read_by_1_64_0"]
+    assert stored["read_by_1_64_0"]["budget"] == {"used": 3, "cap": 5, "left": 2, "base": 0}
+
+
+@release
+def test_release_1_64_0_opens_the_rounds_this_build_writes_counts_the_same_and_goes_on():
+    stored = yaml.safe_load(ROUNDS.read_text(encoding="utf-8"))
+    after, answers = _by_the_release(
+        _written_here(),
+        ["finish_round", False, ["gate-finding"]],
+        ["record_round", _round(_finding("new")), None, None],
+    )
+    assert answers[0] == stored["read_by_1_64_0"]
+    assert [a["budget"]["used"] for a in answers] == [3, 2, 3], "round 4 fixed nothing breaking; round 5 is open"
+    assert after["gate_rounds_total"] == 5 and "transition_log" not in after
+    assert ship_events.derive(after, 5) == answers[-1], "and this build reads what that release went on with"
+
+
+@release
+def test_release_1_64_0_opens_an_escalated_round_and_does_not_count_it():
+    """The one ruling that release has no word for: once the round is finished, only this build spends budget on it."""
+    waiting = {**_finding("k"), "disposition": None, "escalate": "owner-choice"}
+    run = {**SEED, **ship_events.record_round(SEED, _round(waiting), None, None)}
+    after, answers = _by_the_release(run, ["finish_round", False, []])
+    assert [a["budget"]["used"] for a in answers] == [1, 0]
+    assert ship_events.derive(after, 5)["budget"]["used"] == 1
+
+
+@release
+def test_release_1_64_0_stores_accept_as_the_tests_here_hold_it():
+    after, answers = _by_the_release(SEED, ["record_round", _round(_finding("k", "accept")), None, None])
+    assert after["gate_round_log"] == [{**STORED_ACCEPT, "round": 1}]
+    after, answers = _by_the_release(after, ["finish_round", False, []])
+    assert answers[-1]["budget"]["used"] == 0 and ship_events.derive(after, 5)["budget"]["used"] == 1
 
 
 def test_a_tool_write_waits_for_the_lock_and_re_reads_the_file_after_it(state):

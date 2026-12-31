@@ -21,7 +21,7 @@ from typing import Any
 
 import yaml
 
-from . import config
+from . import config, ship_events
 
 GOVERNING = ("CLAUDE.md", "AGENTS.md", "CONTRIBUTING.md", "REVIEW.md")
 STANDARDS_DOCS = (*GOVERNING, "AUTHORING.md")
@@ -180,10 +180,10 @@ def _governing(tree: Path, paths: list[str]) -> list[dict[str, Any]]:
 
 
 def _known(state: Path) -> list[dict[str, Any]]:
-    """Every finding an earlier GATE round recorded, with its round and disposition."""
+    """Every finding an earlier GATE round recorded, in the log's form, with its round and disposition."""
     loaded = yaml.safe_load(state.read_text(encoding="utf-8")) or {}
     return [
-        {"round": e.get("round"), "reviewed_sha": e.get("reviewed_sha"), **f}
+        {"round": e.get("round"), "reviewed_sha": e.get("reviewed_sha"), **ship_events.as_logged(f)}
         for e in loaded.get("gate_round_log") or []
         if isinstance(e, dict)
         for f in e.get("findings") or []

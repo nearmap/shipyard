@@ -63,7 +63,7 @@ def test_a_bundle_holds_the_reviewable_diff_its_governing_docs_and_earlier_findi
 
 
 def test_known_findings_carry_the_id_the_place_and_the_issue_a_round_recorded(tmp_path, monkeypatch):
-    """Holds today's behaviour, also where it is wrong: the issue stands whole, however long, for every reviewer."""
+    """An issue an older build stored whole is one line here too, as every reviewer of every round reads this file."""
     repo = tmp_path / "repo"
     repo.mkdir()
     _git(repo, "init", "-q")
@@ -92,7 +92,7 @@ def test_known_findings_carry_the_id_the_place_and_the_issue_a_round_recorded(tm
     assert bare == {"round": 1, "reviewed_sha": base, **ruled}, "a round that recorded no place has none to show"
     assert (known["finding"], known["file"], known["line"]) == ("H1", "a.py", "3-9")
     assert known["disposition"] == "rejected"
-    assert known["issue"] == placed["issue"]
+    assert known["issue"] == "The lock is never freed. " + "x" * 274 + "…"
 
 
 def test_a_focused_delta_after_a_rebase_diffs_from_the_reviewed_head_that_left_the_branch(tmp_path, monkeypatch):

@@ -2157,6 +2157,33 @@ def test_new_writes_nothing_while_a_source_of_the_page_is_missing(
     assert room.main(["new", str(tmp_path / "new")]) == 0
 
 
+def test_new_refuses_a_folder_that_is_there_and_an_option_that_stands_alone(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    kept = tmp_path / "new" / "page" / "app.js"
+    kept.parent.mkdir(parents=True)
+    kept.write_text("mine", encoding="utf-8")
+    assert room.main(["new", str(tmp_path / "new")]) == 1
+    assert "is there already: name a new folder" in capsys.readouterr().err
+    assert kept.read_text(encoding="utf-8") == "mine"
+    with pytest.raises(SystemExit):
+        room.main(["new", str(tmp_path / "other"), "--title", "Tools"])
+    assert not (tmp_path / "other").exists()
+
+
+def test_new_says_what_to_publish_and_declare_and_how_to_make_the_first_store(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    out = tmp_path / "new"
+    assert room.main(["new", str(out)]) == 0
+    assert capsys.readouterr().out.splitlines() == [
+        f"page: {out / 'page'}: publish its 3 files",
+        f"declaration: {out / 'declaration.json'}: declare it next, whole",
+        "Then, for a new room only, save the reply that gives the person's id, and make the first store:",
+        "room new <another folder> --title TITLE --name NAME --whoami <that file>",
+    ]
+
+
 def test_the_example_in_the_form_is_a_batch_that_lands(shed: Room) -> None:
     text = (SKILL / "references" / "item-form.md").read_text(encoding="utf-8")
     example = json.loads(text.split("```json\n", 1)[1].split("```", 1)[0])

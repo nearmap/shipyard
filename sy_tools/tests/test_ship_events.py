@@ -546,6 +546,73 @@ def test_a_new_sha_a_different_entry_or_a_finished_round_each_append(state):
     assert yaml.safe_load(state.read_text())["gate_rounds_total"] == 4, "Y after a finished Y is a new round"
 
 
+def _finished(*rounds: dict[str, Any]) -> dict[str, Any]:
+    """A run whose given rounds are recorded one after the other, each finished without a human-thread fix."""
+    run: dict[str, Any] = {"phase_active": "GATE", "gate_rounds_total": 0, "gate_round_log": []}
+    for entry in rounds:
+        run |= ship_events.record_round(run, entry, None, None)
+        run |= ship_events.finish_round(run, False, ["gate-finding"])
+    return run
+
+
+def test_a_ruling_word_outside_the_list_is_kept_and_counts_for_nothing(state):
+    """Holds today's behaviour, also where it is wrong: no label names the word."""
+    p = str(state)
+    unknown = [server.ship_gate_round(p, entry=_round(_finding("k", "fix-later")))["illegal"]]
+    unknown.append(server.ship_gate_round(p, findings=[_finding("late", "fix-later")])["illegal"])
+    out = server.ship_gate_round(p, human_thread_fix=False, next_round_causes=["gate-finding"])
+    held = yaml.safe_load(state.read_text())["gate_round_log"][0]["findings"]
+    assert [f["disposition"] for f in held] == ["fix-later", "fix-later"]
+    assert out["budget"]["used"] == 0 and out["prior_accepts"] == {} and not out["next_pass_terminal"], out
+    assert unknown == [[], []]
+
+
+def test_what_a_ruling_written_accept_does_to_the_budget_and_recurrences():
+    """Holds today's behaviour, which is wrong: a worker that writes `accept` spends no budget and has no recurrence."""
+    three = _finished(*[_round(_finding("k", "accept"))] * 3)
+    derived = ship_events.derive(three, cap=3)
+    assert [r["findings"][0]["disposition"] for r in three["gate_round_log"]] == ["accept"] * 3
+    assert derived["budget"] == {"used": 0, "cap": 3, "left": 3, "base": 0}
+    assert derived["prior_accepts"] == {} and derived["breaking_recurrences"] == []
+    low = _round(_finding("low", "accept", impact="non-breaking"))
+    assert ship_events.derive(_finished(low), cap=3)["next_pass_terminal"] is False
+    third = _finished(low, low, low)["gate_round_log"][-1]["findings"][0]
+    assert (third["disposition"], third.get("reason")) == ("accept", None)
+
+
+@pytest.mark.parametrize("named", [{"finding": "T1"}, {"issue": "the lock is never freed"}], ids=["finding", "issue"])
+def test_a_late_call_sent_twice_whose_rows_say_which_finding_they_are(state, named):
+    """Holds today's behaviour, which is wrong: the repeat stands in the log a second time."""
+    p = str(state)
+    server.ship_gate_round(p, entry=_round(_finding("a")))
+    late = [{**_finding("late"), **named}, {**_finding("late", "rejected"), **named}]
+    server.ship_gate_round(p, findings=late)
+    server.ship_gate_round(p, findings=late)
+    assert yaml.safe_load(state.read_text())["gate_round_log"][0]["findings"] == [_finding("a"), *late, *late]
+
+
+def test_two_late_calls_with_equal_rows_that_name_no_finding_both_stand(state):
+    """Holds today's behaviour: labels alone cannot tell a repeat from a second thread with the same cause."""
+    p = str(state)
+    server.ship_gate_round(p, entry=_round(_finding("a")))
+    server.ship_gate_round(p, findings=[_finding("late")])
+    server.ship_gate_round(p, findings=[_finding("late")])
+    held = yaml.safe_load(state.read_text())["gate_round_log"][0]["findings"]
+    assert held == [_finding("a"), _finding("late"), _finding("late")]
+
+
+def test_an_escalation_without_a_ruling_in_a_finished_round():
+    """Holds today's behaviour, which is wrong: a breaking finding that waits for the owner counts for nothing."""
+    waiting = {**_finding("k"), "disposition": None, "escalate": "owner-choice"}
+    low = _finding("low", "deferred", impact="non-breaking")
+    run = _finished(_round(waiting, low))
+    derived = ship_events.derive(run, cap=3)
+    assert run["gate_round_log"][0]["findings"][0] == waiting
+    assert derived["budget"]["used"] == 0
+    assert derived["next_pass_terminal"] is True
+    assert derived["prior_accepts"] == {"low": 1}
+
+
 def test_a_tool_write_waits_for_the_lock_and_re_reads_the_file_after_it(state):
     p = str(state)
     done = threading.Event()

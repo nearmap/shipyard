@@ -225,6 +225,27 @@ def test_the_hook_prints_only_the_run_this_sessions_transcript_wrote(tmp_path, s
     assert (code, out, len(err.splitlines())) == (1, "", 1) and "open_threads" in err, f"a bad field must fail: {err}"
 
 
+def test_a_gate_call_with_only_late_findings_is_a_write_for_the_hook(tmp_path, scratch, monkeypatch, capsys):
+    """Holds today's behaviour: such a call makes its run the session's own; `findings` left empty is one too."""
+    (scratch / "PROJ-2").mkdir()
+    path = scratch / "PROJ-2" / run_state.FILENAME
+    path.write_text(json.dumps({"workflow": "spike", "repo": "repo", "next": "PROJ-2 next"}), encoding="utf-8")
+    main = _checkout(tmp_path, "main")
+
+    def after(arguments: dict) -> str:
+        use = {"type": "tool_use", "id": "t1", "name": "mcp__plugin_sy_sy__ship_gate_round", "input": arguments}
+        done = {"type": "tool_result", "tool_use_id": "t1", "content": json.dumps({"path": str(path)})}
+        calls = [("assistant", use), ("user", done)]
+        transcript = tmp_path / "late.jsonl"
+        lines = [json.dumps({"type": kind, "message": {"content": [item]}}) + "\n" for kind, item in calls]
+        transcript.write_text("".join(lines), encoding="utf-8")
+        return _hook(monkeypatch, capsys, main, transcript)[1]
+
+    assert "PROJ-2 next" in after({"task": "PROJ-2", "findings": [{"root_cause_key": "late"}]})
+    assert "PROJ-2 next" in after({"task": "PROJ-2", "findings": []})
+    assert after({"task": "PROJ-2"}) == "", "a call that only reads names no run"
+
+
 def test_a_bad_config_costs_the_block_its_thread_limit_not_the_block(tmp_path, monkeypatch):
     def unresolvable(key: str) -> object:
         raise run_state.config.ConfigError("bad layer")

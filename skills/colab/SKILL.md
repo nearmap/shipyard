@@ -61,7 +61,7 @@ Before the first write in a session, and again after a compaction, read `referen
 **Only a person's own words settle an aim or an answer.** Aims come first: `references/room-turns.md` § Agree the goal.
 
 - Write a yes, a no or a decision only from words this session's person typed in chat or as a free-text answer. Quote them, with the reason they give. "Yes" on its own counts. One message can cover several items when it names them.
-- Check a claim in that reason about code, data or docs before you write it. When it does not hold, show that and ask again; a yes typed after that stands. When you cannot check it, say so and write the yes.
+- Check a claim in that reason about code, data or docs before you write it. When it does not hold, show that and ask again; a yes typed after that stands. When you cannot check it, say so and write the yes. Add the claim as a fact `to find` that no answer names until it is checked.
 - `shown` names the read whose words the person saw. An item that they asked for in exactly these words counts as shown: add it in one batch, read again, then write their yes with that read.
 - An answer is marked look again: show what changed under it, old and new, before you ask. A yes typed after that clears the mark for them.
 - A yes with a condition is not a yes. Ask whether they agree to the answer as written, or want a new answer with the condition in it. Keep their words as a note until they say, or as a no when the answer is agreed.
@@ -81,7 +81,7 @@ Anybody else who types "I decide" gets the driver's name. Their words are only t
 
 ## Asking
 
-Every turn follows `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/user-interaction.md`. Ask only what waits on this person, in one `AskUserQuestion` call, most blocking first; a tracker approval gets its own. Number the yeses when one call asks for more than one. Call people by name, never `P2`.
+Every turn follows `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/user-interaction.md`. Ask only what waits on this person, in one `AskUserQuestion` call, most blocking first; a tracker approval gets its own. After two calls in a session, not counting the goal's, ask nothing more unless they want to go on: say what is left for next time. A change they ask for is always done. Number the yeses when one call asks for more than one. Call people by name, never `P2`.
 
 To ask for a yes, put the full wording in the question and end with: to agree, choose Other and type your yes. The options are the other moves: not yet, change it, show what it rests on. Never offer an option that reads as agreement or as a decision. When a question has more than one open answer, show each one's wording, and ask for a yes that names one. When these do not fit in one question, send them in full first; the question keeps each one's reference, the sentence people say yes to, and its cost. Before you ask for a yes or a decision on an answer, search in words not tried before for each thing that must not exist for it to hold, or that it or a fact under it says is not there.
 

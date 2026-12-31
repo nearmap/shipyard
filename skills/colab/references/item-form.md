@@ -16,9 +16,10 @@ You write one file, `changes.json`, and `room batch` makes the documents from it
 | `word` | `W5` | none; `text` is its meaning |
 | `later` | `L1` | `serves`: aims. `rests_on`: answers |
 
-- Every item also takes `title`, `text`, `agent` (a list of lines for an agent), `notes` (`who` and `words`: what a person said that is not a yes or a no) and `removed: true`.
+- Every item also takes `title`, `text`, `agent` (a list of lines for an agent), `notes` (`who` and `words`: what a person said that is not a yes or a no; a new one is added to those there; your own reason goes in `agent`) and `removed: true`.
 - People are keys in fields (`P2`), and names in everything a person reads.
-- People say yes to the title, the text, and an answer's `cost`. Everything they must know before they agree stands there; the rest goes in `agent`. A changed word there ends every yes, so change an item that has one only when what it says changes.
+- People say yes to the title, the text, and an answer's `cost`. Everything they must know before they agree stands there; the rest goes in `agent`. A changed word there ends every yes, on a question also each yes to its answers. So change an item that has one only when what it says changes, and put news about it in a fact.
+- `affects` names the people whose yes a question needs. Somebody who has no opinion, or says that it is not theirs, is taken out, with their words as a note.
 - A fact that narrows or contradicts an answer, or a fact under it, goes in the answer's `against`.
 
 ## The goal
@@ -65,7 +66,7 @@ The other parts, each only when needed:
 |---|---|
 | `"from": "r3"` with `"change": {"F2": {"status": "checked", "source": "..."}}` | changing items, or a goal sentence or title that is there. `from` is the read that you wrote these changes from |
 | `"say": [{"ref": "Q3b", "say": "yes", "words": "...", "shown": "r3"}]` | this person's yes or no; `none` takes one back |
-| `"decide": [{"ref": "Q3b", "to": "agreed", "words": "...", "shown": "r3"}]` | the driver's decision: `agreed` on an answer or an aim, `left out` on an aim, `open` to reopen a question or an aim |
+| `"decide": [{"ref": "Q3b", "to": "agreed", "words": "...", "shown": "r3"}]` | the driver's decision, which is their own yes too: `agreed` on an answer or an aim, `left out` on an aim, `open` to reopen a question or an aim |
 | `"keep": [{"ref": "Q3", "words": "...", "shown": "r3"}]` | the driver keeps what is settled, against somebody's no |
 | `"look": [{"ref": "Q3b", "because": "G2"}]` | marking an answer that a changed aim makes wrong or incomplete |
 | `"join": {"as": "P2", "name": "Ben"}` | this person's own entry; `"new"` when nobody invited them |

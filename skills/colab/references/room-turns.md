@@ -7,7 +7,7 @@ Parts in `code form`, such as `say` and `decide`, are parts of the changes file:
 1. In one call, ask who else is affected and whether they have a plan or a doc of their own. Then do steps 1 and 2 of § Agree the goal. Continue when the person has said yes to the aims.
 2. Look for work already done or under way, in the code, the docs and any room the person names. Send a broad search of code or docs to `sy:sweep`.
 3. Make the page per `page.md` § Make the page. This person is the driver: say so, do not ask.
-4. Write the goal with its aims, `invite` for the others, the first questions with an `owner` and `affects`, the person's ideas as proposed answers, and the facts found so far, each with its source. Read again, then write the person's yeses to the aims.
+4. Write the goal with its aims, `invite` for the others, the first questions with an `owner` and `affects`, the person's ideas as proposed answers, and the facts found so far, each with its source. Read again, then write the person's yeses to the aims. Ask for no yes to an answer yet: nothing settles before the others have seen the goal.
 5. Give the link, and tell the person how to share it, per `page.md` § Share it.
 
 Start with two to five questions, each asking one thing. One that depends on another says so in its first sentence.
@@ -19,7 +19,7 @@ Start with two to five questions, each asking one thing. One that depends on ano
    - The server refuses the write because they cannot edit the page: say that whoever owns the page can give edit access, per `page.md` § Share it. Until then catch them up, and offer lines to paste to somebody who can write. Those go in the room as `notes` in their name, never as a yes or a no; the driver can decide for them.
 3. Catch the person up, in this order: the goal and each aim, with its state; what was settled, changed or marked look again since they were last here; who drives, and who else was here when; per `tracker.md`, what is planned, being built, in review and done for each epic the tracker has; what waits on them; what waits on others. Somebody the driver decided for is asked nothing, but can still type a yes or a no: say so.
 4. A new person: follow § A plan someone already has. An aim that has no word from them: do § Agree the goal before any question.
-5. Go on with step 3 of `SKILL.md` § Every turn. Add the person to `affects` where they say a question affects them. Their own ideas go in as proposed answers, beside the ones there, never over them.
+5. Go on with step 3 of `SKILL.md` § Every turn. Add the person to `affects` where they say a question affects them. Their own ideas go in as proposed answers, beside the ones there, never over them. An offer to own work is a note on the epic, or on the aim until there is one.
 
 When someone asks about a reference that is not in the room, or was removed, say which.
 
@@ -29,7 +29,7 @@ This comes before the questions, for the person who opens the room and for each 
 
 1. **Find the aims.** Take them from what the person says and from each plan they bring. Read a plan for its purpose first: who is it for, what is true for them at the end, and who looks after the result. When they want to bring a plan later, ask those three things about it now, in one question, and add a note to the first aim that they have a plan to bring: ask for it on their next turn.
 2. **Ask what is missing, and for a yes, in one question.** Show the aims, numbered. Beside them, show each purpose of their plan that no aim has, and each aim that their plan does not have. Then ask, for a typed answer: "What is missing, what does not belong, and which do you say yes to?" "Is this right?" alone is not enough: people agree with it and forget what they did not see. Words with which a person adds an aim are their yes to it, when the aim says the same. Write how we will see it from their words, or say that it is your draft. Show them that aim once, at the end of the turn, and do not ask again.
-3. **Keep every purpose in sight.** One that no aim has becomes a proposed aim. When the person who brought it says to leave it out, add it all the same and write their no: that alone leaves it out while nobody else has said yes to it. Later it takes a no from everyone, or the driver's decision `left out`. Never turn a purpose into a question, an answer or a Later item yourself.
+3. **Keep every purpose in sight.** One that no aim has becomes a proposed aim. When the person who brought it says to leave it out, add it all the same and write their no: that alone leaves it out while nobody else has said yes to it. Later it takes a no from everyone, or the driver's decision `left out`: first show the driver the words of the person who brought it. Never turn a purpose into a question, an answer or a Later item yourself.
 4. **Go on while it waits.** People can add facts, questions, answers and yeses before the goal is agreed; no answer settles before it is. When somebody has been asked and only they hold this up, tell the driver that they can decide.
 5. **Pencil the road.** On the turn the goal is agreed for the first time, do § Does the road reach the goal.
 
@@ -41,7 +41,7 @@ Expect this. It can come from any person at any stage, from a fact, or from a bu
 
 1. Add the new aim, or change the words of the old one, with the person's words as a note.
 2. In the same batch, go through each agreed answer, each epic, and each left out aim and Later item once. Give `look` to an answer that the change makes wrong or incomplete, and to nothing else. Name an epic or a Later item that it makes wrong in step 3, and write why in its `notes`. Change `serves` where it is now different. Do this again when a later answer in the same turn says more about the aim.
-3. Tell the person, by reference: what must be looked at again and by whom, what still holds, and which work under way goes on. Work under way stops only on its owner's word. When the change leaves an aim out, list each epic that serves no other aim as waiting on its owner.
+3. Tell the person, by reference: what must be looked at again and by whom, what still holds, and which work under way goes on. Work under way stops only on its owner's word. When an aim is left out, an epic that serves no other aim waits on its owner; one in pencil is removed, and a step that another epic needs moves there.
 4. Do § Does the road reach the goal.
 
 The rest of the room goes on while people answer.
@@ -62,9 +62,11 @@ Ask whether they already have a plan or doc for this. Read it once, now: they ma
 
 ## When people disagree
 
+A question that only somebody outside the room can settle: `invite` them, or ask who here will bring their answer, and make that a fact `to find`. Never ask the others again meanwhile.
+
 Write both answers under the question, or both aims, each with what it rests on and each person's reason in their own words. Find the fact that would decide it, and go and check it. When no fact decides it, say what each choice costs. Then it waits on the driver. Never merge two answers to make a disagreement go away.
 
-A no to something settled, or a yes to another answer of its question, takes nothing back: it waits on the driver. Show the driver the words. They `keep` it with their reason, decide for another answer, or reopen it.
+Something settled can get a no, or a yes to another answer of its question. From a person whose own yes settled it, that opens it again: tell them before they type it. From anybody else it takes nothing back and waits on the driver. Show the driver the words. They `keep` it with their reason, decide for another answer, or reopen it.
 
 ## Who drives
 

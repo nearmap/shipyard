@@ -82,7 +82,7 @@ Merging needs your explicit word. When you authorize it, ship re-verifies the he
 
 Every shipped task leaves a paper trail on its ticket, each record its own comment: a `# Ship retrospective` to read, and two JSON logs, `# Claude Code usage` and `# Claude Code ship metrics`.
 
-A plan, and the note a build leaves when it goes back to its spec, end with a small block of data that Shipyard writes and checks, so the next session does not have to guess from the text. You can ignore it, and it approves nothing. If you edit such a comment, keep its last lines: your text counts and the data no longer does. If two people save the same version at once, both comments stay: agree on one, then save the next version.
+A plan, and most comments that Shipyard posts after it, end with a small block of data that Shipyard writes and checks, so the next session need not guess. You can ignore it, and it approves nothing. If you edit such a comment, keep its last lines: your text counts and the data no longer does. An MVP ledger's rules stand only there: add an entry instead. If two people save the same version at once, both comments stay: agree on one, then save the next version.
 
 ## Hand a run to a colleague
 

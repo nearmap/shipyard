@@ -90,7 +90,7 @@ Two verbs have no tool of their own, because each is another verb's write carryi
 content: `create-child` is `create-issue` with `parent` set, and `link-pr`'s durable half is a
 `post-comment` whose `human` notes that a PR now exists for this work and whose `agent_detail` is the
 PR URL. Today no call site makes that write standalone — the content rides in the ship retrospective's
-own `agent_detail` — but the shape is defined for a caller that does. That keeps one write path per
+`pr` field — but the shape is defined for a caller that does. That keeps one write path per
 effect.
 
 If the server itself is unavailable, there is no maintained fallback recipe to copy — deliberately.

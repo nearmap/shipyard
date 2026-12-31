@@ -16,7 +16,7 @@
      missing        what is said after an address that names no item
      quiet()        whether a notice stands that no smaller message may replace
    index.html has the ids news, message, app, title, sub, search, find, hits, tabs, rail, head, view and panel, and the
-   classes top and main. In a graph the ids column-0, column-1 and so on belong to `columns`. */
+   classes top and main, the latter on its one <main>. In a graph the ids column-0, column-1 and so on belong to `columns`. */
 function Drawing(page) {
 'use strict';
 
@@ -297,7 +297,7 @@ function draw(focus) {
   if (drawable) drawGraph(view, same); else positions = null;
   shown = key;
   scrolled.forEach(([left, top], i) => $('view').children[i]?.scrollTo(left, top));
-  for (const part of document.querySelectorAll('.top,#rail,.main')) part.inert = small() && !!S.open; // there the panel covers them
+  for (const part of document.querySelectorAll('.top,#rail,main')) part.inert = small() && !!S.open; // there the panel covers them
   if (focus || !active.isConnected) again.map(place => place.selector ? controlAt(place) : document.querySelector(place)).some(element => { element?.focus({ preventScroll: true }); return element && element === document.activeElement; });
   if (drawable) lightAgain(); // after the focus has moved
   if (location.hash !== `#${address()}`) location.hash = address();

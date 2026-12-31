@@ -238,7 +238,7 @@ async def save(
                 f"Look at the ticket's newest comments. {AGAIN}",
             )
         passed_over = _passed_over(ready.draft, thread)
-        if kept and passed_over:
+        if kept and passed_over and _came_after(ready.draft, thread):
             raise NotKnown(
                 f"Nothing was posted now. This entry was sent before, no read shows it, and {passed_over}",
                 "Make that entry from the newest one, with its id as `follows`.",
@@ -259,6 +259,7 @@ async def save(
         stands = _of_any([kept, *before.tries], after["comments"], adapter)
         answer = _judged(kept, after, adapter, folder)
         told = [("advice", text) for text in records.advice(ready.draft)]
+        told += [("lacks", text) for text in _lacks(ready.draft, thread)]
         # A read that shows the entry says itself what that left out.
         if passed_over and answer["state"] == "unconfirmed":
             told.append(("passed_over", passed_over))
@@ -269,7 +270,7 @@ async def save(
 
 
 def _follows_as_read(ready: Ready, comments: list[dict[str, Any]]) -> Ready:
-    """`ready` with the entry it `follows` under the id that a read gives it: on some trackers a post gives another.
+    """`ready` with each entry it names under the id that a read gives it: on some trackers a post gives another.
 
     A person's `comment 40`, `#40` or whole link names the same one.
     """
@@ -282,10 +283,11 @@ def _follows_as_read(ready: Ready, comments: list[dict[str, Any]]) -> Ready:
         return given
 
     fields = ready.draft.fields
-    if (follows := getattr(fields, "follows", None)) is None:
+    if (follows := getattr(fields, "follows", None)) is None and not getattr(fields, "also_seen", None):
         return ready
-    named = fields.model_copy(update={"follows": as_read(follows)})
-    return ready._replace(draft=ready.draft.model_copy(update={"fields": named}))
+    change: dict[str, Any] = {"also_seen": [as_read(one) for one in getattr(fields, "also_seen", ())]}
+    change |= {"follows": as_read(follows)} if follows else {}
+    return ready._replace(draft=ready.draft.model_copy(update={"fields": fields.model_copy(update=change)}))
 
 
 def _all_shown(copies: list[_Kept], request: Request, thread: Mapping[str, Any], adapter: Store, folder: Path) -> None:
@@ -302,11 +304,29 @@ def _all_shown(copies: list[_Kept], request: Request, thread: Mapping[str, Any],
 
 
 def _passed_over(draft: records.Draft, thread: Mapping[str, Any]) -> str | None:
-    """What to say of each entry of a ledger that came after the one `draft` was built on, or None."""
+    """What to say of each entry of a ledger that `draft` was made without, or None."""
     if records.KINDS[draft.kind].carries is None:
         return None
-    follows = getattr(draft.fields, "follows", None)
-    return _take_over(draft.kind, records.passed_over(thread["comments"], draft.kind, follows), follows, thread)
+    follows, also_seen = getattr(draft.fields, "follows", None), getattr(draft.fields, "also_seen", ())
+    cut = bool(thread["comments_truncated"])
+    entries = records.unseen(thread["comments"], draft.kind, follows, also_seen, cut=cut)
+    return _take_over(draft.kind, entries, follows, thread)
+
+
+def _came_after(draft: records.Draft, thread: Mapping[str, Any]) -> bool:
+    """Whether an entry came after the one `draft` was built on that it does not name."""
+    follows, named = getattr(draft.fields, "follows", None), getattr(draft.fields, "also_seen", ())
+    later = records.passed_over(thread["comments"], draft.kind, follows)
+    return later is None or any(entry["id"] not in named for entry in later)
+
+
+def _lacks(draft: records.Draft, thread: Mapping[str, Any]) -> list[str]:
+    """What to say of each entry that `draft` names in `also_seen` while its data has what `draft` has not."""
+    return [
+        f"This entry names {records.shown(entry['id'])} by {_author(entry)} in `also_seen`, but lacks some of its "
+        f"{', '.join(f'`{name}`' for name in fields)}. If that was not on purpose, give them in a next entry."
+        for entry, fields in records.lacks(thread["comments"], draft.fields, getattr(draft.fields, "also_seen", ()))
+    ]
 
 
 def _take_over(
@@ -318,8 +338,14 @@ def _take_over(
     if not entries:
         return None
     added = ", ".join(f"{_author(entry)} added {records.shown(entry['id'])}" for entry in entries[-5:])
+    added = f"{added}, with {len(entries) - 5} more before them," if len(entries) > 5 else added
     its = "its" if len(entries) == 1 else "their"
-    return f"{added} after the entry you read: carry {its} {records.KINDS[kind].carries} over in a next entry."
+    them = "it" if len(entries) == 1 else "each"
+    later = records.passed_over(thread["comments"], kind, follows) or []
+    when = "after the entry you read" if entries[0] in later else f"and the entry you built on was made without {them}"
+    # The tool of another ledger names them itself.
+    name = f" and name {them} there in `also_seen`" if kind == "mvp-ledger" else ""
+    return f"{added} {when}: carry {its} {records.KINDS[kind].carries} over in a next entry{name}."
 
 
 def _author(entry: records.Comment) -> str:
@@ -813,7 +839,7 @@ def _standing(
     unseen = _unseen(found, thread, folder)
     warnings = [("clash", f"{which} {then}") for which, then in unseen]
     warnings += [("edited", f"The comment was {found.warning}.")] if found.warning else []
-    missed = records.left_out(thread["comments"], found)
+    missed = records.left_out(thread["comments"], found, cut=bool(thread["comments_truncated"]))
     if passed_over := _take_over(found.kind, missed, records.follows_of(found), thread):
         warnings.append(("passed_over", passed_over))
     return _answer(at, found, "clash" if unseen else "checked", warnings, thread, [which for which, _ in unseen])

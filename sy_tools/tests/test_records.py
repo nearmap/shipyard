@@ -111,9 +111,11 @@ AFTER: dict[str, tuple[str, dict[str, Any]]] = {
         "# MVP ledger",
         {
             "follows": "10004",
+            "also_seen": ["10003"],
             "change": "hold",
             "rules": ["Answers come from the live index."],
             "decisions": [{"decision": "Drop the export", "why": "nobody asked for it"}],
+            "deploys": [{"target": "test_site", "sha": SHA, "version_check": "/version shows it", "smoke": "passed"}],
             "hold": {"target": "test_site", "since": "2026-01-02", "side_effect": "its users see the new page"},
             "bugs": [{"ticket": "PROJ-9", "symptom": "the list is empty on a phone"}],
             "harvest": None,
@@ -737,8 +739,9 @@ PRINTED = {
     "report": "",
     "mvp-brief": "",
     "mvp-ledger": "- change: hold\n- hold: `test_site`; since: 2026-01-02; side_effect: its users see the new page\n"
-    "- harvest: none\n- rules, decisions, bugs, `read_on_resume`: in the data below",
-    "mvp-reference": f"- branch: `PROJ-1/search_page`\n- reference SHA: `{MVP_SHA}`\n\nshortcuts:\n\n"
+    "- harvest: none\n- rules, decisions, deploys, bugs, `read_on_resume`: in the data below",
+    "mvp-reference": f"- branch: `PROJ-1/search_page`\n- reference SHA: `{MVP_SHA}`\n\n"
+    "shortcuts:\n\n"
     "- a fake index `->` the live one (`a1b2c3d`, `e4f5a6b`)",
     "mvp-manifest": f"- reference SHA: `{MVP_SHA}`\n- tasks: PROJ-2, PROJ-3\n- groups: the admin pages",
     "pr": f"- REVIEWED_SHA: `{SHA}`\n\nchecks:\n\n- AC1 (passed): `test_rows`\n- AC2 (not run): needs the live site",
@@ -810,7 +813,8 @@ BROKEN: dict[str, tuple[dict[str, Any], set[str]]] = {
             "bugs": [{"ticket": "a b", "symptom": "x"}],
             "harvest": "none",
             "read_on_resume": None,
-            "deploys": [],
+            "deploys": [{"target": "x", "sha": "HEAD", "version_check": "x"}],
+            "scope": [],
         },
         {
             "follows",
@@ -822,7 +826,9 @@ BROKEN: dict[str, tuple[dict[str, Any], set[str]]] = {
             "bugs.0.ticket",
             "harvest",
             "read_on_resume",
-            "deploys",
+            "deploys.0.sha",
+            "deploys.0.smoke",
+            "scope",
         },
     ),
     "mvp-reference": (
@@ -1078,11 +1084,37 @@ def test_a_ledger_whose_data_does_not_count_says_that_its_rules_stand_only_there
     ledger = _data(_after("mvp-ledger"), change).replace("{}", '{"schema": "shipyard.record.v1", }')
     found = _read(_under("# MVP ledger", ledger))
     assert found.state in ("broken", "newer") and "ead its text" not in str(found.warning)
-    says = "ts rules and decisions stand only in its data: read them there and confirm them with the person"
+    says = "ts rules, decisions, deploys, bugs and `read_on_resume` stand only in its data: read them there and confirm"
     assert says in str(found.warning)
+    (moved,) = records.current([_comment("1", _body(_after("mvp-ledger")))], "PROJ-9")
+    assert moved.state == "copied" and says in str(moved.warning)
     edited = _comment("1", _body(_after("mvp-ledger")), edited=True)
     (read,) = records.current([edited], "PROJ-1")
     assert not records.usable(read) and says in str(read.warning)
+
+
+@pytest.mark.parametrize("edited", [False, True])
+def test_a_ledger_whose_data_is_gone_is_broken_and_not_the_form_before_records(edited):
+    text = _body(_after("mvp-ledger")).split("```json")[0]
+    gone = _comment("1", text, edited=edited)
+    (read,) = records.current([gone], "PROJ-1")
+    assert (read.state, records.usable(read)) == ("broken", False)
+    assert read.warning == "its data is gone: read the entry before it, and confirm that with the person"
+    for by_hand in ("- rules, by hand: none", "The rules stand in the data below, which the last release wrote."):
+        (old,) = records.current([_comment("1", f"# MVP ledger\n\n{by_hand}")], "PROJ-1")
+        assert (old.state, old.warning) == ("old", None)
+
+
+def test_a_ledger_that_was_saved_before_it_had_deploys_and_also_seen_reads_as_it_did():
+    earlier = _body(_after("mvp-ledger", follows=None, deploys=[], also_seen=[]))
+    for name in ('    "also_seen": [],\n', '    "deploys": [],\n'):
+        assert earlier.count(name) == 1
+        earlier = earlier.replace(name, "")
+    (read,) = records.current([_comment("1", earlier.replace("decisions, deploys, bugs", "decisions, bugs"))], "PROJ-1")
+    assert (read.state, read.warning) == ("checked", None)
+    with pytest.raises(records.Faults, match=r"fields\.deploys: is missing"):
+        fields = {name: value for name, value in AFTER["mvp-ledger"][1].items() if name != "deploys"}
+        records.draft({"kind": "mvp-ledger", "fields": fields}, str)
 
 
 def _schema_only(rest: str) -> str:
@@ -1350,6 +1382,17 @@ def test_of_two_comments_in_one_second_the_later_link_is_the_newest_whatever_the
     assert records.newest([odd], "mvp-ledger") is None, "a reader by the start of the text does not see it either"
 
 
+@pytest.mark.parametrize("kind", ["run", "mvp-reference"])
+def test_a_value_that_opens_like_a_block_stays_text_in_its_list(kind):
+    change: dict[str, Any] = (
+        {"decisions": [{"decision": "# x", "why": "w", "by": None}]}
+        if kind == "run"
+        else {"shortcuts": [{"commits": ["a1b2c3d"], "what": "# x"}]}
+    )
+    text = records.compose(_after(kind, **change), "Why.", "").agent_detail
+    assert "\n- `#` x" in text and "\n- # x" not in text
+
+
 def test_a_later_kind_without_a_name_is_listed_with_no_empty_place():
     (read,) = records.current([_comment("1", _body(_after("spike")))], "PROJ-1")
     assert records.line(read) == "spike: checked, comment 1 by Ana"
@@ -1362,9 +1405,10 @@ def test_kinds_with_a_version_or_a_name_are_all_listed():
 
 
 @pytest.mark.parametrize("kind", ["report", "mvp-ledger"])
-def test_a_ledger_that_was_not_built_on_the_entry_before_it_says_so_until_a_later_entry_stands(kind):
-    def entry(id: str, follows: str | None, minute: int, author: str = "Ana") -> dict[str, Any]:
-        return _comment(id, _body(_after(kind, write=f"w-{id}", follows=follows)), minute, author=author)
+def test_a_ledger_that_was_not_built_on_the_entry_before_it_says_so_until_a_later_one_names_that(kind):
+    def entry(id: str, follows: str | None, minute: int, author: str = "Ana", seen: str = "") -> dict[str, Any]:
+        body = _body(_after(kind, write=f"w-{id}", follows=follows, also_seen=seen.split()))
+        return _comment(id, body, minute, author=author)
 
     def warning(*thread: dict[str, Any]) -> str | None:
         (read,) = records.current(thread, "PROJ-1")
@@ -1376,13 +1420,36 @@ def test_a_ledger_that_was_not_built_on_the_entry_before_it_says_so_until_a_late
     assert warning(first) is warning(first, theirs) is None
     assert warning(first, theirs, entry("3", "1", 3)) == says
     assert warning(first, theirs, entry("3", None, 3)) == says
-    assert warning(first, theirs, entry("3", "1", 3), entry("4", "3", 4)) is None
+    left = [first, theirs, entry("3", "1", 3)]
+    assert warning(*left, entry("4", "3", 4)) == says, "one that only stands above it does not have it"
+    assert warning(*left, entry("4", "3", 4), entry("5", "4", 5)) == says
+    assert warning(*left, entry("4", "3", 4, seen="2")) is None
+    assert warning(*left, entry("4", "3", 4, seen="2"), entry("5", "4", 5)) is None
+    assert warning(*left, entry("4", "2", 4, seen="3"), entry("5", "4", 5)) is None
+    plain = _comment("4", f"{AFTER[kind][0]}: by hand\n\nWhy.", 4)
+    assert warning(*left, plain, entry("5", "4", 5)) == says, "an entry without data ends it neither"
+    on_one_that_went = [first, theirs, entry("3", "9", 3), entry("4", "3", 4)]
+    assert warning(*on_one_that_went) == says, "what stood last below an entry whose own base is gone"
+    assert warning(*on_one_that_went, entry("5", "4", 5, seen="2")) is None
+    gone = "`9`, which it was built on, does not stand before it on the ticket"
+    assert gone in str(warning(first, theirs, entry("3", "9", 3)))
+    twice = {**theirs, "id": "2b"}
+    assert warning(first, theirs, twice, entry("3", "2b", 3)) is None, "both ids of one save name one entry"
     by_the_release = _comment("2", f"{AFTER[kind][0]}: by hand\n\nWhy.", 2, author="Ben")
     assert warning(first, by_the_release, entry("3", "1", 3)) == says
     assert warning(first, by_the_release, entry("3", "2", 3)) is None
     assert "`1`, which it was built on, does not stand before it" in str(warning(entry("3", "1", 3)))
     (read,) = records.current([entry("3", "1", 3)], "PROJ-1", cut=True)
     assert read.warning is None, "on a page that was cut, what it follows cannot be seen"
+
+
+def test_an_entry_whose_data_was_cut_out_does_not_count_as_built_on_the_one_before_it():
+    first = _comment("1", _body(_after("mvp-ledger", write="w-1", follows=None, also_seen=[])), 1)
+    second = _comment("2", _body(_after("mvp-ledger", write="w-2", follows=None, also_seen=[])), 2, author="Ben")
+    second |= {"body": second["body"].split("```json")[0], "edited": True}
+    third = _comment("3", _body(_after("mvp-ledger", write="w-3", follows="2", also_seen=[])), 3)
+    (read,) = records.current([first, second, third], "PROJ-1")
+    assert read.warning == "comment 1 by Ana stands before it, and it was not built on that: read both"
 
 
 def test_an_entry_of_a_ledger_that_was_posted_twice_is_no_entry_that_was_left_out():

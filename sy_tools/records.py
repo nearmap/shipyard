@@ -586,6 +586,11 @@ def _items(text: str, label: str = "", depth: int = 0) -> list[str]:
     return shown
 
 
+def _item(line: str) -> str:
+    """One line of text as a list item that no first word of it can turn into another block."""
+    return _items(line)[0]
+
+
 def _part(title: str, items: Iterable[list[str]]) -> str:
     """One labelled part of the half, each item given as its lines."""
     lines = [line for item in items for line in item]
@@ -707,7 +712,7 @@ class RunBody(Strict):
 
 
 def _run_printed(body: RunBody) -> str:
-    decisions = [f"- {_inline(one.decision)}: {_inline(one.why)} ({_SETTLED[one.by]})" for one in body.decisions]
+    decisions = [f"{_item(one.decision)}: {_inline(one.why)} ({_SETTLED[one.by]})" for one in body.decisions]
     return f"{_room_findings(body.room_findings)}\n\n{_titled('decisions', decisions)}"
 
 
@@ -783,14 +788,30 @@ class Bug(Strict):
     symptom: Line
 
 
+class Deploy(Strict):
+    target: Line
+    sha: Sha
+    version_check: Line
+    smoke: Line
+
+
+IN_DATA = "in the data below"
+"""What an MVP ledger's text says of its lists."""
+
+
 class MvpLedgerBody(Strict):
     """The whole state of an MVP at one entry. The lists stand in this data alone, and not in the text."""
 
-    follows: Line | None = Field(description="The id of the entry you read and build on; null for the first")
+    follows: Line | None = Field(description="The id of the entry you build on")
+    also_seen: list[Line] = Field(
+        default=[],
+        description="The id of each other entry you carried over or left out on purpose, else reads go on naming it",
+    )
     change: Literal["rule", "decision", "deploy", "hold", "bug", "harvest"]
     rules: list[Line] = Field(description="Every live rule, verbatim, the brief's included")
-    decisions: list[OwnerDecision] = Field(description="Every one so far: a scope drop, a bug waiver")
-    hold: Hold | None = Field(description="`side_effect` as in the brief")
+    decisions: list[OwnerDecision] = Field(description="Every one so far")
+    deploys: list[Deploy] = Field(description="Every one so far")
+    hold: Hold | None
     bugs: list[Bug]
     harvest: Sha | None = Field(description="The reference SHA")
     read_on_resume: list[Line] = Field(description="Files with this MVP's rules, beyond the ticket")
@@ -805,7 +826,7 @@ def _ledger_printed(body: MvpLedgerBody) -> str:
             _bullet("change", body.change),
             _bullet("hold", held),
             _bullet("harvest", _code(body.harvest) if body.harvest else "none"),
-            _bullet("rules, decisions, bugs, `read_on_resume`", "in the data below"),
+            _bullet("rules, decisions, deploys, bugs, `read_on_resume`", IN_DATA),
         ]
     )
 
@@ -825,7 +846,7 @@ class MvpReferenceBody(Strict):
 
 
 def _reference_printed(body: MvpReferenceBody) -> str:
-    shortcuts = [f"- {_inline(one.what)} ({', '.join(map(_code, one.commits))})" for one in body.shortcuts]
+    shortcuts = [f"{_item(one.what)} ({', '.join(map(_code, one.commits))})" for one in body.shortcuts]
     top = [_bullet("branch", _code(body.branch)), _bullet("reference SHA", _code(body.sha))]
     return "\n".join(top) + f"\n\n{_titled('shortcuts', shortcuts)}"
 
@@ -906,6 +927,8 @@ class Kind:
     """The tool that saves it."""
     needs_detail: bool = False
     """Whether the fields alone are too little for the next step, so that the agent writes a half of its own."""
+    added: Mapping[str, Any] = field(default_factory=dict)
+    """Each required field that the form got later, with what a record saved before that is read to say."""
     in_data_only: str | None = None
     """What stands in the data and not in the text, so that a reader of the text has to look there too."""
     own_block: bool = False
@@ -1021,8 +1044,9 @@ KINDS: dict[str, Kind] = {
             "MVP ledger",
             MvpLedgerBody,
             _ledger_printed,
-            in_data_only="rules and decisions",
-            carries="rules, decisions, hold and harvest",
+            added={"deploys": []},
+            in_data_only="rules, decisions, deploys, bugs and `read_on_resume`",
+            carries="rules, decisions, deploys, hold, bugs, harvest and `read_on_resume`",
         ),
         _single("mvp-reference", "MVP reference", MvpReferenceBody, _reference_printed, lines=_reference_lines),
         _single(
@@ -1436,11 +1460,17 @@ def parse(body: str) -> Found | None:
     return None
 
 
+_GONE = "its data is gone: read the entry before it, and confirm that with the person"
+_HAD_DATA = re.compile(rf"\bread_on_resume\W*: {IN_DATA}\s*$", re.MULTILINE)
+"""The line in an MVP ledger's text that says so. Only code writes it, so an entry that has it had data."""
+
+
 def _read(kind: Kind, mark: Mark, body: str) -> Found:
     lines, old = body.split("\n"), Found(kind.name, *mark, state="old")
     named = [(block, data) for block in _blocks(lines) if (data := _named(block)) is not None]
     if not named:
-        return old
+        gone = kind.in_data_only is not None and _HAD_DATA.search(body)
+        return replace(old, state="broken", warning=_GONE) if gone else old
     block, data = named[-1]
     # Every save has its `write`. A block without one that has text below it is an example that the text shows.
     below = "\n".join(lines[block.last + 1 :]).replace("</details>", "").strip()
@@ -1487,7 +1517,9 @@ def _named(block: _Block) -> dict[str, Any] | None:
 
 def _fitting(kind: Kind, data: Mapping[str, Any]) -> tuple[Record | None, list[str]]:
     """The record that `data` holds, or None and every fault."""
-    body, faults = _body(kind, data.get("body"), at="body.", reading=True)
+    given = data.get("body")
+    given = {**kind.added, **given} if isinstance(given, Mapping) else given
+    body, faults = _body(kind, given, at="body.", reading=True)
     record, more = _validated(Record, {**data, "body": body or _Unread()}, reading=True)
     faults += more
     if record and body:
@@ -1640,6 +1672,72 @@ def passed_over(
     return None if at is None or at >= until else kept[at + 1 : until]
 
 
+def unseen(
+    comments: Iterable[Comment],
+    kind: str,
+    follows: str | None,
+    also_seen: Iterable[str] = (),
+    before: str | None = None,
+    *,
+    cut: bool = False,
+) -> list[Comment] | None:
+    """As `passed_over`, but each entry that nothing leads to: not `follows`, not `also_seen`, not what those lead to.
+
+    So an entry stays named until a later one has it, whoever left it out first. An entry in the form before records
+    says nothing of what it saw: it counts as built on the one before it. Where an entry's data, or the entry that it
+    was built on, is gone, the one before it is named too, unless `cut` says that the read may only not show it.
+    """
+    kept, place = entries(comments, kind)
+    until = place.get(before, len(kept)) if before else len(kept)
+    if follows is not None and place.get(follows, until) >= until:
+        return None
+    seen: set[int] = set()
+    walked: set[int] = set()
+    # An entry, and whether what led to it saw it, or only what lies below it.
+    ahead = [(place[one], True) for one in (follows, *also_seen) if one is not None and one in place]
+    while ahead:
+        at, saw = ahead.pop()
+        if at < 0 or at >= until:
+            continue
+        if saw:
+            seen.add(at)
+        if at in walked:
+            continue
+        walked.add(at)
+        read = parse(_text(kept[at], "body"))
+        if read is None or read.record is None:
+            ahead.append((at - 1, cut or read is None or read.state == "old"))
+            continue
+        on = follows_of(read)
+        ahead += [(place[one], True) for one in also_seen_of(read) if one in place]
+        if on is not None:
+            there = place.get(on, at) < at
+            ahead.append((place[on], True) if there else (at - 1, cut))
+    return [entry for at, entry in enumerate(kept[:until]) if at not in seen]
+
+
+def also_seen_of(read: Found) -> list[str]:
+    """The other entries that a ledger's entry names as seen."""
+    return list(getattr(read.record.body, "also_seen", ())) if read.record else []
+
+
+def lacks(comments: Iterable[Comment], body: BaseModel, also_seen: Iterable[str]) -> list[tuple[Comment, list[str]]]:
+    """Each entry in `also_seen` whose data has what `body`, the fields of an MVP ledger's entry, lacks; and which."""
+    kept, place = entries(comments, "mvp-ledger")
+    found = []
+    for at in sorted({place[one] for one in also_seen if one in place}):
+        read = parse(_text(kept[at], "body"))
+        theirs = read.record.body if read and read.record else None
+        if not isinstance(theirs, MvpLedgerBody) or not isinstance(body, MvpLedgerBody):
+            continue
+        lists = ("rules", "decisions", "deploys", "bugs", "read_on_resume")
+        fields = [name for name in lists if any(one not in getattr(body, name) for one in getattr(theirs, name))]
+        fields += [name for name in ("hold", "harvest") if getattr(theirs, name) not in (None, getattr(body, name))]
+        if fields:
+            found.append((kept[at], fields))
+    return found
+
+
 def follows_of(read: Found) -> str | None:
     """The comment that a ledger's entry says it was built on; None for a first one, and where it has no data."""
     return getattr(read.record.body, "follows", None) if read.record else None
@@ -1653,11 +1751,11 @@ def not_there(follows: str | None) -> str:
     )
 
 
-def left_out(comments: Iterable[Comment], read: Found) -> list[Comment] | None:
-    """As `passed_over`, for the entry `read`, as its own data says; none when that does not count."""
+def left_out(comments: Iterable[Comment], read: Found, *, cut: bool = False) -> list[Comment] | None:
+    """As `unseen`, for the entry `read`, as its own data says; none when that does not count."""
     if KINDS[read.kind].carries is None or read.record is None or not usable(read):
         return []
-    return passed_over(comments, read.kind, follows_of(read), read.comment)
+    return unseen(comments, read.kind, follows_of(read), also_seen_of(read), read.comment, cut=cut)
 
 
 def current(comments: Iterable[Comment], on: str, *, cut: bool = False) -> list[Found]:
@@ -1671,7 +1769,7 @@ def current(comments: Iterable[Comment], on: str, *, cut: bool = False) -> list[
     for read in index(comments, on):
         if read.kind in latest and read.comment != _text(latest[read.kind] or {}, "id"):
             continue
-        missed = left_out(comments, read)
+        missed = left_out(comments, read, cut=cut)
         if missed is None and not cut:
             read = replace(read, warning=not_there(follows_of(read)))
         for entry in (missed or [])[-1:]:
@@ -1714,7 +1812,8 @@ def index(comments: Iterable[Comment], on: str) -> list[Found]:
             read = replace(
                 read,
                 state="copied",
-                warning=f"written for {shown(read.record.on, LONG)}, this ticket is {shown(on, LONG)}: moved or copied",
+                warning=f"written for {shown(read.record.on, LONG)}, this ticket is {shown(on, LONG)}: moved or copied"
+                + (f". {KINDS[read.kind].fallback}" if KINDS[read.kind].in_data_only else ""),
             )
         found.append(read)
     clashes = _clashes(found)
@@ -1783,7 +1882,7 @@ def _clashes(found: list[Found]) -> dict[tuple[str, int | None], str]:
 
 def _warned(read: Found, clash: str | None) -> Found:
     warnings = [clash, read.warning]
-    if read.edited and read.state != "old":
+    if read.edited and read.state != "old" and read.warning != _GONE:
         warnings.append(f"edited after it was saved, so its data does not count: {KINDS[read.kind].fallback}")
     warning = ". ".join(text for text in warnings if text) or None
     return replace(read, state="clash" if clash else read.state, warning=warning)

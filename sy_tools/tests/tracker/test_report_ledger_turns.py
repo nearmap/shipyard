@@ -481,7 +481,15 @@ async def test_a_value_from_outside_stands_in_a_ledgers_message_as_one_line_that
     _odd_reads(held, monkeypatch, id=ODD, url=ODD)
     said.append(await refused(issue, "Building.", BUILD))
     said += (await server.report_ledger(issue, "The plan.", PLAN))["warnings"]
-    ledger = {"rules": [], "decisions": [], "hold": None, "bugs": [], "harvest": None, "read_on_resume": []}
+    ledger = {
+        "rules": [],
+        "decisions": [],
+        "deploys": [],
+        "hold": None,
+        "bugs": [],
+        "harvest": None,
+        "read_on_resume": [],
+    }
     record = {"kind": "mvp-ledger", "fields": {"follows": None, "change": "rule", **ledger}}
     for human in ("One.", "Two."):
         said += (await server.post_comment(issue, human, "x", record)).get("warnings", [])

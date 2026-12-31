@@ -175,7 +175,7 @@ LIMIT_SAYS = "characters and the limit is"
 
 def of(kind: str, *sources: str, **change: Any) -> dict[str, Any]:
     """A `record` argument with every field; a ledger's follows nothing unless `change` says so."""
-    fields = {**AFTER[kind][1], **({"follows": None} if kind == "mvp-ledger" else {}), **change}
+    fields = {**AFTER[kind][1], **({"follows": None, "also_seen": []} if kind == "mvp-ledger" else {}), **change}
     return {"kind": kind, "fields": fields, "sources": [{"what": word, "ref": PR_URL} for word in sources]}
 
 
@@ -204,14 +204,14 @@ async def test_each_kind_is_saved_and_the_next_step_gets_its_fields(held, kind):
     issue = await new_ticket(held)
     heading, fields = AFTER[kind]
 
-    saved = await save(issue, of(kind, "spec", **({"follows": None} if kind == "mvp-ledger" else {})))
+    saved = await save(issue, of(kind, "spec", **({"follows": None, "also_seen": []} if kind == "mvp-ledger" else {})))
 
     assert (saved["kind"], saved["state"]) == (kind, "checked") and "warnings" not in saved, saved
     assert "name" not in saved and "version" not in saved, "nothing is said of what the kind has not"
     body = await read_by(issue, heading)
     assert body.startswith(f"{heading}\n\n") and ROWS in body
     data = json.loads(body.split("```json\n")[1].split("\n```")[0])
-    assert data["body"] == ({**fields, "follows": None} if kind == "mvp-ledger" else fields)
+    assert data["body"] == ({**fields, "follows": None, "also_seen": []} if kind == "mvp-ledger" else fields)
     (comment,) = await ids(held, issue)
     assert await listed(issue) == [f"{kind}: checked, comment {comment} by First Person"]
 
@@ -320,19 +320,55 @@ async def test_an_entry_from_an_old_read_is_saved_and_names_the_one_it_did_not_s
 
     stale = await save(issue, of("mvp-ledger", follows=first))
 
-    says = "added {} after the entry you read: carry its rules, decisions, hold and harvest over in a next entry."
+    says = (
+        "added {} after the entry you read: carry its rules, decisions, deploys, hold, bugs, harvest and "
+        "`read_on_resume` over in a next entry and name it there in `also_seen`."
+    )
     assert (stale["state"], stale["warnings"]) == ("checked", [f"Second Person {says.format(second)}"]), stale
     third = (await ids(held, issue))[-1]
     between = f"comment {second} by Second Person stands before it, and it was not built on that: read both"
     assert await listed(issue) == [f"mvp-ledger: checked, comment {third} by First Person. {between}"]
 
     blind = await save(issue, of("mvp-ledger"), "No read at all.")
-    assert "their rules, decisions, hold and harvest" in blind["warnings"][0], blind
+    assert "their rules, decisions, deploys, hold, bugs, harvest" in blind["warnings"][0], blind
     assert all(f"added {comment}" in blind["warnings"][0] for comment in (first, second, third))
 
     last = (await ids(held, issue))[-1]
-    assert "warnings" not in await save(issue, of("mvp-ledger", follows=last), "Carried over.")
-    assert "stands before" not in str(await listed(issue)), "a later entry ends the warning"
+    overlooked = await save(issue, of("mvp-ledger", follows=last), "On the newest one.")
+    assert f"added {third} and the entry you built on was made without" in str(overlooked["warnings"]), overlooked
+    assert "stands before" in str(await listed(issue)), "an entry that only stands above them ends no warning"
+
+    last = (await ids(held, issue))[-1]
+    assert "warnings" not in await save(
+        issue, of("mvp-ledger", follows=last, also_seen=[second, f"#{third}"]), "Carried over."
+    )
+    assert "stands before" not in str(await listed(issue)), "the entry that names them ends it"
+    last = (await ids(held, issue))[-1]
+    assert "warnings" not in await save(issue, of("mvp-ledger", follows=last), "Next.")
+    assert "stands before" not in str(await listed(issue)), "and for good"
+
+
+@both_flavours
+async def test_after_a_clash_no_entry_goes_on_in_silence_until_one_has_what_the_other_decided(held):
+    issue = await new_ticket(held)
+    await save(issue, of("mvp-ledger", decisions=[]))
+    (first,) = await ids(held, issue)
+    ana, ben = ({"decision": f"Keep {name}", "why": "asked"} for name in ("a", "b"))
+    await save(issue, of("mvp-ledger", follows=first, decisions=[ana]), "Ana.")
+    await save(issue, of("mvp-ledger", follows=first, decisions=[ben]), "Ben.")
+    _, hers, his = await ids(held, issue)
+
+    for n in range(3):
+        last = (await ids(held, issue))[-1]
+        saved = await save(issue, of("mvp-ledger", follows=last, decisions=[ben]), f"Overlooked, {n}.")
+        assert f"added {hers} and the entry" in str(saved["warnings"]) and his not in str(saved["warnings"]), saved
+        assert f"comment {hers} by" in str(await listed(issue))
+
+    last = (await ids(held, issue))[-1]
+    named = of("mvp-ledger", follows=last, also_seen=[hers], decisions=[ben])
+    (warning,) = (await save(issue, named, "Named, not carried."))["warnings"]
+    assert warning.startswith(f"This entry names {hers} by First Person") and "some of its `decisions`" in warning
+    assert "stands before" not in str(await listed(issue)), "left out on purpose is said once, and not for ever"
 
 
 @both_flavours
@@ -347,6 +383,17 @@ async def test_the_entry_it_follows_can_be_named_as_the_save_of_it_named_it(held
         stored = records.parse((await held.read_comments(issue))["comments"][-1]["body"])
         assert stored and stored.record
         assert stored.record.model_dump()["body"]["follows"] == (await ids(held, issue))[0]
+
+
+@both_flavours
+async def test_of_many_entries_that_were_left_out_the_last_five_are_named_and_the_rest_counted(held):
+    issue = await new_ticket(held)
+    for n in range(8):
+        saved = await save(issue, of("mvp-ledger"), f"Entry {n}, made from no read.")
+    listed_ids = await ids(held, issue)
+    (warning,) = saved["warnings"]
+    assert [one in warning for one in listed_ids[:7]] == [False] * 2 + [True] * 5
+    assert ", with 2 more before them, after the entry you read: carry their rules" in warning, warning
 
 
 @both_flavours
@@ -430,7 +477,10 @@ async def test_a_ledger_that_was_edited_or_cut_sends_the_reader_to_the_rules_in_
     saved = await save(issue, of("mvp-ledger"))
     (body,) = [comment["body"] for comment in (await held.read_comments(issue))["comments"]]
     held.edit_comment(issue, saved["comment_id"], body.replace("Why.", "Changed."))
-    says = "its rules and decisions stand only in its data: read them there and confirm them with the person"
+    says = (
+        "its rules, decisions, deploys, bugs and `read_on_resume` stand only in its data: read them there and confirm "
+        "them with the person"
+    )
     assert says in (await listed(issue))[0]
 
     held.cut_comment(len(body) - 60)

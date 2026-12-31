@@ -31,6 +31,7 @@ LABELS = ("source", "kind", "severity", "impact", "disposition", "root_cause_key
 """The labels of a finding that a file of rulings prints as `NOT_GIVEN` when nobody gave them."""
 FINISHED = "the round is finished, so leave them as they are"
 ISSUE_LIMIT = 300
+LOST_SHOWN = 10
 RECURRENCE = "recurrence"
 NEXT_ROUND_CAUSES = frozenset({"gate-finding", "ci-fix", "automated-reviewer", "human-thread", "drift", "rebase"})
 ROUND_KEYS = ("reviewed_sha", "verdict", "findings")
@@ -346,6 +347,29 @@ def recorded_files(state: dict[str, Any]) -> dict[str, RulingsFile]:
     return found
 
 
+def lost_rows(state: dict[str, Any]) -> list[str]:
+    """A label for each file of rulings with a row that neither its round nor a later one holds.
+
+    Release 1.64.0 leaves such a round: its entry on a round that the hook opened replaces what came late to it. A row
+    without an id or without a key stands for any with the same other one, as a caller there may leave either out.
+    """
+    held: set[tuple[str | None, str | None]] = set()
+    labels = []
+    for e in reversed([e for e in _log(state) if isinstance(e, dict)]):
+        held |= {_id_and_key(row) for row in _findings(e, keyed=False)}
+        for file in _files_of(e).values():
+            rows = [(name, key) for name, key in file.get("holds") or []]
+            lost = [(name, key) for name, key in rows if held.isdisjoint({(name, key), (name, None), (None, key)})]
+            if lost:
+                named = ", ".join(f"{name} (key {key})" for name, key in lost[:LOST_SHOWN])
+                more = f" and {len(lost) - LOST_SHOWN} more" if len(lost) > LOST_SHOWN else ""
+                labels.append(
+                    f"SHIP-S04 round {e.get('round')} has lost findings of {file.get('file')}: {named}{more}. Send "
+                    "them as late `findings`, each with that `finding` and `root_cause_key`"
+                )
+    return labels[::-1]
+
+
 def last_reviewed_sha(state: dict[str, Any]) -> str | None:
     """The commit that the last logged round reviewed, or None when no round is logged."""
     log = _log(state)
@@ -536,15 +560,21 @@ def _files_of(entry: dict[str, Any]) -> dict[str, dict[str, Any]]:
 
 
 def _files_resent(log: list[Any], entry: dict[str, Any], files: list[RulingsFile]) -> bool:
-    """Whether `entry` with `files` is the last round, already recorded, once more: the same `reviewed_sha`, and a file
-    that the round has, or, once it is finished, no file that it lacks. Neither the verdict nor a row is compared."""
+    """Whether `entry` with `files` is the last round, already recorded or finished, once more: the same `reviewed_sha`,
+    and a file that the round has, or, once it is finished, no file that it lacks. Neither the verdict nor a row is
+    compared."""
     last = log[-1] if log and isinstance(log[-1], dict) else {}
     here, sent = _files_of(last), {f.write for f in files}
     return (
-        bool(last.get("recorded") or last.get("opened_by") != "gate_stop")
+        not _opened_for(log, entry["reviewed_sha"])
         and last.get("reviewed_sha") == entry["reviewed_sha"]
         and (sent <= here.keys() if "human_thread_fix" in last else not sent.isdisjoint(here))
     )
+
+
+def _id_and_key(row: dict[str, Any]) -> tuple[str | None, str | None]:
+    name, key = (str(value) if value else None for value in (row.get("finding"), row.get("root_cause_key")))
+    return name, key
 
 
 def _in_no_other(log: list[Any], files: list[RulingsFile]) -> None:
@@ -570,7 +600,8 @@ def _with_files(
 ) -> dict[str, Any]:
     """`entry` with the rows of each file it lacks at its end, and with `deferring` those of the others as given now.
 
-    `rulings` names each file once, with the `rows` it stands on. What code deferred for recurrence it defers again.
+    `rulings` names each file once, with the `rows` it stands on and what those hold, for `lost_rows`. What code
+    deferred for recurrence it defers again.
     """
     rows, named = list(entry.get("findings") or []), list(entry.get("rulings") or [])
     here = _files_of(entry)
@@ -578,7 +609,8 @@ def _with_files(
         given = _for_log(file.rows, earlier)
         if file.write not in here:
             at = [len(rows), len(rows) + len(given)]
-            here[file.write] = {"file": file.path, "write": file.write, "rows": at}
+            ids = [list(_id_and_key(row)) for row in given]
+            here[file.write] = {"file": file.path, "write": file.write, "rows": at, "holds": ids}
             named.append(here[file.write])
             rows += given
         elif deferring:

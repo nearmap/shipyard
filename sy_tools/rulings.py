@@ -208,7 +208,7 @@ def read(
         raise Unusable(f"{'; '.join(faults)}. {INLINE}")
     for given in deferred or []:
         path, finding = os.path.normpath(given.get("path", "").strip()), _one_line(given.get("finding", ""))
-        row = next((row for row in files[path].rows if row["finding"] == finding), None) if path in files else None
+        row = next((row for row in files[path].rows if row.get("finding") == finding), None) if path in files else None
         if row is not None and row.get("disposition") in ("accept", "deferred"):
             row["disposition"] = "deferred"
             continue

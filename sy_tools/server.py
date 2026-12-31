@@ -2309,7 +2309,7 @@ def ship_gate_round(
         **ship_events.derive(after, cap),
         **recorded,
         "elapsed_seconds": elapsed,
-        "illegal": _new_illegal(loaded, after),
+        "illegal": [*_new_illegal(loaded, after), *ship_events.lost_rows(after)],
     }
 
 

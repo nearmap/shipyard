@@ -1437,7 +1437,9 @@ def compose(record: Record, human: str, agent_detail: str) -> Halves:
 
 def block(record: Record) -> str:
     """`record` as the fenced JSON block that a comment ends with."""
-    shape: dict[str, Any] = {"separators": (",", ":")} if KINDS[record.kind].large else {"indent": 2}
+    # A record that is no comment has no entry in `KINDS`.
+    kind = KINDS.get(record.kind)
+    shape: dict[str, Any] = {"separators": (",", ":")} if kind and kind.large else {"indent": 2}
     data = json.dumps(record.model_dump(by_alias=True), ensure_ascii=False, **shape)
     # In JSON a `<` stands only inside a string, and there no tag of the comment may be opened or closed.
     return f"```json\n{data.replace('<', r'\u003c')}\n```"

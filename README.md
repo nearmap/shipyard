@@ -146,10 +146,11 @@ shipyard/
   .claude-plugin/plugin.json      # name: sy, plus the version `claude plugin update` gates on
   hooks/hooks.json                # review guard, spec-gate round cap, usage accounting, gate-round backstop (gate_stop, SubagentStop), open-dispatch stop guard (stop_guard, SubagentHandback and SubagentStop), eval-event log, context watch; the review guard and context watch also carry the warn-only `advisories` (plugin-level)
   sy_tools/                       # the sy MCP server: the tool surface, config resolution, guards, tracker adapters
-  scripts/                        # what a bash/hook path still needs: validate.py, word_count.py, context_probe.py, ci_poll.sh, stall_watch.sh
+  scripts/                        # validate.py, word_count.py, context_probe.py, ci_poll.sh, stall_watch.sh
   agents/                         # sweep seam trace slice hunt gate gate-triage spec-gate img-inspector explain-author debate debater session-read comment-tag repo-{standards,review} ship-{start,build,gate}
   skills/
     plan/ spec/ ship/ spike/ mvp/ report/ shutdown/ afk/ retro/ pr/ ci/ standards/ tighten/ explain/ whiteboard/ colab/ doit/ help/ config/ init-repo/
+    shared/page/                  # what the pages share
     tracker/
       SKILL.md CONTRACT.md        # the seam: selection + canonical vocabulary
       jira/    ADAPTER.md + references/

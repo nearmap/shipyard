@@ -50,13 +50,13 @@ import unicodedata
 import uuid
 
 from .atomic import atomic_write
+from .page_files import joined
 
 FORM = 1
 MAX_DOCUMENTS = 50
 MAX_DOCUMENT_BYTES, MAX_WRITE_BYTES = 256 * 1024, 960 * 1024
 BY_HAND = "Somebody wrote this by hand: show it to the person, and say that the page's owner can repair it"
 PAGE = Path(__file__).resolve().parents[1] / "skills" / "colab" / "page"
-PAGE_FILES = ("index.html", "app.css", "app.js")
 COLLECTIONS = ("room", "items", "yes", "log")
 DECLARATION = {
     "user": {"scopes": ["profile"]},
@@ -2212,11 +2212,12 @@ def _new(args: argparse.Namespace) -> int:
         return _first(args)
     if args.out.exists():
         raise Refused(f"{args.out} is there already: name a new folder")
+    files = joined(PAGE)
     (args.out / "page").mkdir(parents=True)
-    for name in PAGE_FILES:
-        atomic_write(args.out / "page" / name, _text(PAGE / name))
+    for name, text in files.items():
+        atomic_write(args.out / "page" / name, text)
     atomic_write(args.out / "declaration.json", json.dumps(DECLARATION, indent=1) + "\n")
-    print(f"page: {args.out / 'page'}: publish its {len(PAGE_FILES)} files")
+    print(f"page: {args.out / 'page'}: publish its {len(files)} files")
     print(f"declaration: {args.out / 'declaration.json'}: declare it next, whole")
     print("Then, for a new room only, save the reply that gives the person's id, and make the first store:")
     print("room new <another folder> --title TITLE --name NAME --whoami <that file>")

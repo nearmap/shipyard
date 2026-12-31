@@ -7,6 +7,7 @@ from copy import deepcopy
 import json
 from pathlib import Path
 import re
+import shutil
 from typing import Any
 
 import pytest
@@ -2124,8 +2125,10 @@ def test_a_read_without_the_log_serves_a_plan_but_not_a_catch_up(shed: Room) -> 
 
 def test_new_writes_the_page_as_it_is_and_a_declaration_that_guards_each_yes(tmp_path: Path) -> None:
     assert room.main(["new", str(tmp_path / "new")]) == 0
-    for name in ("index.html", "app.css", "app.js"):
-        assert (tmp_path / "new" / "page" / name).read_bytes() == (SKILL / "page" / name).read_bytes()
+    page, own, shared = tmp_path / "new" / "page", SKILL / "page", SKILL.parent / "shared" / "page"
+    assert (page / "index.html").read_bytes() == (own / "index.html").read_bytes()
+    assert (page / "app.css").read_bytes() == (shared / "draw.css").read_bytes() + (own / "app.css").read_bytes()
+    assert (page / "app.js").read_bytes() == (shared / "draw.js").read_bytes() + (own / "app.js").read_bytes()
     assert json.loads((tmp_path / "new" / "declaration.json").read_text(encoding="utf-8")) == {
         "user": {"scopes": ["profile"]},
         "db": {
@@ -2138,6 +2141,20 @@ def test_new_writes_the_page_as_it_is_and_a_declaration_that_guards_each_yes(tmp
             ]
         },
     }
+
+
+def test_new_writes_nothing_while_a_source_of_the_page_is_missing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    sources = tmp_path / "sources"
+    shutil.copytree(SKILL / "page", sources)
+    (sources / "app.js").rename(tmp_path / "app.js")
+    monkeypatch.setattr(room, "PAGE", sources)
+    assert room.main(["new", str(tmp_path / "new")]) == 2
+    assert "app.js" in capsys.readouterr().err
+    assert not (tmp_path / "new").exists()
+    (tmp_path / "app.js").rename(sources / "app.js")
+    assert room.main(["new", str(tmp_path / "new")]) == 0
 
 
 def test_the_example_in_the_form_is_a_batch_that_lands(shed: Room) -> None:

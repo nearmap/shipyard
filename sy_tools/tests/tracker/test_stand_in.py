@@ -43,7 +43,7 @@ import pytest
 from sy_tools import config, tracker
 from sy_tools.atomic import atomic_write
 from sy_tools.state_lock import locked
-from sy_tools.tracker import LINK_KINDS, TIMEOUT_SECONDS, TrackerError, latest_comment, native_status, native_type
+from sy_tools.tracker import LINK_KINDS, TIMEOUT_SECONDS, TrackerError, about_comments, native_status, native_type
 from sy_tools.tracker.github import adapter as github
 from sy_tools.tracker.jira import adapter as jira
 from sy_tools.tracker.jira import adf
@@ -171,10 +171,8 @@ class StandIn(ABC):
         with self._state() as state:
             number, record = self._find(state, issue)
             read = self._issue(state, issue, number, self._visible(record))
-        if latest_comment_heading:
-            newest_first = read["comments"] if self.flavour == "rich" else read["comments"][::-1]
-            read.update(latest_comment(newest_first, latest_comment_heading, with_newer))
-        return read
+        newest_first = read["comments"] if self.flavour == "rich" else read["comments"][::-1]
+        return {**read, **about_comments(newest_first, read["ref"], latest_comment_heading, with_newer)}
 
     async def read_comments(self, issue: str) -> dict:
         """The whole thread, oldest first, each comment with its url and whether it was edited.

@@ -18,7 +18,7 @@ from typing import Any
 import httpx2
 import pytest
 
-from sy_tools import records, report_ledger, server
+from sy_tools import config, records, report_ledger, server
 from sy_tools.server import _AGENT_DETAIL_CLOSE, _AGENT_DETAIL_OPEN, ToolError, _agent_half, _validate_body_size
 from sy_tools.tests.test_records import BAIL, HOSTILE, SPEC
 from sy_tools.tests.test_records import BAIL_ID as SAVED_BAIL_ID
@@ -859,6 +859,30 @@ async def test_get_issue_with_a_heading_returns_only_the_newest_comment_under_it
     assert [c["id"] for c in read["comments"]] == ["1"], read["comments"]
     assert (read["comments_total"], read["comments_matching"]) == (4, 2), read
     assert [c["id"] for c in newer["comments"]] == ["0", "1"], "newest first, ending at the match"
+
+
+@pytest.mark.anyio
+async def test_a_saved_record_reads_back_through_the_rich_text_and_get_issue_lists_it(
+    credentials, monkeypatch, tmp_path
+):
+    """The first call finds its comment not listed yet; the second sees it, and posts nothing."""
+    monkeypatch.setattr(config, "scratch_dir", lambda _name: tmp_path)
+    monkeypatch.setattr(server.tracker, "adapter", adapter.JiraAdapter)
+    empty = {"comments": [], "startAt": 0, "total": 0}
+    call = ("proj-7", "Why.", "1. Edit `app.py`.", {"kind": "spec", "fields": SPEC, "approved_by": "Ana"})
+    calls = _transport(monkeypatch, ISSUE, empty, (201, {"id": "10001"}), ISSUE, empty)
+    assert (await server.post_comment(*call))["state"] == "unconfirmed"
+    posted = next(_sent(sent)["body"] for sent in calls if sent["method"] == "POST")
+    stored = {"id": "10001", "author": {"displayName": "Ana"}, "created": "", "body": posted}
+    page = {"comments": [stored], "startAt": 0, "total": 1}
+
+    _transport(monkeypatch, ISSUE, page)
+    again = await server.post_comment(*call)
+    _transport(monkeypatch, ISSUE, page)
+    read = await adapter.JiraAdapter().get_issue("proj-7", latest_comment_heading="# Something else")
+
+    assert (again["state"], again["already_saved"]) == ("checked", True), again
+    assert (read["comments"], read["records"]) == ([], ["spec v1: checked, comment 10001 by Ana"])
 
 
 @pytest.mark.anyio

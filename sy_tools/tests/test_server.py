@@ -27,6 +27,7 @@ import yaml
 
 from sy_tools import SERVER_NAME, server
 from sy_tools.ship_metrics import SCHEMA_ID
+from sy_tools.tests.test_records import BAIL
 
 TOOL_NAMES = {
     "accounts",
@@ -55,6 +56,7 @@ TOOL_NAMES = {
     "post-log",
     "pr_comment",
     "preflight",
+    "record_check",
     "report-ledger",
     "retro_analyze",
     "retro_collate",
@@ -579,6 +581,86 @@ def test_the_size_refusal_names_shortening_before_splitting():
     assert message.index("horten") < message.index("plit"), f"splitting is offered before shortening: {message}"
 
 
+RECORD = {"kind": "bail", "fields": {**BAIL, "id": "PROJ-1-v5-GATE-r2"}}
+"""A `record` argument that every check accepts."""
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("overflow", [1, 0], ids=["one over the limit", "exactly at the limit"])
+async def test_a_record_over_the_adapters_limit_is_refused_and_one_at_it_still_writes(
+    monkeypatch, scratch_root, overflow
+):
+    """Measured on the finished comment, whose length `record_check` gives."""
+    recorder = _Recorder(_thread())
+
+    async def post_comment(issue: str, body: str) -> dict:
+        recorder.calls.append(("post_comment", (issue, body), {}))
+        return {"id": issue, "comment_id": "1", "url": ""}
+
+    monkeypatch.setattr(recorder, "post_comment", post_comment, raising=False)
+    monkeypatch.setattr(server.tracker, "adapter", lambda: recorder)
+    monkeypatch.setattr(server.record_save, "_git_user", lambda: "Ana")
+    arguments = {"record": RECORD, "issue": "PROJ-1", "human": "TL;DR: sized."}
+    async with mcp.Client(server.mcp) as client:
+        length = _payload(await client.call_tool("record_check", arguments))["length"]
+        assert recorder.calls == [], "a check asked the tracker"
+        recorder.body_limit = length - overflow
+        checked = _payload(await client.call_tool("record_check", arguments))
+        result = await client.call_tool("post-comment", {**arguments, "agent_detail": ""})
+    posts = [args for verb, args, _ in recorder.calls if verb == "post_comment"]
+    assert checked["valid"] is (overflow == 0) and result.is_error is (overflow == 1), _text(result)
+    if overflow:
+        assert posts == [] and f"{length} characters and the limit is {length - 1}" in _text(result)
+        assert _text(result).endswith("Shorten `human` or a field."), _text(result)
+    else:
+        ((issue, body),) = posts
+        assert (issue, len(body)) == ("PROJ-1", length)
+        assert [verb for verb, _, _ in recorder.calls] == ["read_comments", "post_comment", "read_comments"]
+
+
+@pytest.mark.anyio
+async def test_a_record_that_carries_a_broken_machine_log_is_refused(monkeypatch, scratch_root):
+    recorder = _Recorder(_thread())
+    monkeypatch.setattr(server.tracker, "adapter", lambda: recorder)
+    log = '```json\n{"schema": "shipyard.ship_metrics.v1"}\n```'
+    with pytest.raises(server.ToolError, match=re.escape(SCHEMA_ID)):
+        await server.post_comment("PROJ-1", "Why.", log, RECORD)
+    assert [verb for verb, _, _ in recorder.calls] == ["read_comments"], recorder.calls
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("kind", ["spec", "bail"])
+async def test_record_check_with_a_kind_alone_gives_every_field_of_its_form(kind):
+    form = (await server.record_check({"kind": kind}))["form"]
+    names = {"spec": ["plan_base_sha", "checks", "profile", "approach"], "bail": ["id", "head_sha", "owner_options"]}
+    assert all(f"- `{name}` (" in form for name in names[kind]), form
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("record", [{}, {"kind": "plan"}, {"kind": ["spec"]}])
+async def test_record_check_names_the_kinds_for_one_it_does_not_know(record):
+    with pytest.raises(server.ToolError, match=r"spec.*bail"):
+        await server.record_check(record)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("human", "kind"),
+    [
+        ("# Execution Plan v5\n\nWhy.", "spec"),
+        ("# Bail to spec — PROJ-1-v3-GATE-r2\n\nWhy.", "bail"),
+        ("# Research\n", None),
+    ],
+)
+async def test_a_plan_or_a_bail_posted_without_a_record_says_what_that_costs(monkeypatch, human, kind):
+    recorder = _Recorder()
+    monkeypatch.setattr(server.tracker, "adapter", lambda: recorder)
+    result = await server.post_comment("PROJ-1", human, "detail")
+    assert len(recorder.calls) == 1, "it is posted all the same"
+    warnings = result.get("warnings", [])
+    assert len(warnings) == (1 if kind else 0) and all(f"old form of a {kind}" in said for said in warnings), result
+
+
 @pytest.mark.anyio
 async def test_get_issue_refuses_with_newer_without_a_heading(monkeypatch):
     recorder = _Recorder()
@@ -606,7 +688,7 @@ async def test_an_oversized_plan_comment_is_refused_with_no_offer_to_split_it(mo
     Driven through `post-comment` rather than the helper, because the convention that a plan comment is
     one comment lives in the caller: a correct message the writer never asks for is no guard at all.
 
-    A heading carrying a level or a suffix the template does not write is still a plan for this purpose:
+    A heading carrying a level or a suffix that code does not write is still a plan for this purpose:
     misclassifying one hands back the generic remedy, which offers the split whose whole cost this
     refusal exists to state.
     """
@@ -1994,7 +2076,7 @@ PLAN_AGENT = (
     "Edit sy_tools/server.py and see [the contract](https://example.invalid/a_b) "
     "before touching _AGENT_DETAIL_TAG.\n"
 )
-"""The two halves as `/sy:spec` posts them. Kept here so the read-back literals below have a source."""
+"""The two halves of a plan in the old form. Kept here so the read-back literals below have a source."""
 
 PLAN_HUMAN_READ_BACK = "# Execution Plan v3\n\nStatus: ACTIVE Supersedes: v2\n\nTL;DR: ship the plan-file tool."
 PLAN_AGENT_READ_BACK = (
@@ -2041,7 +2123,7 @@ def read_pin(record: dict) -> int:
 `/sy:ship PROJ-12`
 
 START cheap / BUILD standard / GATE standard / effort high"""
-"""The two halves of a plan revised after a bail, with every labelled field `skills/spec/SKILL.md` asks for."""
+"""The two halves of a plan revised after a bail, in the old form, with every labelled field."""
 
 BAIL_ID = "PROJ-12-v3-GATE-r2"
 BAIL_HUMAN = f"# Bail to spec — {BAIL_ID}\n\nThe plan names a field no reader has. The revision must name one."
@@ -2428,6 +2510,33 @@ async def test_plan_file_writes_a_fenced_block_in_the_half_unchanged(monkeypatch
         result = await client.call_tool("plan_file", {"issue": "PROJ-1"})
     assert result.is_error is False, _text(result)
     assert written_half(_payload(result)["path"]) == half + "\n"
+
+
+@pytest.mark.anyio
+async def test_plan_file_reads_a_plan_whose_line_ends_a_browser_changed(monkeypatch, scratch_root):
+    """An edit in a browser stores CR LF. The section must still close as strictly as before."""
+    crlf = _plan_comment().replace("\n", "\r\n")
+    monkeypatch.setattr(server.tracker, "adapter", lambda: _Recorder(_thread(crlf)))
+    assert written_half((await server.plan_file("PROJ-1"))["path"]) == PLAN_AGENT_READ_BACK + "\n"
+
+    monkeypatch.setattr(server.tracker, "adapter", lambda: _Recorder(_thread(crlf.removesuffix("\r\n"))))
+    with pytest.raises(server.ToolError, match="not the outer close"):
+        await server.plan_file("PROJ-1")
+
+
+@pytest.mark.anyio
+async def test_plan_file_reads_the_whole_thread_only_when_a_cut_page_holds_no_plan(monkeypatch, scratch_root):
+    recorder = _Recorder(_thread("a note", truncated=True))
+
+    async def read_comments(issue: str) -> dict:
+        recorder.calls.append(("read_comments", (issue,), {}))
+        return {"issue": "PROJ-1", "comments": _thread(_plan_comment())["comments"], "comments_truncated": False}
+
+    monkeypatch.setattr(recorder, "read_comments", read_comments)
+    monkeypatch.setattr(server.tracker, "adapter", lambda: recorder)
+    read = await server.plan_file("PROJ-1")
+    assert (read["comment_id"], read["comments_truncated"]) == ("c1", False), read
+    assert [verb for verb, _, _ in recorder.calls] == ["get_issue", "read_comments"]
 
 
 @pytest.mark.anyio

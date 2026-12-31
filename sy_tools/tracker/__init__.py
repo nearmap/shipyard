@@ -13,7 +13,7 @@ from typing import Any, Protocol, runtime_checkable
 
 from mcp.server.mcpserver.exceptions import ToolError
 
-from .. import config
+from .. import config, records
 
 STATUS_CONFIG_KEYS = {
     "backlog": "columns.backlog",
@@ -59,6 +59,17 @@ def latest_comment(newest_first: list[dict], heading: str, with_newer: bool = Fa
     matching = [i for i, c in enumerate(newest_first) if c["body"].lstrip().startswith(heading)]
     kept = newest_first[0 if with_newer else matching[0] : matching[0] + 1] if matching else []
     return {"comments": kept, "comments_total": len(newest_first), "comments_matching": len(matching)}
+
+
+def about_comments(newest_first: list[dict], on: str, heading: str | None = None, with_newer: bool = False) -> dict:
+    """What a `get-issue` read of the ticket `on` adds to its comment page.
+
+    `records` has one line for each comment saved with data, oldest first. It is read from the whole page, so a
+    clash is named even when `heading` then narrows `comments` as `latest_comment` does.
+    """
+    found = [records.line(read) for read in records.index(newest_first, on) if read.state != "old"]
+    narrowed = latest_comment(newest_first, heading, with_newer) if heading else {}
+    return {**({"records": found} if found else {}), **narrowed}
 
 
 class TrackerError(ToolError):
@@ -108,7 +119,7 @@ class TrackerAdapter(Protocol):
         With `latest_comment_heading`, `comments` holds only the newest comment whose body starts with it,
         and with `with_newer` those posted after it, plus the counts `latest_comment` adds. `ref` is the
         tracker's own reference for the issue, the `issue` of `read_comments`, or None where the answer had
-        none. Each comment's `edited` is as in `read_comments`.
+        none. Each comment's `edited` is as in `read_comments`. `about_comments` adds `records`.
         """
         ...
 
@@ -402,6 +413,7 @@ __all__ = [
     "TYPE_NAMES",
     "TrackerAdapter",
     "TrackerError",
+    "about_comments",
     "adapter",
     "canonical_status",
     "canonical_type",

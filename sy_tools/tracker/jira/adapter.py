@@ -28,8 +28,8 @@ from .. import (
     LINK_KINDS,
     TIMEOUT_SECONDS,
     TrackerError,
+    about_comments,
     canonical_type,
-    latest_comment,
     native_status,
     native_type,
     status_fields,
@@ -194,7 +194,7 @@ class JiraAdapter:
             "links": _links(fields.get("issuelinks"), "issuelinks"),
             "comments": comments,
             "comments_truncated": truncated,
-            **(latest_comment(comments, latest_comment_heading, with_newer) if latest_comment_heading else {}),
+            **about_comments(comments, key or issue, latest_comment_heading, with_newer),
         }
 
     async def read_comments(self, issue: str) -> dict:

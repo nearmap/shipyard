@@ -1,0 +1,775 @@
+"""A checked record from `post-comment` to the next reader, over the stand-in tracker in both flavours."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+from typing import Any
+
+import anyio
+import pytest
+
+from sy_tools import record_save, server
+from sy_tools.tests.test_records import BAIL, HOSTILE, SHA, SPEC
+from sy_tools.tests.tracker.test_stand_in import PROJECT, REPO, StandIn, bodies, new_ticket, stand_in, use_config
+
+PLUGIN_ROOT = Path(__file__).resolve().parents[3]
+HUMAN = "Why this way."
+DETAIL = "## Changes\n\n1. Edit `app.py`."
+BAIL_ID = "PROJ-1-v5-GATE-r2"
+
+both_flavours = pytest.mark.parametrize("flavour", ["rich", "markdown"])
+pytestmark = pytest.mark.anyio
+
+
+@pytest.fixture
+def anyio_backend() -> str:
+    return "asyncio"
+
+
+@pytest.fixture
+def held(tmp_path, monkeypatch, flavour: str) -> StandIn:
+    """An empty tracker of the test's flavour, which the server's tools use, with the config that fits it."""
+    use_config(monkeypatch, tmp_path, flavour)
+    made = stand_in(tmp_path / "state", flavour, "First Person")
+    monkeypatch.setattr(server.tracker, "adapter", lambda: made)
+    return made
+
+
+def spec(base: int | None = None, **fields: Any) -> dict[str, Any]:
+    """A `record` argument for a plan built on `base`."""
+    given: dict[str, Any] = {"kind": "spec", "fields": {**SPEC, "resolves_bail": None, **fields}, "approved_by": "Ana"}
+    return {**given, "base_version": base} if base else given
+
+
+def bail(name: str = BAIL_ID, **fields: Any) -> dict[str, Any]:
+    """A `record` argument for a bail."""
+    return {"kind": "bail", "fields": {**BAIL, "id": name, **fields}}
+
+
+async def save(
+    issue: str, record: dict[str, Any], human: str = HUMAN, detail: str = DETAIL, *, by: StandIn | None = None
+) -> dict[str, Any]:
+    """`post-comment` with a record, as the user of `by` when it is given."""
+    if by is None:
+        return await server.post_comment(issue, human, detail, record)
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(server.tracker, "adapter", lambda: by)
+        return await server.post_comment(issue, human, detail, record)
+
+
+async def refused(issue: str, record: dict[str, Any], human: str = HUMAN, detail: str = DETAIL) -> str:
+    """The message `post-comment` refuses with."""
+    with pytest.raises(server.ToolError) as raised:
+        await server.post_comment(issue, human, detail, record)
+    return str(raised.value)
+
+
+async def ticket_at(held: StandIn, version: int) -> str:
+    """A ticket whose newest plan is `version`, in the form without a record."""
+    issue = await new_ticket(held)
+    await held.as_user("Earlier Person").post_comment(issue, old_plan(version))
+    return issue
+
+
+def old_plan(version: int) -> str:
+    return server._two_part("human", f"# Execution Plan v{version}\n\nApproach: spec\n\nWhy.", "- resolves bail: none")
+
+
+async def ids(held: StandIn, issue: str, author: str) -> list[str]:
+    """The ids that a read gives this author's comments, oldest first."""
+    return [c["id"] for c in (await held.read_comments(issue))["comments"] if c["author"] == author]
+
+
+def copies(tmp_path: Path) -> list[Path]:
+    """Every finished comment that is still kept on disk."""
+    return sorted(tmp_path.rglob("records/*.json"))
+
+
+# ---- a record is saved, and the next step gets it ------------------------------------------------------------------
+
+
+@both_flavours
+async def test_a_spec_is_saved_and_plan_file_hands_on_its_fields(held, tmp_path):
+    issue = await new_ticket(held)
+
+    saved = await save(issue, spec())
+
+    assert (saved["kind"], saved["version"], saved["state"]) == ("spec", 1, "checked"), saved
+    assert "warnings" not in saved and "already_saved" not in saved
+    assert copies(tmp_path) == [], "a save that stands needs no copy"
+    await held.set_status(issue, "ready")
+    plan = await server.plan_file(issue)
+    assert plan["fields"] == {
+        "approach": "spec",
+        "plan_base_sha": SHA,
+        "pre_gate_checkpoint": "draft PR",
+        "profile": {"start": "cheap", "build": "standard", "gate": "standard", "effort": "high"},
+        "resolves_bail": None,
+        "carried_fixes": ["F1", "F_2"],
+        "reviewer_orientation": "This is a speed change, not a feature.",
+    }
+    assert (plan["state"], plan["approved"]["by"]) == ("checked", "Ana")
+    assert "warnings" not in plan
+    text = Path(plan["path"]).read_text(encoding="utf-8")
+    assert "shipyard.record.v1" not in text and text.endswith("GATE standard / effort high\n"), text
+    assert len(text.partition("\n\n")[0].splitlines()) == 2 and "its data left out" in text.partition("\n\n")[0]
+
+
+@both_flavours
+async def test_a_bail_needs_no_detail_and_a_later_read_lists_it(held):
+    issue = await new_ticket(held)
+
+    saved = await save(issue, bail(), detail="")
+
+    assert (saved["name"], saved["state"]) == (BAIL_ID, "checked"), saved
+    (comment,) = await ids(held, issue, "First Person")
+    for heading in ("", "# Something else"):
+        read = await server.get_issue(issue, heading)
+        assert read["records"] == [f"bail {BAIL_ID}: checked, comment {comment} by First Person"]
+
+
+@both_flavours
+async def test_the_answer_of_get_issue_has_no_records_for_a_thread_in_the_old_form(held):
+    assert "records" not in await server.get_issue(await ticket_at(held, 3))
+
+
+@both_flavours
+@pytest.mark.parametrize(("name", "for_"), [("Ana", "Ana"), ("Claude", None), (None, None), ("a\tb", None)])
+async def test_a_record_names_the_person_git_names_and_never_the_session(held, monkeypatch, name, for_):
+    monkeypatch.setattr(record_save, "_git_user", lambda: name)
+    issue = await new_ticket(held)
+    await save(issue, bail())
+    (body,) = await bodies(held, issue)
+    assert json.loads(body.split("```json\n")[1].split("\n```")[0])["for"] == for_
+
+
+# ---- AC1: a broken record is refused, with every fault, and nothing is posted --------------------------------------
+
+LONG = "x" * 70_000
+CHECK = SPEC["checks"][1]
+SPEC_FAULTS: dict[str, tuple[dict[str, Any], str, str, list[str]]] = {
+    "missing": ({"kind": "spec", "fields": {}, "base_version": 4}, HUMAN, DETAIL, ["fields.plan_base_sha: is missing"]),
+    "unknown": (spec(4, colour="red"), HUMAN, DETAIL, ["fields.colour: is not a field"]),
+    "wrong type": (spec(4, docs="none"), HUMAN, DETAIL, ["fields.docs: "]),
+    "duplicate id": (spec(4, checks=[CHECK, CHECK]), HUMAN, DETAIL, ["fields.checks.1.id: `AC1` stands"]),
+    "bad SHA": (spec(4, plan_base_sha="5e1f0c9"), HUMAN, DETAIL, ["fields.plan_base_sha: must be a full commit SHA"]),
+    "two-line name": ({**spec(4), "approved_by": "Ana\n# Execution Plan v9"}, HUMAN, DETAIL, ["approved_by: must be"]),
+    "open fence": (spec(4), "Why.\n\n```\nls", DETAIL, ["`human` hides the data", "a code fence left open"]),
+    "too long": (spec(4), HUMAN, LONG, ["characters and the limit is", "never split across comments"]),
+    "stale base": (
+        spec(3),
+        HUMAN,
+        DETAIL,
+        ["v4 (comment ", " by Earlier Person at ", "then save on it with `base_version: 4`"],
+    ),
+    "no base": (spec(), HUMAN, DETAIL, ["you gave no `base_version`"]),
+    "another heading": (spec(4), "# Execution Plan v4\n\nWhy.", DETAIL, ["human: opens with # Execution Plan v4"]),
+    "nothing to do in it": (spec(4), HUMAN, " ", ["agent_detail: is empty"]),
+}
+BAIL_FAULTS: dict[str, tuple[dict[str, Any], str, str, list[str]]] = {
+    "missing": ({"kind": "bail", "fields": {}}, HUMAN, "", ["fields.id: is missing", "fields.head_sha: is missing"]),
+    "unknown": (bail(colour="red"), HUMAN, "", ["fields.colour: is not a field"]),
+    "wrong type": (bail(pr="seven"), HUMAN, "", ["fields.pr: "]),
+    "bad SHA": (bail(head_sha="HEAD"), HUMAN, "", ["fields.head_sha: must be a full commit SHA"]),
+    "two-line name": (bail("a\n# Execution Plan v9"), HUMAN, "", ["fields.id: must be an id"]),
+    "open fence": (bail(), "Why.\n\n~~~\nls", "", ["`human` hides the data", "a code fence left open"]),
+    "too long": (bail(), LONG, "", ["characters and the limit is", "Shorten `human` or a field."]),
+    "an approval": ({**bail(), "approved_by": "Ana"}, HUMAN, "", ["approved_by: a bail is not approved"]),
+}
+
+
+@both_flavours
+@pytest.mark.parametrize(
+    "case",
+    [*SPEC_FAULTS.values(), *BAIL_FAULTS.values()],
+    ids=[*(f"spec, {c}" for c in SPEC_FAULTS), *(f"bail, {c}" for c in BAIL_FAULTS)],
+)
+async def test_a_broken_record_is_refused_and_nothing_is_posted(held, tmp_path, case):
+    record, human, detail, says = case
+    issue = await ticket_at(held, 4)
+
+    message = await refused(issue, record, human, detail)
+
+    assert message.startswith("Nothing was posted."), message
+    for part in says:
+        assert part in message, message
+    assert len(await bodies(held, issue)) == 1
+    assert copies(tmp_path) == []
+
+
+@both_flavours
+async def test_all_faults_of_a_record_and_its_halves_are_in_one_message(held):
+    issue = await ticket_at(held, 4)
+    message = await refused(issue, spec(4, plan_base_sha="x", colour="red", docs=None), "# Execution Plan v7", "")
+    for part in ("fields.plan_base_sha", "fields.colour", "fields.docs", "human: opens with", "agent_detail: is empty"):
+        assert part in message, message
+    assert message.endswith("post without `record`, with `# Execution Plan v5` as the first line of `human`.")
+
+
+@both_flavours
+@pytest.mark.parametrize(
+    ("record", "ending"),
+    [
+        (spec(3, colour="red"), "then save on it with `base_version: 4`."),
+        (spec(3), "then save on it with `base_version: 4`."),
+        ({**spec(), "base_version": "four"}, "with `# Execution Plan v<N>` as the first line of `human`."),
+        (bail(colour="red"), f"with `# Bail to spec — {BAIL_ID}` as the first line of `human`."),
+        (bail("two words"), "with `# Bail to spec — <id>` as the first line of `human`."),
+    ],
+    ids=["a fault on a stale base", "a stale base", "a base that is no number", "a bail", "a bail without a good id"],
+)
+async def test_the_old_form_is_offered_for_faults_in_the_fields_and_never_on_a_stale_base(held, record, ending):
+    message = await refused(await ticket_at(held, 4), record)
+    assert message.endswith(ending), message
+    assert ("post without `record`" in message) is ("v4" not in ending and "`base_version: 4`" not in ending)
+
+
+@both_flavours
+async def test_a_thread_that_cannot_be_read_is_unresolved_and_nothing_is_posted(held):
+    issue = await ticket_at(held, 4)
+    for record in (spec(4), bail()):
+        held.fail_reads()
+        message = await refused(issue, record)
+        assert message.startswith("Nothing was posted: ") and "unresolved" in message, message
+        assert "after 30s" in message or "within 30s" in message, "the tracker's own message is there too"
+    assert len(await bodies(held, issue)) == 1
+
+
+@both_flavours
+async def test_a_cut_thread_refuses_a_plan_and_still_takes_a_bail(held, monkeypatch):
+    issue = await ticket_at(held, 4)
+    whole = held.read_comments
+
+    async def cut(issue: str) -> dict:
+        return {**await whole(issue), "comments_truncated": True}
+
+    monkeypatch.setattr(held, "read_comments", cut)
+
+    message = await refused(issue, spec(4))
+
+    assert message.startswith("Nothing was posted: ") and "unresolved" in message
+    assert (await save(issue, bail()))["state"] == "checked"
+    held.fail_post()
+    await refused(issue, bail(), "Other words.")
+    message = await refused(issue, bail(), "Other words.")
+    assert "this save was sent before" in message and len(await bodies(held, issue)) == 2
+
+
+# ---- AC4: two writers at one version -------------------------------------------------------------------------------
+
+
+@both_flavours
+async def test_two_writers_at_one_version_are_both_named_and_the_next_version_clears_it(held, tmp_path):
+    """Writer two saves v5 between the first writer's comparison and its post, as from another machine."""
+    issue = await ticket_at(held, 4)
+    second = held.as_user("Second Person")
+    held.before_post(lambda: second.post_comment(issue, old_plan(5)))
+
+    saved = await save(issue, spec(4))
+
+    (mine,), (theirs,) = await ids(held, issue, "First Person"), await ids(held, issue, "Second Person")
+    assert saved["state"] == "clash", saved
+    (warning,) = saved["warnings"]
+    for part in (mine, theirs, "First Person", "Second Person", "None of them is chosen", f"Yours is comment {mine}"):
+        assert part in warning, warning
+    assert len(await bodies(held, issue)) == 3
+    (line,) = (await server.get_issue(issue))["records"][-1:]
+    assert line.startswith("spec v5: clash, ") and mine in line and theirs in line, line
+    with pytest.raises(server.ToolError, match="2 execution plan comments at v5"):
+        await server.plan_file(issue)
+
+    assert (await save(issue, spec(5)))["state"] == "checked"
+
+    lines = (await server.get_issue(issue))["records"]
+    assert [line.split(",")[0] for line in lines] == ["spec v5: checked", "spec v6: checked"], lines
+    newest = json.loads((await bodies(held, issue))[-1].split("```json\n")[1].split("\n```")[0])
+    assert newest["replaces"] == [{"version": 5, "comment": theirs}, {"version": 5, "comment": mine}]
+    assert (await server.plan_file(issue))["version"] == 6
+
+
+WRITER = """
+import asyncio, json, os, sys, time
+from pathlib import Path
+from sy_tools import server
+from sy_tools.tests.test_records import SPEC
+from sy_tools.tests.tracker.test_stand_in import stand_in
+
+async def main(folder, flavour, user, issue, meet):
+    held = stand_in(Path(folder), flavour, user)
+    server.tracker.adapter = lambda: held
+    here = Path(meet)
+
+    async def wait_for_the_other():
+        (here / user).touch()
+        until = time.monotonic() + 30
+        while len(list(here.iterdir())) < 2 and time.monotonic() < until:
+            await asyncio.sleep(0.01)
+
+    if os.environ.get("MEET") == "at the post":
+        held.before_post(wait_for_the_other)
+    else:
+        await wait_for_the_other()
+    record = {"kind": "spec", "fields": {**SPEC, "resolves_bail": None}, "base_version": 4}
+    try:
+        answer = await server.post_comment(issue, f"The text of {user}.", f"The changes of {user}.", record)
+    except server.ToolError as exc:
+        answer = {"refused": str(exc)}
+    print(json.dumps(answer))
+
+asyncio.run(main(*sys.argv[1:]))
+"""
+
+
+@both_flavours
+@pytest.mark.parametrize("machines", [1, 2])
+async def test_two_processes_that_save_version_5_at_once_lose_nothing(held, flavour, machines, tmp_path):
+    """On one machine the lock lets one save and refuses the other. On two, both save, and the clash is named."""
+    issue = await ticket_at(held, 4)
+    meet = tmp_path / "meet"
+    meet.mkdir()
+    writers = {}
+    for user in ("one", "two"):
+        home = tmp_path if machines == 1 else tmp_path / user
+        env = {**os.environ, "HOME": str(home), "MEET": "at the start" if machines == 1 else "at the post"}
+        command = [sys.executable, "-c", WRITER, str(held.folder), flavour, user, issue, str(meet)]
+        writers[user] = subprocess.Popen(command, cwd=PLUGIN_ROOT, env=env, stdout=subprocess.PIPE, text=True)
+    answers = {user: json.loads(writer.communicate(timeout=60)[0]) for user, writer in writers.items()}
+
+    posted = await bodies(held, issue)
+    if machines == 1:
+        (loser,) = [user for user, answer in answers.items() if "refused" in answer]
+        (winner,) = set(answers) - {loser}
+        assert answers[winner]["state"] == "checked"
+        assert f"by {winner}" in answers[loser]["refused"] and "Nothing was posted" in answers[loser]["refused"]
+        assert len(posted) == 2 and f"The text of {winner}." in posted[1]
+        return
+    assert len(posted) == 3
+    assert all(any(f"The text of {user}." in body for body in posted) for user in answers)
+    clashes = [answer["warnings"][0] for answer in answers.values() if answer["state"] == "clash"]
+    assert clashes and all("by one" in warning and "by two" in warning for warning in clashes), answers
+    assert (await server.get_issue(issue))["records"][-1].startswith("spec v5: clash, ")
+
+
+# ---- AC5: parallel saves, and every way to lose a reply ------------------------------------------------------------
+
+
+@both_flavours
+async def test_two_parallel_saves_on_one_ticket_in_one_server_both_finish(held, monkeypatch):
+    monkeypatch.setattr(record_save, "LOCK_STEP", 0.001)
+    issue = await ticket_at(held, 4)
+    answers: dict[str, Any] = {}
+
+    async def one(name: str, record: dict[str, Any]) -> None:
+        try:
+            answers[name] = (await save(issue, record, f"The text of {name}."))["state"]
+        except server.ToolError as exc:
+            answers[name] = str(exc)
+
+    with anyio.fail_after(20):
+        async with anyio.create_task_group() as tasks:
+            for name, record in (("plan a", spec(4)), ("plan b", spec(4)), ("bail", bail())):
+                tasks.start_soon(one, name, record)
+
+    assert answers["bail"] == "checked"
+    plans = sorted((answers["plan a"], answers["plan b"]), key=len)
+    assert plans[0] == "checked" and plans[1].startswith("Nothing was posted. The newest spec on the ticket is v5")
+    assert len(await bodies(held, issue)) == 3
+
+
+@both_flavours
+async def test_a_save_that_never_gets_the_lock_is_refused_and_leaves_the_event_loop_free(held, monkeypatch, tmp_path):
+    fcntl = pytest.importorskip("fcntl")
+    monkeypatch.setattr(record_save, "LOCK_WAIT", 0.2)
+    monkeypatch.setattr(record_save, "LOCK_STEP", 0.01)
+    issue = await ticket_at(held, 4)
+    await save(issue, bail())
+    (lock,) = tmp_path.rglob("records/.lock")
+    turns = 0
+
+    async def count() -> None:
+        nonlocal turns
+        while True:
+            await anyio.sleep(0.01)
+            turns += 1
+
+    with lock.open() as other:
+        fcntl.flock(other, fcntl.LOCK_EX)
+        async with anyio.create_task_group() as tasks:
+            tasks.start_soon(count)
+            message = await refused(issue, spec(4))
+            tasks.cancel_scope.cancel()
+
+    assert message.startswith("Nothing was posted: another save on this ticket"), message
+    assert turns > 3
+    assert (await save(issue, spec(4)))["state"] == "checked"
+
+
+@both_flavours
+@pytest.mark.parametrize("record", [spec(4), bail()], ids=["spec", "bail"])
+@pytest.mark.parametrize("arrived", [True, False], ids=["it had arrived", "it had not"])
+async def test_the_same_call_after_a_lost_reply_gives_one_comment(held, tmp_path, record, arrived):
+    issue = await ticket_at(held, 4)
+    (held.lose_reply if arrived else held.fail_post)()
+    message = await refused(issue, record)
+    assert message.startswith("It is not known whether") and "Make the same call again" in message, message
+    (copy,) = copies(tmp_path)
+    assert str(copy) in message and HUMAN in json.loads(copy.read_text())["body"]
+
+    saved = await save(issue, record)
+
+    assert saved["state"] == "checked" and saved.get("already_saved", False) is arrived, saved
+    assert saved["url"] == (await held.read_comments(issue))["comments"][-1]["url"]
+    assert len(await bodies(held, issue)) == 2
+    assert copies(tmp_path) == []
+
+
+@both_flavours
+async def test_the_same_call_after_a_lost_reply_still_names_a_colleagues_plan_at_its_version(held):
+    issue = await ticket_at(held, 4)
+    held.lose_reply()
+    await refused(issue, spec(4))
+    await held.as_user("Second Person").post_comment(issue, old_plan(5))
+
+    saved = await save(issue, spec(4))
+
+    assert (saved["state"], saved["already_saved"]) == ("clash", True), saved
+    assert "First Person" in saved["warnings"][0] and "Second Person" in saved["warnings"][0]
+    assert len(await bodies(held, issue)) == 3
+
+
+@both_flavours
+async def test_changed_text_after_a_lost_reply_is_refused_for_a_plan_and_posted_for_a_bail(held):
+    issue = await ticket_at(held, 4)
+    held.lose_reply(always=True)
+    await refused(issue, spec(4))
+    await refused(issue, bail())
+    held.clear_faults()
+
+    message = await refused(issue, spec(4), "Other words.")
+
+    assert "v5" in message and "your own earlier save" in message and "`base_version: 5`" in message, message
+    assert (await save(issue, bail(), "Other words."))["state"] == "checked"
+    assert len(await bodies(held, issue)) == 4
+
+
+@both_flavours
+async def test_the_next_save_is_posted_while_the_one_before_is_still_unconfirmed(held):
+    issue = await ticket_at(held, 4)
+    held.lose_reply(always=True)
+    await refused(issue, bail("PROJ-1-v5-GATE-r1"))
+    await refused(issue, spec(4))
+    held.clear_faults()
+
+    assert (await save(issue, bail("PROJ-1-v5-GATE-r2")))["state"] == "checked"
+    assert (await save(issue, spec(5)))["version"] == 6
+    again = await save(issue, spec(4))
+    assert (again["version"], again["state"], again["already_saved"]) == (5, "checked", True)
+    assert again["warnings"] == ["v6 stands above it by now: read that before you go on."]
+    assert len(await bodies(held, issue)) == 5
+
+
+@both_flavours
+async def test_the_same_call_after_a_colleague_took_the_version_is_refused_and_makes_no_clash(held):
+    issue = await ticket_at(held, 4)
+    held.fail_post()
+    await refused(issue, spec(4))
+    await held.as_user("Second Person").post_comment(issue, old_plan(5))
+
+    message = await refused(issue, spec(4))
+
+    assert message.startswith("Nothing was posted.") and "Second Person" in message and "own" not in message, message
+    assert "clash" not in str((await server.get_issue(issue)).get("records"))
+
+
+@both_flavours
+async def test_a_comment_that_does_not_show_yet_is_unconfirmed_and_is_not_posted_again(held, tmp_path):
+    issue = await ticket_at(held, 4)
+    held.delay_comment(2)
+
+    saved = await save(issue, spec(4))
+
+    assert saved["state"] == "unconfirmed" and saved["comment_id"] in saved["warnings"][0], saved
+    assert len(copies(tmp_path)) == 1
+    assert (await save(issue, spec(4)))["state"] == "unconfirmed"
+    assert (await save(issue, spec(4)))["state"] == "checked"
+    assert len(await bodies(held, issue)) == 2
+
+
+@both_flavours
+async def test_a_read_back_that_fails_is_unconfirmed_and_says_why(held, monkeypatch):
+    issue = await ticket_at(held, 4)
+    held.before_post(lambda: held.fail_reads())
+
+    saved = await save(issue, spec(4))
+
+    assert saved["state"] == "unconfirmed" and saved["comment_id"], saved
+    assert "reading it back failed: " in saved["warnings"][0]
+    assert (await save(issue, spec(4)))["state"] == "checked"
+
+
+@both_flavours
+async def test_a_refusal_of_the_tracker_is_not_saved_and_leaves_no_copy(held, tmp_path):
+    issue = await ticket_at(held, 4)
+    held.refuse_over(10)
+    message = await refused(issue, spec(4))
+    assert message.startswith("Nothing was posted: the tracker refused") and "too long" in message, message
+    assert copies(tmp_path) == []
+
+    held.fail_post()
+    await refused(issue, spec(4))
+    held.refuse_over(10)
+    message = await refused(issue, spec(4))
+    assert "Whether the earlier attempt" in message and len(copies(tmp_path)) == 1, message
+
+
+@both_flavours
+@pytest.mark.parametrize("record", [spec(4), bail()], ids=["spec", "bail"])
+async def test_a_comment_the_tracker_cut_is_broken_and_its_whole_text_stays_on_disk(held, tmp_path, record):
+    issue = await ticket_at(held, 4)
+    held.cut_comment(700)
+    held.lose_reply()
+    await refused(issue, record)
+
+    for _ in range(2):
+        saved = await save(issue, record)
+        assert (saved["state"], saved["already_saved"]) == ("broken", True), saved
+        (copy,) = copies(tmp_path)
+        assert str(copy) in saved["warnings"][0]
+        assert DETAIL in json.loads(copy.read_text())["body"]
+    assert len(await bodies(held, issue)) == 2
+    assert record["kind"] == "bail" or "`base_version: 5`" in saved["warnings"][0]
+
+
+# ---- AC6: one ticket's spellings, a project's key in a variable, and damage ----------------------------------------
+
+SPELLINGS = {"rich": ["proj-1", "PROJ-1"], "markdown": ["1", "#1", f"{REPO}/issues/1"]}
+
+
+@both_flavours
+async def test_a_record_reads_as_checked_whatever_way_the_ticket_was_named(held, flavour):
+    await new_ticket(held)
+    for base, spelling in enumerate(SPELLINGS[flavour]):
+        assert (await save(spelling, spec(base or None)))["state"] == "checked"
+        held.fail_post()
+        await refused(spelling, bail(f"PROJ-1-r{base}"))
+        assert (await save(SPELLINGS[flavour][-1], bail(f"PROJ-1-r{base}")))["state"] == "checked"
+    for spelling in SPELLINGS[flavour]:
+        plan = await server.plan_file(spelling)
+        assert (plan["state"], plan["version"]) == ("checked", len(SPELLINGS[flavour])), plan
+        assert all(": checked, " in line for line in (await server.get_issue(spelling))["records"])
+
+
+@both_flavours
+async def test_a_variable_that_holds_the_projects_key_breaks_no_record(held, flavour, monkeypatch):
+    issue = await new_ticket(held)
+    key = {"rich": f"{PROJECT}-1", "markdown": "octocat/repo"}[flavour]
+    monkeypatch.setenv("SY_TEST_PROJECT_KEY", key)
+    name = f"{key}-v1-GATE-r2"
+
+    plan = await save(issue, spec(), f"# Execution Plan v1\n\nFor {key}.")
+    stop = await save(issue, bail(name), f"# Bail to spec — {name}\n\nFor {key}.", "")
+
+    assert (plan["state"], stop["state"], stop["name"]) == ("checked", "checked", name)
+    assert plan["scrub"]["scrubbed_vars"] == stop["scrub"]["scrubbed_vars"] == ["SY_TEST_PROJECT_KEY"]
+    assert [line.split(", ")[0] for line in (await server.get_issue(issue))["records"]] == [
+        "spec v1: checked",
+        f"bail {name}: checked",
+    ]
+
+
+@both_flavours
+async def test_a_credential_is_redacted_in_every_text_even_with_a_quote_in_it(held, monkeypatch):
+    issue = await new_ticket(held)
+    secret = 'pa"ss\\wörd-1'
+    monkeypatch.setenv("SY_TEST_TOKEN", secret)
+    checks = [{**CHECK, "check": f"it logs in with {secret}"}]
+
+    saved = await save(issue, spec(docs=[f"docs/{secret}"], checks=checks), f"Uses {secret}.", f"Set {secret}.")
+
+    assert saved["state"] == "checked" and saved["scrub"]["redactions"] == 4, saved
+    (body,) = await bodies(held, issue)
+    assert secret not in body and json.dumps(secret, ensure_ascii=False)[1:-1] not in body
+    message = await refused(issue, {**spec(1), "approved_by": secret})
+    assert "approved_by: must be one person's name" in message and secret not in message
+
+
+@both_flavours
+async def test_a_credential_that_only_the_finished_text_holds_is_refused_and_the_old_form_offered(held, monkeypatch):
+    issue = await new_ticket(held)
+    monkeypatch.setenv("SY_TEST_TOKEN", "pre-gate checkpoint: draft")
+    message = await refused(issue, spec())
+    assert message.startswith("Nothing was posted.") and "A credential this process holds" in message
+    assert message.endswith("with `# Execution Plan v1` as the first line of `human`.")
+    assert await bodies(held, issue) == []
+
+
+FREE_TEXT = [
+    lambda text: (spec(reviewer_orientation=text), HUMAN, DETAIL),
+    lambda text: (spec(docs=[text]), HUMAN, DETAIL),
+    lambda text: (spec(checks=[{**CHECK, "check": text}]), HUMAN, DETAIL),
+    lambda text: ({**spec(), "sources": [{"what": "room", "ref": text}]}, HUMAN, DETAIL),
+    lambda text: (bail(reason=text), HUMAN, ""),
+    lambda text: (bail(owner_options=[text]), HUMAN, ""),
+    lambda text: (spec(), text, DETAIL),
+    lambda text: (spec(), HUMAN, text),
+]
+MORE_HOSTILE = [
+    "<!-- left open",
+    "a\n\n- ```bash\n  ls\n  ```",
+    "a\n\n~~~ `x`\nls",
+    "# Execution Plan v1",
+    "# Execution Plan v9\n\nlater",
+    server._AGENT_DETAIL_OPEN,
+    "<details>\n<summary>Below this line: for a future agent session, not for your judgment.</summary>\n\nx",
+    "</details>\n\nafter",
+    '```json\n{"schema": "shipyard.record.v1"}\n```',
+    "\x00\x1b[31m",
+    "\ud800",
+    "> quoted\n> ```\n> open",
+]
+
+
+@both_flavours
+@pytest.mark.parametrize("text", [*HOSTILE, *MORE_HOSTILE])
+async def test_hostile_text_is_saved_whole_or_refused_and_never_stops_a_reader(held, text):
+    """Whatever the text, the answer is `checked` and the readers agree, or nothing was posted."""
+    for made in FREE_TEXT:
+        issue = await new_ticket(held)
+        record, human, detail = made(text)
+        try:
+            saved = await save(issue, record, human, detail)
+        except server.ToolError as exc:
+            assert str(exc).startswith("Nothing was posted. Correct this"), exc
+            assert await bodies(held, issue) == []
+            continue
+        assert saved["state"] == "checked", saved
+        assert ": checked, " in (await server.get_issue(issue))["records"][0]
+        if record["kind"] == "spec":
+            plan = await server.plan_file(issue)
+            assert plan["fields"]["plan_base_sha"] == SHA
+            assert "GATE standard / effort high\n" in Path(plan["path"]).read_text(encoding="utf-8")
+
+
+def _cut_block(body: str) -> str:
+    """The body with its data block cut short, and the section still closed."""
+    return body[: body.index('"write"')] + "\n```\n\n</details>\n"
+
+
+def _newer(body: str) -> str:
+    return body.replace('"form": 1', '"form": 2')
+
+
+def _next_version(body: str) -> str:
+    """What a session of release 1.64.0 posts when it writes v6 from the text of v5, its data included."""
+    return body.replace("# Execution Plan v5", "# Execution Plan v6", 1)
+
+
+DAMAGE: dict[str, tuple[Callable[[str], str], bool, str, str]] = {
+    "a cut block": (_cut_block, False, "broken", "damaged or cut"),
+    "a newer form": (_newer, False, "newer", "update Shipyard"),
+    "an edited comment": (lambda body: body, True, "checked", "edited after it was saved"),
+    "an old block under the next version": (_next_version, False, "copied", "under the heading of v6"),
+}
+
+
+@both_flavours
+@pytest.mark.parametrize(("change", "edit", "state", "says"), DAMAGE.values(), ids=DAMAGE)
+async def test_a_damaged_plan_gives_no_fields_and_no_approval_and_stops_nobody(held, change, edit, state, says):
+    issue = await ticket_at(held, 4)
+    await save(issue, spec(4))
+    posted = (await bodies(held, issue))[-1] + "\n"
+    if change is _next_version:
+        await held.post_comment(issue, change(posted))
+    else:
+        held.edit_comment(issue, (await ids(held, issue, "First Person"))[0], change(posted))
+        if not edit:  # as if it had been posted so
+            _forget_the_edit(held)
+    await held.set_status(issue, "ready")
+
+    plan = await server.plan_file(issue)
+
+    assert plan["state"] == state and "fields" not in plan and "approved" not in plan, plan
+    assert len(plan["warnings"]) == 1 and says in plan["warnings"][0], plan
+    assert "`PLAN_BASE_SHA`" in Path(plan["path"]).read_text(encoding="utf-8")
+    assert says in "\n".join((await server.get_issue(issue))["records"])
+
+
+def _forget_the_edit(held: StandIn) -> None:
+    with held._state() as state:
+        for record in state["issues"].values():
+            for comment in record["comments"]:
+                comment["edited"] = False
+
+
+@both_flavours
+async def test_a_block_copied_to_another_ticket_gives_no_fields_there(held):
+    first, second = await new_ticket(held), await new_ticket(held)
+    await save(first, spec())
+    await held.post_comment(second, (await bodies(held, first))[0] + "\n")
+
+    plan = await server.plan_file(second)
+
+    assert plan["state"] == "copied" and "fields" not in plan
+    assert any("moved or copied" in warning for warning in plan["warnings"]), plan
+
+
+@both_flavours
+async def test_a_plan_is_told_of_a_later_bail_that_it_does_not_answer(held):
+    issue = await new_ticket(held)
+    await held.set_status(issue, "ready")
+    await save(issue, bail("PROJ-1-v0-GATE-r1"), detail="")
+    await save(issue, spec(resolves_bail="PROJ-1-v0-GATE-r1"))
+    await save(issue, bail("PROJ-1-v0-GATE-r1"), "Said again.", "")
+    assert "warnings" not in await server.plan_file(issue), "the plan answers that one"
+
+    await save(issue, bail("PROJ-1-v1-GATE-r1"), detail="")
+
+    plan = await server.plan_file(issue)
+    (warning,) = plan["warnings"]
+    assert warning.startswith("Bail PROJ-1-v1-GATE-r1 (comment ") and "does not answer it" in warning
+    assert "fields" in plan
+
+
+@both_flavours
+async def test_one_save_that_landed_twice_is_one_plan_and_its_oldest_comment_is_the_pin(held):
+    """A lost reply and a tracker that shows the comment late: the second try cannot know of the first."""
+    issue = await ticket_at(held, 4)
+    held.lose_reply()
+    held.delay_comment(2)
+    await refused(issue, spec(4))
+    await save(issue, spec(4))
+    first, second = await ids(held, issue, "First Person")
+
+    plan = await server.plan_file(issue)
+
+    assert (plan["comment_id"], plan["state"]) == (first, "checked") and first != second
+    lines = (await server.get_issue(issue))["records"]
+    assert lines == [f"spec v5: checked, comment {first} by First Person"]
+    assert (await save(issue, spec(5)))["version"] == 6
+
+
+# ---- record_check --------------------------------------------------------------------------------------------------
+
+
+@both_flavours
+async def test_record_check_says_what_post_comment_would_and_posts_nothing(held, monkeypatch):
+    issue = await ticket_at(held, 4)
+    monkeypatch.setattr(held, "read_comments", None)
+    good = await server.record_check(spec(4), issue, HUMAN, DETAIL)
+    bad = await server.record_check(spec(4, plan_base_sha="x"), issue, "", DETAIL)
+    long = await server.record_check(spec(4), issue, HUMAN, LONG)
+    early = await server.record_check(spec(), "", HUMAN, DETAIL)
+    monkeypatch.undo()
+
+    assert (good["valid"], good["errors"], good["limit"]) == (True, [], held.body_limit)
+    text = Path(good["path"]).read_text(encoding="utf-8")
+    assert text.startswith("# Execution Plan v5\n\nSupersedes: v4\n\nApproach: spec\n\nApproved by Ana, as the agent")
+    assert len(text) == good["length"] and '"schema": "shipyard.record.v1"' in text
+    assert bad["valid"] is False and len(bad["errors"]) == 2 and "path" not in bad
+    assert long["valid"] is False and "characters and the limit" in long["errors"][0] and Path(long["path"]).is_file()
+    assert early["valid"] is True and "/sy:ship `<task>`" in Path(early["path"]).read_text(encoding="utf-8")

@@ -25,8 +25,8 @@ Only when there is one:
   room        url; epic: its reference in the room; answers: a list of ref and title
   outside     work of another epic that a task waits for: a list of id, title, state and url, as in a task
   changed     what changed since the last plan and why, a list of texts
-  critical    the ids of the critical path, first to last; each waits for the one before it
-  stacks      lists of ids, bottom layer first; each layer needs the one below it directly
+  critical    the ids of the critical path, first to last; each waits for the one before it while both are undone
+  stacks      lists of ids, bottom layer first; each needs the one below it directly while both are undone
   together    lists of ids that can run at the same time; none waits for another
   phases      the conceptual ladder: a list of title and state, both in your own words
 
@@ -46,7 +46,8 @@ A task has id, title, state, and what else is true of it:
   pr          the link to its PR, or to its report
 
 A task can start when it is in backlog, ready-to-spec or ready, is not held, and needs nothing that is not done. It can
-also start on the one stack layer directly below it, while that layer is not held and needs nothing that is not done.
+also start when all that it needs is done but the stack layer directly below it, while that layer is not held and itself
+needs nothing that is not done.
 - A task that can start has next or person. A task in review has pr or person.
 - A task has no next when it is held, done, not cut yet, or in backlog and cannot start.
 - ready-to-spec to in-review is active. Over N active tasks, those not yet in progress go back to backlog.
@@ -234,6 +235,8 @@ class Work:
     id: str
     state: str
     needs: list[str]
+    title: str = ""
+    url: str = ""
     kind: str = ""
     outcome: str = ""
     next: str = ""
@@ -275,6 +278,10 @@ class Plan:
             and not self.open_blockers(below)
         )
 
+    def both_open(self, one: str, other: str) -> bool:
+        """Whether both ids are tasks that are not done: once either is, no blocker has to join them."""
+        return all(ref in self.own and self.own[ref].state != DONE for ref in (one, other))
+
     def waits_for(self, task: Work) -> set[str]:
         """Every id that the task waits for, directly or through work that is not done."""
         found: set[str] = set()
@@ -297,7 +304,7 @@ def _ids(value: Any) -> list[str]:
 
 
 def _all_work(value: Any) -> list[Work]:
-    names = ("kind", "outcome", "next", "person", "held", "question", "pr")
+    names = ("title", "url", "kind", "outcome", "next", "person", "held", "question", "pr")
     return [
         Work(
             one["id"],
@@ -362,15 +369,13 @@ def _circles(plan: Plan) -> Iterator[str]:
 def _order(plan: Plan) -> Iterator[str]:
     """The critical path, the stacks and what runs at the same time, against `needs`."""
     for first, then in pairwise(plan.critical):
-        task = plan.own.get(then)
-        if task and first in plan.own and task.state != DONE and first not in plan.waits_for(task):
+        if plan.both_open(first, then) and first not in plan.waits_for(plan.own[then]):
             yield (
                 f"critical: {_named([then])} does not wait for {_named([first])}, the one before it:"
                 " add that to its needs, or correct the path"
             )
     for below, layer in (pair for stack in plan.stacks for pair in pairwise(stack)):
-        task = plan.own.get(layer)
-        if task and below in plan.own and task.state != DONE and below not in task.needs:
+        if plan.both_open(below, layer) and below not in plan.own[layer].needs:
             yield (
                 f"stacks: {_named([layer])} does not need {_named([below])}, the layer below it:"
                 " add that to its needs, or correct the stack"
@@ -452,10 +457,15 @@ def checkpoint(data: Json) -> str:
         parts.append(page_line(page))
         if not page["updated"]:
             parts.append(f"It shows an earlier plan; {plain_line(page['by'])} can update it.")
+    if room := data.get("room"):
+        parts.append(f"Room: <{room['url']}> {plain_line(room['epic'])}")
+        if answers := [f"{plain_line(one['ref'])} {plain_line(one['title'])}" for one in room.get("answers", [])]:
+            parts.append(f"It rests on: {'; '.join(answers)}")
     for title, lines in (
         ("What changed", [f"- {plain_line(one)}" for one in data.get("changed", [])]),
         ("Active, or can start now", [_lines(plan, task) for task in now] or ["No task is active."]),
         ("Queue", [_lines(plan, task) for task in undone if task not in now]),
+        ("Work of other epics", [_elsewhere(one) for one in plan.outside]),
         ("Order", order),
         ("Phases", phases),
     ):
@@ -466,6 +476,11 @@ def checkpoint(data: Json) -> str:
 
 def _chain(title: str, between: str, ids: list[str]) -> list[str]:
     return [f"- {title}: {between.join(map(plain_line, ids))}"] if ids else []
+
+
+def _elsewhere(work: Work) -> str:
+    link = f", <{work.url}>" if work.url else ""
+    return f"- {_named([work.id])}, {plain_line(work.title)}: {work.state}{link}"
 
 
 def _lines(plan: Plan, task: Work) -> str:
@@ -481,7 +496,10 @@ def _lines(plan: Plan, task: Work) -> str:
         "Person": plain_line(task.person),
         "Report" if task.kind in ("spike", "report") else "PR": f"<{task.pr}>" if task.pr else "",
     }
-    first = f"- {_named([task.id])}: {plain_line(task.outcome)}"
+    # Without a ticket, this comment is the only place in the tracker that can hold the title.
+    title = "" if task.url else f", {plain_line(task.title)}"
+    kind = f" ({task.kind})" if title and task.kind not in ("", "task") else ""
+    first = f"- {_named([task.id])}{title}{kind}: {plain_line(task.outcome)}"
     return "\n".join([first, *(f"  - {name}: {text}" for name, text in said.items() if text)])
 
 

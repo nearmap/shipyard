@@ -236,12 +236,12 @@ ORDER = [
         "SHOP-5 waits for SHOP-6 waits for SHOP-5, a circle: take one of these out of needs",
     ),
     (
-        {"critical": ["SHOP-1", "SHOP-4"]},
-        "critical: SHOP-4 does not wait for SHOP-1, the one before it: add that to its needs, or correct the path",
+        {"critical": ["SHOP-2", "SHOP-4"]},
+        "critical: SHOP-4 does not wait for SHOP-2, the one before it: add that to its needs, or correct the path",
     ),
     (
-        {"stacks": [["SHOP-2", "SHOP-3"], ["SHOP-1", "SHOP-4"]]},
-        "stacks: SHOP-4 does not need SHOP-1, the layer below it: add that to its needs, or correct the stack",
+        {"stacks": [["SHOP-2", "SHOP-3"], ["SHOP-2", "SHOP-4"]]},
+        "stacks: SHOP-4 does not need SHOP-2, the layer below it: add that to its needs, or correct the stack",
     ),
     (
         {"together": [["SHOP-2", "SHOP-3"]]},
@@ -253,6 +253,15 @@ NEXT = [
     ({"SHOP-4": {"next": GONE}}, "SHOP-4 can start and has neither next nor person: add the command, or who does it"),
     # The layer above an open one can start as well.
     ({"SHOP-3": {"next": GONE}}, "SHOP-3 can start and has neither next nor person: add the command, or who does it"),
+    # On a done layer it starts like any other task, and waits for whatever else is open.
+    (
+        {"SHOP-2": {"state": "done", "next": GONE}, "SHOP-3": {"next": GONE}},
+        "SHOP-3 can start and has neither next nor person: add the command, or who does it",
+    ),
+    (
+        {"SHOP-2": {"state": "done", "next": GONE}, "SHOP-3": {"needs": ["SHOP-2", "SHOP-4"]}},
+        "SHOP-3 cannot start before SHOP-4 and has next: leave next out",
+    ),
     (
         {"SHOP-2": {"state": "in-review"}},
         "SHOP-2 is in review and has neither pr nor person: add the link, or who reviews it",
@@ -369,6 +378,15 @@ TRUE = {
         "stacks": [["SHOP-2", "SHOP-3"], ["SHOP-1", "SHOP-5", "SHOP-6"]],
         "critical": ["SHOP-1", "SHOP-5", "SHOP-6"],
     },
+    "a layer and a next step that no longer name the merged work before them": {
+        "stacks": [["SHOP-2", "SHOP-3"], ["SHOP-1", "SHOP-4"]],
+        "critical": ["SHOP-1", "SHOP-4"],
+    },
+    "a layer that landed before the one below it": {
+        "SHOP-4": {"state": "done", "next": GONE},
+        "stacks": [["SHOP-2", "SHOP-3"], ["SHOP-2", "SHOP-4"]],
+        "critical": ["SHOP-2", "SHOP-4"],
+    },
     "a third layer that waits for the bottom one": {
         "more": [new_task("SHOP-5", "backlog", needs=["SHOP-3"])],
         "stacks": [["SHOP-2", "SHOP-3", "SHOP-5"]],
@@ -460,8 +478,8 @@ def test_the_checkpoint_of_the_twelve_says_what_each_task_waits_for_and_what_to_
                 "Waits for": "SHOP-49",
                 "Held until": "Legal has approved the new return terms",
             },
-            "later-1": {"State": "not cut yet", "Waits for": "SHOP-49"},
-            "later-2": {"State": "not cut yet", "Waits for": "SHOP-50"},
+            "later-1, Refund to a gift card": {"State": "not cut yet", "Waits for": "SHOP-49"},
+            "later-2, Which items come back most, and why? (report)": {"State": "not cut yet", "Waits for": "SHOP-50"},
         },
     }
     assert text.startswith(
@@ -488,7 +506,11 @@ def test_the_checkpoints_of_the_other_two_list_what_is_not_done(command: Command
     sixty = lists(command.checkpoint(read("sixty")))
     assert [list(group) for group in sixty.values()] == [
         ["SHOP-247", "SHOP-248", "SHOP-254"],
-        [f"SHOP-{number}" for number in (249, 250, 251, 252, 253, 255)] + [f"later-{number}" for number in range(1, 6)],
+        [f"SHOP-{number}" for number in (249, 250, 251, 252, 253, 255)]
+        + [
+            f"later-{number}, Clean up the {part} screens"
+            for number, part in enumerate(("orders", "stock", "prices", "delivery", "accounts"), start=1)
+        ],
     ]
 
 
@@ -514,6 +536,46 @@ def test_a_command_is_a_code_span_only_when_that_leaves_it_as_it_is(
     assert found["Active, or can start now"]["SHOP-4"]["Next"] == line
 
 
+def test_what_has_no_ticket_here_is_whole_in_the_checkpoint(command: Command) -> None:
+    text = command.checkpoint(
+        small(
+            {
+                "room": {
+                    "url": "https://pages.example.com/room",
+                    "epic": "E2",
+                    "answers": [{"ref": "Q3b", "title": "Lend for a week"}, {"ref": "Q5a", "title": "No deposit"}],
+                },
+                "outside": [
+                    {"id": "PAY-1", "title": "Take a payment", "state": "in-progress", "url": ticket("PAY-1")},
+                    {"id": "E3a", "title": "Print a label", "state": "not cut yet"},
+                ],
+                "more": [
+                    new_task("later-1", "not cut yet", url=GONE, title="Lend a van", needs=["PAY-1", "E3a"]),
+                    new_task("later-2", "not cut yet", url=GONE, title="Who has a van?", kind="spike", question="Who?"),
+                ],
+            }
+        )
+    )
+    assert text.split("\n\n")[1:5] == [
+        "Plan page: <https://pages.example.com/shed> by Ana",
+        "Room: <https://pages.example.com/room> E2",
+        "It rests on: Q3b Lend for a week; Q5a No deposit",
+        "## Active, or can start now",
+    ]
+    assert text.partition("## Queue\n\n")[2].partition("\n\n## Order")[0] == (
+        "- later-1, Lend a van: It is there.\n  - State: not cut yet\n  - Waits for: PAY-1, E3a\n"
+        "- later-2, Who has a van? (spike): It is there.\n  - State: not cut yet\n  - Question: Who?\n\n"
+        "## Work of other epics\n\n"
+        "- PAY-1, Take a payment: in-progress, <https://tracker.example.com/PAY-1>\n"
+        "- E3a, Print a label: not cut yet"
+    )
+
+
+def test_a_room_without_answers_has_one_line(command: Command) -> None:
+    text = command.checkpoint(small({"page": GONE, "room": {"url": PAGE_URL, "epic": "E2"}}))
+    assert text.split("\n\n")[1:3] == ["Room: <https://pages.example.com/shed> E2", "## Active, or can start now"]
+
+
 def test_a_report_is_linked_as_one(command: Command) -> None:
     review = {"state": "in-review", "kind": "report", "next": GONE, "pr": "https://pages.example.com/fair"}
     found = lists(command.checkpoint(small({"SHOP-4": review})))
@@ -533,12 +595,17 @@ def test_no_text_opens_a_comment_a_tag_or_a_fence(command: Command) -> None:
             "SHOP-3": {"next": GONE},
             "SHOP-4": fields | {"next": f"/sy:spike SHOP-4 {hostile}"},
             "phases": [{"title": hostile, "state": hostile}],
-            "more": [new_task("SHOP-5", "in-progress") | {"id": f"SHOP-5 {hostile}"}],
+            "more": [
+                new_task("SHOP-5", "in-progress") | {"id": f"SHOP-5 {hostile}"},
+                new_task("later-1", "not cut yet", url=GONE, title=hostile),
+            ],
             "critical": [f"SHOP-5 {hostile}"],
+            "room": {"url": PAGE_URL, "epic": hostile, "answers": [{"ref": hostile, "title": hostile}]},
+            "outside": [{"id": f"E3a {hostile}", "title": hostile, "state": "not cut yet"}],
         }
     )
     text = command.checkpoint(plan)
-    assert text.count(inert) == 13
+    assert text.count(inert) == 19
     assert re.findall(r"(?<!\\)(?:<[!/]|```)", text) == []
 
 
@@ -611,7 +678,7 @@ def test_a_draft_takes_tasks_that_do_not_exist_yet_and_writes_no_checkpoint(comm
     assert (code, command.written()) == (0, ["draft.md"])
     text = (command.out / "draft.md").read_text(encoding="utf-8")
     assert text.splitlines()[0] == "This is a draft of the plan, for the go-ahead. Do not post it."
-    assert "- new-1: It is there.\n  - State: backlog\n  - Waits for: SHOP-4\n" in text
+    assert "- new-1, One more: It is there.\n  - State: backlog\n  - Waits for: SHOP-4\n" in text
 
 
 def test_a_draft_is_checked_as_well(command: Command) -> None:

@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 from copy import deepcopy
+import io
+from itertools import pairwise
 import json
 from pathlib import Path
 import re
 from typing import Any
 
+from marklas import to_adf
 import pytest
 
 from sy_tools import plan_page
@@ -322,7 +325,7 @@ def test_tasks_with_an_empty_id_are_named_by_their_place(command: Command) -> No
 def test_more_active_tasks_than_the_cap_are_refused_while_one_can_go_back(command: Command) -> None:
     plan = small({"more": [new_task("SHOP-5", "in-progress"), new_task("SHOP-6", "ready or in progress")]})
     assert command.refused(plan, most=3) == [
-        "4 tasks are active and the cap is 3: put 1 of SHOP-2, SHOP-4 back in backlog"
+        "4 tasks are active and the cap is 3: put 1 of SHOP-2, SHOP-4 back in backlog, held until another is done"
     ]
     assert command.make(plan, most=4)[0] == 0
 
@@ -340,7 +343,7 @@ def test_all_faults_are_named_at_once(command: Command) -> None:
         "the plan: date is no day: write it as YYYY-MM-DD",
         'SHOP-4: kind is "story": write one of task, bug, spike, report',
         "critical names SHOP-8, which is not in tasks: correct the id, or take it out",
-        "2 tasks are active and the cap is 1: put 1 of SHOP-2, SHOP-4 back in backlog",
+        "2 tasks are active and the cap is 1: put 1 of SHOP-2, SHOP-4 back in backlog, held until another is done",
         "SHOP-2: next does not name SHOP-2: write the id in the command",
         "SHOP-4 can start and has neither next nor person: add the command, or who does it",
     ]
@@ -409,6 +412,14 @@ TRUE = {
         "together": [["SHOP-2", "SHOP-4"]],
     },
     "work of the same time of which a part is done": {"together": [["SHOP-1", "SHOP-2", "SHOP-4"]]},
+    "a critical path that skips an open task between": {
+        "more": [new_task("SHOP-5", "backlog", needs=["SHOP-3"])],
+        "critical": ["SHOP-2", "SHOP-5"],
+    },
+    "a project whose key is NEW": {
+        "more": [new_task("NEW-41", "backlog", next="/sy:spec NEW-41")],
+        "changed": ["Move to the New-2 API"],
+    },
     "words that hold new but no draft's id": {"changed": ["The brand-new-1 and new-10x drills"]},
     "an emoji of several signs": {"changed": ["Ana \U0001f469\u200d\U0001f527 mends"]},
 }
@@ -521,8 +532,52 @@ def test_a_layer_that_was_begun_builds_on_the_open_one_below_it(command: Command
     assert lists(command.checkpoint(small(held)))["Queue"]["SHOP-3"]["Waits for"] == "SHOP-2"
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        "> 5 MB fails",
+        "# of tools is 2",
+        "[SHOP-1]: shipped",
+        "[x] is ticked",
+        "1. Ask",
+        "2) Pay",
+        "- 3",
+        "* 4",
+        "+ 5",
+        "**Bold** stays",
+        "10.5 days",
+        "#41 shipped",
+    ],
+)
+def test_a_text_that_opens_a_line_is_kept_whole_by_a_tracker_with_rich_text(command: Command, text: str) -> None:
+    def said(node: Json) -> str:
+        return node.get("text", "") + "".join(map(said, node.get("content", [])))
+
+    plan = small({"changed": [text], "phases": [{"title": text, "state": "in work"}]})
+    parts = to_adf(command.checkpoint(plan))["content"]
+    after = {said(part): following for part, following in pairwise(parts) if part["type"] == "heading"}
+    shown = text.replace("**", "")
+    assert [said(after[title]) for title in ("What changed", "Phases")] == [shown, f"{shown}: in work"]
+    assert {after[title]["type"] for title in ("What changed", "Phases")} == {"bulletList"}
+
+
+def test_a_text_that_opens_no_block_keeps_its_form(command: Command) -> None:
+    changed = ["**Bold** stays", "#41 shipped", "10.5 days", "[SHOP-1](https://tracker.example.com/1) shipped"]
+    assert "\n".join(f"- {one}" for one in changed) in command.checkpoint(small({"changed": changed}))
+
+
 def test_done_work_no_longer_runs_at_the_same_time(command: Command) -> None:
     assert "At the same time" not in command.checkpoint(small({"together": [["SHOP-1", "SHOP-2"]]}))
+
+
+def test_a_console_that_cannot_print_a_name_stops_nothing(command: Command, monkeypatch: pytest.MonkeyPatch) -> None:
+    file = command.path / "plan.json"
+    file.write_text(json.dumps(small({"page": SMALL["page"] | {"by": "\u0141ucja"}})), encoding="utf-8")
+    console = io.BytesIO()
+    monkeypatch.setattr("sys.stdout", io.TextIOWrapper(console, encoding="cp1252", write_through=True))
+    assert plan_page.main(["make", str(file), "--out", str(command.out), "--max-active", "5"]) == 0
+    assert rb"by \u0141ucja" in console.getvalue()
+    assert (command.out / "page" / "plan.js").exists()
 
 
 def test_parts_with_nothing_in_them_are_left_out(command: Command) -> None:
@@ -637,8 +692,8 @@ def test_make_writes_the_checkpoint_and_the_page_and_says_how_to_publish(command
         "first line of the Epic's body: Plan page: <https://pages.example.com/shed> by Ana",
         f"page: {command.out / 'page'}: publish index.html, app.css, app.js, plan.js in one call over {PAGE_URL}",
         "  base_version: the version that was read first",
-        "  shared_live: by what `get_artifact` gave as `read`. `owner`: leave it out. `users` or `org`: that value.",
-        "  `public`: that value, and `artifact_title` with the page's title",
+        "  shared_live: what `get_artifact` gave as `read`; leave it out when that is `owner`",
+        "  artifact_title: the page's title, only when `read` is `public`",
     ]
 
 

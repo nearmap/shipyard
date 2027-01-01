@@ -10,23 +10,38 @@ exception mapping and its own timeout are what get exercised.
 from __future__ import annotations
 
 import base64
+from functools import partial
 import json
 from pathlib import Path
+import random
+import re
 import subprocess
 from typing import Any
 
 import httpx2
 import pytest
 
-from sy_tools import server
+from sy_tools import config, records, report_ledger, server
 from sy_tools.server import _AGENT_DETAIL_CLOSE, _AGENT_DETAIL_OPEN, ToolError, _agent_half, _validate_body_size
+from sy_tools.tests.test_records import BAIL, HOSTILE, SPEC
+from sy_tools.tests.test_records import BAIL_ID as SAVED_BAIL_ID
 from sy_tools.tests.test_report_ledger import FIRST
 from sy_tools.tests.test_server import (
+    BAIL_AGENT,
+    BAIL_HUMAN,
+    BAIL_ID,
+    BAIL_RECORD,
     PLAN_AGENT,
     PLAN_AGENT_READ_BACK,
     PLAN_HUMAN,
     PLAN_HUMAN_READ_BACK,
+    SHIP_PLAN_AGENT,
+    SHIP_PLAN_HUMAN,
     SUPERSEDED_READ_BACK,
+    bail_record,
+    check_two_uploads_of_one_filename,
+    resolves_bail_lines,
+    written_half,
 )
 from sy_tools.tracker import TIMEOUT_SECONDS, TrackerError
 from sy_tools.tracker.jira import adapter, adf
@@ -54,6 +69,12 @@ COLUMNS = {
 def anyio_backend() -> str:
     """asyncio only: that is the loop the MCP server runs the adapter on."""
     return "asyncio"
+
+
+@pytest.fixture(autouse=True)
+def _no_account_kept_from_another_test() -> None:
+    """Forget who this account is, which the adapter keeps for the life of the process."""
+    adapter._ACCOUNT_IDS.clear()
 
 
 @pytest.fixture
@@ -409,6 +430,7 @@ ISSUE: dict[str, Any] = {
             {"type": {"name": "Relates"}, "outwardIssue": {"key": "PROJ-4"}},
         ],
         "labels": ["decomposed", "shipyard"],
+        "assignee": None,
     },
 }
 """One issue as `GET /issue/{id}?fields=...` returns it: its blocker is `PROJ-6`, and it blocks `PROJ-5`."""
@@ -609,6 +631,7 @@ async def test_get_issue_reads_canonical_fields_markdown_and_only_the_blockers(c
     assert calls[1]["url"].startswith(f"{BASE}/issue/PROJ-7/comment?maxResults="), calls[1]["url"]
     assert set(full) == {
         "id",
+        "ref",
         "title",
         "body",
         "status",
@@ -622,6 +645,7 @@ async def test_get_issue_reads_canonical_fields_markdown_and_only_the_blockers(c
         "url",
         "comments",
         "comments_truncated",
+        "taken_by",
     }, (
         "the content keys are the cross-adapter contract; the `*_truncated` flags are per-adapter, each "
         f"naming a list that tracker's own API can silently clip — github reports `dependencies_truncated` "
@@ -638,12 +662,258 @@ async def test_get_issue_reads_canonical_fields_markdown_and_only_the_blockers(c
     assert full["labels"] == ["decomposed", "shipyard"]
     assert full["body"].strip() == "Body line.", f"the rich-text body was not converted: {full['body']!r}"
     comment = full["comments"][0]
-    assert len(full["comments"]) == 1 and {k: comment[k] for k in ("id", "author", "created")} == {
+    assert len(full["comments"]) == 1 and {k: comment[k] for k in ("id", "url", "author", "created")} == {
         "id": "20001",
+        "url": "https://example.atlassian.net/browse/PROJ-7?focusedCommentId=20001",
         "author": "Ship Bot",
         "created": "2026-07-30T00:00:00.000+0000",
     }, f"the comment shape is part of the frozen contract: {full['comments']}"
     assert comment["body"].strip() == "Body line.", "comment bodies cross this seam as Markdown"
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("asked", ["proj-7", "OLD-3"], ids=["lower-case", "the-key-before-a-move"])
+async def test_every_name_of_an_issue_reads_as_the_key_jira_gives_it(credentials, monkeypatch, asked):
+    _transport(monkeypatch, ISSUE, THREAD, ISSUE, THREAD)
+
+    full = await adapter.JiraAdapter().get_issue(asked)
+    read = await adapter.JiraAdapter().read_comments(asked)
+
+    assert (full["id"], full["ref"], read["issue"]) == (asked, "PROJ-7", "PROJ-7")
+
+
+def _assigned(owner: object) -> dict:
+    """`ISSUE` with `owner` as its assignee."""
+    return {**ISSUE, "fields": {**ISSUE["fields"], "assignee": owner}}
+
+
+SOMEBODY = {"accountId": "someone-else", "displayName": "Sam Other"}
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("owner", "taken_by"),
+    [
+        (SOMEBODY, ["Sam Other"]),
+        ({"accountId": "someone-else"}, ["someone-else"]),
+        ({"accountId": "5f8a1c2d3e4f", "displayName": "Renamed Bot"}, []),
+        ({"displayName": "Sam Other"}, None),
+    ],
+    ids=["somebody", "without-a-name", "this-account", "without-an-account"],
+)
+async def test_get_issue_names_the_assignee_unless_it_is_this_account(credentials, monkeypatch, owner, taken_by):
+    _transport(monkeypatch, _assigned(owner), THREAD, MYSELF_BODY)
+    assert (await adapter.JiraAdapter().get_issue("PROJ-7"))["taken_by"] == taken_by
+
+
+@pytest.mark.anyio
+async def test_get_issue_asks_for_no_account_while_nobody_is_assigned(credentials, monkeypatch):
+    hidden = {**ISSUE, "fields": {key: value for key, value in ISSUE["fields"].items() if key != "assignee"}}
+    calls = _transport(monkeypatch, ISSUE, THREAD, hidden, THREAD)
+
+    answers = [await adapter.JiraAdapter().get_issue("PROJ-7") for _ in range(2)]
+
+    assert [answer["taken_by"] for answer in answers] == [[], None], "a field Jira leaves out is not known"
+    assert "assignee" in calls[0]["url"].partition("fields=")[2].split(","), calls[0]["url"]
+    assert MYSELF not in [call["url"] for call in calls]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "failure",
+    [adapter.JiraStatusError("HTTP 503", 503), {}, ValueError("not utf-8")],
+    ids=["refused", "no-account", "another-error"],
+)
+async def test_an_account_that_cannot_be_read_costs_get_issue_only_taken_by(credentials, monkeypatch, failure):
+    """The failure is not kept, and the first account that can be read is, until the credential changes."""
+    read = [_assigned(SOMEBODY), THREAD]
+    calls = _transport(monkeypatch, *read, failure, *read, MYSELF_BODY, *read, *read, {"accountId": "someone-else"})
+
+    answers = [await adapter.JiraAdapter().get_issue("PROJ-7") for _ in range(3)]
+    monkeypatch.setenv(adapter.TOKEN_ENV, "another-fake-token")
+    answers.append(await adapter.JiraAdapter().get_issue("PROJ-7"))
+
+    assert [answer["taken_by"] for answer in answers] == [None, ["Sam Other"], ["Sam Other"], []]
+    assert answers[0]["title"] == "Ship the thing"
+    assert [call["url"] for call in calls].count(MYSELF) == 3
+    assert FAKE_TOKEN not in str(adapter._ACCOUNT_IDS), "what is kept must not hold the credential"
+
+
+@pytest.mark.anyio
+async def test_no_jira_issue_is_in_a_public_repository_and_no_call_is_made_to_say_so(credentials, monkeypatch):
+    calls = _transport(monkeypatch)
+    assert await adapter.JiraAdapter().is_public("PROJ-7") is False
+    assert calls == []
+
+
+def _said(*numbers: int, **page: Any) -> dict:
+    """A page of comments numbered in the order they were posted, plus the counters Jira sends with it."""
+    comments = [{"id": str(n), "created": "2026-07-30T00:00:00.000+0000", "body": None} for n in numbers]
+    return {"comments": comments, **page}
+
+
+def _starts(calls: list[dict]) -> list[str]:
+    """The `startAt` of each comment read, after the one read of the issue."""
+    return [call["url"].partition("startAt=")[2].partition("&")[0] for call in calls[1:]]
+
+
+@pytest.mark.anyio
+async def test_read_comments_gives_the_whole_shape(credentials, monkeypatch):
+    stored = {**THREAD["comments"][0], "updated": "2026-07-31T00:00:00.000+0000"}
+    bare = {"id": "20002", "author": None, "created": "2026-08-01T00:00:00.000+0000", "body": None}
+    calls = _transport(monkeypatch, ISSUE, {"comments": [stored, bare], "startAt": 0, "total": 2})
+
+    read = await adapter.JiraAdapter().read_comments("PROJ-7")
+
+    assert [c["url"] for c in calls] == [
+        "https://example.atlassian.net/rest/api/3/issue/PROJ-7?fields=summary",
+        "https://example.atlassian.net/rest/api/3/issue/PROJ-7/comment?startAt=0&maxResults=100&orderBy=created",
+    ]
+    read["comments"][0]["body"] = read["comments"][0]["body"].strip()
+    assert read == {
+        "issue": "PROJ-7",
+        "comments": [
+            {
+                "id": "20001",
+                "url": "https://example.atlassian.net/browse/PROJ-7?focusedCommentId=20001",
+                "author": "Ship Bot",
+                "created": "2026-07-30T00:00:00.000+0000",
+                "edited": True,
+                "body": "Body line.",
+            },
+            {
+                "id": "20002",
+                "url": "https://example.atlassian.net/browse/PROJ-7?focusedCommentId=20002",
+                "author": "",
+                "created": "2026-08-01T00:00:00.000+0000",
+                "edited": None,
+                "body": "",
+            },
+        ],
+        "comments_truncated": False,
+    }
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("pages", "count", "starts", "truncated"),
+    [
+        ([_said(*range(100), total=100), _said(total=100)], 100, ["0", "100"], False),
+        # one comment is posted while the first page is on its way
+        ([_said(*range(100), total=130), _said(*range(100, 131), total=131)], 131, ["0", "100"], False),
+        ([_said(*range(100), total=130), _said(*range(99, 130), total=130)], 130, ["0", "100"], False),
+        # one is deleted, so the second page starts one comment too late
+        ([_said(*range(100), total=130), _said(*range(101, 130), total=129)], 129, ["0", "100"], True),
+        # the server gives 50 at most, with and without a total
+        ([_said(*range(50), total=70), _said(*range(50, 70), total=70)], 70, ["0", "50"], False),
+        ([_said(*range(50)), _said(*range(50, 70)), _said()], 70, ["0", "50", "70"], False),
+        ([_said(*range(230), total=230), _said(total=230)], 230, ["0", "230"], False),
+        ([_said(1, 2, total=5), _said(total=5)], 2, ["0", "2"], True),
+        ([_said(total=0)], 0, ["0"], False),
+        # the server ignores `startAt`: the same page again
+        ([_said(*range(100), total=250)], 100, ["0", "100"], True),
+        ([_said(*range(100))], 100, ["0", "100"], True),
+    ],
+    ids=[
+        "exactly-one-full-page",
+        "one-arrives",
+        "one-repeats",
+        "one-is-deleted",
+        "smaller-pages",
+        "smaller-pages-no-total",
+        "all-at-once",
+        "fewer-than-counted",
+        "none",
+        "no-paging",
+        "no-paging-no-total",
+    ],
+)
+async def test_read_comments_reads_every_page_and_says_when_one_may_be_missing(
+    credentials, monkeypatch, pages, count, starts, truncated
+):
+    calls = _transport(monkeypatch, ISSUE, *pages)
+
+    read = await adapter.JiraAdapter().read_comments("PROJ-7")
+
+    ids = [int(c["id"]) for c in read["comments"]]
+    assert len(ids) == count and ids == sorted(set(ids)), "each comment once, oldest first"
+    assert (_starts(calls), read["comments_truncated"]) == (starts, truncated)
+
+
+@pytest.mark.anyio
+async def test_read_comments_stops_after_fifty_pages(credentials, monkeypatch):
+    pages = [_said(*range(n * 100, n * 100 + 100), total=9000) for n in range(60)]
+    calls = _transport(monkeypatch, ISSUE, *pages)
+
+    read = await adapter.JiraAdapter().read_comments("PROJ-7")
+
+    assert (len(calls), len(read["comments"]), read["comments_truncated"]) == (51, 5000, True)
+
+
+@pytest.mark.anyio
+async def test_comments_without_an_id_are_not_taken_for_repeats(credentials, monkeypatch):
+    _transport(monkeypatch, ISSUE, {"comments": [{"body": None}, {"body": None}], "total": 2})
+    read = await adapter.JiraAdapter().read_comments("PROJ-7")
+    assert [(c["id"], c["url"]) for c in read["comments"]] == [("", ""), ("", "")]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "answers",
+    [
+        [{"fields": {}}, THREAD],
+        [ISSUE, {"comments": {"nodes": []}}],
+        [ISSUE, []],
+        [ISSUE, _said(*range(100), total=130), {"total": 130}],
+    ],
+    ids=["no-key", "comments-not-a-list", "page-not-an-object", "second-page-without-comments"],
+)
+async def test_read_comments_fails_on_an_answer_it_cannot_read(credentials, monkeypatch, answers):
+    _transport(monkeypatch, *answers)
+    with pytest.raises(TrackerError):
+        await adapter.JiraAdapter().read_comments("PROJ-7")
+
+
+def test_as_read_is_the_text_after_both_conversions():
+    """A bare underscore comes back escaped, a link target in `<>`, joined lines as one; code stays as it is."""
+    body = '# Plan for some_name\n\nsee [it](https://example.com/a)\nand `some_name`\n\n```json\n{"a_b": 1}\n```\n'
+    assert adapter.JiraAdapter().as_read(body).strip() == (
+        '# Plan for some\\_name\n\nsee [it](<https://example.com/a>) and `some_name`\n\n```json\n{"a_b": 1}\n```'
+    )
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("status", "refused"),
+    [
+        (400, True),
+        (401, True),
+        (403, True),
+        (404, True),
+        (413, True),
+        (408, False),
+        (425, False),
+        (429, False),
+        (302, False),
+        (500, False),
+        (503, False),
+    ],
+)
+async def test_only_a_definite_4xx_is_a_refusal(status, refused):
+    transport = httpx2.MockTransport(lambda request: httpx2.Response(status, json={}))
+    with pytest.raises(TrackerError) as failure:
+        await adapter.request("POST", MYSELF, "Basic x", b"{}", transport=transport)
+    assert failure.value.refused is refused
+
+
+@pytest.mark.anyio
+async def test_a_lost_answer_is_not_a_refusal():
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        raise httpx2.ReadTimeout("timed out reading the response")
+
+    with pytest.raises(TrackerError) as failure:
+        await adapter.request("POST", MYSELF, "Basic x", b"{}", transport=httpx2.MockTransport(handler))
+    assert failure.value.refused is False
 
 
 @pytest.mark.anyio
@@ -669,17 +939,45 @@ async def test_get_issue_with_a_heading_returns_only_the_newest_comment_under_it
 
 
 @pytest.mark.anyio
-async def test_a_ledger_snapshot_survives_the_rich_text_round_trip(credentials, monkeypatch):
+async def test_a_saved_record_reads_back_through_the_rich_text_and_get_issue_lists_it(
+    credentials, monkeypatch, tmp_path
+):
+    """The first call finds its comment not listed yet; the second sees it, and posts nothing."""
+    monkeypatch.setattr(config, "scratch_dir", lambda _name: tmp_path)
+    # `credentials` replaces `config.resolve`, which sets the root: else this is the root an earlier test left.
+    monkeypatch.setattr(config, "resolved_root", lambda: tmp_path)
     monkeypatch.setattr(server.tracker, "adapter", adapter.JiraAdapter)
     empty = {"comments": [], "startAt": 0, "total": 0}
-    calls = _transport(monkeypatch, ISSUE, empty, (201, {"id": "1"}))
-    await server.report_ledger("PROJ-7", "The *brief*, in `code`.\n\n````md\n```bash\nls\n```\n````", FIRST)
-    stored = {"id": "1", "author": None, "created": "", "body": _sent(calls[-1])["body"]}
+    call = ("proj-7", "Why.", "1. Edit `app.py`.", {"kind": "spec", "fields": SPEC, "approved_by": "Ana"})
+    calls = _transport(monkeypatch, ISSUE, empty, (201, {"id": "10001"}), ISSUE, empty)
+    assert (await server.post_comment(*call))["state"] == "unconfirmed"
+    posted = next(_sent(sent)["body"] for sent in calls if sent["method"] == "POST")
+    stored = {"id": "10001", "author": {"displayName": "Ana"}, "created": "", "body": posted}
+    page = {"comments": [stored], "startAt": 0, "total": 1}
 
-    calls = _transport(monkeypatch, ISSUE, {"comments": [stored], "startAt": 0, "total": 1}, (201, {"id": "2"}))
+    _transport(monkeypatch, ISSUE, page)
+    again = await server.post_comment(*call)
+    _transport(monkeypatch, ISSUE, page)
+    read = await adapter.JiraAdapter().get_issue("proj-7", latest_comment_heading="# Something else")
+
+    assert (again["state"], again["already_saved"]) == ("checked", True), again
+    assert (read["comments"], read["records"]) == ([], ["spec v1: checked, comment 10001 by Ana"])
+
+
+@pytest.mark.anyio
+async def test_a_ledger_snapshot_survives_the_rich_text_round_trip(credentials, monkeypatch, tmp_path):
+    monkeypatch.setattr(config, "scratch_dir", lambda _name: tmp_path)
+    monkeypatch.setattr(server.tracker, "adapter", adapter.JiraAdapter)
+    empty = {"comments": [], "startAt": 0, "total": 0}
+    calls = _transport(monkeypatch, ISSUE, empty, (201, {"id": "1"}), ISSUE, empty)
+    await server.report_ledger("PROJ-7", "The *brief*, in `code`.\n\n````md\n```bash\nls\n```\n````", FIRST)
+    stored = {"id": "1", "author": None, "created": "", "body": _sent(calls[2])["body"]}
+
+    page = {"comments": [stored], "startAt": 0, "total": 1}
+    calls = _transport(monkeypatch, ISSUE, page, (201, {"id": "2"}), ISSUE, page)
     result = await server.report_ledger("PROJ-7", "The plan.", {"phase": "PLAN"})
 
-    posted = server._ledger_snapshot(adf.adf_to_markdown(_sent(calls[-1])["body"]))
+    posted = report_ledger.snapshot(adf.adf_to_markdown(_sent(calls[2])["body"]))
     assert result["comment_id"] == "2" and posted is not None, result
     assert posted.model_dump(by_alias=True) == {"schema": "shipyard.report_ledger.v1", **FIRST, "phase": "PLAN"}
 
@@ -702,6 +1000,7 @@ async def test_get_issue_survives_an_issue_with_no_body_no_children_and_no_comme
     assert full["body"] == "", f"a missing description must read as empty text: {full['body']!r}"
     assert (full["parent"], full["children"], full["dependencies"], full["labels"]) == (None, [], [], [])
     assert full["comments"] == []
+    assert full["ref"] is None, "an answer without a key must not pass the asked one off as Jira's"
     assert full["status"] == "Backlog", "a column this repo does not map must pass through, not vanish"
     assert full["type"] == "bug"
 
@@ -1715,6 +2014,30 @@ async def test_an_attachment_id_names_one_of_two_uploads_sharing_a_filename(cred
 
 
 @pytest.mark.anyio
+async def test_two_uploads_of_one_filename_are_told_apart_by_id_through_the_tools(credentials, monkeypatch, tmp_path):
+    entries: list[dict] = []
+    contents: dict[str, bytes] = {}
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        url = str(request.url)
+        if request.method == "POST" and url == f"{BASE}/issue/PROJ-7/attachments":
+            head, _, rest = request.content.partition(b"\r\n\r\n")
+            named = re.search(r'filename="([^"]+)"', head.decode())
+            assert named is not None, head
+            entry = _attachment(str(10501 + len(entries)), named[1])
+            entries.append(entry)
+            contents[entry["content"]] = rest.partition(b"\r\n--")[0]
+            return httpx2.Response(200, json=[entry])
+        if url == f"{BASE}/issue/PROJ-7?fields=attachment":
+            return httpx2.Response(200, json=_attachments(*entries))
+        return httpx2.Response(200, content=contents[url])
+
+    monkeypatch.setattr(server.tracker, "adapter", adapter.JiraAdapter)
+    monkeypatch.setattr(adapter, "request", partial(adapter.request, transport=httpx2.MockTransport(handler)))
+    await check_two_uploads_of_one_filename("PROJ-7", ("10501", "10502"), tmp_path)
+
+
+@pytest.mark.anyio
 async def test_an_attachment_still_on_the_issue_after_a_204_is_a_failed_replace(credentials, monkeypatch, artifact):
     """The 204 says Jira accepted the delete; only the re-read says the old file is off the issue.
 
@@ -1859,6 +2182,7 @@ async def test_a_binary_fetch_follows_the_redirect_and_drops_the_credential_cros
 VERB_CALLS = [
     ("create_issue", lambda a: a.create_issue("task", "T", "body"), [(201, {"key": "PROJ-7"})]),
     ("get_issue", lambda a: a.get_issue("PROJ-7"), [ISSUE, THREAD]),
+    ("read_comments", lambda a: a.read_comments("PROJ-7"), [ISSUE, THREAD]),
     ("update_issue", lambda a: a.update_issue("PROJ-7", "body"), [(204, None)]),
     ("find_issues", lambda a: a.find_issues(status="done"), [SEARCH_PAGE]),
     ("set_status", lambda a: a.set_status("PROJ-7", "in-progress"), [TRANSITIONS, (204, None), STATUS_READ]),
@@ -1869,7 +2193,7 @@ VERB_CALLS = [
     ("post_comment", lambda a: a.post_comment("PROJ-7", "log"), [(201, {"id": "20001"})]),
     ("type_convert", lambda a: a.type_convert("PROJ-7", "epic"), [(204, None), TYPE_READ]),
 ]
-"""Every canonical verb that needs no path on disk, with just enough canned responses to complete.
+"""Every method that needs no path on disk, with just enough canned responses to complete.
 
 The two attachment verbs taking a `Path` are covered by their own tests above instead: this sweep is
 about the credential and stdout, and both of those verbs reach the transport through the same upload and
@@ -2075,6 +2399,97 @@ def test_a_plan_comment_reads_back_as_the_shape_the_core_tests_fixture_on():
     )
 
 
+async def _post_then_store(monkeypatch, human: str, agent_detail: str) -> dict:
+    """Post one comment through the tool, and have the next read find the rich text that was sent."""
+    monkeypatch.setattr(server.tracker, "adapter", adapter.JiraAdapter)
+    calls = _transport(monkeypatch, (201, {"id": "30001"}))
+    posted = await server.post_comment("PROJ-7", human, agent_detail)
+    stored = {"id": "30001", "author": None, "created": "", "body": _sent(calls[-1])["body"]}
+    _transport(monkeypatch, ISSUE, {"comments": [stored], "startAt": 0, "total": 1})
+    return posted
+
+
+@pytest.mark.anyio
+async def test_a_posted_plan_reaches_the_plan_file_through_the_rich_text_round_trip(credentials, monkeypatch, tmp_path):
+    values = adapter.config.get
+    monkeypatch.setattr(
+        adapter.config,
+        "get",
+        lambda path, *, default=None: str(tmp_path) if path == "scratch.dir" else values(path, default=default),
+    )
+    posted = await _post_then_store(monkeypatch, SHIP_PLAN_HUMAN, SHIP_PLAN_AGENT)
+
+    read = await server.plan_file("PROJ-7")
+
+    assert (read["comment_id"], read["version"]) == (posted["comment_id"], 4) == ("30001", 4), read
+    assert resolves_bail_lines(read["path"])[0] == f"- resolves bail: {BAIL_ID}"
+    # Today's form, not a wish: Jira does not keep code inside bold, so the half's title line changes.
+    title, _, rest = SHIP_PLAN_AGENT.partition("\n")
+    assert title == "**For `/sy:ship`**", title
+    assert written_half(read["path"]) == f"**For** `/sy:ship`\n{rest}\n"
+
+
+@pytest.mark.anyio
+async def test_a_bail_record_survives_the_rich_text_round_trip(credentials, monkeypatch):
+    await _post_then_store(monkeypatch, BAIL_HUMAN, BAIL_AGENT)
+
+    read = await server.get_issue("PROJ-7")
+
+    assert bail_record(read["comments"][0]["body"]) == BAIL_RECORD
+
+
+def _saved(kind: str, fields: dict[str, Any], detail: str = "## Changes\n\n- one\n- two") -> tuple[records.Record, str]:
+    """A record on a project whose key Markdown would escape, and its comment as this tracker gives it back."""
+    checked = records.draft({"kind": kind, "fields": fields, "sources": []}, str)
+    record = records.new_record(
+        checked, on="MY_PROJ-12", write="w-1", program="1.65.0", for_=None, approved_at="2026-01-02T03:04:05Z"
+    )
+    body = server._two_part("human", *records.compose(record, "Why *this* way.\n\n```\nls\n```", detail))
+    return record, adf.adf_to_markdown(adf.markdown_to_adf(body))
+
+
+@pytest.mark.parametrize("newline", ["\n", "\r\n"])
+@pytest.mark.parametrize(("kind", "fields"), [("spec", SPEC), ("bail", BAIL)])
+def test_a_record_survives_the_rich_text_round_trip(kind, fields, newline):
+    record, read_back = _saved(kind, fields)
+    found = records.parse(read_back.replace("\n", newline))
+    assert found is not None
+    assert (found.state, found.record) == ("checked", record), found.warning
+
+
+def test_a_bails_heading_comes_back_escaped_and_still_names_the_bail():
+    _, read_back = _saved("bail", BAIL)
+    assert read_back.startswith("# Bail to spec — MY\\_PROJ-12-v3-GATE-r2\n"), "no escape: this pins nothing"
+    old = records.parse(read_back.split("\n")[0])
+    assert old == records.Found("bail", None, SAVED_BAIL_ID, "old")
+
+
+def test_a_specs_printed_fields_come_back_as_they_were_written():
+    record, read_back = _saved("spec", SPEC)
+    printed = records.KINDS["spec"].printed(record.body)
+    half = records.without_block(_agent_half(read_back))
+    for line in printed.splitlines():
+        assert line in half.splitlines(), f"{line!r} was changed on the way: {half}"
+    assert half.endswith(
+        "\n\nApproach: spec\n\n/sy:ship `MY_PROJ-12`\n\nSTART cheap / BUILD standard / GATE standard / effort high"
+    )
+    assert "\n\nApproach: spec\n\nWhy *this* way." in read_back, "each heading line is its own paragraph"
+
+
+@pytest.mark.parametrize("text", HOSTILE)
+def test_hostile_text_in_a_record_survives_the_rich_text_round_trip(text):
+    checks = [{"id": "V1", "kind": "obligation", "lens": text, "check": text, "evidence": text}]
+    spec = {**SPEC, "docs": [text], "reviewer_orientation": text, "checks": checks}
+    bail = {**BAIL, "reason": text, "anchors": [text], "verdict": [text]}
+    for kind, fields in (("spec", spec), ("bail", bail)):
+        record, read_back = _saved(kind, fields, detail="")
+        found = records.parse(read_back)
+        assert found is not None
+        assert (found.state, found.record) == ("checked", record), found.warning
+        # The converter makes the fence longer when the data holds one of its length.
+        assert _agent_half(read_back).rstrip("`").endswith("\n}\n"), "the data no longer ends the half"
+
+
 SITE_LINK_TYPES = {
     "issueLinkTypes": [
         {"id": "1", "name": "Blocks"},
@@ -2255,3 +2670,28 @@ def test_link_types_resolve_from_a_real_config_layer(link_types_layer):
     link_types_layer({"relate": "Follows"})
     with pytest.raises(TrackerError, match=r"link_types\.relate names no link kind"):
         adapter._link_types()
+
+
+PIECES = [
+    *("`", "``", "```", "`src/`", "`a b`", "`<x>`", "`` `y ``", "_", "*", "**", "<", ">", "<b>", "</details>", "<!--"),
+    *("[", "](", "]", "\\", "~~", " ", " ", " ", "a", "b_c", "f.md", ".", ",", ":", "!", "(", ")", '"', "'", "|", "#"),
+    *("&lt;", "&", "-", "+", "=", "$", "^", "{", "}", "@", "é", "中", "—", "https://a.example/b_c?d=1&e=2", "a@b.c"),
+]
+
+
+def _marks(text: str) -> str:
+    """`text` without spaces and back-ticks: what no printing and no tracker may lose, add or move."""
+    return re.sub(r"[\s`]+", "", text)
+
+
+def test_no_text_loses_or_moves_a_character_in_a_printed_field_or_in_what_a_rich_text_tracker_gives_back():
+    rng = random.Random(20261231)
+    values = ["".join(rng.choices(PIECES, k=rng.randint(1, 8))).strip() or "x" for _ in range(6_000)]
+    for at in range(0, len(values), 8):
+        docs, more = values[at : at + 5], values[at + 5 : at + 8]
+        check = {"id": "V1", "kind": "obligation", "lens": more[0], "check": more[1], "evidence": more[2]}
+        body = records.SpecBody.model_validate({**SPEC, "docs": docs, "checks": [check]})
+        printed = records.KINDS["spec"].printed(body)
+        for line in (f"- docs requiring updates: {'; '.join(docs)}", f"- V1: {' → '.join(more)}"):
+            assert _marks(line) in map(_marks, printed.split("\n")), line
+        assert _marks(adf.adf_to_markdown(adf.markdown_to_adf(printed))) == _marks(printed), (docs, more)

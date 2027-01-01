@@ -9,6 +9,7 @@ import re
 
 import mcp
 import pytest
+import yaml
 
 from sy_tools import config, server
 from sy_tools.guards import agent_tool_guard
@@ -19,6 +20,8 @@ SET_STATUS = "mcp__plugin_sy_sy__set-status"
 # Each agent's `disallowedTools` line at the last commit that carried them, `git show 61fd539:agents/<name>.md`.
 OLD_DENIALS = json.loads((Path(__file__).parents[1] / "fixtures" / "agent_denials_61fd539.json").read_text())
 WRITES = {
+    "context_file",
+    "share_context",
     "create-issue",
     "update-issue",
     "set-status",
@@ -179,8 +182,8 @@ async def test_every_registered_tool_is_marked_and_the_guard_reads_the_same_writ
     assert writes() == {n for n, w in server.TOOL_WRITES.items() if w}
 
 
-def test_the_write_set_is_exactly_the_thirty_six_writes() -> None:
-    assert len(WRITES) == 36
+def test_the_write_set_is_exactly_the_thirty_eight_writes() -> None:
+    assert len(WRITES) == 38
     assert writes() == WRITES, writes() ^ WRITES
     assert {n for n, w in server.TOOL_WRITES.items() if w} == WRITES
 
@@ -193,6 +196,13 @@ def test_every_write_and_dispatch_an_agent_was_denied_is_still_denied(agent: str
     calls = [f"{p}{t}" for t in denied for p in agent_tool_guard.SY_PREFIXES] + old["dispatch"]
     allowed = [c for c in calls if decision(_event(c, namespace + agent, "a1")) is None]
     assert not allowed, f"{namespace}{agent} was denied {allowed} by its old disallowedTools line"
+
+
+@pytest.mark.parametrize("agent", ["gate", "gate-triage"])
+@pytest.mark.parametrize("prefix", agent_tool_guard.SY_PREFIXES)
+def test_an_agent_that_rules_saves_its_rulings_and_records_no_round(agent: str, prefix: str) -> None:
+    assert decision(_event(f"{prefix}rulings_file", f"sy:{agent}", "a1")) is None
+    assert "may not call `ship_gate_round`" in (decision(_event(f"{prefix}ship_gate_round", f"sy:{agent}", "a1")) or "")
 
 
 @pytest.mark.parametrize("agent", sorted(p.stem for p in AGENTS_DIR.glob("*.md")))
@@ -239,6 +249,27 @@ def test_harness_tools_are_denied_to_shipyard_agents_only(tool: str, agent: str)
     assert "parent session owns" in (decision(_event(tool, f"sy:{agent}", "a1")) or "")
     assert decision(_event(tool)) is None
     assert decision(_event(tool, "other:trace", "a1")) is None
+
+
+PERSON_ONLY = {
+    "afk": "Only the person knows that they are leaving, and `all` interrupts their other sessions.",
+    "colab": "It opens a shared page that people come to and agree on.",
+    "config": "It changes the repository's or the person's own settings.",
+    "init-repo": "It interviews the person and writes the repository's first settings.",
+    "mvp": "It builds outside spec, GATE and the merge standards, which a person must choose.",
+    "spike": "It spends time on an experiment that ships nothing, which a person must choose.",
+    "whiteboard": "It is a live design session, so a person must be there for it.",
+}
+"""Each skill that only a person starts, and why Claude may not."""
+
+
+def test_only_the_skills_a_person_must_start_are_closed_to_claude() -> None:
+    closed = set()
+    for path in (AGENTS_DIR.parent / "skills").glob("*/SKILL.md"):
+        frontmatter = path.read_text(encoding="utf-8").split("\n---\n", 1)[0].removeprefix("---\n")
+        if yaml.safe_load(frontmatter).get("disable-model-invocation") is True:
+            closed.add(path.parent.name)
+    assert closed == set(PERSON_ONLY)
 
 
 def _invocable() -> set[str]:

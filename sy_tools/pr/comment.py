@@ -20,6 +20,7 @@ import subprocess
 from typing import Any
 
 from .. import config, secrets
+from ..tracker import TrackerError
 
 MARKER_RE = re.compile(
     r"^<!-- shipyard:agent session=(?P<session>[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}) -->\Z",
@@ -28,18 +29,50 @@ MARKER_RE = re.compile(
 """Matches the marker only as the body's last line; `MARKER_RE.search(body)['session']` is the writer's session."""
 
 TIMEOUT_SECONDS = 30
+BODY_LIMIT = 65_536
+"""The longest comment the code host takes, the marker included. It documents none and names this one in its refusal."""
 
-_PR_URL = re.compile(r"^https://(?P<host>[^/]+)/(?P<owner>[^/]+)/(?P<repo>[^/]+)/pull/(?P<n>\d+)/?$")
+# Without `@`: a URL may carry a credential before its host, and this one goes into messages.
+PR_URL = re.compile(r"https://(?P<host>[^/\s@]+)/(?P<owner>[^/\s@]+)/(?P<repo>[^/\s@]+)/pull/(?P<n>\d+)/?")
 _SESSION = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
-_ANY_MARKER = re.compile(r"<!--\s*shipyard:agent\b", re.I)
+ANY_MARKER = re.compile(r"<!--\s*shipyard:agent\b", re.I)
 _MAY_BE_POSTED = (
     "; the comment may already be posted, so look for this session's shipyard:agent marker on the pull request "
     "before posting again"
 )
+_REFUSED = re.compile(r"4(?!08|25|29)\d\d")
+"""The status of an answer after which nothing was written: not one that only says to try later."""
 
 
-class CommentError(Exception):
+class CommentError(TrackerError):
     """A pull-request comment was refused before posting, or the post itself failed or did not verify."""
+
+    def __init__(self, message: str, *, refused: bool = False) -> None:
+        super().__init__(message)
+        self.refused = refused
+
+
+def checked_url(pr_url: str) -> re.Match[str]:
+    """The `host`, `owner`, `repo` and number `n` of a pull request's URL. Raises `CommentError` for any other text."""
+    match = PR_URL.fullmatch(pr_url)
+    if match is None:
+        raise CommentError("`pr_url` is not a pull request URL: https://<host>/<owner>/<repo>/pull/<n>")
+    return match
+
+
+def checked(pr_url: str, session: str) -> re.Match[str]:
+    """As `checked_url`, and it refuses a `session` that is no session's id."""
+    match = checked_url(pr_url)
+    if not _SESSION.fullmatch(session):
+        raise CommentError(
+            f'session {session!r} is not a lowercase UUID; pass what `echo "$CLAUDE_CODE_SESSION_ID"` prints'
+        )
+    return match
+
+
+def signed(body: str, session: str) -> str:
+    """`body` with the session marker as its last line."""
+    return f"{body.rstrip()}\n\n<!-- shipyard:agent session={session} -->"
 
 
 def post(pr_url: str, body: str, session: str, reply_to: int | None = None) -> dict[str, Any]:
@@ -51,26 +84,20 @@ def post(pr_url: str, body: str, session: str, reply_to: int | None = None) -> d
     created. Raises `CommentError` on a refused argument, a `pr_url` whose number is not a pull request, a
     missing or failing `gh`, or a stored body that differs from the one sent.
     """
-    match = _PR_URL.match(pr_url)
-    if match is None:
-        raise CommentError(f"{pr_url!r} is not a pull request URL: https://<host>/<owner>/<repo>/pull/<n>")
-    if not _SESSION.fullmatch(session):
-        raise CommentError(
-            f'session {session!r} is not a lowercase UUID; pass what `echo "$CLAUDE_CODE_SESSION_ID"` prints'
-        )
-    if _ANY_MARKER.search(body):
+    match = checked(pr_url, session)
+    if ANY_MARKER.search(body):
         raise CommentError("the body already carries a shipyard:agent marker; this tool writes it, never the caller")
     if not body.strip():
         raise CommentError("the body is empty")
     if reply_to is not None and reply_to < 1:
         raise CommentError(f"reply_to {reply_to!r} is not a review comment id")
-    full = f"{body.rstrip()}\n\n<!-- shipyard:agent session={session} -->"
+    full = signed(body, session)
     host, owner, repo, number = match["host"], match["owner"], match["repo"], match["n"]
     if reply_to is None:
-        _gh(host, f"repos/{owner}/{repo}/pulls/{number}", None)
+        call(host, f"repos/{owner}/{repo}/pulls/{number}")
         endpoint = f"repos/{owner}/{repo}/issues/{number}/comments"
     else:
-        replied = _gh(host, f"repos/{owner}/{repo}/pulls/comments/{reply_to}", None)
+        replied = call(host, f"repos/{owner}/{repo}/pulls/comments/{reply_to}")
         if not str(replied.get("pull_request_url", "")).endswith(f"/pulls/{number}"):
             raise CommentError(
                 f"review comment {reply_to} is not on pull request {number}; take reply_to from this pull request's"
@@ -78,7 +105,11 @@ def post(pr_url: str, body: str, session: str, reply_to: int | None = None) -> d
             )
         thread = replied.get("in_reply_to_id") or reply_to
         endpoint = f"repos/{owner}/{repo}/pulls/{number}/comments/{thread}/replies"
-    created = _gh(host, endpoint, {"body": full})
+    try:
+        created = call(host, endpoint, {"body": full})
+    except CommentError as exc:
+        told = "; nothing was posted" if exc.refused else _MAY_BE_POSTED
+        raise CommentError(f"{exc}{told}", refused=exc.refused) from None
     if created.get("body") != full:
         raise CommentError(
             f"the comment at {created.get('html_url')!r} was stored with a body that differs from the one sent; "
@@ -87,15 +118,43 @@ def post(pr_url: str, body: str, session: str, reply_to: int | None = None) -> d
     return {"url": created["html_url"], "id": created["id"], "session": session}
 
 
-def _gh(host: str, endpoint: str, payload: dict[str, str] | None) -> dict[str, Any]:
+def call(host: str, endpoint: str, payload: dict[str, str] | None = None) -> dict[str, Any]:
+    """The object with `id` and `html_url` that the code host answers: to a read, or to a post of `payload`.
+
+    Raises `CommentError`, whose `refused` says whether the post certainly wrote nothing.
+    """
+    stdout = _gh(host, endpoint, payload)
+    got = _parsed(stdout, endpoint)
+    if not isinstance(got, dict) or "id" not in got or "html_url" not in got:
+        raise CommentError(f"gh api {endpoint} returned no object with id and html_url: {_scrubbed(str(got))[:200]}")
+    return got
+
+
+def listed(host: str, endpoint: str) -> list[Any]:
+    """Every entry of the list at `endpoint`, from all of its pages. Raises `CommentError`."""
+    # One entry a line. Whole pages come one after the other or joined, as the version of `gh` has it.
+    lines = _gh(host, endpoint, None, "--paginate", "--jq", ".[]").split("\n")
+    return [_parsed(line, endpoint) for line in lines if line.strip()]
+
+
+def _parsed(text: str, endpoint: str) -> Any:
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError:
+        raise CommentError(f"gh api {endpoint} returned non-JSON output: {_scrubbed(text)[:200]}") from None
+
+
+def _gh(host: str, endpoint: str, payload: dict[str, str] | None, *options: str) -> str:
     root = config.resolved_root()
     if not root.is_dir():
-        raise CommentError(f"the repository the configuration resolved against, {root}, is not an existing directory")
+        raise CommentError(
+            f"the repository the configuration resolved against, {root}, is not an existing directory", refused=True
+        )
     if payload is None:
-        args, sent, stdin, may_be_posted = ["gh", "api", "--hostname", host, endpoint], None, subprocess.DEVNULL, ""
+        args, sent, stdin = ["gh", "api", "--hostname", host, *options, endpoint], None, subprocess.DEVNULL
     else:
         args = ["gh", "api", "--hostname", host, "--method", "POST", endpoint, "--input", "-"]
-        sent, stdin, may_be_posted = json.dumps(payload), None, _MAY_BE_POSTED
+        sent, stdin = json.dumps(payload), None
     try:
         # `input=` or `stdin=DEVNULL` keeps the child off the server's stdin, so it never reads JSON-RPC frames.
         proc = subprocess.run(
@@ -109,26 +168,18 @@ def _gh(host: str, endpoint: str, payload: dict[str, str] | None) -> dict[str, A
             cwd=root,
         )
     except FileNotFoundError:
-        raise CommentError("gh is not installed or not on PATH; install the code host's CLI") from None
+        raise CommentError("gh is not installed or not on PATH; install the code host's CLI", refused=True) from None
+    except UnicodeDecodeError:
+        raise CommentError(f"gh api {endpoint} ran, but what it printed is not UTF-8 text") from None
     except subprocess.TimeoutExpired:
-        raise CommentError(
-            f"gh api {endpoint} did not finish within {TIMEOUT_SECONDS}s and was killed{may_be_posted}"
-        ) from None
+        raise CommentError(f"gh api {endpoint} did not finish within {TIMEOUT_SECONDS}s and was killed") from None
     if proc.returncode != 0:
+        statuses = re.findall(r"\bHTTP (\d{3})\b", proc.stderr)
         raise CommentError(
-            f"gh api {endpoint} failed (exit {proc.returncode}): {_scrubbed(proc.stderr.strip())}{may_be_posted}"
+            f"gh api {endpoint} failed (exit {proc.returncode}): {_scrubbed(proc.stderr.strip())}",
+            refused=bool(statuses) and all(map(_REFUSED.fullmatch, statuses)),
         )
-    try:
-        got = json.loads(proc.stdout)
-    except json.JSONDecodeError:
-        raise CommentError(
-            f"gh api {endpoint} returned non-JSON output: {_scrubbed(proc.stdout)[:200]}{may_be_posted}"
-        ) from None
-    if not isinstance(got, dict) or "id" not in got or "html_url" not in got:
-        raise CommentError(
-            f"gh api {endpoint} returned no object with id and html_url: {_scrubbed(str(got))[:200]}{may_be_posted}"
-        )
-    return got
+    return proc.stdout
 
 
 def _scrubbed(text: str) -> str:

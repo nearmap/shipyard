@@ -13,7 +13,7 @@ from typing import Any, Protocol, runtime_checkable
 
 from mcp.server.mcpserver.exceptions import ToolError
 
-from .. import config
+from .. import config, records
 
 STATUS_CONFIG_KEYS = {
     "backlog": "columns.backlog",
@@ -50,6 +50,9 @@ holds a connection open, and a transport blocked on a credential prompt never re
 adapter transport passes this to its own timeout and turns the expiry into a `TrackerError`.
 """
 
+CODE_HOST = "github.com"
+"""The host that the code host's command line asks when neither a link nor `GH_HOST` names one."""
+
 
 def latest_comment(newest_first: list[dict], heading: str, with_newer: bool = False) -> dict:
     """The comment keys of a `get-issue` read narrowed to the newest comment whose body starts with `heading`.
@@ -61,15 +64,38 @@ def latest_comment(newest_first: list[dict], heading: str, with_newer: bool = Fa
     return {"comments": kept, "comments_total": len(newest_first), "comments_matching": len(matching)}
 
 
+def about_comments(
+    newest_first: list[dict], on: str, heading: str | None = None, with_newer: bool = False, *, cut: bool = False
+) -> dict:
+    """What a `get-issue` read of the ticket `on` adds to its comment page, which `cut` says is not all there is.
+
+    `records` has one line for each comment saved with data, oldest first, and of a kind without version and name
+    one for the current comment alone. It is read from the whole page, so a clash is named even when `heading` then
+    narrows `comments` as `latest_comment` does.
+    """
+    found = [records.line(read) for read in records.current(newest_first, on, cut=cut) if read.state != "old"]
+    narrowed = latest_comment(newest_first, heading, with_newer) if heading else {}
+    return {**({"records": found} if found else {}), **narrowed}
+
+
 class TrackerError(ToolError):
     """A tracker operation failed. Raised instead of exiting: the process serves other calls.
 
     An MCP `ToolError`, so the caller reads its message; the SDK hides any other exception's text."""
 
+    refused: bool = False
+    """Whether the tracker's own answer proves that the call that failed wrote nothing. False means not known.
+
+    It speaks for that one call only: a verb that makes several may have written in an earlier one.
+    """
+
 
 @runtime_checkable
 class TrackerAdapter(Protocol):
-    """Every canonical verb of `skills/tracker/CONTRACT.md`, and the only surface core may speak.
+    """Every canonical verb of `skills/tracker/CONTRACT.md`, plus three reads that are no verb: core's only surface.
+
+    The three have no tool of their own: core uses `read_comments` and `as_read` to check a comment before and
+    after it posts one, and `is_public` to know who could read it.
 
     The per-method docstrings are what a verb *means*, independently of any tracker. Issue ids are
     opaque strings that round-trip untouched; only an adapter may interpret one.
@@ -97,7 +123,38 @@ class TrackerAdapter(Protocol):
         """Read one issue: title, Markdown body, canonical status and type, relations, labels, comments.
 
         With `latest_comment_heading`, `comments` holds only the newest comment whose body starts with it,
-        and with `with_newer` those posted after it, plus the counts `latest_comment` adds.
+        and with `with_newer` those posted after it, plus the counts `latest_comment` adds. `ref` is the
+        tracker's own reference for the issue, the `issue` of `read_comments`, or None where the answer had
+        none. Each comment is as in `read_comments`. `about_comments` adds `records`.
+
+        `taken_by` names everybody assigned but this account, as the tracker shows them: `[]` when there is
+        nobody else, None when that is not known, which never fails the read. Who this account is costs one
+        small read, made only for an issue that has an assignee and kept for the life of the process.
+        """
+        ...
+
+    async def read_comments(self, issue: str) -> dict:
+        """The whole comment thread of one issue, oldest first. Not a contract verb.
+
+        Returns `{"issue", "comments", "comments_truncated"}`. `issue` is the tracker's own reference, the
+        same for every way to name the issue. Each comment has `id` as `get_issue` gives it, `url`, `author`,
+        `created`, `edited` and `body`; `edited` is None where the tracker does not say. A true
+        `comments_truncated` means that a comment may be missing.
+        """
+        ...
+
+    def as_read(self, body: str) -> str:
+        """The text a later read is expected to give back for a comment posted as `body`. Not a contract verb.
+
+        It calls no tracker, so it is not `async`.
+        """
+        ...
+
+    async def is_public(self, issue: str) -> bool | None:
+        """Whether the repository that `issue` itself is in is a public one. Not a contract verb.
+
+        That repository need not be the configured one. None means not known, for any fault and for an answer
+        this adapter does not recognise; it never raises. A tracker without public repositories answers False.
         """
         ...
 
@@ -160,8 +217,8 @@ class TrackerAdapter(Protocol):
     """The largest body this tracker is believed to take, in characters of the Markdown body Shipyard
     sends. Best-effort, not a guarantee.
 
-    Annotation only, with no value: a default here would put a non-verb into `vars()`, which is where
-    `sy_tools/tests/tracker/test_canonical.py` pins the canonical verb set.
+    Annotation only, with no value: a default here would put a non-method into `vars()`, which is where
+    `sy_tools/tests/tracker/test_canonical.py` pins the method set.
 
     It guards issue descriptions as well as comments, which is why it is not `comment_body_limit`.
     No figure here is firm. Each adapter declares its own, and records that figure's provenance —
@@ -178,7 +235,11 @@ class TrackerAdapter(Protocol):
         ...
 
     async def attach_artifact(self, issue: str, path: Path) -> dict:
-        """Upload an artifact the server has already checked to `issue`; returns its evidence."""
+        """Upload an artifact the server has already checked to `issue`; returns its evidence.
+
+        `id` in it is what `attachment_download` takes. A true `by_link` means that anybody with the artifact's link
+        can open it.
+        """
         ...
 
     async def type_convert(self, issue: str, issue_type: str) -> dict:
@@ -368,12 +429,14 @@ def adapter() -> TrackerAdapter:
 
 
 __all__ = [
+    "CODE_HOST",
     "OPTIONAL_STATUSES",
     "STATUS_CONFIG_KEYS",
     "TIMEOUT_SECONDS",
     "TYPE_NAMES",
     "TrackerAdapter",
     "TrackerError",
+    "about_comments",
     "adapter",
     "canonical_status",
     "canonical_type",

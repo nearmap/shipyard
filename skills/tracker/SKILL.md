@@ -51,7 +51,7 @@ Core speaks only the contract's canonical verbs, statuses and types. Issue IDs a
 ## Conventions that live here, not in an adapter
 
 - **Standalone machine logs.** `post-log` is its own tool, taking a single-line `title` (`Claude Code usage`, `Claude Code ship metrics`) and the record as a `payload` object it fences itself, so a log posted through it is its own comment by construction. Choosing that tool over `post-comment` is still yours. Generate usage from the transcript tree with the `usage_summarize` tool.
-- **The highest plan version is the plan** per task/bug. A posted comment is never edited, so superseding is additive: post the next version naming the one it replaces, then re-read to confirm it is the highest.
+- **The highest plan version is the plan** per task/bug. A posted comment is never edited, so superseding is additive: post the next version.
 - **Closure is not delivery.** Merged/delivered closure satisfies a dependency; decomposed or superseded closure does not — follow replacement links until delivered capability is reached.
 - **Canonical decomposition** when replacing one task with smaller ones:
   1. create/approve replacements as direct children of the same epic;
@@ -64,8 +64,11 @@ Core speaks only the contract's canonical verbs, statuses and types. Issue IDs a
 
 ## Durable comment types
 
-- `# Execution Plan vN` — human-readable plan; `N` selects it, and the highest `N` on the item is the plan.
+`trail` follows the records among them, from a ticket to its PR.
+
+- `# Execution Plan vN` — the plan, at its highest `N`.
 - `# SEAMS` — oversized-leaf evidence for `/sy:plan`.
+- `# Working context vN` — what a run knew (`share_context`, never `post-comment`); evidence, read with `context_file`.
 - `# Decomposition` — replacement IDs and terminal reason.
 - `# Ship retrospective` — human-readable shipped-vs-plan lessons.
 - `# Claude Code usage` — standalone JSON usage log (`post-log`).
@@ -75,11 +78,11 @@ Core speaks only the contract's canonical verbs, statuses and types. Issue IDs a
 - `# MVP brief` — the MVP's objective and scope, written at KICKOFF.
 - `# MVP ledger` — append-only MVP record of rules, decisions, deploys, hold and harvest; the newest entry is current.
 - `# MVP coverage manifest` — every changed path and shortcut mapped to an owning task or a recorded drop.
-- `# Report ledger` — an analysis run's state (`report-ledger`, never `post-comment`); the newest entry is current.
+- `# Report ledger` — an analysis run's state (`report-ledger`); the newest entry is current.
 - `# MVP reference` — on each harvested task: port by hand from the MVP branch at its reference SHA.
 - `# Current plan (checkpoint N, <date>)` — an epic's whole current plan; the newest one is current.
 
-Every handover heading block carries an `Approach:` line naming the path the work took, by its approach ID: `spec`, `doit` and `mvp` today, and any other ID as written. The plan sets it (`# Execution Plan vN`); `# MVP reference` carries `mvp`; `# Ship retrospective` and the PR description copy the plan's value. A plan without the line reads as `unknown`, never as a guess.
+Every handover heading block carries an `Approach:` line naming the path the work took, by its approach ID: `spec`, `doit` and `mvp` today, and any other ID as written. `# MVP reference` carries `mvp`; `# Ship retrospective` and the PR description copy the plan's `approach`. A plan without the line reads as `unknown`, never as a guess.
 
 ## Loop mapping
 

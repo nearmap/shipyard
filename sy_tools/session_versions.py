@@ -32,13 +32,18 @@ def record(session_id: str) -> None:
     append_jsonl(path, {"at": datetime.now(UTC).isoformat(timespec="seconds"), **entry})
 
 
+def plugin_version(root: Path) -> str:
+    """The version that the plugin at `root` declares."""
+    return json.loads((root / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))["version"]
+
+
 def running(root: Path) -> dict[str, Any]:
     """The plugin at `root` as `{version, sha, dirty}`.
 
     `sha` and `dirty` are null for an installed copy, which its version identifies. A git checkout loaded with
     `--plugin-dir` has both, because its version string does not move between commits.
     """
-    version = json.loads((root / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))["version"]
+    version = plugin_version(root)
     if not (root / ".git").exists():
         return {"version": version, "sha": None, "dirty": None}
     # Without `--no-optional-locks`, a status on every prompt can fail a commit running in the same checkout.

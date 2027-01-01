@@ -240,11 +240,11 @@ A changed setting also invalidates the preflight cache.
 
 ## Language servers are not a Shipyard setting
 
-Claude Code, not Shipyard, runs language servers: a repository declares them in its own `lspServers` block — a plugin manifest, a plugin-root `.lsp.json`, or `.claude/settings.json` — and Claude Code exposes whatever it started to an agent as one built-in tool named `LSP`. There is no key for this: Shipyard starts no processes, so a server list here could never take effect and would compete with the repository's own. Every agent can call that tool, but none is told to prefer it over `Grep`: in a worktree whose packages are installed from another checkout, the server resolves to that checkout and misses real callers. With no server declared, the tool is absent; that is not a fault.
+Claude Code, not Shipyard, runs language servers: a repository declares them in its own `lspServers` block — a plugin manifest, a plugin-root `.lsp.json`, or `.claude/settings.json` — and Claude Code exposes whatever it started to an agent as one built-in tool named `LSP`. There is no key for this, since Shipyard starts no processes. No agent is told to prefer that tool over `Grep`: in a worktree whose packages are installed from another checkout, the server misses real callers. With no server declared, the tool is absent; that is not a fault.
 
 ## MCP servers are not a Shipyard setting
 
-A repository's MCP servers — a docs server, say — come from its own Claude Code setup (`.mcp.json`, `.claude/settings.json`, or a plugin it enables), and there is no Shipyard key for them. Every agent inherits them along with every other tool in the session, user-scope servers and connectors included, because no agent declares a `tools:` allowlist or a `disallowedTools:` deny-list. One `PreToolUse` hook, `sy_tools/guards/agent_tool_guard.py`, keeps the rules that matter: a Shipyard subagent writes the tracker, the memory store or ship state only where the hook grants it that write, only the orchestrating agents dispatch further agents, and no Shipyard subagent calls a harness control such as `SendMessage` or `CronCreate`. How agents use a repository's servers — search a docs server first, fall back when it is absent, and never call one that writes — is `skills/shared/references/docs-mcp.md`.
+A repository's MCP servers — a docs server, say — come from its own Claude Code setup (`.mcp.json`, `.claude/settings.json`, or a plugin it enables), and there is no Shipyard key for them. Every agent inherits every tool in the session, user-scope servers and connectors included. One `PreToolUse` hook, `sy_tools/guards/agent_tool_guard.py`, keeps the rules that matter: a Shipyard subagent writes the tracker, the memory store or ship state only where the hook grants it that write, only the orchestrating agents dispatch further agents, and no Shipyard subagent calls a harness control such as `SendMessage` or `CronCreate`. How agents use a repository's servers — search a docs server first, fall back when it is absent, and never call one that writes — is `skills/shared/references/docs-mcp.md`.
 
 ## Long sessions compact; Shipyard does not ask you to `/clear`
 
@@ -253,6 +253,14 @@ Shipyard never needs a `/clear` because a session is large, though a workflow ma
 Idle compaction ([`idleCompaction`](https://code.claude.com/docs/en/settings-reference#idlecompaction), on by default) compacts an interactive conversation of 200k tokens or more (`CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS` changes the threshold) after about an hour idle, and only while it is on the one-hour prompt cache TTL. The main conversation gets that TTL on a Claude subscription within plan usage, and five minutes on usage credits, an API key or a cloud provider ([which TTL each request gets](https://code.claude.com/docs/en/prompt-caching#which-ttl-each-request-gets)); set [`"promptCacheTtl": "1h"`](https://code.claude.com/docs/en/settings-reference#promptcachettl) to get idle compaction there. Leave `autoCompactWindow` unset: a 1M-context model then compacts at about 367k ([compaction near 400K on a 1M model](https://code.claude.com/docs/en/model-config#compaction-near-400k-on-a-1m-model)). Two limits: a model with a 200K window auto-compacts before it reaches the 200k idle threshold, and on Bedrock the one-hour TTL depends on the model.
 
 These are Claude Code settings in your own settings files: a plugin cannot set them.
+
+## Let a share post while you are away
+
+Claude Code can ask for permission before `/sy:afk share` posts, and that prompt waits for you. To allow this one tool, add it in your own `settings.json`:
+
+```json
+{"permissions": {"allow": ["mcp__plugin_sy_sy__share_context"]}}
+```
 
 ## Trigger/trace event log
 

@@ -8,6 +8,7 @@ from typing import Any
 
 import pytest
 
+from sy_tools import server
 from sy_tools.pr import comment
 
 SESSION = "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
@@ -67,6 +68,20 @@ def test_a_top_level_post_appends_the_marker_as_the_last_line(gh):
     assert call["body"] == f"Looks good.\n\n<!-- shipyard:agent session={SESSION} -->", call["body"]
     marker = comment.MARKER_RE.search(call["body"])
     assert marker is not None and marker["session"] == SESSION, "readers anchor on the last line"
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("anyio_backend", ["asyncio"])
+async def test_the_marker_stands_below_the_half_for_an_agent_and_without_it_the_half_reads_back(gh, monkeypatch):
+    monkeypatch.setattr(server.config, "adapter_map", dict)
+    await server.pr_comment(PR, "Both checks pass.", SESSION, agent_detail="REVIEWED_SHA: abc")
+    (body,) = [call["body"] for call in gh[0] if "body" in call]
+    marker = comment.MARKER_RE.search(body)
+    assert marker is not None and marker["session"] == SESSION
+    with pytest.raises(server.ToolError):
+        server._agent_half(body)
+    # The empty line above the marker goes with it: what is left ends as the tool wrote it.
+    assert server._agent_half(comment.MARKER_RE.sub("", body).rstrip() + "\n") == "REVIEWED_SHA: abc"
 
 
 def test_a_reply_to_a_comment_on_another_pull_request_is_refused_before_any_post(gh):
@@ -141,10 +156,10 @@ def test_a_failing_or_missing_gh_raises_loudly(gh, monkeypatch):
     def failing(args, **kwargs):
         if "POST" not in args:
             return answer_get(args, **kwargs)
-        return subprocess.CompletedProcess(args, 1, stdout="", stderr="HTTP 404: Not Found")
+        return subprocess.CompletedProcess(args, 1, stdout="", stderr="HTTP 502: Bad Gateway")
 
     monkeypatch.setattr(comment.subprocess, "run", failing)
-    with pytest.raises(comment.CommentError, match=r"HTTP 404.*may already be posted"):
+    with pytest.raises(comment.CommentError, match=r"HTTP 502.*may already be posted"):
         comment.post(PR, "x", SESSION)
 
     def slow(args, **kwargs):
@@ -173,6 +188,56 @@ def test_a_failing_or_missing_gh_raises_loudly(gh, monkeypatch):
     monkeypatch.setattr(comment.subprocess, "run", missing)
     with pytest.raises(comment.CommentError, match="not installed"):
         comment.post(PR, "x", SESSION)
+
+
+@pytest.mark.parametrize(
+    ("said", "refused"),
+    [
+        ("gh: Resource not accessible by integration (HTTP 403)", True),
+        ("gh: Not Found (HTTP 404)", True),
+        ("gh: Validation Failed (HTTP 422)\nBody is too long", True),
+        ("gh: Too Many Requests (HTTP 429)", False),
+        ("gh: Request Timeout (HTTP 408)", False),
+        ("gh: Not Found (HTTP 404)\ngh: Bad Gateway (HTTP 502)", False),
+        ("unexpected end of JSON input", False),
+    ],
+)
+def test_only_an_answer_that_proves_it_says_that_nothing_was_posted(gh, monkeypatch, said, refused):
+    answer_get = comment.subprocess.run
+
+    def failing(args, **kwargs):
+        if "POST" not in args:
+            return answer_get(args, **kwargs)
+        return subprocess.CompletedProcess(args, 1, stdout="", stderr=said)
+
+    monkeypatch.setattr(comment.subprocess, "run", failing)
+    with pytest.raises(comment.CommentError) as raised:
+        comment.post(PR, "x", SESSION)
+    assert raised.value.refused is refused
+    assert str(raised.value).endswith("; nothing was posted") is refused, raised.value
+    assert ("may already be posted" in str(raised.value)) is not refused, raised.value
+
+
+@pytest.mark.parametrize("host_says", ["to the read", "to the post"])
+def test_a_gh_that_printed_a_byte_that_is_no_text_is_an_error_and_no_refusal(gh, monkeypatch, host_says):
+    answer = comment.subprocess.run
+
+    def garbled(args, **kwargs):
+        if ("POST" in args) is (host_says == "to the post"):
+            b"\xff".decode()
+        return answer(args, **kwargs)
+
+    monkeypatch.setattr(comment.subprocess, "run", garbled)
+    with pytest.raises(comment.CommentError, match="not UTF-8 text") as raised:
+        comment.post(PR, "x", SESSION)
+    assert raised.value.refused is False
+    assert ("may already be posted" in str(raised.value)) is (host_says == "to the post"), raised.value
+
+
+def test_a_credential_before_the_host_is_refused_and_not_repeated(gh):
+    with pytest.raises(comment.CommentError, match="not a pull request URL") as raised:
+        comment.post("https://ana:abc123@git.example.test/acme/widgets/pull/42", "x", SESSION)
+    assert "abc123" not in str(raised.value) and not gh[0]
 
 
 def test_a_url_that_names_an_issue_is_refused_before_anything_is_posted(gh, monkeypatch):

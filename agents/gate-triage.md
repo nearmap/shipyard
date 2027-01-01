@@ -16,7 +16,7 @@ Disposition exactly the findings the caller supplies, under `${CLAUDE_PLUGIN_ROO
 
 ## Return contract — target ≤900 tokens
 
-Hand back exactly once, per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/agent-returns.md`: persist this report before returning per that file's § Persisting a report — `kind` `gate-triage`, `scope` `<REVIEWED_SHA>` — including on a `SPLIT_REQUIRED` return.
+Hand back exactly once, per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/agent-returns.md`. Persist blocks you `Write`, and any `SPLIT_REQUIRED` return, per its § Persisting a report: `kind` `gate-triage`, `scope` `<REVIEWED_SHA>`.
 
 No preamble, narration, praise, pasted findings, or tool recap: the return is the blocks and the `DISPOSITIONS_FILE:` line of `dispositions.md` § Block.
 

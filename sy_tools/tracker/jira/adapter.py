@@ -13,6 +13,7 @@ returned dict, or in an exception message.
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 import mimetypes
 import os
@@ -28,8 +29,8 @@ from .. import (
     LINK_KINDS,
     TIMEOUT_SECONDS,
     TrackerError,
+    about_comments,
     canonical_type,
-    latest_comment,
     native_status,
     native_type,
     status_fields,
@@ -52,7 +53,7 @@ One tuple rather than two lists because the two verbs are required to agree: an 
 must carry the same keys, canonicalised the same way, as the corresponding read.
 """
 
-ISSUE_FIELDS = (*SUMMARY_FIELDS, "description", "subtasks", "issuelinks")
+ISSUE_FIELDS = (*SUMMARY_FIELDS, "description", "subtasks", "issuelinks", "assignee")
 """Exactly what a full read needs. Named explicitly instead of `*all`, which fetches every custom
 field on the board — kilobytes of noise per issue that nothing above this seam looks at."""
 
@@ -83,6 +84,10 @@ COMMENT_PAGE = 50
 """How many comments one read returns, newest first: a bound truncates the oldest rather than the
 most recent, which is the useful half of a long ship log."""
 
+THREAD_PAGE = 100
+THREAD_PAGES = 50
+"""How many comments `read_comments` asks for at a time, and how many such pages it reads at most."""
+
 FORBIDDEN_IN_FILENAME = ('"', "\\", "\r", "\n")
 """Characters an attachment's name may not contain, because the multipart header is built by hand:
 a quote closes `filename="..."` early, a backslash can escape into the quoted string, and a CR or
@@ -108,7 +113,15 @@ decomposition checks above this seam read as "nothing has been planned here yet"
 
 NOT_FOUND = 404
 """The one status that means a configured project key names nothing this account can read."""
+
+NOT_A_REFUSAL = (408, 425, 429)
+"""The 4xx answers that say "not now" rather than "no"."""
 _MEDIA_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+
+
+_ACCOUNT_IDS: dict[str, str] = {}
+"""The account id that `myself` gave for each site and credential, under a hash of the two, so that a changed
+credential is asked about again and none is kept here. It serves `taken_by`; a write asks Jira itself."""
 
 
 class JiraStatusError(TrackerError):
@@ -121,6 +134,7 @@ class JiraStatusError(TrackerError):
     def __init__(self, message: str, status: int) -> None:
         super().__init__(message)
         self.status = status
+        self.refused = 400 <= status < 500 and status not in NOT_A_REFUSAL
 
 
 class JiraAdapter:
@@ -165,19 +179,22 @@ class JiraAdapter:
         """Read one issue and its comments, with rich text as Markdown and statuses canonicalised.
 
         Three calls at most: the field read scoped to `ISSUE_FIELDS`, a bounded newest-first comment
-        read, and a child search on anything that is not a `LEAF_TYPES` type. `comments_truncated` and
+        read, and a child search on anything that is not a `LEAF_TYPES` type. The first read of an assigned
+        issue in this process adds the one `_taken_by` makes. `comments_truncated` and
         `children_truncated` report whether either bound cut anything off — a clipped page and a
         genuinely quiet issue read identically otherwise.
         """
         base, auth = _credentials()
-        fields = await _read_fields(base, auth, issue, ISSUE_FIELDS)
+        key, fields = await _read_issue(base, auth, issue, ISSUE_FIELDS)
         children, children_truncated = await self._children(issue, fields)
         _, thread = await request(
             "GET", f"{base}{API}/issue/{issue}/comment?maxResults={COMMENT_PAGE}&orderBy=-created", auth
         )
         comments, truncated = _comments(issue, thread)
+        comments = _with_urls(base, key or issue, comments)
         return {
             **_summary(base, issue, fields),
+            "ref": key,
             "body": adf.adf_to_markdown(fields.get("description")),
             "children": children,
             "children_truncated": children_truncated,
@@ -185,8 +202,31 @@ class JiraAdapter:
             "links": _links(fields.get("issuelinks"), "issuelinks"),
             "comments": comments,
             "comments_truncated": truncated,
-            **(latest_comment(comments, latest_comment_heading, with_newer) if latest_comment_heading else {}),
+            "taken_by": await self._taken_by(base, auth, fields),
+            **about_comments(comments, key or issue, latest_comment_heading, with_newer, cut=truncated),
         }
+
+    async def read_comments(self, issue: str) -> dict:
+        """The whole thread, oldest first, under the key Jira itself gives the issue."""
+        base, auth = _credentials()
+        # Jira answers for `proj-7` and for the key from before a move, so only its answer names the issue.
+        key, _ = await _read_issue(base, auth, issue, ("summary",))
+        if not key:
+            raise TrackerError(f"read of {issue} returned no issue key, so whose comments these are is unknown")
+        comments, truncated = await _thread(base, auth, key)
+        return {
+            "issue": key,
+            "comments": _with_urls(base, key, comments),
+            "comments_truncated": truncated,
+        }
+
+    def as_read(self, body: str) -> str:
+        """`body` through this adapter's own conversion to rich text and back."""
+        return adf.adf_to_markdown(adf.markdown_to_adf(body))
+
+    async def is_public(self, issue: str) -> bool | None:
+        """False: a Jira issue is in no repository. It says nothing of a project open to anonymous readers."""
+        return False
 
     async def update_issue(self, issue: str, body: str) -> dict:
         """Replace `issue`'s description with `body`, converted to Jira rich text."""
@@ -430,7 +470,7 @@ class JiraAdapter:
         comment_id = _field(created, "id")
         if not comment_id:
             raise TrackerError(f"comment on {issue} returned no id; treat the comment as not posted")
-        return {"id": issue, "comment_id": comment_id, "url": f"{_browse(base, issue)}?focusedCommentId={comment_id}"}
+        return {"id": issue, "comment_id": comment_id, "url": _comment_url(base, issue, comment_id)}
 
     async def attach_artifact(self, issue: str, path: Path) -> dict:
         """Upload `path` to `issue` and return the response evidence confirming the write."""
@@ -559,6 +599,25 @@ class JiraAdapter:
             self._account_id = account_id
         return self._account_id
 
+    async def _taken_by(self, base: str, auth: str, fields: dict) -> list[str] | None:
+        """The assignee in a read issue's `fields` unless it is this account, or None where that is not known."""
+        # Jira sends null for nobody and leaves the field out where this account may not see it.
+        if "assignee" not in fields:
+            return None
+        owner = fields["assignee"]
+        if owner is None:
+            return []
+        account_id = _field(owner, "accountId")
+        if account_id is None:
+            return None
+        key = hashlib.sha256(f"{base} {auth}".encode()).hexdigest()
+        try:
+            if key not in _ACCOUNT_IDS:
+                _ACCOUNT_IDS[key] = await self._account(base, auth)
+        except Exception:  # an issue that was read must not be lost because this account could not be
+            return None
+        return [] if account_id == _ACCOUNT_IDS[key] else [_field(owner, "displayName") or account_id]
+
 
 async def request(
     method: str,
@@ -625,11 +684,53 @@ async def _send_json(
 
 async def _read_fields(base: str, auth: str, issue: str, names: tuple[str, ...]) -> dict:
     """The named `fields` block of one issue, or a `TrackerError` naming the shape that came back."""
+    return (await _read_issue(base, auth, issue, names))[1]
+
+
+async def _read_issue(base: str, auth: str, issue: str, names: tuple[str, ...]) -> tuple[str | None, dict]:
+    """One issue's own key as Jira gives it, None where the answer has none, and its named `fields` block."""
     _, item = await request("GET", f"{base}{API}/issue/{issue}?fields={','.join(names)}", auth)
     fields = item.get("fields") if isinstance(item, dict) else None
     if not isinstance(fields, dict):
         raise TrackerError(f"read of {issue} returned no fields block; got {_shape(item)}")
-    return fields
+    return _str_field(item, "key"), fields
+
+
+async def _thread(base: str, auth: str, key: str) -> tuple[list[dict], bool]:
+    """Every comment of `key`, oldest first, and whether one may be missing.
+
+    Oldest first, so that a comment posted between two pages lands on a later page. A short page alone does
+    not end the read, since a server may cap a page below what was asked: Jira's `total` must agree, and
+    where it is not sent the read goes on to a page with nothing new.
+    """
+    items: list[dict] = []
+    seen: set[str] = set()
+    start = most = 0
+    shrunk = False
+    for _ in range(THREAD_PAGES):
+        url = f"{base}{API}/issue/{key}/comment?startAt={start}&maxResults={THREAD_PAGE}&orderBy=created"
+        _, thread = await request("GET", url, auth)
+        page, _ = _comments(key, thread)
+        before = len(items)
+        for comment in page:
+            if comment["id"] not in seen:
+                items.append(comment)
+            if comment["id"]:
+                seen.add(comment["id"])
+        nothing_new = len(items) == before
+        total = _count(thread, "total")
+        if total is None:
+            if nothing_new:
+                # The same comments again for a later position: this server does not page, so more may exist.
+                return items, bool(page)
+        else:
+            # A comment deleted between two pages moves the rest up, and the next page then skips one.
+            shrunk = shrunk or total < most
+            most = max(most, total)
+            if nothing_new or (len(page) < THREAD_PAGE and len(items) >= total):
+                return items, shrunk or len(items) < total
+        start += len(page)
+    return items, True
 
 
 async def _upload(base: str, auth: str, issue: str, path: Path) -> dict:
@@ -784,22 +885,28 @@ def _comments(issue: str, thread: object) -> tuple[list[dict], bool]:
                 f"comment {index} of {issue} is not a comment object but {_shape(entry)}, so the thread "
                 "cannot be read whole; it must not come back one comment short of what the page reports"
             )
+        created, updated = _field(entry, "created"), _field(entry, "updated")
         items.append(
             {
                 "id": _field(entry, "id") or "",
                 "author": _author(entry.get("author"), issue, index),
-                "created": _field(entry, "created") or "",
+                "created": created or "",
+                "edited": created != updated if created and updated else None,
                 "body": adf.adf_to_markdown(entry.get("body")),
             }
         )
     # Jira does not always send `total`, so the fallback signal is a page that came back full — reported
     # as possibly truncated rather than assumed complete.
-    total = thread.get("total") if isinstance(thread, dict) else None
-    start = thread.get("startAt") if isinstance(thread, dict) else None
-    if isinstance(total, int) and not isinstance(total, bool):
-        seen = (start if isinstance(start, int) and not isinstance(start, bool) else 0) + len(entries)
-        return items, seen < total
+    total = _count(thread, "total")
+    if total is not None:
+        return items, (_count(thread, "startAt") or 0) + len(entries) < total
     return items, len(entries) >= COMMENT_PAGE
+
+
+def _count(page: object, key: str) -> int | None:
+    """One of a page's own counters, or None where Jira did not send a number."""
+    value = page.get(key) if isinstance(page, dict) else None
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
 
 
 def _author(author: object, issue: str, index: int) -> str:
@@ -1018,6 +1125,15 @@ def _jql(value: str) -> str:
 def _browse(base: str, issue: str) -> str:
     """The human-facing URL for an issue — what a caller pastes into a PR or a comment."""
     return f"{base}/browse/{issue}"
+
+
+def _comment_url(base: str, issue: str, comment_id: str) -> str:
+    """The deep link to one comment of an issue."""
+    return f"{_browse(base, issue)}?focusedCommentId={comment_id}"
+
+
+def _with_urls(base: str, issue: str, comments: list[dict]) -> list[dict]:
+    return [{**c, "url": _comment_url(base, issue, c["id"]) if c["id"] else ""} for c in comments]
 
 
 def _shape(value: object) -> str:

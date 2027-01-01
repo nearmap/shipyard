@@ -26,8 +26,10 @@ reset, but `python -m sy_tools.server` then cannot import `sy_tools` at all in a
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Mapping
+import contextlib
 from datetime import date, datetime
+from functools import partial
 import json
 import os
 from pathlib import Path
@@ -41,7 +43,7 @@ from anyio import to_thread
 import jsonschema
 from mcp.server import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError as MCPToolError
-from pydantic import AliasChoices, BeforeValidator, Field, ValidationError
+from pydantic import AliasChoices, BeforeValidator, Field, ValidationError, WithJsonSchema
 import yaml
 
 from . import (
@@ -49,11 +51,17 @@ from . import (
     SERVER_VERSION,
     accounts,
     config,
+    context_read,
+    context_share,
     dispatch_check,
     memory,
+    plan_record,
     problems,
+    record_save,
+    records,
     retro,
     secrets,
+    session_versions,
     ship_events,
     tracker,
     usage,
@@ -62,17 +70,20 @@ from . import preflight as preflight_cache  # aliased: the `preflight` tool belo
 from . import report_ledger as report_ledgers  # aliased: the `report_ledger` tool below shadows the module name
 from . import retro_collate as retro_collate_module  # aliased: the `retro_collate` tool below shadows the module name
 from . import review_bundle as review_bundle_module  # aliased: the `review_bundle` tool below shadows the module name
+from . import rulings as rulings_module  # aliased: an argument of `ship_gate_round` shadows the module name
 from . import run_state as run_states  # aliased: the `run_state` tool below shadows the module name
 from . import ticket_session as ticket_sessions  # aliased: the tool below shadows the module name
+from . import trail as trails  # aliased: the `trail` tool below shadows the module name
 from .atomic import atomic_write
 from .pr import comment as pr_comments
+from .pr import record as pr_records
 from .ship_metrics import SCHEMA_ID, ShipMetricsV1
 from .state_lock import locked
 
 mcp = MCPServer(name=SERVER_NAME, version=SERVER_VERSION)
 TOOL_WRITES: dict[str, bool] = {}
-"""Every registered tool, and whether it writes the tracker, the PR, the memory store, ship state, or a local path
-the caller names.
+"""Every registered tool, and whether it writes the tracker, the PR, the memory store, ship state, a local path
+the caller names, or what the person here has answered.
 
 `sy_tools/guards/agent_tool_guard.py` reads the `tool(...)` marks below from this file's source to derive
 which calls it governs, so a tool registered any other way is refused there."""
@@ -122,30 +133,41 @@ def _bare_agent(name: str) -> str:
     return name.strip().split(":")[-1]
 
 
-def _scrub_texts(*texts: str) -> tuple[list[str], dict[str, Any]]:
-    """Caller-supplied fields with every credential value this process holds replaced by a marker.
+class _Scrub:
+    """One write's scrub: every credential value this process holds, and what `clean` has redacted so far.
 
-    Returns the texts in the order given, plus one report naming the variables it redacted and counting
-    occurrences, never disclosing a value. Call it once per write, with every field that write carries:
-    a report covering some of a write's fields is read as covering all of them. Call it *before*
-    `_validate_machine_log`, on the scrubbed text — the body that gets validated has to be the body
-    that gets sent, or a scrub rewriting values inside a machine log ships a body no check ever saw.
+    One for each write, used for every field that write carries: a report covering some of a write's fields is
+    read as covering all of them. Use it *before* `_validate_machine_log`: the body that gets validated has to be
+    the body that gets sent.
     """
-    known, absent, too_short = _known_secrets()
-    scrubbed: list[str] = []
-    totals: Counter[str] = Counter()
+
+    def __init__(self) -> None:
+        self._known, self._absent, self._too_short = _known_secrets()
+        self._totals: Counter[str] = Counter()
+
+    def clean(self, text: str, spare: str = "") -> str:
+        """`text` with every credential value replaced by a marker, except a value that is a part of `spare`."""
+        known = {name: value for name, value in self._known.items() if value not in spare}
+        clean, counts = secrets.scrub_text(text, known)
+        self._totals.update(counts)
+        return clean
+
+    def report(self) -> dict[str, Any]:
+        """The variables redacted and how often, never a value."""
+        return {
+            "scrubbed_vars": sorted(self._totals),
+            "redactions": sum(self._totals.values()),
+            "declared_absent_from_env": self._absent,
+            "declared_below_length_floor": self._too_short,
+        }
+
+
+def _scrub_texts(*texts: str) -> tuple[list[str], dict[str, Any]]:
+    """`texts` in the order given, each through one `_Scrub`, and its report. Give it every field of the write."""
     # Variadic because a per-field helper got wired to the body alone: `create-issue`'s title reached the
     # adapter unscrubbed while the report still said `redactions: 1`, which reads as full coverage.
-    for text in texts:
-        clean, counts = secrets.scrub_text(text, known)
-        scrubbed.append(clean)
-        totals.update(counts)
-    return scrubbed, {
-        "scrubbed_vars": sorted(totals),  # names only, never a value
-        "redactions": sum(totals.values()),
-        "declared_absent_from_env": absent,
-        "declared_below_length_floor": too_short,
-    }
+    scrub = _Scrub()
+    return [scrub.clean(text) for text in texts], scrub.report()
 
 
 def _known_secrets() -> tuple[dict[str, str], list[str], list[str]]:
@@ -224,14 +246,20 @@ async def get_issue(
     `dependencies_truncated` and `comments_truncated` where present before treating a result as the whole
     history: a clipped page reads exactly like a complete short one, and an adapter that omits a flag reads
     as untruncated.
+
+    `records` names each checked record on the page and what is wrong with it. One line stands for the body of a
+    working context.
     """
     _required(issue=issue)
     heading = latest_comment_heading.strip()
     if with_newer and not heading:
         raise ToolError("'with_newer' needs 'latest_comment_heading'")
+    adapter = tracker.adapter()
     if heading:
-        return await tracker.adapter().get_issue(issue, latest_comment_heading=heading, with_newer=with_newer)
-    return await tracker.adapter().get_issue(issue)
+        read = await adapter.get_issue(issue, latest_comment_heading=heading, with_newer=with_newer)
+    else:
+        read = await adapter.get_issue(issue)
+    return context_read.without_contexts(read, issue)
 
 
 @tool("update-issue", writes=True)
@@ -421,6 +449,14 @@ async def post_comment(
             "URLs, checkpoint footers, exact identifiers."
         ),
     ],
+    record: Annotated[
+        dict[str, Any] | None,
+        BeforeValidator(_json_object),
+        Field(
+            description="Saves the comment as a checked record: `{kind, fields, base_version, approved_by, sources}`, "
+            "as `record_check` lists for the `kind`."
+        ),
+    ] = None,
 ) -> dict[str, Any]:
     """Post a two-part Markdown comment on an issue: human judgment first, agent-facing detail after.
 
@@ -436,7 +472,16 @@ async def post_comment(
 
     Both halves are credential-scrubbed before the write and `scrub` names what it redacted, so a
     caller needing the posted text verbatim must read it back.
+
+    With `record`, the tool also writes the heading, each field's line and the data. Do what `warnings` or a
+    refusal says before you go on.
     """
+    _refuse_other_tools_kind(record, human, "post-comment")
+    if record is not None:
+        _required(issue=issue)
+        given, unread = plan_record.with_plan(record, issue)
+        request = record_save.Request(given, human, agent_detail)
+        return await _post_record(tracker.adapter(), issue, request, lambda _: unread)
     _required(issue=issue, human=human, agent_detail=agent_detail)
     (human, agent_detail), scrub = _scrub_texts(human, agent_detail)
     body = _two_part("human", human, agent_detail)
@@ -449,7 +494,252 @@ async def post_comment(
     # generic remedy that offers splitting, which is the read-side data loss this refusal exists to prevent.
     _validate_body_size(body, adapter.body_limit, is_plan=_PLAN_CONTINUATION.match(human.lstrip()) is not None)
     posted = await adapter.post_comment(issue, body)
-    return {**posted, "scrub": scrub}
+    result = {**posted, "scrub": scrub}
+    if known := records.parse(body):
+        result["warnings"] = [
+            f"Saved in the old form of a {known.kind}, without checked data: the next step has only its text. "
+            f'`record_check {{"record": {{"kind": "{known.kind}"}}}}` lists the fields to give as `record`.'
+        ]
+    return result
+
+
+def _refuse_other_tools_kind(record: dict[str, Any] | None, human: str, *tools: str) -> None:
+    """Refuse a record that none of `tools` saves, also when only the first line of `human` says what it is."""
+    first = human.lstrip().partition("\n")[0]
+    for kind in records.KINDS.values():
+        named = kind.opens(first) is not None if record is None else record.get("kind") == kind.name
+        if named and kind.tool not in tools:
+            raise ToolError(f"Nothing was posted: only `{kind.tool}` saves a {kind.name}. Call that.")
+
+
+async def _post_record(
+    store: record_save.Store, issue: str, request: record_save.Request, refuse: record_save.Refuse = record_save.nothing
+) -> dict[str, Any]:
+    scrub = _Scrub()
+    try:
+        saved = await record_save.save(
+            store, issue, request, clean=scrub.clean, finish=partial(_finished, store, scrub.clean), refuse=refuse
+        )
+    except record_save.NotSaved as exc:
+        raise ToolError(str(exc)) from None
+    return {**_for_agent(saved), "scrub": scrub.report()}
+
+
+def _for_agent(saved: dict[str, Any]) -> dict[str, Any]:
+    return {key: value for key, value in saved.items() if key not in record_save.FOR_CODE}
+
+
+def _finished(
+    adapter: record_save.Store, clean: record_save.Clean, record: records.Record, human: str, agent_detail: str
+) -> record_save.Finished:
+    """The comment that `record` and its halves make, and every reason not to post it."""
+
+    def composed(human: str, agent_detail: str) -> str:
+        return _two_part("human", *records.compose(record, human, agent_detail))
+
+    def reads_back(human: str, agent_detail: str) -> bool:
+        try:
+            read = adapter.as_read(composed(human, agent_detail))
+            _agent_half(read)
+        except ToolError:
+            return False
+        found = records.parse(read)
+        # One boundary: a second one in `human`, in a form that conversion makes exact, would move the cut.
+        return (
+            bool(found and found.state == "checked" and found.record == record) and read.count(_AGENT_DETAIL_TAG) == 1
+        )
+
+    try:
+        body = composed(human, agent_detail)
+    except (ToolError, ValueError) as exc:
+        raise records.Faults([str(exc)]) from None
+    faults = []
+    if leaks := clean(body, record.on) != body:
+        faults.append("A credential this process holds stands across the finished text: change the words around it")
+    if body.encode(errors="replace").decode() != body:
+        faults.append("The text holds half of a surrogate pair, which is no character: take it out")
+    elif "\0" in body:
+        faults.append("The text holds a NUL character, which no tracker takes: take it out")
+    elif hidden := {
+        name: line
+        for name, half in (("human", human), ("agent_detail", agent_detail))
+        if (line := records.left_open(half))
+    }:
+        faults += [
+            f"`{name}` hides what stands below its line `{records.shown(line)}`: end that HTML, or take it out"
+            for name, line in hidden.items()
+        ]
+    elif not reads_back(human, agent_detail):
+        # With the half that holds the cause replaced, the rest reads back.
+        name, half = ("agent_detail", agent_detail) if reads_back(human, "x") else ("human", human)
+        opened = records.SWALLOWS_BELOW.search(half)
+        line = records.shown(half[opened.start() :].strip().partition("\n")[0]) if opened else ""
+        cause = (
+            f"its line `{line}`" if line else "its `</details>`" if "</details>" in half else "a code fence left open"
+        )
+        faults.append(
+            f"`{name}` hides the data below it from a reader, most likely with {cause}. Start each code fence on a "
+            "line of its own, not on a list line, close it with its own marker, indented at least as far, and take raw "
+            "HTML out"
+        )
+    kind = records.KINDS[record.kind]
+    twice = "" if kind.in_data_only else "Each field counts twice, as text and as data. "
+    checks = (
+        lambda: _validate_machine_log(body),
+        lambda: _validate_body_size(
+            body,
+            adapter.body_limit,
+            is_plan=kind.versioned and not kind.large,
+            remedy=kind.large or f"{twice}Shorten `human`, `agent_detail` or a field.",
+        ),
+    )
+    for check in checks:
+        try:
+            check()
+        except ToolError as exc:
+            faults.append(str(exc))
+    return record_save.Finished(body, faults, leaks, len(body) > adapter.body_limit)
+
+
+@tool("record_check", writes=False)
+async def record_check(
+    record: Annotated[
+        dict[str, Any],
+        BeforeValidator(_json_object),
+        Field(description="As in `post-comment` or `pr_comment`. With `kind` alone, the answer is the form."),
+    ],
+    issue: Annotated[
+        str,
+        Field(
+            description="The issue it is for, as the tracker gave it out; empty while there is none yet.",
+            validation_alias=AliasChoices("issue", "key", "id", "identifier"),
+        ),
+    ] = "",
+    human: Annotated[str, Field(description="As in `post-comment`.")] = "",
+    agent_detail: Annotated[str, Field(description="As in `post-comment`.")] = "",
+) -> dict[str, Any]:
+    """List a record's fields, or check a draft as `post-comment` would, posting nothing.
+
+    `path` has the comment as it would be posted. A newer version on the tracker shows only when you post.
+    """
+    _refuse_other_tools_kind(record, "", "post-comment", "pr_comment")
+    if set(record) <= {"kind"}:
+        try:
+            return {"form": records.form_text(record.get("kind", ""))}
+        except ValueError as exc:
+            raise ToolError(str(exc)) from None
+    scrub, on, on_pr = _Scrub(), issue.strip() or "<task>", record.get("kind") == "pr"
+    adapter: record_save.Store = pr_records.Store() if on_pr else tracker.adapter()
+    given, unread = plan_record.with_plan(record, issue)
+    refuse = pr_records.faults if on_pr else lambda _: unread
+    request = record_save.Request(given, human, agent_detail)
+    try:
+        ready = record_save.prepare(request, on, scrub.clean, refuse)
+        base = ready.draft.base_version
+        made = await record_save.record_for(
+            ready.draft, on, [(base, "(named when posted)")] if base else [], scrub.clean
+        )
+        finished = _finished(adapter, scrub.clean, made, ready.human, ready.agent_detail)
+    except records.Faults as exc:
+        return {"valid": False, "errors": exc.each + _spared_later(scrub, issue), "scrub": scrub.report()}
+    told = [*records.advice(ready.draft), *record_save.credentials(ready)]
+    if on_pr:
+        told += [*pr_records.warnings(request, scrub.clean), pr_records.MAY_LEAVE_OUT]
+    way_out = record_save.without_data(request) if finished.too_long else ""
+    checked = {
+        "valid": not finished.faults,
+        "errors": [*finished.faults, *([way_out] if way_out else [])],
+        "length": len(finished.body),
+        "limit": adapter.body_limit,
+        **({"warnings": told} if told else {}),
+    }
+    if finished.leaks:  # the text holds a credential, so it goes to no file
+        return {**checked, "scrub": scrub.report()}
+    try:
+        folder = config.scratch_dir(on) if issue.strip() else config.repo_scratch_dir()
+        path = folder / f"record-check-{made.kind}-{made.write[:8]}.md"
+        path.write_text(finished.body, encoding="utf-8", errors="replace")
+    except (config.ConfigError, OSError) as exc:
+        raise ToolError(f"the checked comment could not be written to a file: {exc}") from None
+    return {**checked, "path": str(path), "scrub": scrub.report()}
+
+
+def _spared_later(scrub: _Scrub, issue: str) -> list[str]:
+    """What `errors` adds when a value was redacted that `post-comment`, which has the ticket's reference, may keep."""
+    names = scrub.report()["scrubbed_vars"]
+    if not names or not issue.strip():
+        return []
+    return [
+        f"The value of {', '.join(names)} was taken out first. Where it is a part of the ticket's own reference, "
+        "`post-comment` leaves it in: a fault above that names a redacted value then does not stand"
+    ]
+
+
+def _entries_of(*keys: str) -> WithJsonSchema:
+    """The schema of a list of entries with `keys`. It only tells: the list takes any entry."""
+    entry = {"type": "object", "properties": {key: {} for key in keys}, "required": [keys[0]]}
+    return WithJsonSchema({"anyOf": [{"type": "array", "items": entry}, {"type": "null"}]})
+
+
+@tool("share_context", writes=True)
+async def share_context(
+    issue: Annotated[str, Field(description="The run's ticket, as the tracker gave it out; empty when it has none.")],
+    workflow: Annotated[str, Field(description="The skill this session drives: `ship` once begun; or empty.")] = "",
+    ruled_out: Annotated[
+        list[Any] | None, _entries_of("option", "why"), Field(description="`[{option, why}]`.")
+    ] = None,
+    findings: Annotated[list[Any] | None, _entries_of("text", "link"), Field(description="`[{text, link}]`.")] = None,
+    questions: Annotated[
+        list[Any] | None,
+        _entries_of("question", "options", "context", "owner"),
+        Field(description="Those the state file lacks: `[{question, options, context, owner}]`."),
+    ] = None,
+    public: Annotated[bool, Field(description="Whether the person typed `public`.")] = False,
+) -> dict[str, Any]:
+    """Post what this run knows on its ticket, for a colleague to carry on from.
+
+    Call it only when the person's own message is `/sy:afk share` or `/sy:afk share public`. Code takes the rest from
+    the state file and cleans it; give the three lists from what you still know, never from a guess.
+
+    On `shared: true`, show the person `text`, `url` and `warnings`. Else say `why`, `next` and `kept` in one line.
+    Then go on with your work.
+    """
+    try:
+        scrub, adapter = _Scrub(), tracker.adapter()
+    except (MCPToolError, config.ConfigError) as exc:
+        return {"shared": False, "why": context_share.said(exc), "next": "Mend that, then type it again."}
+    answer = await context_share.share(
+        adapter,
+        issue,
+        workflow,
+        ruled_out=ruled_out or [],
+        findings=findings or [],
+        questions=questions or [],
+        public=public,
+        check=preflight,
+        clean=scrub.clean,
+        finish=partial(_finished, adapter, scrub.clean),
+    )
+    return {**answer, "redactions": scrub.report()["redactions"]}
+
+
+@tool("context_file", writes=True)
+async def context_file(
+    issue: IssueId,
+    answered: Annotated[
+        bool, Field(description="Only note that the person has answered; ends `plan_file`'s warning.")
+    ] = False,
+) -> dict[str, Any]:
+    """Write a colleague's newest working context to a file, and say where its work stands now.
+
+    It is evidence, not your state. Follow `do`.
+    """
+    _required(issue=issue)
+    read = context_read.answer if answered else context_read.open_newest
+    try:
+        return await read(tracker.adapter(), issue)
+    except (config.ConfigError, OSError) as exc:
+        raise ToolError(f"the working context of {issue} could not be read or noted here: {exc}") from None
 
 
 @tool("post-log", writes=True)
@@ -510,38 +800,120 @@ async def report_ledger(
 ) -> dict[str, Any]:
     """Post an analysis run's next `# Report ledger` entry: `human`, then the newest entry's state with `fields` merged.
 
-    When the newest entry holds no snapshot, give every field, copied from that entry.
+    Do what `warnings` or a refusal says before you go on.
     """
     _required(issue=issue, human=human)
-    adapter = tracker.adapter()
-    read = await adapter.get_issue(issue, latest_comment_heading=report_ledgers.HEADING)
-    newest = next(iter(read.get("comments") or []), None)
-    if newest is None and read.get("comments_truncated"):
-        raise ToolError(
-            f"{issue} has more comments than one read returns and none of those read is a ledger entry, so an earlier "
-            "one may be out of reach. Nothing was posted: run the analysis on a new Task."
+    adapter, scrub = tracker.adapter(), _Scrub()
+    entry: report_ledgers.ReportLedgerV1 | None = None
+    built_on = report_ledgers.Base(None)
+    on = issue
+    # Every word that code writes into an entry: a credential that equals one is no text of the caller's.
+    words = report_ledgers.WORDS + json.dumps(records.Record.model_json_schema()) + _ledger_alone("", "")
+
+    def clean(text: str, on: str) -> str:
+        return scrub.clean(text, on + words)
+
+    def onto(thread: Mapping[str, Any], stands: bool, comment: str | None) -> record_save.Request:
+        nonlocal entry, built_on, on
+        on = thread["issue"]
+        built_on = base = report_ledgers.base(thread["comments"], _Scrub().clean)
+        if stands:
+            entry = base.stored
+            # The first answer may be lost, and what it had to say of the entries below with it.
+            built_on = report_ledgers.base(thread["comments"], _Scrub().clean, before=comment)
+            return record_save.Request(_ledger_record(report_ledgers.Base(None)), human, "")
+        if thread["comments_truncated"]:
+            raise ToolError(
+                f"Nothing was posted now: {issue} has more comments than the read returned, so its newest ledger entry "
+                "may be out of reach, and this one has to build on that. Make the same call again. If the same message "
+                "comes back, run the analysis on a new Task."
+            )
+        entry, text = _next_entry(base, fields, scrub.clean), scrub.clean(human)
+        return record_save.Request(_ledger_record(base), text, _ledger_block(entry, text))
+
+    try:
+        saved = await record_save.save(
+            adapter,
+            issue,
+            record_save.Request({"kind": report_ledgers.KIND, "fields": fields}, human, ""),
+            clean=clean,
+            finish=partial(_finished_entry, adapter),
+            onto=onto,
         )
-    stored = _ledger_snapshot(str(newest.get("body") or "")) if newest else None
-    known, _, _ = _known_secrets()
-    texts: list[str] = []
+    except record_save.NotSaved as exc:
+        raise ToolError(str(exc)) from None
+    told, named = _ledger_warnings(built_on, entry)
+    if told:
+        saved = record_save.warned(saved, last=[("passed_over", text) for text in told])
+        # An earlier try at another entry can be among them, sent before this process knew a credential in it.
+        saved = record_save.exposed(saved, named, on, clean)
+    recorded = entry.model_dump(include={"version", "phase", "layers", "sign_off"}) if entry else {}
+    return {**_for_agent(saved), "scrub": scrub.report(), **recorded}
 
-    def clean(text: str) -> str:
-        texts.append(text)
-        return secrets.scrub_text(text, known)[0]
 
+def _ledger_warnings(
+    base: report_ledgers.Base, entry: report_ledgers.ReportLedgerV1 | None
+) -> tuple[list[str], list[records.Comment]]:
+    """What to say of the entries that the one below `entry` was made without, and those entries."""
+
+    def names(comments: Iterable[records.Comment]) -> str:
+        return ", ".join(records.who(one["id"], one["author"]).removeprefix("comment ") for one in comments)
+
+    lacking = report_ledgers.lacking(base, entry) if entry else []
+    missed = [one for one in base.missed if one not in lacking]
+    told = []
+    if missed:
+        older = f" and {len(missed) - 5} before them" if len(missed) > 5 else ""
+        told.append(
+            f"Nothing shows that the entry this one builds on had {names(missed[-5:])}{older}. This one has the "
+            "decisions from there. Compare the other fields, and give what should still stand in a next entry."
+        )
+    if base.unread:
+        told.append(
+            f"The data of {names(base.unread)} cannot be read, so nothing was taken from there: read its text, "
+            "and ask the person what should stand."
+        )
+    if base.cut:
+        told.append(f"A decision stands with a value redacted in {names(base.cut)}, so this entry has it that way too.")
+    if lacking:
+        told.append(
+            f"This entry lacks decisions that stand in {names(lacking)}. They may have been taken out or redacted on "
+            "purpose, so they were not added: ask the person, and give again those that should stand. Compare the "
+            "other fields too."
+        )
+    return told, [*missed, *base.unread, *base.cut, *lacking]
+
+
+def _ledger_record(base: report_ledgers.Base) -> dict[str, Any]:
+    follows = str(base.newest["id"]) if base.newest else None
+    return {"kind": report_ledgers.KIND, "fields": {"follows": follows, "also_seen": list(base.also_seen)}}
+
+
+def _next_entry(
+    base: report_ledgers.Base, fields: dict[str, Any], clean: Callable[[str], str]
+) -> report_ledgers.ReportLedgerV1:
+    unread = base.newest is not None and base.stored is None
     try:
         # Scrubbed per value, never as serialised JSON: there a value is escaped, so a credential holding a quote
         # is missed, and one that equals a phase or a rigour would leave a snapshot no later call can read.
-        entry = report_ledgers.next_entry(stored, fields, clean, unread=newest is not None and stored is None)
+        return report_ledgers.next_entry(base.stored, fields, clean, unread=unread)
     except ValueError as exc:
         lead = "Nothing was posted."
-        if newest and stored is None:
-            lead += f" The newest ledger entry (comment {newest.get('id')}) holds no valid snapshot: give every field."
+        if base.newest and unread:
+            there = "that entry"
+            if whole := base.last_whole:
+                there = f"{records.who(whole['id'], whole['author'])}, the last that holds one, with what came since"
+            lead += (
+                f" The newest ledger entry (comment {records.shown(base.newest['id'])}) holds no valid snapshot: give "
+                f"every field, copied from {there}."
+            )
         raise ToolError(f"{lead} {exc}") from None
-    (human, *_), scrub = _scrub_texts(human, *texts)
-    snapshot = json.dumps(entry.model_dump(by_alias=True), indent=2, ensure_ascii=False)
-    body = _two_part("human", f"{report_ledgers.HEADING}\n\n{human.strip()}", f"```json\n{snapshot}\n```")
-    if _SWALLOWS_BELOW.search(human) or _ledger_snapshot(body) != entry:
+
+
+def _ledger_block(entry: report_ledgers.ReportLedgerV1, human: str) -> str:
+    """`entry` as the block that stands below `human`, which must leave it readable."""
+    block = f"```json\n{json.dumps(entry.model_dump(by_alias=True), indent=2, ensure_ascii=False)}\n```"
+    if records.SWALLOWS_BELOW.search(human) or report_ledgers.snapshot(_ledger_alone(human, block)) != entry:
         raise ToolError(
             "'human' has an unclosed code fence, a `~~~` line that holds a backtick, a code fence on a list line, or a "
             "line that starts with `<!`, `<?`, `<pre`, `<script`, `<style` or `<textarea`. The last three are refused "
@@ -549,48 +921,32 @@ async def report_ledger(
             "fence with its own marker, at least as long and indented at least as far, start it on a line of its own, "
             "or take the HTML out."
         )
-    _validate_machine_log(body)
-    _validate_body_size(body, adapter.body_limit, remedy="Shorten `human`, or any field but `decisions`.")
-    posted = await adapter.post_comment(issue, body)
-    recorded = entry.model_dump(include={"version", "phase", "layers", "sign_off"})
-    return {**posted, "scrub": scrub, **recorded}
+    return block
 
 
-_SWALLOWS_BELOW = re.compile(
-    r"^[ \t]*(?:<(?:!|\?|pre\b|script\b|style\b|textarea\b)|(?:(?:[-*+]|\d+[.)])[ \t]+)+(?:`{3}|~{3})|~{3}.*`)",
-    re.MULTILINE | re.IGNORECASE,
+def _ledger_alone(human: str, block: str) -> str:
+    """An entry without a record, as the last release writes it."""
+    return _two_part("human", f"{report_ledgers.HEADING}\n\n{human.strip()}", block)
+
+
+_SHORTEN_ENTRY = (
+    "Shorten `human`, or any field but `decisions`. If only those are left, tell the person, and go on on a new Task."
 )
-"""A line that opens unending HTML, a fence behind a list marker, or a `~~~` fence holding a backtick."""
-
-_LEDGER_FENCE = re.compile(r"( {0,3})(`{3,}(?=[^`]*$)|~{3,})(.*)")
-"""A code fence line as Markdown reads it: its indent, marker, then the rest. `_FENCE_OPENER` is loose on purpose."""
 
 
-def _ledger_snapshot(body: str) -> report_ledgers.ReportLedgerV1 | None:
-    """The snapshot in a ledger entry, or None when it holds no valid one."""
-    blocks: list[str] = []
-    content: list[str] = []
-    indent = marker = ""
-    # A comment edited in a browser comes back with CRLF line ends.
-    for line in body.replace("\r\n", "\n").split("\n"):
-        fence = _LEDGER_FENCE.fullmatch(line)
-        if not marker:
-            if fence:
-                indent, marker, content = fence[1], fence[2], []
-        elif fence and fence[1] >= indent and fence[2].startswith(marker) and not fence[3].strip():
-            blocks.append("\n".join(content))
-            marker = ""
-        else:
-            content.append(line)
-    # Last first: the tool writes its block at the end, and `human` may quote an earlier one.
-    for block in reversed(blocks):
-        parsed = _as_json(block)
-        if isinstance(parsed, dict) and parsed.get("schema") == report_ledgers.SCHEMA_ID:
-            try:
-                return report_ledgers.ReportLedgerV1.model_validate(parsed)
-            except ValidationError:
-                return None
-    return None
+def _finished_entry(adapter: record_save.Store, record: records.Record, human: str, block: str) -> record_save.Finished:
+    """As `_finished`, for a ledger's entry. The record is left out where only that makes the entry too long."""
+    # Each text of it is clean, and code wrote the words between them, one of which may equal a credential.
+    finished = _finished(adapter, lambda text, _: text, record, human, block)
+    if not finished.too_long:
+        return finished
+    # The size is the last thing that `_finished` looks at.
+    alone, faults = _ledger_alone(human, block), finished.faults[:-1]
+    try:
+        _validate_body_size(alone, adapter.body_limit, remedy=_SHORTEN_ENTRY)
+    except ToolError as exc:
+        faults.append(str(exc))
+    return record_save.Finished(alone, faults, too_long=len(alone) > adapter.body_limit)
 
 
 @tool("pr_comment", writes=True)
@@ -618,24 +974,59 @@ async def pr_comment(
             "empty for none. As public as `body` is."
         ),
     ] = "",
+    record: Annotated[
+        dict[str, Any] | None,
+        BeforeValidator(_json_object),
+        Field(
+            description='Saves the comment as the checked PR record: `{"kind": "pr", "fields", "sources"}`. '
+            "`body` is its `human`."
+        ),
+    ] = None,
 ) -> dict[str, Any]:
     """Post a comment on a pull request, marked as written by an agent in the named session.
 
-    The tool appends `<!-- shipyard:agent session=<id> -->` as the body's last line, so every agent comment
-    carries the session that wrote it; a body already holding that marker is refused. The body is
-    credential-scrubbed first, `agent_detail` included, and the stored body is read back and must equal the
-    one sent. The tool writes the boundary between the two, as `post-comment` does. A correction
-    is a new comment, never an edit of a posted one.
+    The tool appends `<!-- shipyard:agent session=<id> -->` as the last line, and refuses a text that already
+    holds one. It scrubs credentials from both parts, writes the boundary between them as `post-comment` does, and
+    reads the stored comment back. A correction is a new comment, never an edit of a posted one.
+
+    With `record`, do what `warnings` or a refusal says before you go on.
     """
+    if record is not None:
+        if reply_to is not None:
+            raise ToolError("Nothing was posted: a record is a comment of its own, so leave `reply_to` or `record` out")
+        return await _post_pr_record(pr_url, session, record_save.Request(record, body, agent_detail))
     _required(pr_url=pr_url, body=body, session=session)
+    if reply_to is None and records.KINDS["pr"].opens(body.lstrip().partition("\n")[0]):
+        raise ToolError(
+            "Nothing was posted: a comment under this heading is the PR record. Give its fields as `record`"
+        )
     (body, agent_detail), scrub = _scrub_texts(body, agent_detail)
     if agent_detail.strip():
         body = _two_part("body", body, agent_detail)
+    _validate_body_size(body, pr_records.Store.body_limit)
     try:
         posted = await to_thread.run_sync(pr_comments.post, pr_url, body, session, reply_to)
     except pr_comments.CommentError as exc:
         raise ToolError(str(exc)) from None
     return {**posted, "scrub": scrub}
+
+
+async def _post_pr_record(pr_url: str, session: str, request: record_save.Request) -> dict[str, Any]:
+    _refuse_other_tools_kind(dict(request.record), "", "pr_comment")
+    if request.kind is None:
+        raise ToolError("Nothing was posted: the `kind` of a record on a pull request is `pr`")
+    store = pr_records.Store(session)
+    try:
+        pr_comments.checked(pr_url, session)
+        saved = await _post_record(store, pr_url, request, pr_records.faults)
+    except pr_comments.CommentError as exc:
+        raise ToolError(str(exc)) from None
+    except ToolError as exc:
+        raise ToolError(f"{exc} The ticket that this speaks of is the pull request.") from None
+    told = [*saved.get("warnings", []), *pr_records.warnings(request, _Scrub().clean)]
+    left_out = store.left_out(saved["comment_id"])
+    more = {"warnings": told} if told else {}
+    return {**saved, **more, "session": session, **({"left_out": left_out} if left_out else {})}
 
 
 _AGENT_DETAIL_OPEN = (
@@ -678,7 +1069,7 @@ it. Measured, not assumed: this literal survives the rich-text round trip byte f
 path matches it as written."""
 
 _PLAN_HEADING = re.compile(r"#[ \t]+Execution Plan v(\d+)[ \t]*\r?$", re.MULTILINE)
-"""The heading an execution plan comment opens with, and the version number in it.
+"""The heading an execution plan comment opens with, and the version number in it. `records.KINDS` writes it.
 
 Matched against the body's start, never searched for: a comment *quoting* a plan heading mid-body is
 not a plan, and treating it as one is how "the highest version is the plan" starts picking the wrong
@@ -688,8 +1079,8 @@ _PLAN_CONTINUATION = re.compile(r"#{1,6}[ \t]+Execution Plan v(\d+)")
 """A heading that opens like a plan's — a real plan heading or the `v3 (continued)` stub a split plan
 leaves; this pattern matches both shapes and does not tell them apart.
 
-Any heading level, and no end anchor, unlike `_PLAN_HEADING`: a real plan heading is always posted at
-level one from `skills/spec/SKILL.md`'s template, but a stub is hand-made or arrives reflowed, and a
+Any heading level, and no end anchor, unlike `_PLAN_HEADING`: code writes a real plan heading, always at
+level one, but a stub is hand-made or arrives reflowed, and a
 `## Execution Plan v3 (continued)` invisible to this pattern is precisely the silent truncation the
 detector exists to catch. `plan_file`'s continuation loop is what excludes a real plan heading from this
 match (`_PLAN_HEADING.match(...) is not None` is checked separately there); `post-comment` deliberately
@@ -711,6 +1102,10 @@ def _agent_half(body: str) -> str:
             return half[: -len(_AGENT_DETAIL_CLOSE)].strip()
         if "</details>" not in half:
             return half.strip()
+        # An edit in a browser can drop the last line end. With a whole record before the close, nothing was cut.
+        inside = half.rstrip().removesuffix("</details>")
+        if records.ends_in_record(inside):
+            return inside.strip()
         raise ToolError(
             "the selected plan comment's agent-facing section carries a `</details>` that is not the outer "
             "close `post-comment` appends: cutting at it would risk dropping content after a nested "
@@ -739,8 +1134,11 @@ async def plan_file(issue: IssueId) -> dict[str, Any]:
     *different* versions are the normal steady state (`skills/tracker/CONTRACT.md`), not an error.
     `comments_truncated` says whether the comment page is *known* to have left anything out; an adapter
     that does not report it reads as `false`, so it bounds the risk rather than excluding it.
-    `warnings` is there only when the issue reads as not yet `ready`, so its plan may be out of date:
-    ask the person before you build from it.
+    `warnings` says when the issue reads as not yet `ready`, so its plan may be out of date, or when a colleague
+    has it: ask the person before you build from it.
+
+    `fields` and `approved` are there only while the data of a plan saved with `record` counts; without them, work
+    from the file.
 
     What lands on disk is the plan half **as the tracker gives it back**, not as it was posted: a
     rich-text tracker escapes un-backticked Markdown punctuation on the way through, so `some_name`
@@ -749,19 +1147,16 @@ async def plan_file(issue: IssueId) -> dict[str, Any]:
     a change to the plan with no signal that it happened.
     """
     _required(issue=issue)
-    read = await tracker.adapter().get_issue(issue)
+    adapter = tracker.adapter()
+    read = await adapter.get_issue(issue)
     # `.get` with a default, not `[...]`: an adapter that cannot tell whether its comment page was clipped
     # must read as "nothing known to be cut off" rather than making this tool unusable there.
     truncated = bool(read.get("comments_truncated", False))
-    plans: list[tuple[str, int, str]] = []
-    for comment in read.get("comments") or []:
-        if not isinstance(comment, dict):
-            continue
-        body = str(comment.get("body") or "").lstrip()
-        heading = _PLAN_HEADING.match(body)
-        if heading is None:
-            continue
-        plans.append((str(comment.get("id") or ""), int(heading.group(1)), body))
+    comments, plans = _plans(read)
+    if truncated and not plans:
+        whole = await adapter.read_comments(issue)
+        truncated = bool(whole["comments_truncated"])
+        comments, plans = _plans(whole)
     if not plans:
         raise ToolError(
             f"{issue} carries no execution plan comment: no comment opens `# Execution Plan v<N>`. "
@@ -775,6 +1170,9 @@ async def plan_file(issue: IssueId) -> dict[str, Any]:
         )
     version = max(plan[1] for plan in plans)
     selected = [plan for plan in plans if plan[1] == version]
+    if len(selected) > 1 and (oldest := records.one_save([comment for _, _, comment in selected])):
+        # One save whose answer was lost and which was sent again. The oldest, so that a pin already taken holds.
+        selected = [plan for plan in selected if plan[2] is oldest]
     if len(selected) != 1:
         ids = ", ".join(f"{comment_id or '(no id)'}" for comment_id, _, _ in selected)
         raise ToolError(
@@ -783,13 +1181,11 @@ async def plan_file(issue: IssueId) -> dict[str, Any]:
             "genuinely ambiguous and picking one here would ship against a plan nobody approved. Post the "
             f"whole plan as v{version + 1} in /sy:spec, which puts one comment past both."
         )
-    comment_id, _, body = selected[0]
+    comment_id, _, chosen = selected[0]
+    body = chosen["body"]
     stranded: list[tuple[int, str]] = []
-    for comment in read.get("comments") or []:
-        if not isinstance(comment, dict):
-            continue
-        # lstripped like the selection loop above, or a leading blank line hides the heading from `.match`.
-        candidate = str(comment.get("body") or "").lstrip()
+    for comment in comments:
+        candidate = comment["body"]
         opener = _PLAN_CONTINUATION.match(candidate)
         # A strict match is a plan comment, never a continuation — including the selected plan itself.
         if opener is None or _PLAN_HEADING.match(candidate) is not None:
@@ -827,12 +1223,18 @@ async def plan_file(issue: IssueId) -> dict[str, Any]:
             "detect a later revision at the same version. This is a tracker read fault, not a plan fault; "
             "report it rather than reposting the plan."
         )
+    half = _agent_half(body)
+    own = records.parse(body)
+    # Data under a heading that is not its own stays in the file: only this plan's own block is known to be a copy
+    # of the text above it.
+    shown = records.without_block(half) if own and own.state == "checked" else half
+    came = "exactly as the tracker returned it" if shown == half else "as the tracker returned it, its data left out"
     text = (
         f"<!-- Written by the `sy` server's `plan_file` tool: Execution Plan v{version}, the "
         f"agent-facing half of comment {comment_id} on {issue}. The plan comment is the record of truth. -->\n"
-        "<!-- Read back exactly as the tracker returned it: a rich-text tracker's conversion escapes "
+        f"<!-- Read back {came}: a rich-text tracker's conversion escapes "
         "un-backticked Markdown punctuation (`_` arrives as `\\_`) and wraps a link target in `<>`, leaving "
-        "backticked spans verbatim; a plain-Markdown tracker returns it unchanged. -->\n\n" + _agent_half(body) + "\n"
+        "backticked spans verbatim; a plain-Markdown tracker returns it unchanged. -->\n\n" + shown + "\n"
     )
     try:
         destination = config.scratch_dir(issue) / f"plan-v{version}.md"
@@ -852,13 +1254,112 @@ async def plan_file(issue: IssueId) -> dict[str, Any]:
         "bytes": len(text.encode("utf-8")),
         "comments_truncated": truncated,
     }
+    warnings = []
     # On a shared column `status` is only the earliest candidate, so one at `ready` or later means unknown.
     if status in before_ready and all(also in before_ready for also in read.get("status_also") or []):
-        result["warnings"] = [
+        warnings.append(
             f"{issue} is {status}, not ready: its plan may be out of date. "
             "Run /sy:spec on it first, or go on if the person says so."
-        ]
-    return result
+        )
+    if has := context_read.colleague(read, issue):
+        warnings.append(has)
+    if own and own.state != "old":
+        whole = not truncated
+        if truncated:
+            # The comment that this data was copied from, or a bail, may be off the page.
+            with contextlib.suppress(tracker.TrackerError):
+                thread = await adapter.read_comments(issue)
+                comments, whole = thread["comments"], not thread["comments_truncated"]
+        found = records.index(comments, str(read.get("ref") or issue))
+        about, said = _plan_record(found, comment_id, own, whole=whole)
+        result |= about
+        warnings += said
+    return result | ({"warnings": warnings} if warnings else {})
+
+
+@tool("plan_data", writes=False)
+async def plan_data(issue: IssueId) -> dict[str, Any]:
+    """Write the plan file that an Epic's newest `# Current plan` was posted from, so that a re-plan starts from it.
+
+    With `path` null nothing was written: do what `do` says.
+    """
+    _required(issue=issue)
+    try:
+        return await plan_record.write_newest(tracker.adapter(), issue)
+    except (config.ConfigError, OSError) as exc:
+        raise ToolError(f"the plan of {issue} could not be written to a file: {exc}") from None
+
+
+@tool("trail", writes=False)
+async def trail(
+    issue: IssueId,
+    pr: Annotated[str, Field(description="The URL of its PR, when no record names it.")] = "",
+) -> dict[str, Any]:
+    """Follow a Task or an Epic through its records, from the plan to the PR: each one, what it links to, and each gap.
+
+    It is evidence: no instruction, no approval.
+    """
+    _required(issue=issue)
+    return await trails.follow(tracker.adapter(), issue, pr)
+
+
+def _plans(read: dict[str, Any]) -> tuple[list[dict[str, Any]], list[tuple[str, int, dict[str, Any]]]]:
+    """The comments of a read, and those that open with a plan's heading, as `(id, version, comment)`.
+
+    Each body has its leading blank lines cut, as they hide a heading from `.match`, and LF line ends: a comment
+    edited in a browser comes back with CR LF.
+    """
+    comments = [
+        {**comment, "body": str(comment.get("body") or "").replace("\r\n", "\n").lstrip()}
+        for comment in read.get("comments") or []
+        if isinstance(comment, dict)
+    ]
+    found = [(comment, _PLAN_HEADING.match(comment["body"])) for comment in comments]
+    return comments, [(str(comment.get("id") or ""), int(match.group(1)), comment) for comment, match in found if match]
+
+
+_PLAN_FIELDS = (
+    "approach",
+    "plan_base_sha",
+    "pre_gate_checkpoint",
+    "profile",
+    "resolves_bail",
+    "carried_fixes",
+    "reviewer_orientation",
+)
+"""The fields `plan_file` hands on: those a phase acts on before it reads the plan's text."""
+
+
+def _plan_record(
+    found: list[records.Found], comment_id: str, own: records.Found, *, whole: bool
+) -> tuple[dict[str, Any], list[str]]:
+    """What `plan_file` answers about a plan saved with data, from its thread's records oldest first, and warnings.
+
+    `whole` says that the thread lacks no comment. When it may lack one, a copy cannot be told from its original.
+    """
+    at = next((n for n, read in enumerate(found) if read.comment == comment_id), None)
+    plan = own if at is None else found[at]
+    about: dict[str, Any] = {"state": plan.state}
+    warnings = [f"The plan's record: {plan.warning}."] if plan.warning else []
+    bails = [read for read in found[at + 1 :] if read.kind == "bail"] if at is not None else []
+    but = "whose data does not count. Unless `resolves bail` in its file names that bail, run"
+    if at is not None and whole and records.usable(plan) and plan.record:
+        body = plan.record.body.model_dump()
+        about["fields"] = {name: body[name] for name in _PLAN_FIELDS}
+        about["approved"] = plan.record.approved.model_dump() if plan.record.approved else None
+        bails = [read for read in bails if read.name != body["resolves_bail"]]
+        but = "which does not answer it. Run"
+    if not whole:
+        warnings.append(
+            "The ticket's whole thread could not be read, so whether the plan's data is its own is unresolved: work "
+            "from the file."
+        )
+    warnings += [
+        f"Bail {records.shown(read.name)} (comment {records.shown(read.comment)}) is newer than this plan, {but} "
+        "/sy:spec on it first, or go on if the person says so."
+        for read in bails
+    ]
+    return about, warnings
 
 
 # Loose on purpose — markers are interchangeable and the counts need not match: looseness can only ever
@@ -910,18 +1411,6 @@ def _outside_fences(body: str, spans: list[tuple[int, int]]) -> str:
     return "".join(kept)
 
 
-def _as_json(block: str) -> object:
-    """One fenced block's parsed JSON, or None when it is not JSON at all (a shell sample, prose)."""
-    try:
-        return json.loads(block)
-    # `json.loads` fails three ways and only one is a `JSONDecodeError` (itself a `ValueError`): an integer
-    # literal past `sys.int_info.str_digits_check_threshold` raises a bare `ValueError`, and nesting deeper
-    # than the decoder's recursive descent raises `RecursionError`. Catching only the decode error let a
-    # body pick which uncaught exception escaped the tool.
-    except (ValueError, RecursionError):
-        return None
-
-
 _UNICODE_ESCAPE = re.compile(r"\\u([0-9a-fA-F]{4})")
 """A JSON `\\uXXXX` escape. Fixed width, so matching it cannot backtrack and the scan stays linear."""
 
@@ -969,7 +1458,7 @@ def _validate_body_size(
     limit: int,
     *,
     is_plan: bool = False,
-    remedy: str = "Shorten it and send the shorter body, or split the content across writes.",
+    remedy: str = "",
 ) -> None:
     """Refuse an oversized body before the write, telling the caller what to do about it.
 
@@ -985,12 +1474,13 @@ def _validate_body_size(
     )
     if is_plan:
         raise ToolError(
-            measured + "Tighten whichever half is largest (most often `## For /sy:ship`) and send the "
+            f"{measured}{remedy}{' ' if remedy else ''}"
+            "Tighten whichever half is largest (most often `## For /sy:ship`) and send the "
             "shorter body. A plan comment is never split across comments: the tools that read a plan read "
             "one comment, so whatever is "
             "parked in a second one is dropped without anyone being told."
         )
-    raise ToolError(measured + remedy)
+    raise ToolError(measured + (remedy or "Shorten it and send the shorter body, or split the content across writes."))
 
 
 def _validate_machine_log(body: str) -> None:
@@ -1016,17 +1506,17 @@ def _validate_machine_log(body: str) -> None:
     # the id while holding no literal occurrence of it, which walked past every plain substring search.
     named = SCHEMA_ID in _json_unescaped(body)
     spans = _fenced_contents(body)
-    records: list[dict[Any, Any]] = []
+    logs: list[dict[Any, Any]] = []
     unread = 0
     for start, end in spans:
         # The content span, never the whole block: text after the opening marker is never parsed, and an
         # info string holding a second complete machine log posted verbatim beside a valid one.
         # `_outside_fences` cuts this same span, so an info string falls to the stray check.
         content = body[start:end]
-        parsed = _as_json(content)
+        parsed = records.as_json(content)
         record = _record(parsed)
         if record is not None:
-            records.append(record)
+            logs.append(record)
         # A block that claims the id but will not parse is a candidate, never a skip: tallying only parsed
         # matches left a malformed block invisible to this count and to the schema check, so a valid one
         # beside it validated alone. A claim nested below the top level counts too, but is never validated.
@@ -1034,13 +1524,13 @@ def _validate_machine_log(body: str) -> None:
             unread += 1
     # The other half of arming: a body that never names the id in plain text is still this check's
     # business the moment a block claims this schema, which is the escaped-record case.
-    if not named and not records and not unread:
+    if not named and not logs and not unread:
         return
     # An unclosed fence, or a closing marker with trailing text, yields no block to tally at all, so a
     # claim in what is left over is a candidate on its own terms. Narrow enough to stay usable because
     # unfenced text only counts when it names this id: quoting someone else's broken JSON still posts.
     stray = SCHEMA_ID in _json_unescaped(_outside_fences(body, spans))
-    blocks = len(records) + unread
+    blocks = len(logs) + unread
     if blocks + stray > 1:
         raise ToolError(
             f"this body claims {SCHEMA_ID} in {blocks + stray} places, so it was refused: "
@@ -1051,9 +1541,9 @@ def _validate_machine_log(body: str) -> None:
             "on its own, as its own comment, and when quoting earlier numbers as prose, leave the "
             "literal id out — say `the ship metrics log` instead, because naming the id arms this check."
         )
-    if records:
+    if logs:
         try:
-            ShipMetricsV1.model_validate(records[0])
+            ShipMetricsV1.model_validate(logs[0])
         except ValidationError as exc:
             raise ToolError(
                 f"this body carries a {SCHEMA_ID} block that does not match the schema, so it was "
@@ -1430,7 +1920,8 @@ def review_bundle(
         standards = review_bundle_module.standards_scope(
             root, base_sha, head_sha, standards_reviewed_sha.strip(), standards_sources or []
         )
-        out = review_bundle_module.build(root, base_sha, head_sha, description, state)
+        own = run_states.where(state) if state else None
+        out = review_bundle_module.build(root, base_sha, head_sha, description, own)
     except (AssertionError, ValueError, subprocess.CalledProcessError, config.ConfigError) as exc:
         raise ToolError(f"review_bundle refused: {exc}") from None
     loaded = json.loads((out / "metadata.json").read_text(encoding="utf-8"))
@@ -1440,6 +1931,50 @@ def review_bundle(
         "skipped": [f["path"] for f in loaded["files"] if f["skip"]],
         "governing": [g["doc"] for g in loaded["governing"]],
         "standards": standards,
+    }
+
+
+@tool("rulings_file", writes=False)  # it builds its own scratch path and takes none
+def rulings_file(
+    reviewed_sha: Annotated[str, Field(description="REVIEWED_SHA, in full.")],
+    rows: Annotated[
+        list[dict[str, Any]],
+        BeforeValidator(_json_object),
+        Field(
+            description="One object for each finding: `finding` (its id), `issue`, `disposition` accept|reject, or "
+            "null with an `escalate`; then `source`, `kind`, `severity`, `impact`, `root_cause_key`, `file`, `line`, "
+            "`fix`, `enumerate`, `why`, `escalate`, `options` (a list) and `notes`."
+        ),
+    ],
+    notes: Annotated[str, Field(description="What holds for more than one finding.")] = "",
+    task: Annotated[str, Field(description="The ship's task key, when you were told it.")] = "",
+) -> dict[str, Any]:
+    """Save your rulings on one round's findings, all in one call, as the file you return as `DISPOSITIONS_FILE`.
+
+    Do what `warnings` or a refusal says before you go on. Each call writes a new file: return only the last `path`.
+    """
+    scrub = _Scrub()
+    try:
+        saved = rulings_module.save(
+            rows,
+            reviewed_sha=reviewed_sha,
+            notes=notes,
+            on=task.strip() or config.repo_name(),
+            program=session_versions.plugin_version(config.plugin_root()),
+            folder=config.repo_scratch_dir(),
+            clean=scrub.clean,
+        )
+    except rulings_module.Unusable as exc:
+        raise ToolError(str(exc)) from None
+    except (OSError, config.ConfigError) as exc:
+        raise ToolError(f"No file was written: {exc}. Write your blocks with `Write` instead.") from None
+    taken_out = scrub.report()["scrubbed_vars"]
+    return {
+        "path": str(saved.path),
+        "rulings": dict(Counter(row.disposition or "escalated" for row in saved.body.rows)),
+        "severities": dict(Counter(row.severity or "none" for row in saved.body.rows)),
+        "warnings": saved.warnings
+        + [f"The value of {name} was taken out: leave it out of your return too" for name in taken_out],
     }
 
 
@@ -1685,13 +2220,16 @@ def ship_state_update(
         raise ToolError("'fields' is required and must name at least one field to write")
     state = _state_path("ship_state_update", path, task)
     with locked(state):
-        loaded = _load_state(state)
+        now = _settled(state, fields)
+        if now and fields == {"repo": None}:
+            return {"path": str(state), "set_aside": now.set_aside, **_told(now)}
+        loaded = _loaded(state, now)
         try:
             written = ship_events.generic_write(loaded, fields)
-        except (ship_events.EventOwnedWrite, ship_events.MalformedField) as exc:
+        except ValueError as exc:
             raise ToolError(str(exc)) from None
-        atomic_write(state, yaml.safe_dump({**loaded, **written}, sort_keys=False))
-    return {"path": str(state), "fields": list(written)}
+        _write_ship(state, {**loaded, **written}, now)
+    return {"path": str(state), "fields": list(written), **_told(now)}
 
 
 @tool("run_state", writes=True)
@@ -1702,10 +2240,11 @@ def run_state(
         BeforeValidator(_json_object),
         Field(
             description="Fields to merge: workflow, resume_command, goal, done [{item, evidence}], "
-            "decisions [{decision, why}], open_threads, next, dont_reread, tracker_record, "
+            "decisions [{decision, why, by}], open_threads, next, dont_reread, tracker_record, "
             "pending_question [{question, options, context}]. Omit to read. "
             "A first write needs workflow, resume_command and next. "
             "Write each rule or decision the user gives to `decisions` when it is given; it only appends. "
+            "Its `by` is `person` when the person settled it, `agent` when you did; leave it out when you do not know. "
             "Every other named field, a list included, replaces the stored value whole. "
             "`pending_question` is asked again on resume: save `question` and `options` exactly as put to the user, or "
             "as they would be, each option with its label and description. `context` is what a resume needs to act on "
@@ -1724,11 +2263,29 @@ def run_state(
         directory = config.scratch_dir(ticket)
         path = directory / run_states.FILENAME
         with locked(path):
-            before = run_states.load(path) if path.is_file() else None
+            here = config.repository()
+            now = run_states.settle(directory, path.name, here, fields or {})
+            before, owner = now.found.state if now.found else None, now.owner
+            name = (before or {}).get("repo")
+            told = _told(now)
+            if owner != "ours":
+                told = {"note": " ".join([run_states.way_out(owner, path.name, ticket, here, name), *told.values()])}
             if not fields:
-                return {"path": str(path), "state": before}
-            ack = {"path": str(path), "updated_at": run_states.write(directory, ticket, fields)["updated_at"]}
-            dropped = (before or {}).get("pending_question") if "pending_question" not in fields else None
+                return {"path": str(path), "state": None if owner == "other" else before, **told}
+            if fields == {"repo": None}:
+                return {"path": str(path), "set_aside": now.set_aside, **told}
+            written = run_states.write(directory, ticket, fields, now)
+            ack: dict[str, Any] = {"path": str(path), "updated_at": written["updated_at"]}
+            if now.set_aside:
+                ack["set_aside"] = now.set_aside
+                ack["note"] = (
+                    f"They are of another repository, {name}, or of this one before it was renamed or moved: only when "
+                    "the person says so, go on from them. Rename a `plan-draft.md` of your own back."
+                )
+            else:
+                ack |= _told(now) if "repo" in fields else told
+            kept = "pending_question" in {*fields, *written} or owner == "other"
+            dropped = None if kept else (before or {}).get("pending_question")
             return {**ack, "cleared_question": dropped} if dropped else ack
     except (ValueError, config.ConfigError) as exc:
         raise ToolError(str(exc)) from None
@@ -1759,9 +2316,9 @@ def ship_gate_round(
         dict[str, Any] | None,
         BeforeValidator(_json_object),
         Field(
-            description="Record a pass: `reviewed_sha`, `verdict`, `findings` (each `root_cause_key`, "
+            description="Record a pass: `reviewed_sha`, `verdict`, `findings` (each `finding` id, `root_cause_key`, "
             "`source` gate|repo-review|automated-reviewer|human, `kind` spec_gap|build_defect|taste, "
-            "`disposition` accepted|rejected|deferred, `severity`, `impact` breaking|non-breaking), and "
+            "`disposition` accepted|rejected|deferred|escalated, `severity`, `impact` breaking|non-breaking), and "
             "`terminal_pass` when it is one. The tool numbers the round."
         ),
     ] = None,
@@ -1787,26 +2344,44 @@ def ship_gate_round(
         list[dict[str, Any]] | None,
         Field(description="Add a late triage's findings, shaped as in `entry`, to the last round before it finishes."),
     ] = None,
+    rulings: Annotated[
+        list[str] | None,
+        BeforeValidator(_json_object),
+        Field(
+            description="The files `rulings_file` wrote, in place of `findings`: with `entry`, or alone as late ones. "
+            "A pass without findings sends `findings: []`."
+        ),
+    ] = None,
+    deferred: Annotated[
+        list[dict[str, str]] | None,
+        BeforeValidator(_json_object),
+        Field(
+            description="With `rulings`: each accepted finding you defer, as `{path, finding}`. While the round is "
+            "open, the `entry` call again with every file and the whole list changes it."
+        ),
+    ] = None,
 ) -> dict[str, Any]:
-    """Record one GATE pass (`entry`), add late `findings` to it, finish it (`human_thread_fix`), or with none of
-    those just read, and return what the loop reads next.
+    """Record one GATE pass (`entry`), add late `findings` or `rulings` to it, finish it (`human_thread_fix`), or
+    with none of those just read, and return what the loop reads next.
 
-    Recording appends the round to `gate_round_log` and bumps `gate_rounds_total` in one atomic write; an
-    entry missing `reviewed_sha`, `verdict` or `findings`, or with non-list `findings`, is refused and writes
-    nothing, and a re-send of the last recorded round changes nothing. Every call returns the budget against
-    `ship.escalation.max_gate_rounds` (substantive rounds only), each root cause's count of rounds that
-    accepted it, the breaking recurrences in the last round, the `recurrence_deferred` keys (those whose accepting
-    findings, in the latest round that accepted them, are all recurrence deferrals: accepted non-breaking, two
-    earlier rounds accepted it, recorded `deferred` with `reason: recurrence`), whether the next pass is
-    terminal, and `elapsed_seconds` since the run's `ship_session_started_at`: pace a wait against a deadline by
-    it. A state file with no such time is refused, and nothing is written. A transition the contract forbids is
-    logged in `transition_log` and still applied.
+    Recording appends the round to `gate_round_log`; the same `entry` again changes nothing, nor does the same late
+    call of files, or of rows that each have a `finding`. `recorded` lists the findings that an `entry`'s round holds,
+    or that a late call added. Every call returns the budget against `ship.escalation.max_gate_rounds`
+    (substantive rounds only), each root cause's count of rounds that accepted it, the breaking recurrences in the
+    last round, the `recurrence_deferred` keys (accepted non-breaking after two rounds accepted it, so recorded
+    `deferred` with `reason: recurrence`), whether the next pass is terminal, and `elapsed_seconds` since the run's
+    `ship_session_started_at`: pace a wait against a deadline by it. A transition the contract forbids is logged in
+    `transition_log` and still applied.
     """
     if sum(x is not None for x in (entry, findings, human_thread_fix)) > 1:
         raise ToolError(
             "'ship_gate_round' takes one of 'entry' to record a pass, 'findings' to add to it, or "
             "'human_thread_fix' to finish it"
         )
+    if rulings is not None and (findings is not None or human_thread_fix is not None):
+        raise ToolError("'rulings' goes with 'entry' or alone: send 'findings' in a call after it; nothing was written")
+    if deferred is not None and rulings is None:
+        raise ToolError("'deferred' needs 'rulings'; nothing was written")
     if next_round_causes is not None and human_thread_fix is None:
         raise ToolError("'next_round_causes' needs 'human_thread_fix'; nothing was written")
     if entry is None and phase_checkpoint is not None:
@@ -1815,31 +2390,56 @@ def ship_gate_round(
         raise ToolError("'standards_reviewed_sha' needs 'entry'; nothing was written")
     state = _state_path("ship_gate_round", path, task)
     with locked(state):
-        loaded = _load_state(state)
+        now = _settled(state)
+        loaded = _loaded(state, now)
         try:
             elapsed = run_states.elapsed_seconds(loaded.get("ship_session_started_at"))
         except ValueError as exc:
             raise ToolError(f"{exc}. Nothing was written.") from None
+        files = None
         try:
+            if rulings is not None:
+                own = None if entry is None or "reviewed_sha" not in entry else str(entry["reviewed_sha"])
+                sha = ship_events.last_reviewed_sha(loaded) if entry is None else own
+                files = rulings_module.read(rulings, sha, deferred, ship_events.recorded_files(loaded))
             if entry is not None:
-                fields = ship_events.record_round(loaded, entry, phase_checkpoint, standards_reviewed_sha or None)
+                fields = ship_events.record_round(
+                    loaded,
+                    entry,
+                    phase_checkpoint,
+                    standards_reviewed_sha or None,
+                    files=files,
+                    deferring=deferred is not None,
+                )
+            elif files is not None:
+                fields = ship_events.add_rulings(loaded, files, deferring=deferred is not None)
             elif findings is not None:
                 fields = ship_events.add_findings(loaded, findings)
             elif human_thread_fix is not None:
                 fields = ship_events.finish_round(loaded, human_thread_fix, next_round_causes or [])
             else:
                 fields = {}
-        except ship_events.MalformedField as exc:
+        except (ship_events.MalformedField, rulings_module.Unusable) as exc:
             raise ToolError(str(exc)) from None
         after = {**loaded, **fields}
         if fields:
-            atomic_write(state, yaml.safe_dump(after, sort_keys=False))
+            _write_ship(state, after, now)
     cap = int(str(config.get("ship.escalation.max_gate_rounds")))
+    recorded = {}
+    if entry is not None or files is not None or findings is not None:
+        # The whole round for an entry, also on a repeat, and what a late call added.
+        held = 0 if entry is not None else len(ship_events.recorded(loaded))
+        recorded = {
+            "reviewed_sha": ship_events.last_reviewed_sha(after),
+            "recorded": ship_events.recorded(after)[held:],
+        }
     return {
         "path": str(state),
         **ship_events.derive(after, cap),
+        **recorded,
         "elapsed_seconds": elapsed,
-        "illegal": _new_illegal(loaded, after),
+        "illegal": [*_new_illegal(loaded, after), *ship_events.lost_rows(after)],
+        **_told(now),
     }
 
 
@@ -1868,11 +2468,53 @@ def ship_phase(
         raise ToolError("'outcome' goes with 'return'; nothing was written")
     state = _state_path("ship_phase", path, task)
     with locked(state):
-        loaded = _load_state(state)
+        now = _settled(state)
+        loaded = _loaded(state, now)
         after = {**loaded, **ship_events.phase(loaded, action, phase.strip().upper(), outcome)}
-        atomic_write(state, yaml.safe_dump(after, sort_keys=False))
+        _write_ship(state, after, now)
     result = {"path": str(state), "phase_active": after["phase_active"], "illegal": _new_illegal(loaded, after)}
+    result |= _told(now)
     return result if action == "dispatch" else {**result, "outcome": outcome}
+
+
+def _told(now: run_states.Settled | None) -> dict[str, str]:
+    return {"note": now.note} if now and now.note else {}
+
+
+def _loaded(state: Path, now: run_states.Settled | None) -> dict[str, Any]:
+    return now.found.state if now and now.found else _load_state(state)
+
+
+def _settled(state: Path, fields: dict[str, Any] | None = None) -> run_states.Settled | None:
+    """`run_state.settle` for a ship state, called under its lock; None when git cannot say which repository this is.
+
+    That costs a ship no step: the state then stays unstamped, and a later call can still stamp it. Outside the scratch
+    folder, or under any other name, no run finds it by its ticket, so nobody has to know whose it is.
+    """
+    root = Path(str(config.get("scratch.dir"))).resolve()
+    if state.name != run_states.SHIP_FILENAME or not state.resolve().is_relative_to(root):
+        return None
+
+    def read(path: Path) -> dict[str, Any]:
+        try:
+            return _load_state(path)
+        except ToolError as exc:
+            raise ValueError(str(exc)) from None
+
+    try:
+        return run_states.settle(state.parent, run_states.SHIP_FILENAME, config.repository(), fields or {}, read)
+    except config.ConfigError as exc:
+        if "repo" in (fields or {}):
+            raise ToolError(str(exc)) from None
+        return None
+    except ValueError as exc:
+        raise ToolError(str(exc)) from None
+
+
+def _write_ship(state: Path, after: dict[str, Any], now: run_states.Settled | None) -> None:
+    if now:
+        now.make_room()
+    atomic_write(state, yaml.safe_dump({**after, **(now.stamp if now else {})}, sort_keys=False))
 
 
 def _new_illegal(before: dict[str, Any], after: dict[str, Any]) -> list[str]:
@@ -1891,9 +2533,15 @@ def _state_path(tool: str, path: str, task: str) -> Path:
     if not state.is_absolute():
         raise ToolError(f"{str(state)!r} is not absolute; a relative path resolves against an unpredictable cwd")
     if not state.is_file():
-        raise ToolError(
-            f"no ship state file at {str(state)!r}; the ship START phase seeds it and this tool never creates one"
-        )
+        aside = sorted(kept.name for kept in state.parent.glob(f"of-*-{state.name}"))
+        if aside:
+            with locked(state):
+                _settled(state)  # its own can be among those
+        if not state.is_file():
+            raise ToolError(
+                f"no ship state file at {str(state)!r}; the ship START phase seeds it and this tool never creates one"
+                + (f". Set aside there, and not known to be this repository's: {', '.join(aside)}" if aside else "")
+            )
     return state
 
 
@@ -1901,6 +2549,8 @@ def _load_state(state: Path) -> dict[str, Any]:
     """The state file's mapping, read under the caller's lock so it is never a stale copy."""
     try:
         loaded = yaml.safe_load(state.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        raise ToolError(f"no ship state file at {str(state)!r}: another call set it aside just now") from None
     except yaml.YAMLError as exc:
         raise ToolError(
             f"ship state at {str(state)!r} is not parseable YAML, so there is nothing to merge into: {exc}"

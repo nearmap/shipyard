@@ -20,6 +20,7 @@ so each offloads a synchronous `_sync_*` body to a worker thread.
 
 from __future__ import annotations
 
+import errno
 import functools
 import json
 from pathlib import Path
@@ -35,9 +36,9 @@ from ...secrets import DEFAULT_MIN_LENGTH, redactable_vars, scrub_text
 from .. import (
     TIMEOUT_SECONDS,
     TrackerError,
+    about_comments,
     canonical_status,
     canonical_type,
-    latest_comment,
     native_status,
     native_type,
     status_fields,
@@ -47,8 +48,11 @@ STDERR_LIMIT = 500
 STATUS_FIELD = "Status"
 TYPE_FIELD = "Type"
 ITEM_LIMIT = "10000"
-ISSUE_FIELDS = "number,title,body,url,labels,parent,subIssues,blockedBy,comments"
+ISSUE_FIELDS = "number,title,body,url,labels,parent,subIssues,blockedBy,comments,assignees"
 SUMMARY_FIELDS = "number,title,url,labels,parent"
+
+VISIBILITY = {"PUBLIC": True, "PRIVATE": False, "INTERNAL": False}
+"""Whether each repository visibility GitHub has is public. `INTERNAL` is open to one enterprise's members only."""
 
 MAX_BOARD_READS = 500
 """How many individual `gh issue view` reads one board-filtered search may perform.
@@ -80,6 +84,29 @@ The board's item list is eventually consistent, so the first read after a write 
 the card entirely; the bound matters as much as the retry, since an unset field has to stay a failure
 rather than becoming a hang."""
 
+ARGUMENT_BYTES = 100_000
+"""The longest `--body` that `gh` gets as an argument; a longer one goes to its stdin.
+
+Linux takes 128 KiB for one argument, which a body within `body_limit` characters passes in a script of three
+bytes a letter."""
+
+NOT_STARTED = (errno.E2BIG, errno.EACCES, errno.ENOMEM, errno.EAGAIN)
+"""The errors of a process that never ran."""
+
+NO_COMMENT_WRITTEN = re.compile(
+    r"HTTP 4(?!08|25|29)\d\d\b"
+    r"|GraphQL: .*\(repository(?:\.[\w.]+)?\)$"
+    r"|GraphQL: (?:Body is too long \([^()]*\)|Resource not accessible by [\w ]+"
+    r"|Unable to create comment because issue is locked\.?"
+    r"|\S+ does not have the correct permissions to execute `AddComment`) \(addComment\)$",
+    re.MULTILINE,
+)
+"""What `gh issue comment` prints first when it is certain that no comment was made.
+
+That command reads the issue and then sends one write. So a 4xx answer to either proves it, and so does any
+GraphQL error on the read, whose path is `repository`. A GraphQL error on the write itself proves it only in
+the wordings listed: "Something went wrong" can follow a comment that was made."""
+
 
 class GithubAdapter:
     """Canonical tracker verbs, mapped onto the `gh` CLI.
@@ -106,9 +133,20 @@ class GithubAdapter:
     async def get_issue(self, issue: str, latest_comment_heading: str | None = None, with_newer: bool = False) -> dict:
         """Read one issue: its Markdown body, board status and type, relations, labels and comments."""
         read = await to_thread.run_sync(self._sync_get_issue, issue)
-        if latest_comment_heading:
-            read.update(latest_comment(read["comments"][::-1], latest_comment_heading, with_newer))
-        return read
+        newest_first = read["comments"][::-1]
+        return {**read, **about_comments(newest_first, read["ref"], latest_comment_heading, with_newer)}
+
+    async def read_comments(self, issue: str) -> dict:
+        """The whole thread, oldest first, under the issue's URL. `gh` follows the pages itself."""
+        return await to_thread.run_sync(self._sync_read_comments, issue)
+
+    def as_read(self, body: str) -> str:
+        """`body` itself: this tracker keeps Markdown as it is."""
+        return body
+
+    async def is_public(self, issue: str) -> bool | None:
+        """Whether GitHub calls the issue's own repository public; None for any fault or unknown word."""
+        return await to_thread.run_sync(self._sync_is_public, issue)
 
     async def update_issue(self, issue: str, body: str) -> dict:
         """Replace `issue`'s Markdown description with `body`."""
@@ -231,6 +269,7 @@ class GithubAdapter:
         comments = _comments(data)
         return {
             **_summary(data, _item_index(owner, number).get(url, {})),
+            "ref": url,
             "body": str(data.get("body") or ""),
             "children": children,
             "children_truncated": children_truncated,
@@ -238,7 +277,29 @@ class GithubAdapter:
             "dependencies_truncated": dependencies_truncated,
             "links": _links(url),
             "comments": comments,
+            "taken_by": _taken_by(data),
         }
+
+    def _sync_read_comments(self, issue: str) -> dict:
+        """Read the thread alone, without the board, taking the reference from `gh`'s answer."""
+        data = _view(issue, "url,comments")
+        url = str(data.get("url") or "")
+        if not url:
+            raise TrackerError(f"gh issue view {issue} returned no issue; treat the read as failed.")
+        return {"issue": url, "comments": _comments(data), "comments_truncated": False}
+
+    def _sync_is_public(self, issue: str) -> bool | None:
+        """None when it is not known."""
+        try:
+            # Asked for even when `issue` is a URL: only GitHub's answer says where a transferred issue is now.
+            url = str(_view(issue, "url").get("url") or "")
+            # The host stays in: without it `gh` would look for a repository of that name on its default host.
+            repo = re.fullmatch(r"(https://[^/\s]+/[^/\s]+/[^/\s]+)/(?:issues|pull)/\d+", url)
+            if repo is None:
+                return None
+            return VISIBILITY.get(str(_gh_json(["repo", "view", repo.group(1), "--json", "visibility"])["visibility"]))
+        except Exception:  # whatever went wrong, the caller has to take it as "not known"
+            return None
 
     def _sync_update_issue(self, issue: str, body: str) -> dict:
         """Replace the description, taking the URL `gh` prints as the confirmation of the write."""
@@ -318,7 +379,7 @@ class GithubAdapter:
             )
         # Resolved before the write, because `--add-assignee` is a zero-exit no-op on an already-assigned
         # issue: a non-empty assignee list proves someone owns it, not that this account does.
-        target = str(_gh_json(["api", "user"]).get("login") or "")
+        target = _read_login()
         if not target:
             raise TrackerError(
                 "gh reported no login for the authenticated account, so an assignment to '@me' could not "
@@ -573,9 +634,9 @@ class GithubAdapter:
     def _sync_attach_artifact(self, issue: str, path: Path) -> dict:
         """Upload `path` as a secret gist and link it from a comment on `issue`.
 
-        Returns the transport's own evidence: the gist URL it printed, the re-read confirmation that the
-        gist is not public, and the URL of the comment that carries the link. Any step that produces no
-        output, or exits non-zero, is a failure rather than a warning.
+        Returns the gist's `id` and `by_link`, and the transport's own evidence: the gist URL it printed, the
+        re-read confirmation that the gist is not public, and the URL of the comment that carries the link. Any
+        step that produces no output, or exits non-zero, is a failure rather than a warning.
         """
         issue = _checked_ref(issue)
         _checked_artifact(path)
@@ -603,6 +664,8 @@ class GithubAdapter:
             )
         return {
             "artifact": path.name,
+            "id": gist_id,
+            "by_link": True,
             "gist_url": gist_url,
             "gist_public": False,
             "comment_url": comment_url,
@@ -997,13 +1060,41 @@ def _assignee_logins(data: dict) -> list[str]:
     return [login for entry in entries if isinstance(entry, dict) and (login := str(entry.get("login") or ""))]
 
 
+def _read_login() -> str:
+    """The authenticated account's login, or an empty string where `gh` reports none."""
+    return str(_gh_json(["api", "user"]).get("login") or "")
+
+
+@functools.cache
+def _own_login() -> str:
+    """`_read_login`, kept for the life of the process. A failed read is not kept, so the next one asks again."""
+    login = _read_login()
+    if not login:
+        raise TrackerError("gh reported no login for the authenticated account.")
+    return login
+
+
+def _taken_by(data: dict[str, Any]) -> list[str] | None:
+    """The assignees in a `gh issue view` read that are not this account, or None where that is not known."""
+    entries, logins = data.get("assignees"), _assignee_logins(data)
+    if not isinstance(entries, list) or len(logins) != len(entries):
+        return None
+    if not logins:
+        return []
+    try:
+        own = _own_login()
+    except Exception:  # an issue that was read must not be lost because this account could not be
+        return None
+    return [login for login in logins if not _names([login], own)]
+
+
 def _names(logins: list[str], target: str) -> bool:
     """Whether `target` is one of `logins`; GitHub logins are case-insensitive."""
     return target.strip().lower() in (login.strip().lower() for login in logins)
 
 
-def _comments(data: dict[str, Any]) -> list[dict[str, str]]:
-    """`gh`'s comment list, reduced to the four fields the canonical shape carries.
+def _comments(data: dict[str, Any]) -> list[dict[str, Any]]:
+    """`gh`'s comment list, reduced to the fields the canonical shape carries.
 
     A shape this cannot read fails the read rather than shortening it — an entry that is not a comment
     object here, and via `_read_list` a `comments` field that is not a list at all — the refusal jira's
@@ -1011,7 +1102,7 @@ def _comments(data: dict[str, Any]) -> list[dict[str, str]]:
     and to `_artifact_gists`, which reads these same comments as the only index of which gist holds which
     artifact. An absent field is honestly no comments.
     """
-    thread: list[dict[str, str]] = []
+    thread: list[dict[str, Any]] = []
     for index, comment in enumerate(_read_list(data, "comments", "this issue's thread")):
         if not isinstance(comment, dict):
             raise TrackerError(
@@ -1019,11 +1110,14 @@ def _comments(data: dict[str, Any]) -> list[dict[str, str]]:
                 "object, so this thread cannot be read whole; it must not come back one comment short of "
                 "what gh returned. Check the installed gh version against the fields this adapter requests."
             )
+        edited = comment.get("includesCreatedEdit")
         thread.append(
             {
                 "id": str(comment.get("id") or ""),
+                "url": str(comment.get("url") or ""),
                 "author": _login(comment.get("author"), index),
                 "created": str(comment.get("createdAt") or ""),
+                "edited": edited if isinstance(edited, bool) else None,
                 "body": str(comment.get("body") or ""),
             }
         )
@@ -1511,6 +1605,8 @@ class _GhFailure(TrackerError):
 def _gh(args: list[str]) -> str:
     """Run `gh` in the consuming repository and return its trimmed stdout. Writes nothing to stdout.
 
+    A `--body` over `ARGUMENT_BYTES`, which every caller puts last, goes to its stdin.
+
     The working directory is the repository the configuration resolved against, never this process's own:
     `_repo_args()` is empty whenever `tracker_config.repo` is unset — a documented-optional field — and an
     unqualified `gh` then resolves its target repository from wherever it runs, which for a `pixi run` launch
@@ -1525,7 +1621,11 @@ def _gh(args: list[str]) -> str:
             "so there is nowhere to run gh. This is a configuration fault, not a gh or credential one: "
             "check CLAUDE_PROJECT_DIR and the .shipyard/ layers it points at."
         )
+    given = None
     try:
+        # Not `errors="replace"`: text that stdin cannot take has to fail here, before `gh` runs.
+        if args[-2:-1] == ["--body"] and len(args[-1].encode()) > ARGUMENT_BYTES:
+            args, given = [*args[:-2], "--body-file", "-"], args[-1]
         # The timeout bounds a `gh` that never returns and with it the worker thread the verb offloaded;
         # DEVNULL because a child inherits the stdin carrying this server's JSON-RPC frames and would eat one.
         proc = subprocess.run(
@@ -1535,10 +1635,21 @@ def _gh(args: list[str]) -> str:
             check=False,
             timeout=TIMEOUT_SECONDS,
             cwd=root,
-            stdin=subprocess.DEVNULL,
+            stdin=subprocess.DEVNULL if given is None else None,
+            input=given,
         )
     except FileNotFoundError:
-        raise TrackerError("gh is not installed or not on PATH; install the GitHub CLI.") from None
+        raise _not_started("gh is not installed or not on PATH; install the GitHub CLI.") from None
+    except OSError as exc:
+        if exc.errno in NOT_STARTED:
+            raise _not_started(f"gh could not be started: {exc.strerror}.") from None
+        raise
+    except UnicodeDecodeError:  # a `ValueError` too, but one that only a `gh` that ran can cause
+        raise TrackerError(
+            f"gh {_shown(args)} ran, but what it printed is not UTF-8 text, so what it did is not known."
+        ) from None
+    except ValueError as exc:  # an argument that no process can take, such as one with a NUL character
+        raise _not_started(f"gh could not be started: {exc}.") from None
     except subprocess.TimeoutExpired:
         raise TrackerError(
             f"gh {_shown(args)} did not finish within {TIMEOUT_SECONDS}s and was killed; it may be "
@@ -1546,8 +1657,17 @@ def _gh(args: list[str]) -> str:
             "to see what it wants."
         ) from None
     if proc.returncode != 0:
-        raise _GhFailure(f"gh {_shown(args)} failed: {_safe(proc.stderr)}")
+        failure = _GhFailure(f"gh {_shown(args)} failed: {_safe(proc.stderr)}")
+        # Read from stderr alone: the message above also carries the caller's own `--body`.
+        failure.refused = args[:2] == ["issue", "comment"] and bool(NO_COMMENT_WRITTEN.match(proc.stderr.lstrip()))
+        raise failure
     return proc.stdout.strip()
+
+
+def _not_started(message: str) -> TrackerError:
+    failure = TrackerError(message)
+    failure.refused = True
+    return failure
 
 
 def _gh_data(args: list[str]) -> Any:

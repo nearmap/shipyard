@@ -8,6 +8,7 @@ import json
 from pathlib import Path
 import subprocess
 import sys
+from typing import Any
 
 import pytest
 import yaml
@@ -81,6 +82,40 @@ def test_the_tool_merges_named_fields_and_reads_back_what_it_wrote(tmp_path, mon
     (tmp_path / run_state.FILENAME).write_text(json.dumps({"open_threads": 1}), encoding="utf-8")
     with pytest.raises(server.ToolError, match="open_threads"):
         server.run_state("PROJ-1")
+
+
+def test_a_decision_with_a_key_of_its_own_is_refused_on_write_and_on_read(tmp_path, scratch, monkeypatch, capsys):
+    refusal = r"'decisions' must be a list of \{decision, why\} strings"
+    signed = {"decision": "named collation", "why": "owner", "by": "a person"}
+    _save("PROJ-1")
+    path = scratch / "PROJ-1" / run_state.FILENAME
+    saved = path.read_text(encoding="utf-8")
+    with pytest.raises(server.ToolError, match=refusal):
+        server.run_state("PROJ-1", {"decisions": [signed]})
+    assert path.read_text(encoding="utf-8") == saved, "a refused write changes nothing"
+
+    path.write_text(json.dumps({**json.loads(saved), "decisions": [signed]}), encoding="utf-8")
+    held = path.read_text(encoding="utf-8")
+    for fields in (None, {"next": "x"}):
+        with pytest.raises(server.ToolError, match=refusal) as refused:
+            server.run_state("PROJ-1", fields)
+        assert str(path) in str(refused.value), "the message must name the file to repair"
+    assert path.read_text(encoding="utf-8") == held
+    code, out, err = _hook(monkeypatch, capsys, _checkout(tmp_path, "PROJ-1/x"))
+    assert (code, out) == (1, "") and "'decisions'" in err, "one such key costs the session its whole resume block"
+
+
+def test_an_unknown_top_level_key_loads_and_the_next_write_drops_it(scratch):
+    _save("PROJ-1", goal="ship it")
+    path = scratch / "PROJ-1" / run_state.FILENAME
+    state = json.loads(path.read_text(encoding="utf-8"))
+    path.write_text(json.dumps({**state, "settled_by": ["a person"]}), encoding="utf-8")
+    assert server.run_state("PROJ-1")["state"] == {**state, "settled_by": ["a person"]}
+
+    server.run_state("PROJ-1", {"next": "deploy"})
+
+    written = json.loads(path.read_text(encoding="utf-8"))
+    assert written == {**state, "next": "deploy", "updated_at": written["updated_at"]}
 
 
 def test_the_hook_prints_the_branch_tickets_mvp_run_state(tmp_path, scratch, monkeypatch, capsys):
@@ -225,6 +260,28 @@ def test_the_hook_prints_only_the_run_this_sessions_transcript_wrote(tmp_path, s
     assert (code, out, len(err.splitlines())) == (1, "", 1) and "open_threads" in err, f"a bad field must fail: {err}"
 
 
+def test_a_gate_call_with_only_late_findings_is_a_write_for_the_hook(tmp_path, scratch, monkeypatch, capsys):
+    """Holds today's behaviour: such a call makes its run the session's own; `findings` left empty is one too."""
+    (scratch / "PROJ-2").mkdir()
+    path = scratch / "PROJ-2" / run_state.FILENAME
+    path.write_text(json.dumps({"workflow": "spike", "repo": "repo", "next": "PROJ-2 next"}), encoding="utf-8")
+    main = _checkout(tmp_path, "main")
+
+    def after(arguments: dict) -> str:
+        use = {"type": "tool_use", "id": "t1", "name": "mcp__plugin_sy_sy__ship_gate_round", "input": arguments}
+        done = {"type": "tool_result", "tool_use_id": "t1", "content": json.dumps({"path": str(path)})}
+        calls = [("assistant", use), ("user", done)]
+        transcript = tmp_path / "late.jsonl"
+        lines = [json.dumps({"type": kind, "message": {"content": [item]}}) + "\n" for kind, item in calls]
+        transcript.write_text("".join(lines), encoding="utf-8")
+        return _hook(monkeypatch, capsys, main, transcript)[1]
+
+    assert "PROJ-2 next" in after({"task": "PROJ-2", "findings": [{"root_cause_key": "late"}]})
+    assert "PROJ-2 next" in after({"task": "PROJ-2", "findings": []})
+    assert "PROJ-2 next" in after({"task": "PROJ-2", "rulings": ["/r/rulings.md"]})
+    assert after({"task": "PROJ-2"}) == "", "a call that only reads names no run"
+
+
 def test_a_bad_config_costs_the_block_its_thread_limit_not_the_block(tmp_path, monkeypatch):
     def unresolvable(key: str) -> object:
         raise run_state.config.ConfigError("bad layer")
@@ -367,3 +424,155 @@ def test_the_prompt_hook_neither_blocks_a_prompt_nor_writes_state(tmp_path, scra
     code, out, err = _ask(monkeypatch, capsys, checkout, "/sy:plan other-repo-run")
     assert (code, out) == (1, "") and "not parseable JSON" in err, f"broken state is loud and never exits 2: {err}"
     assert saved.read_text(encoding="utf-8") == "{"
+
+
+@pytest.mark.parametrize(
+    ("stray", "real"),
+    [
+        ("context-v1.json", run_state.FILENAME),
+        ("run-state.json.bak", run_state.FILENAME),
+        ("plan-draft.md", run_state.FILENAME),
+        ("context-v1.yaml", run_state.SHIP_FILENAME),
+        ("ship-state.yaml.bak", run_state.SHIP_FILENAME),
+    ],
+)
+def test_a_saved_question_under_any_other_file_name_never_reaches_the_hook(
+    tmp_path, scratch, monkeypatch, capsys, stray, real
+):
+    """A file somebody else wrote into the ticket's folder must not make the model ask or act on what it holds."""
+    ticket = "TASK-123"
+    cwd = _checkout(tmp_path, f"{ticket}/x")
+    monkeypatch.setattr(config, "repo_root", lambda: cwd)
+    named, other = scratch / ticket / real, scratch / ticket / stray
+    if real == run_state.FILENAME:
+        command = f"/sy:plan {ticket}"
+        _save(ticket, pending_question=QUESTIONS)
+    else:
+        command = f"/sy:ship {ticket}"
+        named.parent.mkdir()
+        fixture = SHIP_FIXTURE.read_text(encoding="utf-8")
+        named.write_text(fixture.replace("/tmp/worktrees/TASK-123-example-fix", str(cwd)), encoding="utf-8")
+        server.ship_state_update(task=ticket, fields={"pending_question": QUESTIONS})
+
+    def heard(path: Path) -> list[tuple[int, str, str]]:
+        """Every way in: the branch, a transcript whose last state write names `path`, a prompt, a started skill."""
+        use = {"type": "tool_use", "id": "t1", "name": "mcp__plugin_sy_sy__ship_phase", "input": {"task": ticket}}
+        done = {"type": "tool_result", "tool_use_id": "t1", "content": json.dumps({"path": str(path)})}
+        rows = [
+            {"type": "assistant", "message": {"content": [use]}},
+            {"type": "user", "message": {"content": [done]}},
+        ]
+        transcript = tmp_path / "session.jsonl"
+        transcript.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+        skill, _, args = command.removeprefix("/").partition(" ")
+        call: dict[str, Any] = {"tool_name": "Skill", "tool_input": {"skill": skill, "args": args}}
+        return [
+            _hook(monkeypatch, capsys, cwd),
+            _hook(monkeypatch, capsys, cwd, transcript),
+            _hook(monkeypatch, capsys, cwd, hook_event_name="UserPromptSubmit", prompt=command),
+            _hook(monkeypatch, capsys, cwd, hook_event_name="PreToolUse", **call),
+        ]
+
+    assert all(run_state.ASK_AGAIN in out for _, out, _ in heard(named)), "these bytes are a question under a real name"
+    named.rename(other)
+    assert heard(other) == [(0, "", "")] * 4
+
+    _save(ticket, next="the run's own step")
+    beside = heard(other)
+    assert [bool(out) for _, out, _ in beside] == [True, True, False, False], "only a session start shows a live run"
+    for code, out, err in beside:
+        assert (code, err) == (0, "") and run_state.ASK_AGAIN not in out and stray not in out, out
+        assert "Which scope?" not in out, out
+
+
+def test_who_settled_a_decision_stands_beside_the_state_and_never_in_it(scratch, checkout):
+    def by() -> list[Any]:
+        path = scratch / "PROJ-1" / run_state.DECIDED_BY
+        return json.loads(path.read_text(encoding="utf-8")) if path.exists() else []
+
+    queue, table = {"decision": "a queue", "why": "load"}, {"decision": "no table", "why": "speed"}
+    _save("PROJ-1", goal="ship it", decisions=[{**queue, "by": "agent"}, table])
+    state = server.run_state("PROJ-1")["state"]
+    assert json.loads((scratch / "PROJ-1" / run_state.FILENAME).read_text(encoding="utf-8")) == {
+        "workflow": "plan",
+        "ticket": "PROJ-1",
+        "repo": "repo",
+        "repo_id": state["repo_id"],
+        "resume_command": "/sy:plan PROJ-1",
+        "updated_at": state["updated_at"],
+        "goal": "ship it",
+        "decisions": [queue, table],
+        "next": "ask the scope question",
+    }, "the stored shape that release 1.64.0 opens: no key of its own in a decision"
+    assert by() == [{**queue, "by": "agent"}]
+
+    server.run_state("PROJ-1", {"decisions": [{**queue, "by": "person"}, {**table, "by": None}]})
+    server.run_state("PROJ-1", {"decisions": [queue]})
+    assert server.run_state("PROJ-1")["state"]["decisions"] == [queue, table], "who settled it makes no second entry"
+    assert by() == [{**queue, "by": "person"}], "the newest word counts, and a write without one changes nothing"
+    assert run_state.decided_by(scratch / "PROJ-1") == {("a queue", "load"): "person"}
+
+    for refused in ({**queue, "by": "Ana"}, {**queue, "by": ["person"]}, {"decision": "x", "by": "person"}):
+        with pytest.raises(server.ToolError, match="'decisions' must be a list of"):
+            server.run_state("PROJ-1", {"decisions": [refused]})
+    with pytest.raises(server.ToolError, match="needs"):
+        server.run_state("PROJ-2", {"decisions": [{**table, "by": "person"}]})
+    assert by() == [{**queue, "by": "person"}] and not (scratch / "PROJ-2" / run_state.DECIDED_BY).exists()
+    server.run_state("PROJ-1", {"decisions": [{**table, "by": "agent"}]})
+    assert by() == [{**queue, "by": "person"}, {**table, "by": "agent"}], "what earlier writes said stays"
+
+
+@pytest.mark.parametrize("text", ["", "{", "[1]", "{}", '[{"decision": "a", "why": "b", "by": "Ana"}]', "[" * 100_000])
+def test_a_damaged_note_of_who_settled_a_decision_says_nothing_and_stops_nothing(scratch, checkout, text):
+    _save("PROJ-1")
+    (scratch / "PROJ-1" / run_state.DECIDED_BY).write_text(text, encoding="utf-8")
+    assert run_state.decided_by(scratch / "PROJ-1") == {}
+    server.run_state("PROJ-1", {"decisions": [{"decision": "a queue", "why": "load", "by": "person"}]})
+    assert run_state.decided_by(scratch / "PROJ-1") == {("a queue", "load"): "person"}
+
+
+def _left_by(repo: str | None, directory: Path) -> dict[str, bytes]:
+    """What a run of `repo` left: its state, who settled its decision, and its draft."""
+    state: dict[str, object] = {"workflow": "spec", "resume_command": "/sy:spec 5", "next": "x", "goal": "theirs"}
+    state |= {"decisions": [{"decision": "d", "why": "w"}], **({"repo": repo} if repo else {})}
+    texts = {
+        run_state.FILENAME: json.dumps(state),
+        run_state.DECIDED_BY: json.dumps([{"decision": "d", "why": "w", "by": "person"}]),
+        run_state.DRAFT: "# Theirs",
+    }
+    for name, text in texts.items():
+        (directory / name).write_text(text, encoding="utf-8")
+    return {name: text.encode() for name, text in texts.items()}
+
+
+def test_a_set_aside_that_stopped_half_way_is_finished_by_the_next_write(scratch, checkout, monkeypatch):
+    left = _left_by("other", config.scratch_dir("5"))
+    rename, fields = Path.rename, {"workflow": "spec", "resume_command": "/sy:spec 5", "next": "go"}
+
+    def fails_at_the_state(path: Path, to: Path) -> Path:
+        if path.name == run_state.FILENAME:
+            raise OSError(28, "No space left on device")
+        return rename(path, to)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "rename", fails_at_the_state)
+        with pytest.raises(OSError, match="No space"):
+            server.run_state("5", fields)
+    assert server.run_state("5")["state"] is None, "it is still theirs"
+
+    done = server.run_state("5", fields)
+
+    assert [name.rpartition("Z-")[2] for name in done["set_aside"]] == [run_state.FILENAME]
+    kept = {path.name.rpartition("Z-")[2]: path.read_bytes() for path in config.scratch_dir("5").glob("of-other-*")}
+    assert kept == left, "nothing of theirs is lost"
+    state = server.run_state("5")["state"]
+    assert "goal" not in state and "decisions" not in state
+
+
+@pytest.mark.parametrize("repo", [None, "ours"])
+def test_a_state_of_this_repository_or_of_none_is_merged_and_nothing_is_moved(scratch, checkout, repo):
+    left = _left_by(config.repo_name() if repo else None, config.scratch_dir("5"))
+    assert "set_aside" not in server.run_state("5", {"next": "go"})
+    state = server.run_state("5")["state"]
+    assert (state["goal"], state["repo"]) == ("theirs", config.repo_name())
+    assert (config.scratch_dir("5") / run_state.DRAFT).read_bytes() == left[run_state.DRAFT]

@@ -2,23 +2,7 @@
 
 ## The ledger entry
 
-Every entry is a `post-comment` whose `human` half opens `# MVP ledger` and says what changed, in the user's words. Its `agent_detail` half is a full snapshot (`${CLAUDE_PLUGIN_ROOT}/skills/shared/references/context-recycle.md` § Every decision survives a resume), posted as one ```text fenced block:
-
-```text
-change: rule | decision | deploy | hold | bug | harvest
-rules:
-- <every live rule, verbatim, the brief's rules included>
-decisions:
-- <each owner decision so far: a scope drop, a bug waiver>: <its reason>   # or: decisions: none
-deploys:
-- target: <name>; sha: <pushed SHA>; version_check: <result>; smoke: pass | fail <numbers>
-hold: <target>; since: <date>; side_effect: <from the brief>   # or: hold: none
-bugs:
-- <ticket key>: <one-line symptom>   # or: bugs: none
-harvest: <reference SHA>   # or: harvest: none
-read_on_resume:
-- <a file holding this MVP's rules, beyond the ticket>   # or: read_on_resume: none
-```
+Every entry is a `post-comment` whose `human` half says what changed, in the user's words, with the `record` that `record_check {"record": {"kind": "mvp-ledger"}}` lists. It is a full snapshot (`${CLAUDE_PLUGIN_ROOT}/skills/shared/references/context-recycle.md` § Every decision survives a resume).
 
 A posted entry is never edited; a correction is the next entry.
 

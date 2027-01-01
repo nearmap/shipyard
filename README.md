@@ -49,6 +49,7 @@ Three disciplines shape the workflow: challenge the decision, independently insp
 | an analysis that ends in a report, a dashboard or a dataset, not a PR | `/sy:report <task or goal>` |
 | a finished ticket's leftover worktrees, branches, and background tasks | `/sy:shutdown [task]` |
 | stepping away for an hour or more, so the session can be cleared and resumed cheaply | `/sy:afk [all]` |
+| a run that a colleague should carry on, from its ticket | `/sy:afk share` |
 | learning how you work from your own session history and PR outcomes | `/sy:retro` |
 | a branch that needs its PR created or tidied | `/sy:pr` |
 | a failing or pending CI run to diagnose | `/sy:ci` |

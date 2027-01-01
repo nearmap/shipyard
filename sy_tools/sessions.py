@@ -17,7 +17,7 @@ from pathlib import Path
 import re
 from typing import Any, NoReturn
 
-from . import gate_stop, session_versions
+from . import gate_stop, session_versions, ship_events
 from .request_tokens import cache_tokens, context_tokens, own_usage
 from .usage import Usage, price_key, summarize
 
@@ -439,10 +439,12 @@ class _Scan:
             self.phase_returns.setdefault(str(tool_input.get("phase")).strip().upper(), Counter())[outcome] += 1
         elif name.endswith("ship_gate_round") and tool_input.get("entry"):
             self._put_round(_gate_entry(tool_input["entry"], text))
-        elif name.endswith("ship_gate_round") and tool_input.get("findings"):
+        elif name.endswith("ship_gate_round") and (tool_input.get("findings") or tool_input.get("rulings")):
             number = _result_field(text, "rounds_total")
             rounds = self.gate_entries.setdefault(self._path, {})
-            rounds.setdefault(number, {"round": number, "findings": []})["findings"] += _labels(tool_input["findings"])
+            added = _recorded(text, tool_input.get("findings"))
+            held = rounds.setdefault(number, {"round": number, "findings": [], **_answered(text)})
+            held["findings"] += _labels(added)
         elif name.endswith("ship_state_update") and (legacy := _legacy_round(tool_input)):
             self._put_round(legacy)
         if name != "Bash":
@@ -636,14 +638,31 @@ def _legacy_round(tool_input: dict[str, Any]) -> dict[str, Any] | None:
 
 
 def _gate_entry(entry: Any, result: str) -> dict[str, Any]:
-    """One recorded GATE round: the number the tool gave it, and each finding's grading labels."""
+    """One recorded GATE round: the number the tool gave it, and the grading labels of each finding it then held."""
     if isinstance(entry, str):
         try:
             entry = json.loads(entry)
         except json.JSONDecodeError:
             entry = {}
-    findings = entry.get("findings") if isinstance(entry, dict) else None
-    return {"round": _result_field(result, "rounds_total"), "findings": _labels(findings)}
+    sent = entry if isinstance(entry, dict) else {}
+    findings = _labels(_recorded(result, sent.get("findings")))
+    # Such an answer lists the whole round, late findings too.
+    whole = {"whole": True} if (answered := _answered(result)) else {}
+    return {"round": _result_field(result, "rounds_total"), "findings": findings, **answered, **whole}
+
+
+def _answered(result: str) -> dict[str, Any]:
+    """The state file and commit of a round whose answer says what was recorded, to tell one run's rounds from
+    another's."""
+    if not isinstance(_result_field(result, "recorded"), list):
+        return {}
+    return {"state": _result_field(result, "path"), "commit": _result_field(result, "reviewed_sha")}
+
+
+def _recorded(result: str, sent: Any) -> Any:
+    """The findings that the answer says were recorded, even when none; those `sent` when it does not say."""
+    recorded = _result_field(result, "recorded")
+    return recorded if isinstance(recorded, list) else sent
 
 
 def _result_field(result: str, key: str) -> Any:
@@ -654,8 +673,10 @@ def _result_field(result: str, key: str) -> Any:
 
 
 def _labels(findings: Any) -> list[dict[str, Any]]:
+    """Each finding's labels in the round log's words, whichever a caller sent."""
     keep = ("disposition", "impact", "source", "kind")
-    return [{k: f.get(k) for k in keep} for f in findings if isinstance(f, dict)] if isinstance(findings, list) else []
+    held = [ship_events.as_logged(f) for f in findings if isinstance(f, dict)] if isinstance(findings, list) else []
+    return [{k: f.get(k) for k in keep} for f in held]
 
 
 @dataclass(frozen=True)

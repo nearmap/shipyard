@@ -3,40 +3,44 @@ name: afk
 description: >-
   Get this session ready to be cleared before you step away for an hour or more: make its resume
   state durable, leave in-flight work running, and end with the one command that resumes it. With `all`,
-  ask every other local session to do the same. Main session only; never from a `/sy:ship` worker or
-  other subagent.
-argument-hint: "[all]"
+  ask every other local session to do the same; with `share`, post what this one knows on its ticket for a colleague.
+  Main session only, never a subagent.
+argument-hint: "[all | share [public]]"
 disable-model-invocation: true
 ---
 
-A skill cannot run `/clear`, so this one makes clearing safe and names the resume command. It applies `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/context-recycle.md` on demand.
+A skill cannot run `/clear`: this one makes it safe, per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/context-recycle.md`.
 
 $ARGUMENTS
 
 ## 1. Find what this session drives
 
-Name the workflow this session drives and its resume command, from its `## Recycle` section. With none, the resume is a fresh session.
+Name the workflow this session drives and, from its `## Recycle` section, its resume command: with none, a fresh session.
 
 ## 2. Leave in-flight work running
 
-Never stop or wait on this session's background agents and shells, and never ask about them: they keep working while the user is away. Name each one. Work still running on return needs no clear.
+Never stop, wait on or ask about this session's background agents and shells. Name each one.
 
-While the user is away, report a problem in Shipyard itself once with `report_problem`, then carry on.
+Report a problem in Shipyard itself once with `report_problem`, then carry on.
 
-Until the user's next message, before any turn ends or asks for input (`AskUserQuestion`, an approval, an Action needed block), first write the step 4 state, then end with the step 5 line.
+Until the user's next message, before any turn ends or asks for input (`AskUserQuestion`, an approval, an Action needed block), first write the step 4 state, then end with the step 6 line.
 
 ## 3. Start what needs no answer
 
-With a ship open, dispatch in the background whatever does not depend on the user, per `${CLAUDE_PLUGIN_ROOT}/skills/ship/SKILL.md` § Worker contract: a CI watch, review-thread triage.
+With a ship open, dispatch in the background whatever does not depend on the user, as its worker contract says: a CI watch, review-thread triage.
 
 ## 4. Make resume state durable
 
 Write the checkpoint its Recycle section names, only at or past its boundary; a pending question, saved in it instead of asked, is one. Post a tracker record only when a decision changed since the last one.
 
-## 5. Close
+## 5. `share`
+
+When the user typed it, call `share_context` once: typing it was the yes, so never ask, wait or retry. What it answers goes above the last line.
+
+## 6. Close
 
 With no state file to save it in, ask a pending question first. Then end with exactly one last line, the first that applies: "Not safe to `/clear` until <boundary>: <what would be lost>." when the workflow is short of its Recycle boundary; "Safe to `/clear`. Resume with `<command>`." when it is at or past that boundary (or drives no workflow) and nothing is in flight; or "Still working: <what>. When it stops or needs you, it saves its state and says it is safe to `/clear`." otherwise.
 
-## 6. `all`
+## 7. `all`
 
-Run steps 1 to 5 here. Then list the local sessions with `ListAgents` and send each a short `SendMessage`: run your own `/sy:afk` steps and end with your resume line. Quote the user's `/sy:afk all` and claim no approval beyond it (`${CLAUDE_PLUGIN_ROOT}/skills/shared/references/user-interaction.md` § Messages to other sessions). Report which sessions were messaged, before the last line. Each session still needs its own `/clear` once it says it is safe.
+Run steps 1 to 6 here. Then send each local session in `ListAgents` a short `SendMessage`: run your own `/sy:afk` steps but `share`, and end with your resume line. Quote the user's `/sy:afk all` and claim no approval beyond it (`${CLAUDE_PLUGIN_ROOT}/skills/shared/references/user-interaction.md` § Messages to other sessions). Above the last line, say which got it, and that each needs its own `/clear`.

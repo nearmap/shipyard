@@ -72,14 +72,14 @@ LEDGER_FIRST: dict[str, Any] = {
 }
 
 PLAN_HUMAN = "# Execution Plan v2\nSupersedes: v1\n\nTL;DR: smoke-test plan comment. Safe to delete."
-"""The human half of a plan comment, in the shape `skills/spec/SKILL.md` §7 writes one.
+"""The human half of a plan comment in the old form, which `post-comment` still takes without `record`.
 
-A v2 with `Supersedes:` on the line directly under the heading, no blank line between them, because that
-is what §7's template writes byte for byte and a plan the tracker never sees in its real shape is not the
-thing under test. What that buys is narrow enough to be worth stating rather than overclaiming: a
-`version` of 2 read back proves the heading's version number parses off this shape after a real store and
-read. It proves nothing about the human half's own round trip — `plan_file` materialises the agent-facing
-half alone, so no assertion on this path can reach the `Supersedes:` line at all."""
+A v2 with `Supersedes:` on the line directly under the heading, no blank line between them, because plans
+posted in that form are on real boards and `plan_file` must go on reading them. What that buys is narrow
+enough to be worth stating rather than overclaiming: a `version` of 2 read back proves the heading's
+version number parses off this shape after a real store and read. It proves nothing about the human
+half's own round trip — `plan_file` materialises the agent-facing half alone, so no assertion on this path
+can reach the `Supersedes:` line at all."""
 
 PLAN_AGENT_HALF = (
     "## For /sy:ship\n\n"
@@ -147,6 +147,11 @@ created, so it touches nothing of the operator's the way a live `scratch_dir`, `
 UNEXERCISED_TOOLS = frozenset(
     {
         "check_env",
+        "record_check",
+        "share_context",
+        "context_file",
+        "plan_data",
+        "trail",
         "get_config",
         "agent_model",
         "scratch_dir",
@@ -168,6 +173,7 @@ UNEXERCISED_TOOLS = frozenset(
         "run_state",
         "ticket_session",
         "review_bundle",
+        "rulings_file",
         "pr_comment",
         "retro_gather",
         "retro_facets",
@@ -184,10 +190,12 @@ UNEXERCISED_TOOLS = frozenset(
 
 Named rather than implied so the self-test can compare the two sets exactly: a tool the server gains
 and nobody smokes has to be an explicit decision, not an omission that passes. None is a contract verb
-and none reaches the tracker — a live call would mutate the server's own config, or the operator's real
-memory root, or read whatever session happens to be running, or write the repository's scratch
-directory, or post on a real pull request — so `sy_tools/tests/` covers them against fixtures
-(`test_config.py`, `test_usage.py`, `test_memory.py`, `test_retro.py`, `tests/pr/`) instead."""
+and none but `share_context` and `context_file`, which need a run's own state, `plan_data`, which needs an Epic
+with a plan saved from its file, and `trail`, which needs a ticket with records, reaches the tracker
+(`record_check` asks it nothing) — a live call would mutate the server's own config, or the operator's real memory
+root, or read whatever session happens to be running, or write the repository's scratch directory, or post on a real
+pull request — so `sy_tools/tests/` covers them against fixtures (`test_config.py`, `test_usage.py`, `test_memory.py`,
+`test_retro.py`, `test_rulings.py`, `tests/pr/`, `tests/tracker/`) instead."""
 
 SERVER_SOURCE = PLUGIN_ROOT / "sy_tools" / "server.py"
 TOOL_REGISTRATION = re.compile(r"""@tool\(["']([^"']+)["'], writes=""")

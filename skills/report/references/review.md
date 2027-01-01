@@ -58,4 +58,4 @@ When the first layer is published, say once that a full pass is cheaper in colle
 
 ## Ledger
 
-Post every `# Report ledger` entry with `report-ledger`, never `post-comment`. Post one at a phase change, a board change, a decision, a comment-mode change, a dataset landing, an artifact's first publish, or the final checks passing. Never edit a posted entry: a correction is the next one.
+Post every `# Report ledger` entry with `report-ledger`. Post one at a phase change, a board change, a decision, a comment-mode change, a dataset landing, an artifact's first publish, or the final checks passing. Never edit a posted entry: a correction is the next one.

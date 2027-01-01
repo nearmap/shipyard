@@ -55,7 +55,7 @@ First verify worktree HEAD equals `REVIEWED_SHA`; otherwise return `BLOCKED: rev
 
 ## Dispositions
 
-Only when the dispatch carries `DISPOSE_ROUND: <n>`: once the findings are final, disposition every one of them, `repo-review`-originated ones included, under `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/dispositions.md`, as round `<n>`. A disposition never drops, regrades or softens a finding: the list you return stays the one you would return without this section. Put the blocks after that list, persist them per § Return contract with `kind` `gate-dispositions`, and put the `DISPOSITIONS_FILE:` line after the last block. They may take 900 tokens more than the target below.
+Only when the dispatch carries `DISPOSE_ROUND: <n>`: once the findings are final, disposition every one of them, `repo-review`-originated ones included, under `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/dispositions.md`, as round `<n>`. A disposition never drops, regrades or softens a finding: the list you return stays the one you would return without this section. Save them per its § Block (`kind` `gate-dispositions` if you `Write` them), and put the blocks, then the `DISPOSITIONS_FILE:` line, after that list. They may take 900 tokens more than the target below.
 
 ## Return contract — target ≤1,200 tokens
 

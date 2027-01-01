@@ -620,6 +620,95 @@ def repo_name(start: Path | None = None) -> str:
     return _logical_repo(Path(start) if start is not None else repo_root()).name
 
 
+@dataclasses.dataclass(frozen=True)
+class Repository:
+    """What tells one repository from another on this machine. No single mark does, so each is kept by itself."""
+
+    name: str
+    """Its folder's name, which two repositories can share."""
+    address: str = ""
+    """A hash of its remote's address: two clones of one repository have the same. Empty when it has none."""
+    place: str = ""
+    """A hash of its shared git directory: every worktree has the same, and a second clone another."""
+
+
+def repository(start: Path | None = None) -> Repository:
+    """The repository of the checkout at `start`, by default the repo root's.
+
+    No address is kept or shown, as it can hold a login: only a hash of its host and path leaves this function.
+    Raises `ConfigError` when git cannot be run or hangs, as "no address" would then be a guess.
+    """
+    origin = Path(start) if start is not None else repo_root()
+    common = _git_common_dir(origin)
+    name = _logical_repo(origin, common).name
+    address = _plain_address(_remote_url(origin)) if common else None
+    return Repository(name, _short_hash(address) if address else "", _short_hash(_place(common or origin.resolve())))
+
+
+def _short_hash(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8", "surrogateescape")).hexdigest()[:16]
+
+
+def _place(directory: Path) -> str:
+    """The path of a git directory and when it was made, as another repository can take a folder that became free.
+
+    `git init` and `git clone` write `description` and nothing later changes it, so its time is that moment. A template
+    may lack the file: then the path stands alone.
+    """
+    try:
+        made = (directory / "description").stat().st_mtime_ns
+    except OSError:
+        made = None
+    return f"{directory}\n{made}"
+
+
+def _remote_url(start: Path) -> str:
+    """The address of the remote `origin`, else of the only remote; empty when there is neither."""
+    try:
+        proc = subprocess.run(
+            ["git", "-C", str(start), "remote", "-v"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+            errors="surrogateescape",
+            check=False,
+            stdin=subprocess.DEVNULL,
+            timeout=GIT_TIMEOUT_SECONDS,
+        )
+    except subprocess.TimeoutExpired:
+        raise _TransientConfigError(
+            f"git did not list the remotes of {start} within {GIT_TIMEOUT_SECONDS}s and was killed, so which "
+            "repository this is cannot be told. The next call tries again."
+        ) from None
+    urls: dict[str, str] = {}
+    for name, url in re.findall(r"^([^\t\n]+)\t(.*) \(fetch\)", proc.stdout, re.MULTILINE):
+        urls.setdefault(name, url)
+    return urls.get("origin") or (next(iter(urls.values())) if len(urls) == 1 else "")
+
+
+def _plain_address(url: str) -> str | None:
+    """`host/path` of `url` without scheme, login, SSH port, `.git` and case, so that its ssh and https forms are equal.
+
+    None for a relative path, which names another folder in each clone.
+    """
+    if spelled := re.fullmatch(r"([a-z][a-z0-9+.-]*)://(?:[^/]*@)?([^/@]*)/+(.+)", url, re.IGNORECASE | re.DOTALL):
+        ports = {"https": "443", "http": "80"}.get(spelled[1].lower(), r"\d+")
+        host, path = re.sub(rf":(?:{ports})?$", "", spelled[2]), spelled[3]
+    elif short := re.fullmatch(r"(?:[^/:]*@)?([^/:@]+):(?!/?/)(.+)", url, re.DOTALL):
+        host, path = short[1], short[2]
+    elif Path(url).is_absolute():
+        host, path = "", url
+    else:
+        return None
+    path = re.sub(r"(?:/|\.git)+$", "", path.strip("/"), flags=re.IGNORECASE)
+    return f"{host}/{path}".lower() if path else None
+
+
+def main_checkout() -> Path:
+    """The main checkout of the repository the configuration resolved against, also from a linked worktree of it."""
+    return _logical_repo(resolved_root())
+
+
 def repo_scratch_dir(start: Path | None = None) -> Path:
     """This repository's own scratch directory, resolved identically from any worktree of it.
 
@@ -706,15 +795,17 @@ def _all_worktrees(common: Path, logical: Path) -> list[Path]:
     return worktrees
 
 
-def _logical_repo(start: Path) -> Path:
+def _logical_repo(start: Path, common: Path | None = None) -> Path:
     """The directory holding the checkout's shared `.git`, or `start` itself when there is no checkout.
+
+    `common` is that directory when the caller has it already.
 
     A linked worktree resolves to its main checkout, which is what every per-repository derived default
     means: keyed on the worktree instead, `worktree.root` nests a second worktrees directory inside the
     first (`<repo>-worktrees/AM-1/../AM-1-worktrees`), which is where `/sy:ship` would put a slice
     worktree created from inside a build worktree.
     """
-    common = _git_common_dir(start)
+    common = common or _git_common_dir(start)
     if common is None:
         # `repo_root()`'s cwd path legitimately resolves a directory in no checkout, and resolution must
         # still produce a value there.

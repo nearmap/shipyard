@@ -16,6 +16,7 @@ import json
 import os
 from pathlib import Path
 import re
+import subprocess
 import time
 from typing import Any
 
@@ -26,6 +27,7 @@ import yaml
 
 from sy_tools import SERVER_NAME, server
 from sy_tools.ship_metrics import SCHEMA_ID
+from sy_tools.tests.test_records import BAIL
 
 TOOL_NAMES = {
     "accounts",
@@ -38,6 +40,7 @@ TOOL_NAMES = {
     "attachment-download",
     "attachment-update",
     "check_env",
+    "context_file",
     "create-issue",
     "find-issues",
     "get-issue",
@@ -49,11 +52,13 @@ TOOL_NAMES = {
     "memory_remove",
     "report_problem",
     "memory_search",
+    "plan_data",
     "plan_file",
     "post-comment",
     "post-log",
     "pr_comment",
     "preflight",
+    "record_check",
     "report-ledger",
     "retro_analyze",
     "retro_collate",
@@ -65,13 +70,16 @@ TOOL_NAMES = {
     "retro_record",
     "retro_report",
     "review_bundle",
+    "rulings_file",
     "run_state",
     "ticket_session",
     "scratch_dir",
     "set-status",
+    "share_context",
     "ship_gate_round",
     "ship_phase",
     "ship_state_update",
+    "trail",
     "type-convert",
     "update-issue",
     "usage_summarize",
@@ -190,6 +198,20 @@ class _Recorder:
         """
         self.calls.append(("get_issue", (issue,), kwargs))
         return self.issue if self.issue is not None else {"verb": "get_issue"}
+
+    async def read_comments(self, issue: str) -> dict:
+        """The wired issue's own thread, in the shape both adapters answer. Without one it fails."""
+        self.calls.append(("read_comments", (issue,), {}))
+        assert self.issue is not None, "this test reads a comment thread, so give the recorder an issue"
+        return {
+            "issue": self.issue.get("ref") or self.issue["id"],
+            "comments": [{"url": "", "edited": None, **comment} for comment in self.issue["comments"]],
+            "comments_truncated": self.issue.get("comments_truncated", False),
+        }
+
+    def as_read(self, body: str) -> str:
+        """The body itself, as on a tracker that keeps Markdown; not `async`, which `__getattr__` would give."""
+        return body
 
     def __getattr__(self, verb: str):
         async def record(*args: Any, **kwargs: Any) -> dict:
@@ -564,6 +586,86 @@ def test_the_size_refusal_names_shortening_before_splitting():
     assert message.index("horten") < message.index("plit"), f"splitting is offered before shortening: {message}"
 
 
+RECORD = {"kind": "bail", "fields": {**BAIL, "id": "PROJ-1-v3-GATE-r2"}}
+"""A `record` argument that every check accepts."""
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("overflow", [1, 0], ids=["one over the limit", "exactly at the limit"])
+async def test_a_record_over_the_adapters_limit_is_refused_and_one_at_it_still_writes(
+    monkeypatch, scratch_root, overflow
+):
+    """Measured on the finished comment, whose length `record_check` gives."""
+    recorder = _Recorder(_thread())
+
+    async def post_comment(issue: str, body: str) -> dict:
+        recorder.calls.append(("post_comment", (issue, body), {}))
+        return {"id": issue, "comment_id": "1", "url": ""}
+
+    monkeypatch.setattr(recorder, "post_comment", post_comment, raising=False)
+    monkeypatch.setattr(server.tracker, "adapter", lambda: recorder)
+    monkeypatch.setattr(server.record_save, "_git_user", lambda: "Ana")
+    arguments = {"record": RECORD, "issue": "PROJ-1", "human": "TL;DR: sized."}
+    async with mcp.Client(server.mcp) as client:
+        length = _payload(await client.call_tool("record_check", arguments))["length"]
+        assert recorder.calls == [], "a check asked the tracker"
+        recorder.body_limit = length - overflow
+        checked = _payload(await client.call_tool("record_check", arguments))
+        result = await client.call_tool("post-comment", {**arguments, "agent_detail": ""})
+    posts = [args for verb, args, _ in recorder.calls if verb == "post_comment"]
+    assert checked["valid"] is (overflow == 0) and result.is_error is (overflow == 1), _text(result)
+    if overflow:
+        assert posts == [] and f"{length} characters and the limit is {length - 1}" in _text(result)
+        assert _text(result).endswith("Shorten `human`, `agent_detail` or a field."), _text(result)
+    else:
+        ((issue, body),) = posts
+        assert (issue, len(body)) == ("PROJ-1", length)
+        assert [verb for verb, _, _ in recorder.calls] == ["read_comments", "post_comment", "read_comments"]
+
+
+@pytest.mark.anyio
+async def test_a_record_that_carries_a_broken_machine_log_is_refused(monkeypatch, scratch_root):
+    recorder = _Recorder(_thread())
+    monkeypatch.setattr(server.tracker, "adapter", lambda: recorder)
+    log = '```json\n{"schema": "shipyard.ship_metrics.v1"}\n```'
+    with pytest.raises(server.ToolError, match=re.escape(SCHEMA_ID)):
+        await server.post_comment("PROJ-1", "Why.", log, RECORD)
+    assert [verb for verb, _, _ in recorder.calls] == ["read_comments"], recorder.calls
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("kind", ["spec", "bail"])
+async def test_record_check_with_a_kind_alone_gives_every_field_of_its_form(kind):
+    form = (await server.record_check({"kind": kind}))["form"]
+    names = {"spec": ["plan_base_sha", "checks", "profile", "approach"], "bail": ["id", "head_sha", "owner_options"]}
+    assert all(f"- `{name}` (" in form for name in names[kind]), form
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("record", [{}, {"kind": "roadmap"}, {"kind": ["spec"]}])
+async def test_record_check_names_the_kinds_for_one_it_does_not_know(record):
+    with pytest.raises(server.ToolError, match=r"spec.*bail"):
+        await server.record_check(record)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("human", "kind"),
+    [
+        ("# Execution Plan v5\n\nWhy.", "spec"),
+        ("# Bail to spec — PROJ-1-v3-GATE-r2\n\nWhy.", "bail"),
+        ("# Research\n", None),
+    ],
+)
+async def test_a_plan_or_a_bail_posted_without_a_record_says_what_that_costs(monkeypatch, human, kind):
+    recorder = _Recorder()
+    monkeypatch.setattr(server.tracker, "adapter", lambda: recorder)
+    result = await server.post_comment("PROJ-1", human, "detail")
+    assert len(recorder.calls) == 1, "it is posted all the same"
+    warnings = result.get("warnings", [])
+    assert len(warnings) == (1 if kind else 0) and all(f"old form of a {kind}" in said for said in warnings), result
+
+
 @pytest.mark.anyio
 async def test_get_issue_refuses_with_newer_without_a_heading(monkeypatch):
     recorder = _Recorder()
@@ -591,7 +693,7 @@ async def test_an_oversized_plan_comment_is_refused_with_no_offer_to_split_it(mo
     Driven through `post-comment` rather than the helper, because the convention that a plan comment is
     one comment lives in the caller: a correct message the writer never asks for is no guard at all.
 
-    A heading carrying a level or a suffix the template does not write is still a plan for this purpose:
+    A heading carrying a level or a suffix that code does not write is still a plan for this purpose:
     misclassifying one hands back the generic remedy, which offers the split whose whole cost this
     refusal exists to state.
     """
@@ -1979,7 +2081,7 @@ PLAN_AGENT = (
     "Edit sy_tools/server.py and see [the contract](https://example.invalid/a_b) "
     "before touching _AGENT_DETAIL_TAG.\n"
 )
-"""The two halves as `/sy:spec` posts them. Kept here so the read-back literals below have a source."""
+"""The two halves of a plan in the old form. Kept here so the read-back literals below have a source."""
 
 PLAN_HUMAN_READ_BACK = "# Execution Plan v3\n\nStatus: ACTIVE Supersedes: v2\n\nTL;DR: ship the plan-file tool."
 PLAN_AGENT_READ_BACK = (
@@ -1993,6 +2095,121 @@ SUPERSEDED_READ_BACK = "# Execution Plan v2\n\nStatus: SUPERSEDED Superseded by:
 """An older plan comment as the tracker gives it back, carrying the status lines the convention used to
 write. Nothing reads them any more — the highest version on the issue is the plan — but comments posted
 under the old convention are still on the tracker, so the read path has to keep resolving over them."""
+
+
+SHIP_PLAN_HUMAN = (
+    "# Execution Plan v4\nSupersedes: v3\nApproach: spec\n\n**For your sign-off**\n\nOne reader, one file."
+)
+SHIP_PLAN_AGENT = """\
+**For `/sy:ship`**
+
+1. In `demo/reader.py`, `read_pin` returns the record's version:
+
+```python
+def read_pin(record: dict) -> int:
+
+    # two_words, *stars* and [a](b) stay as written
+    return record["version"]
+```
+
+2. Add a test beside `test_read_pin` in `demo/test_reader.py`.
+
+- design invariants: a posted comment is never edited;
+- standards exceptions: DEMO-007 on `read_pin`, one long function; its second exception covers a single parse
+- docs requiring updates: `docs/plan_file.md`
+- visual-debug obligations: none
+- pre-gate checkpoint: draft PR
+- reviewer orientation: This changes how a record is read, not what it holds.
+- reference: `demo_mvp@0f1e2d3c`
+- plan base: `PLAN_BASE_SHA` d2a7c4e9
+- resolves bail: PROJ-12-v3-GATE-r2
+- carried fixes: F2, F5
+
+`/sy:ship PROJ-12`
+
+START cheap / BUILD standard / GATE standard / effort high"""
+"""The two halves of a plan revised after a bail, in the old form, with every labelled field."""
+
+BAIL_ID = "PROJ-12-v3-GATE-r2"
+BAIL_HUMAN = f"# Bail to spec — {BAIL_ID}\n\nThe plan names a field no reader has. The revision must name one."
+BAIL_AGENT = """\
+```yaml
+bail:
+  id: PROJ-12-v3-GATE-r2
+  kind: plan-contract
+  phase: GATE
+  plan_version: 3
+  reason: "Step 2 reads `pin_id`: no record carries it"
+  invalidates: [step 2, "AC-1: the *pin* moves"]
+  findings: [F2 wrong_field_name]
+  owner_options: []
+  anchors: ["demo/reader.py:12", "[the caller](demo/main.py)"]
+  pending_fixes: /tmp/scratch/PROJ-12/gate_r2_dispositions.json
+  verdict: /tmp/scratch/PROJ-12/gate_r2_verdict.md
+  branch: demo/read_pin
+  pr: 41
+  head_sha: d2a7c4e90b1f4d6e8a3c5b7d9e0f1a2b3c4d5e6f
+```"""
+BAIL_RECORD = {
+    "id": "PROJ-12-v3-GATE-r2",
+    "kind": "plan-contract",
+    "phase": "GATE",
+    "plan_version": 3,
+    "reason": "Step 2 reads `pin_id`: no record carries it",
+    "invalidates": ["step 2", "AC-1: the *pin* moves"],
+    "findings": ["F2 wrong_field_name"],
+    "owner_options": [],
+    "anchors": ["demo/reader.py:12", "[the caller](demo/main.py)"],
+    "pending_fixes": "/tmp/scratch/PROJ-12/gate_r2_dispositions.json",
+    "verdict": "/tmp/scratch/PROJ-12/gate_r2_verdict.md",
+    "branch": "demo/read_pin",
+    "pr": 41,
+    "head_sha": "d2a7c4e90b1f4d6e8a3c5b7d9e0f1a2b3c4d5e6f",
+}
+"""A bail comment in the form of `skills/ship/references/bail-reentry.md`, and the values its YAML holds."""
+
+
+def written_half(path: str) -> str:
+    """A plan file's text below the two-line header `plan_file` writes."""
+    header, _, half = Path(path).read_text(encoding="utf-8").partition("\n\n")
+    assert len(header.splitlines()) == 2, f"the plan file does not open with its two-line header: {header!r}"
+    return half
+
+
+def resolves_bail_lines(path: str) -> list[str]:
+    """What the grep documented in `skills/ship/references/bail-reentry.md` prints for a plan file."""
+    command = ["grep", "-i", "-m1", "-A2", "resolves bail", path]
+    return subprocess.run(command, capture_output=True, text=True, check=True).stdout.splitlines()
+
+
+def bail_record(body: str) -> dict:
+    """The record in a bail comment's fenced YAML block, from the comment as it was read back."""
+    assert body.startswith(f"# Bail to spec — {BAIL_ID}\n"), f"the bail heading did not survive: {body!r}"
+    block = re.search(r"^```yaml\n(.*?)\n```$", body, re.DOTALL | re.MULTILINE)
+    assert block is not None, f"no fenced YAML block came back: {body!r}"
+    return yaml.safe_load(block.group(1))["bail"]
+
+
+async def check_two_uploads_of_one_filename(issue: str, ids: tuple[str, str], folder: Path) -> None:
+    """Attach one filename twice through the tools: its name is refused, and each of `ids` gives its own upload back."""
+    log, got = folder / "log.txt", folder / "got.txt"
+    async with mcp.Client(server.mcp) as client:
+        for text in ("the first upload", "the second upload"):
+            log.write_text(text, encoding="utf-8")
+            result = await client.call_tool("attach-artifact", {"issue": issue, "path": str(log)})
+            assert result.is_error is False, _text(result)
+
+        wanted = {"issue": issue, "output_path": str(got)}
+        refused = await client.call_tool("attachment-download", {**wanted, "filename_or_id": log.name})
+        assert refused.is_error is True and "expected exactly one" in _text(refused), _text(refused)
+        assert all(each in _text(refused) for each in ids), f"the refusal must name both ids: {_text(refused)}"
+        assert not got.exists(), "a refused download writes no file"
+
+        for each, text in zip(ids, ("the first upload", "the second upload"), strict=True):
+            result = await client.call_tool("attachment-download", {**wanted, "filename_or_id": each})
+            assert result.is_error is False, _text(result)
+            assert (_payload(result)["id"], _payload(result)["filename"]) == (each, log.name), _text(result)
+            assert got.read_text(encoding="utf-8") == text
 
 
 def _comment_body(human: str, agent: str, *, boundary: str | None = None) -> str:
@@ -2015,6 +2232,11 @@ def _plan_at(version: int, *, status: str = "ACTIVE") -> str:
     selector that consulted the field again would be caught rather than agreed with.
     """
     return _comment_body(f"# Execution Plan v{version}\n\nStatus: {status}\n\nTL;DR: a plan.", PLAN_AGENT_READ_BACK)
+
+
+def _decorated(version: int) -> str:
+    """A whole plan comment whose heading carries text after the version number."""
+    return _plan_at(version).replace(f"v{version}\n", f"v{version} — revised\n", 1)
 
 
 def _continuation(version: int, *, status: str = "ACTIVE", lead: str = "") -> str:
@@ -2109,6 +2331,7 @@ READY_TO_SPEC_WARNING = (
         ({"status": "backlog", "status_also": ["ready-to-spec", "ready"]}, None),
         ({"status": "ready-to-spec", "status_also": ["in-progress"]}, None),
         ({"status": "ready"}, None),
+        ({"status": "in-progress"}, None),
         ({"status": "in-progress", "status_also": ["in-review"]}, None),
         ({"status": "in-review"}, None),
         ({"status": "done"}, None),
@@ -2123,6 +2346,7 @@ READY_TO_SPEC_WARNING = (
         "a column shared with ready",
         "a column shared with a later status",
         "ready",
+        "in-progress alone",
         "in-progress",
         "in-review",
         "done",
@@ -2191,10 +2415,18 @@ def test_the_legacy_separator_returns_a_nested_shaped_half_whole():
     [
         ((QUOTING_PROSE,), False, "carries no execution plan comment"),
         ((), True, "comments_truncated is true"),
+        # Today's form, not a wish: text after the version number makes the plan no plan at all.
+        ((_decorated(4),), False, "carries no execution plan comment"),
         ((_plan_comment(), _plan_comment()), False, "2 execution plan comments at v3, the highest"),
         ((_plan_comment(), _plan_comment()), False, "c1, c2"),
     ],
-    ids=["no plan comment", "no plan comment past the page", "a tie at the highest version", "the tie names both"],
+    ids=[
+        "no plan comment",
+        "no plan comment past the page",
+        "only a decorated heading",
+        "a tie at the highest version",
+        "the tie names both",
+    ],
 )
 async def test_plan_file_refuses_only_an_absent_plan_and_a_tie_at_the_highest_version(
     monkeypatch, scratch_root, bodies, truncated, expected
@@ -2248,26 +2480,116 @@ async def test_plan_file_reports_a_pin_that_a_revised_plan_moves(monkeypatch, sc
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize(("newest_first", "comment_id"), [(False, "c2"), (True, "c1")], ids=["oldest", "newest"])
 async def test_plan_file_selects_the_highest_version_even_when_its_status_line_says_superseded(
-    monkeypatch, scratch_root
+    monkeypatch, scratch_root, newest_first, comment_id
 ):
     """A posted comment is never edited, so a `Status:` line is history and reading one picks the wrong plan.
 
     Both directions in one thread: v1 still carries the historical `ACTIVE` and must not win, v2 carries
     `SUPERSEDED` and must, because it is the later version. A selector that consulted the field would
     return v1 here — which is exactly the failure the old convention hid, since nothing ever went back to
-    edit v1's line when v2 was posted.
+    edit v1's line when v2 was posted. Both page orders, since adapters differ: the place on the page
+    must not choose the plan either.
     """
-    monkeypatch.setattr(
-        server.tracker, "adapter", lambda: _Recorder(_thread(_plan_at(1), _plan_at(2, status="SUPERSEDED")))
-    )
+    bodies = [_plan_at(1), _plan_at(2, status="SUPERSEDED")]
+    thread = _thread(*(reversed(bodies) if newest_first else bodies))
+    monkeypatch.setattr(server.tracker, "adapter", lambda: _Recorder(thread))
     async with mcp.Client(server.mcp) as client:
         result = await client.call_tool("plan_file", {"issue": "PROJ-1"})
     assert result.is_error is False, _text(result)
     payload = _payload(result)
-    assert (payload["comment_id"], payload["version"]) == ("c2", 2), (
-        f"a stale status line was consulted instead of the version: {payload}"
+    assert (payload["comment_id"], payload["version"]) == (comment_id, 2), (
+        f"a stale status line or the page order was consulted instead of the version: {payload}"
     )
+
+
+@pytest.mark.anyio
+async def test_plan_file_returns_a_plan_found_on_a_cut_page_and_says_the_page_was_cut(monkeypatch, scratch_root):
+    recorder = _Recorder(_thread(_plan_comment(), truncated=True))
+    monkeypatch.setattr(server.tracker, "adapter", lambda: recorder)
+    async with mcp.Client(server.mcp) as client:
+        result = await client.call_tool("plan_file", {"issue": "PROJ-1"})
+    assert result.is_error is False, _text(result)
+    payload = _payload(result)
+    assert (payload["comment_id"], payload["version"]) == ("c1", 3), payload
+    assert payload["comments_truncated"] is True, payload
+    assert written_half(payload["path"]) == PLAN_AGENT_READ_BACK + "\n", payload
+
+
+FENCED_BLOCK = """\
+```yaml
+steps:
+  - name: read_pin
+
+
+  - quote: "<b>*as written*</b> \\_ [a](b)"
+```"""
+"""A fence holding what a clean-up pass would touch: blank lines, indents, escapes and Markdown."""
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "half", [f"Before.\n\n{FENCED_BLOCK}\n\nAfter.", f"Before.\n\n{FENCED_BLOCK}"], ids=["in the middle", "last"]
+)
+async def test_plan_file_writes_a_fenced_block_in_the_half_unchanged(monkeypatch, scratch_root, half):
+    recorder = _Recorder(_thread(_comment_body(PLAN_HUMAN_READ_BACK, half)))
+    monkeypatch.setattr(server.tracker, "adapter", lambda: recorder)
+    async with mcp.Client(server.mcp) as client:
+        result = await client.call_tool("plan_file", {"issue": "PROJ-1"})
+    assert result.is_error is False, _text(result)
+    assert written_half(_payload(result)["path"]) == half + "\n"
+
+
+@pytest.mark.anyio
+async def test_plan_file_reads_a_plan_whose_line_ends_a_browser_changed(monkeypatch, scratch_root):
+    """An edit in a browser stores CR LF. The section must still close as strictly as before."""
+    crlf = _plan_comment().replace("\n", "\r\n")
+    monkeypatch.setattr(server.tracker, "adapter", lambda: _Recorder(_thread(crlf)))
+    assert written_half((await server.plan_file("PROJ-1"))["path"]) == PLAN_AGENT_READ_BACK + "\n"
+
+    monkeypatch.setattr(server.tracker, "adapter", lambda: _Recorder(_thread(crlf.removesuffix("\r\n"))))
+    with pytest.raises(server.ToolError, match="not the outer close"):
+        await server.plan_file("PROJ-1")
+
+
+@pytest.mark.anyio
+async def test_plan_file_reads_the_whole_thread_only_when_a_cut_page_holds_no_plan(monkeypatch, scratch_root):
+    recorder = _Recorder(_thread("a note", truncated=True))
+
+    async def read_comments(issue: str) -> dict:
+        recorder.calls.append(("read_comments", (issue,), {}))
+        return {"issue": "PROJ-1", "comments": _thread(_plan_comment())["comments"], "comments_truncated": False}
+
+    monkeypatch.setattr(recorder, "read_comments", read_comments)
+    monkeypatch.setattr(server.tracker, "adapter", lambda: recorder)
+    read = await server.plan_file("PROJ-1")
+    assert (read["comment_id"], read["comments_truncated"]) == ("c1", False), read
+    assert [verb for verb, _, _ in recorder.calls] == ["get_issue", "read_comments"]
+
+
+@pytest.mark.anyio
+async def test_plan_file_refuses_one_comment_listed_twice_as_a_tie(monkeypatch, scratch_root):
+    """Today's form, not a wish: a page that repeats one comment id reads as two plans."""
+    thread = _thread(_plan_comment())
+    thread["comments"] *= 2
+    monkeypatch.setattr(server.tracker, "adapter", lambda: _Recorder(thread))
+    async with mcp.Client(server.mcp) as client:
+        result = await client.call_tool("plan_file", {"issue": "PROJ-1"})
+    assert result.is_error is True, result.content
+    assert "2 execution plan comments at v3" in _text(result) and "c1, c1" in _text(result), _text(result)
+    assert not list(scratch_root.rglob("plan-v*.md")), "a refusal must not leave a plan file behind"
+
+
+@pytest.mark.anyio
+async def test_plan_file_refuses_a_plan_that_lost_its_last_newline(monkeypatch, scratch_root):
+    """Today's form, not a wish: the section is whole, and only the newline after its close is gone."""
+    monkeypatch.setattr(server.tracker, "adapter", lambda: _Recorder(_thread(_plan_comment().removesuffix("\n"))))
+    async with mcp.Client(server.mcp) as client:
+        result = await client.call_tool("plan_file", {"issue": "PROJ-1"})
+    assert result.is_error is True, result.content
+    assert "`</details>` that is not the outer close" in _text(result), _text(result)
+    assert not list(scratch_root.rglob("plan-v*.md")), "a refusal must not leave a plan file behind"
 
 
 @pytest.mark.anyio
@@ -2293,6 +2615,9 @@ CONTINUATION_CASES = [
     ((_plan_at(1), _plan_at(2, status="SUPERSEDED").replace("v2\n", "v2  \n", 1)), None, 2, None),
     ((_plan_at(1), _plan_at(2, status="SUPERSEDED").replace("v2\n", "v2\r\n", 1)), None, 2, None),
     ((_plan_at(1), _continuation(10)), "c2", None, 11),
+    # Today's form, not a wish: a whole plan under a decorated heading reads as a stranded stub.
+    ((_plan_at(4), _decorated(4)), "c2", None, 5),
+    ((_plan_at(3), _decorated(4)), "c2", None, 5),
 ]
 """Each thread the detector sees, the comment id it must refuse on, the version it must write, and the
 version its refusal must name as the remedy."""
@@ -2311,6 +2636,8 @@ version its refusal must name as the remedy."""
         "a strict heading with trailing spaces",
         "a strict heading with a carriage return",
         "a continuation ahead of the selected plan's version",
+        "a decorated heading beside its strict version",
+        "a decorated heading beside an older plan",
     ],
 )
 async def test_plan_file_refuses_a_continuation_stranded_at_or_above_the_selected_plans_version(
@@ -2338,6 +2665,7 @@ async def test_plan_file_refuses_a_continuation_stranded_at_or_above_the_selecte
         result = await client.call_tool("plan_file", {"issue": "PROJ-1"})
     if flagged is not None:
         assert result.is_error is True, f"a plan split across two comments was materialised: {result.content}"
+        assert "stranded Execution Plan" in _text(result), f"refused, but not as a stranded stub: {_text(result)}"
         assert flagged in _text(result), f"the refusal must name the stranded comment: {_text(result)}"
         assert f"as v{next_version}" in _text(result), (
             f"the refusal must send the caller to v{next_version}, past the stranded stub: {_text(result)}"

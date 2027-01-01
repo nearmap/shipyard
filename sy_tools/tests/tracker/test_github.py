@@ -14,8 +14,21 @@ import threading
 
 import pytest
 
-from sy_tools import server
+from sy_tools import report_ledger, server
+from sy_tools.tests.test_records import BAIL, _body, _record
 from sy_tools.tests.test_report_ledger import FIRST
+from sy_tools.tests.test_server import (
+    BAIL_AGENT,
+    BAIL_HUMAN,
+    BAIL_ID,
+    BAIL_RECORD,
+    SHIP_PLAN_AGENT,
+    SHIP_PLAN_HUMAN,
+    bail_record,
+    check_two_uploads_of_one_filename,
+    resolves_bail_lines,
+    written_half,
+)
 from sy_tools.tracker import TIMEOUT_SECONDS, TrackerError
 from sy_tools.tracker.github import adapter
 
@@ -56,6 +69,12 @@ REPO_VIEW_ARGS = ["--json", "nameWithOwner", "-q", ".nameWithOwner"]
 def anyio_backend() -> str:
     """The single event loop implementation these tests run on; required by anyio's plugin."""
     return "asyncio"
+
+
+@pytest.fixture(autouse=True)
+def _no_account_kept_from_another_test() -> None:
+    """Forget who this account is, which the adapter keeps for the life of the process."""
+    adapter._own_login.cache_clear()
 
 
 _NO_LINKS = {"relatesTo": {"totalCount": 0, "nodes": []}, "duplicateOf": None}
@@ -266,8 +285,15 @@ def _issue_view() -> dict:
         "subIssues": {"nodes": [{"number": 9, "url": CHILD_URL}], "totalCount": 1},
         "blockedBy": {"nodes": [{"number": 4, "url": BLOCKER_URL}], "totalCount": 1},
         "comments": [
-            {"id": "IC_1", "author": {"login": "octocat"}, "createdAt": "2026-07-31T00:00:00Z", "body": "a note"}
+            {
+                "id": "IC_1",
+                "url": COMMENT_URL,
+                "author": {"login": "octocat"},
+                "createdAt": "2026-07-31T00:00:00Z",
+                "body": "a note",
+            }
         ],
+        "assignees": [],
     }
 
 
@@ -845,8 +871,16 @@ async def test_get_issue_reports_board_values_relations_labels_and_comments(monk
     assert issue["labels"] == ["shipyard", "bug"], issue["labels"]
     assert issue["links"] == {}, "an issue with no relatesTo and no duplicateOf reports no links"
     assert issue["comments"] == [
-        {"id": "IC_1", "author": "octocat", "created": "2026-07-31T00:00:00Z", "body": "a note"}
+        {
+            "id": "IC_1",
+            "url": COMMENT_URL,
+            "author": "octocat",
+            "created": "2026-07-31T00:00:00Z",
+            "edited": None,
+            "body": "a note",
+        }
     ], issue["comments"]
+    assert (issue["id"], issue["ref"]) == (ISSUE_URL, ISSUE_URL), "the number asked for is not the reference"
     assert issue["body"].startswith("## Context"), "this tracker is native Markdown; nothing may convert the body"
 
 
@@ -908,21 +942,94 @@ async def test_get_issue_with_a_heading_returns_only_the_newest_comment_under_it
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("edited", "says"),
+    [(False, ""), (True, ". edited after it was saved, so its data does not count: read its text")],
+    ids=["as posted", "edited in a browser"],
+)
+async def test_get_issue_says_of_a_saved_record_whether_its_data_counts(monkeypatch, board, edited, says):
+    view = _issue_view()
+    body = _body(_record(BAIL, on=view["url"]))
+    view["comments"] = [
+        {
+            "id": "IC_1",
+            "author": {"login": "octocat"},
+            "createdAt": "2026-01-02T03:04:05Z",
+            "includesCreatedEdit": edited,
+            "body": body.replace("\n", "\r\n") if edited else body,
+        }
+    ]
+    _install(monkeypatch, _json(view), _json(_items()))
+
+    read = await adapter.GithubAdapter().get_issue("7", latest_comment_heading="# Something else")
+
+    assert (read["comments"], read["records"]) == (
+        [],
+        [f"bail MY_PROJ-12-v3-GATE-r2: checked, comment IC_1 by octocat{says}"],
+    )
+
+
+@pytest.mark.anyio
 @pytest.mark.parametrize("newline", ["\n", "\r\n"], ids=["as posted", "edited in a browser"])
-async def test_a_ledger_snapshot_survives_the_round_trip(monkeypatch, board, newline):
+async def test_a_ledger_snapshot_survives_the_round_trip(monkeypatch, board, newline, tmp_path):
+    monkeypatch.setattr(server.config, "scratch_dir", lambda _: tmp_path)
     monkeypatch.setattr(server.tracker, "adapter", adapter.GithubAdapter)
     view = {**_issue_view(), "comments": []}
-    fake = _install(monkeypatch, _json(view), _json(_items()), (0, COMMENT_URL, ""))
+    fake = _install(monkeypatch, _json(view), (0, COMMENT_URL, ""), _json(view))
     await server.report_ledger("7", "The brief.", FIRST)
-    stored = {"id": "IC_1", "author": {"login": "octocat"}, "createdAt": "", "body": fake.calls[-1][-1]}
+    stored = {"id": "IC_1", "author": {"login": "octocat"}, "createdAt": "", "url": COMMENT_URL}
+    stored["body"] = fake.calls[1][-1]
 
     view["comments"] = [{**stored, "body": stored["body"].replace("\n", newline)}]
-    fake = _install(monkeypatch, _json(view), _json(_items()), (0, COMMENT_URL, ""))
+    fake = _install(monkeypatch, _json(view), (0, COMMENT_URL, ""), _json(view))
     await server.report_ledger("7", "The plan.", {"phase": "PLAN"})
 
-    posted = server._ledger_snapshot(fake.calls[-1][-1])
-    assert posted is not None, fake.calls[-1]
+    posted = report_ledger.snapshot(fake.calls[1][-1])
+    assert posted is not None, fake.calls[1]
     assert posted.model_dump(by_alias=True) == {"schema": "shipyard.report_ledger.v1", **FIRST, "phase": "PLAN"}
+
+
+async def _post_then_store(monkeypatch: pytest.MonkeyPatch, human: str, agent_detail: str) -> dict:
+    """Post one comment through the tool, and have the next read find it as `gh issue view` lists it."""
+    monkeypatch.setattr(server.tracker, "adapter", adapter.GithubAdapter)
+    fake = _install(monkeypatch, (0, COMMENT_URL, ""))
+    posted = await server.post_comment("7", human, agent_detail)
+    body = fake.calls[-1][fake.calls[-1].index("--body") + 1]
+    stored = {"id": "IC_kwDOdemo1", "author": {"login": "octocat"}, "createdAt": "", "url": COMMENT_URL, "body": body}
+    _install(monkeypatch, _json({**_issue_view(), "comments": [stored]}), _json(_items(status="Ready")))
+    return posted
+
+
+@pytest.mark.anyio
+async def test_a_posted_plan_reaches_the_plan_file_unchanged(monkeypatch, tmp_path):
+    _configure(monkeypatch, **{"scratch.dir": str(tmp_path)})
+    await _post_then_store(monkeypatch, SHIP_PLAN_HUMAN, SHIP_PLAN_AGENT)
+
+    read = await server.plan_file("7")
+
+    assert (read["comment_id"], read["version"]) == ("IC_kwDOdemo1", 4), read
+    assert resolves_bail_lines(read["path"])[0] == f"- resolves bail: {BAIL_ID}"
+    assert written_half(read["path"]) == SHIP_PLAN_AGENT + "\n"
+
+
+@pytest.mark.anyio
+async def test_a_bail_record_survives_the_round_trip(monkeypatch, board):
+    await _post_then_store(monkeypatch, BAIL_HUMAN, BAIL_AGENT)
+
+    read = await server.get_issue("7")
+
+    assert bail_record(read["comments"][0]["body"]) == BAIL_RECORD
+
+
+@pytest.mark.anyio
+async def test_a_comments_post_id_is_not_the_id_a_read_gives_it(monkeypatch, board):
+    """Today's form, not a wish: a post names the number in the URL, a read names the node id."""
+    posted = await _post_then_store(monkeypatch, "A note.", "HEAD d2a7c4e9")
+
+    read = await server.get_issue("7")
+
+    assert posted["comment_id"] == "1", posted
+    assert [comment["id"] for comment in read["comments"]] == ["IC_kwDOdemo1"], read["comments"]
 
 
 @pytest.mark.anyio
@@ -2414,6 +2521,267 @@ async def test_update_issue_and_post_comment_report_what_the_write_returned(monk
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize("asked", ["7", "#7", ISSUE_URL])
+async def test_read_comments_gives_one_reference_for_every_spelling_and_reads_no_board(monkeypatch, board, asked):
+    thread = [
+        {
+            "id": "IC_1",
+            "author": {"login": "octocat"},
+            "createdAt": "2026-07-31T00:00:00Z",
+            "includesCreatedEdit": True,
+            "url": COMMENT_URL,
+            "body": "first",
+        },
+        {"id": "IC_2", "author": None, "createdAt": "2026-07-31T00:00:01Z", "body": None},
+    ]
+    fake = _install(monkeypatch, _json({"url": ISSUE_URL, "comments": thread}))
+
+    read = await adapter.GithubAdapter().read_comments(asked)
+
+    assert [c[1:] for c in fake.calls] == [["issue", "view", asked, *REPO_ARGS, "--json", "url,comments"]]
+    assert read == {
+        "issue": "https://github.com/octocat/repo/issues/7",
+        "comments": [
+            {
+                "id": "IC_1",
+                "url": "https://github.com/octocat/repo/issues/7#issuecomment-1",
+                "author": "octocat",
+                "created": "2026-07-31T00:00:00Z",
+                "edited": True,
+                "body": "first",
+            },
+            {"id": "IC_2", "url": "", "author": "", "created": "2026-07-31T00:00:01Z", "edited": None, "body": ""},
+        ],
+        "comments_truncated": False,
+    }
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "answer",
+    [{"comments": []}, {"url": ISSUE_URL, "comments": "none"}, {"url": ISSUE_URL, "comments": {"nodes": []}}],
+    ids=["no-url", "a-string", "an-unknown-wrapper"],
+)
+async def test_read_comments_fails_on_an_answer_it_cannot_read(monkeypatch, board, answer):
+    _install(monkeypatch, _json(answer))
+    with pytest.raises(TrackerError):
+        await adapter.GithubAdapter().read_comments("7")
+
+
+def _account_reads(fake: _FakeSubprocess) -> int:
+    return sum(call[1:] == ["api", "user"] for call in fake.calls)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("assignees", "taken_by"),
+    [
+        ([{"login": "OctoCat"}], []),
+        ([{"login": "OctoCat"}, {"login": "hubot"}, {"login": "Mona"}], ["hubot", "Mona"]),
+        ([{"login": "hubot"}, {"id": "U_1"}], None),
+    ],
+    ids=["only-this-account", "others-beside-it", "one-without-a-login"],
+)
+async def test_get_issue_names_everybody_assigned_but_this_account(monkeypatch, board, assignees, taken_by):
+    view = {**_issue_view(), "assignees": assignees}
+    _install(monkeypatch, _json(view), _json(_items()), _json({"login": "octocat"}))
+
+    assert (await adapter.GithubAdapter().get_issue("7"))["taken_by"] == taken_by
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(("answer", "taken_by"), [({"assignees": []}, []), ({}, None)], ids=["nobody", "not-said"])
+async def test_get_issue_asks_for_no_account_while_nobody_is_assigned(monkeypatch, board, answer, taken_by):
+    view = {key: value for key, value in _issue_view().items() if key != "assignees"}
+    fake = _install(monkeypatch, _json({**view, **answer}), _json(_items()))
+
+    assert (await adapter.GithubAdapter().get_issue("7"))["taken_by"] == taken_by
+
+    assert "assignees" in fake.calls[0][-1].split(","), fake.calls[0]
+    assert _account_reads(fake) == 0
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "failure",
+    [(1, "", "HTTP 403: Resource not accessible by integration"), _json({}), _json([])],
+    ids=["refused", "no-login", "not-an-object"],
+)
+async def test_an_account_that_cannot_be_read_costs_get_issue_only_taken_by(monkeypatch, board, failure):
+    """The failure is not kept, and the first account that can be read is, for every adapter after it."""
+    read = [_json({**_issue_view(), "assignees": [{"login": "hubot"}]}), _json(_items())]
+    fake = _install(monkeypatch, *read, failure, *read, _json({"login": "octocat"}), *read)
+
+    answers = [await adapter.GithubAdapter().get_issue("7") for _ in range(3)]
+
+    assert [answer["taken_by"] for answer in answers] == [None, ["hubot"], ["hubot"]]
+    assert answers[0]["title"] == TITLE
+    assert _account_reads(fake) == 2
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("word", "public"), [("PUBLIC", True), ("PRIVATE", False), ("INTERNAL", False), ("SECRET", None), (None, None)]
+)
+async def test_is_public_reads_the_repository_the_issue_itself_is_in(monkeypatch, board, word, public):
+    """The issue was moved: the number and the configured repository lead elsewhere than GitHub's own answer."""
+    moved = "https://ghe.example.com/hubot/other/issues/12"
+    fake = _install(monkeypatch, _json({"url": moved}), _json({"visibility": word}))
+
+    assert await adapter.GithubAdapter().is_public(ISSUE_URL) is public
+
+    assert [call[1:] for call in fake.calls] == [
+        ["issue", "view", ISSUE_URL, *REPO_ARGS, "--json", "url"],
+        ["repo", "view", "https://ghe.example.com/hubot/other", "--json", "visibility"],
+    ]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("asked", "answers"),
+    [
+        ("not-an-issue", []),
+        ("7", [(1, "", "HTTP 502")]),
+        ("7", [_json({})]),
+        ("7", [_json({"url": "https://github.com/octocat"})]),
+        ("7", [_json({"url": ISSUE_URL}), (1, "", "HTTP 502")]),
+        ("7", [_json({"url": ISSUE_URL}), _json({})]),
+    ],
+    ids=["bad-reference", "issue-unread", "no-url", "no-repository", "repository-unread", "no-visibility"],
+)
+async def test_is_public_is_not_known_after_any_fault(monkeypatch, board, asked, answers):
+    fake = _install(monkeypatch, *answers)
+    assert await adapter.GithubAdapter().is_public(asked) is None
+    assert len(fake.calls) == len(answers)
+
+
+def test_as_read_is_the_body_itself():
+    body = "# A_b\r\n\n<details>\n\n*x*  \n"
+    assert adapter.GithubAdapter().as_read(body) == body
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("stderr", "refused"),
+    [
+        ("HTTP 401: Bad credentials (https://api.github.com/graphql)\nTry authenticating with:  gh auth login", True),
+        ("HTTP 403: Resource not accessible by integration (https://api.github.com/graphql)", True),
+        (
+            "GraphQL: Could not resolve to an issue or pull request with the number of 7. (repository.issue)\n",
+            True,
+        ),
+        ("GraphQL: Could not resolve to a Repository with the name 'octocat/repo'. (repository)", True),
+        ("GraphQL: Body is too long (maximum is 65536 characters) (addComment)", True),
+        ("GraphQL: Resource not accessible by personal access token (addComment)", True),
+        ("GraphQL: octocat does not have the correct permissions to execute `AddComment` (addComment)", True),
+        ("HTTP 408: Request Timeout (https://api.github.com/graphql)", False),
+        ("HTTP 429: Too Many Requests (https://api.github.com/graphql)", False),
+        ("HTTP 502: Bad Gateway (https://api.github.com/graphql)\nHTTP 404", False),
+        ("GraphQL: Something went wrong while executing your query. (addComment)", False),
+        ("GraphQL: Something went wrong while executing your query.", False),
+        (
+            "GraphQL: Body is too long (maximum is 65536 characters) (addComment), Something went wrong (addComment)",
+            False,
+        ),
+        ('Post "https://api.github.com/graphql": read: connection reset by peer', False),
+        ("", False),
+    ],
+)
+async def test_a_failed_comment_is_a_refusal_only_when_gh_proves_nothing_was_written(
+    monkeypatch, board, stderr, refused
+):
+    """The body quotes a refusal in each case, as a message that shows the command would: only stderr counts."""
+    _install(monkeypatch, (1, "", stderr))
+    with pytest.raises(TrackerError) as failure:
+        await adapter.GithubAdapter().post_comment("7", "HTTP 404: Not Found")
+    assert failure.value.refused is refused
+
+
+@pytest.fixture
+def own_gh(monkeypatch, board, tmp_path) -> Path:
+    """An executable `gh` of the test's own, the only one on PATH: it keeps its arguments and its stdin beside it."""
+    script = tmp_path / "gh"
+    script.write_text(
+        f'#!/bin/sh\nprintf "%s\\n" "$@" > "$0.args"\n/bin/cat > "$0.stdin"\necho {COMMENT_URL}\n', encoding="utf-8"
+    )
+    script.chmod(0o755)
+    monkeypatch.setenv("PATH", str(tmp_path))
+    monkeypatch.setattr(adapter.config, "resolved_root", lambda: tmp_path)
+    return script
+
+
+@pytest.mark.anyio
+async def test_a_body_too_long_for_one_argument_reaches_gh_whole_through_its_stdin(own_gh):
+    """50,000 characters are within the tracker's limit, and 150,000 bytes over what Linux takes as one argument."""
+    body = "\u4e2d" * 50_000
+
+    posted = await adapter.GithubAdapter().post_comment("7", body)
+
+    assert posted["comment_id"] == "1"
+    assert own_gh.with_suffix(".stdin").read_text(encoding="utf-8") == body
+    assert own_gh.with_suffix(".args").read_text(encoding="utf-8").splitlines()[-2:] == ["--body-file", "-"]
+    await adapter.GithubAdapter().post_comment("7", "short")
+    assert own_gh.with_suffix(".stdin").read_text(encoding="utf-8") == ""
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("body", "break_it", "says"),
+    [
+        ("x", lambda gh: gh.unlink(), "not installed or not on PATH"),
+        ("x", lambda gh: gh.chmod(0o644), "could not be started: Permission denied"),
+        ("a\x00b", lambda gh: None, "could not be started: embedded null byte"),
+        ("a\ud800b", lambda gh: None, "could not be started: .*surrogates not allowed"),
+    ],
+    ids=["no gh", "gh is not executable", "a null character", "half a pair"],
+)
+async def test_a_gh_that_never_ran_is_a_refusal_as_nothing_was_written(own_gh, body, break_it, says):
+    break_it(own_gh)
+    with pytest.raises(TrackerError, match=says) as failure:
+        await adapter.GithubAdapter().post_comment("7", body)
+    assert failure.value.refused is True
+    assert not own_gh.with_suffix(".args").exists()
+
+
+@pytest.mark.anyio
+async def test_half_a_pair_in_a_text_for_stdin_is_a_refusal_before_gh_is_called(monkeypatch, board):
+    fake = _install(monkeypatch, (0, f"{COMMENT_URL}\n", ""))
+    with pytest.raises(TrackerError, match="surrogates not allowed") as failure:
+        await adapter.GithubAdapter().post_comment("7", "\ud800" * 200_000)
+    assert failure.value.refused is True and fake.calls == []
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("status", [0, 1])
+@pytest.mark.parametrize("to", ["", " >&2"], ids=["stdout", "stderr"])
+async def test_a_gh_that_ran_and_printed_a_byte_that_is_no_text_is_no_refusal(own_gh, status, to):
+    own_gh.write_text(f"#!/bin/sh\nprintf '{COMMENT_URL}\\377'{to}\nexit {status}\n", encoding="utf-8")
+    with pytest.raises(TrackerError, match=r"^gh issue comment 7 .* ran, but") as failure:
+        await adapter.GithubAdapter().post_comment("7", "x")
+    assert failure.value.refused is False
+
+
+@pytest.mark.anyio
+async def test_a_file_that_is_no_text_is_not_downloaded_as_a_changed_one(own_gh, monkeypatch, tmp_path):
+    monkeypatch.setattr(adapter, "_resolve_gist", lambda issue, name: ("g1", name, ""))
+    own_gh.write_text("#!/bin/sh\nprintf 'caf\\351'\n", encoding="utf-8")
+    with pytest.raises(TrackerError, match="is not UTF-8 text"):
+        await adapter.GithubAdapter().attachment_download("7", "a.txt", tmp_path / "a.txt")
+    assert not (tmp_path / "a.txt").exists()
+
+
+@pytest.mark.anyio
+async def test_no_failure_of_an_edit_or_an_unconfirmed_comment_is_a_refusal(monkeypatch, board):
+    """`gh issue edit` sends several writes, so a 4xx may follow one that landed."""
+    _install(monkeypatch, (1, "", "HTTP 404: Not Found (https://api.github.com/graphql)"), (0, "", ""))
+    with pytest.raises(TrackerError) as edited:
+        await adapter.GithubAdapter().add_label("7", "bug")
+    with pytest.raises(TrackerError) as unconfirmed:
+        await adapter.GithubAdapter().post_comment("7", "hello")
+    assert (edited.value.refused, unconfirmed.value.refused) == (False, False)
+
+
+@pytest.mark.anyio
 @pytest.mark.parametrize(
     ("result", "reason"),
     [((0, "", ""), "printing nothing"), ((1, "", "HTTP 404"), "exiting non-zero")],
@@ -2791,6 +3159,43 @@ async def test_the_comment_attach_artifact_writes_is_the_one_the_lifecycle_verbs
     got = await adapter.GithubAdapter().attachment_download("1", path.name, tmp_path / "downloaded.txt")
 
     assert got["id"] == GIST_ID, f"the lifecycle verbs could not find the gist attach-artifact linked: {posted!r}"
+
+
+class _KeptGists(_FakeSubprocess):
+    """A fake `gh` that keeps each uploaded file and posted comment, and answers later reads from them."""
+
+    def __init__(self, *urls: str) -> None:
+        super().__init__()
+        self.urls = list(urls)
+        self.gists: dict[str, str] = {}
+        self.comments: list[dict[str, str]] = []
+
+    def run(self, argv: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        match argv[1:]:
+            case ["gist", "create", *_, path]:
+                url = self.urls.pop(0)
+                self.gists[url.rsplit("/", 1)[-1]] = Path(path).read_text(encoding="utf-8")
+                out = url
+            case ["api", _]:
+                out = json.dumps({"public": False})
+            case ["issue", "comment", *rest]:
+                body = rest[rest.index("--body") + 1]
+                self.comments.append({"id": f"IC_{len(self.comments) + 1}", "body": body})
+                out = COMMENT_URL
+            case ["issue", "view", *_]:
+                out = json.dumps({"comments": self.comments})
+            case ["gist", "view", gist_id, *_]:
+                out = self.gists[gist_id]
+            case _:
+                raise AssertionError(f"this fake was asked for an unexpected gh call: {argv}")
+        return subprocess.CompletedProcess(argv, 0, f"{out}\n", "")
+
+
+@pytest.mark.anyio
+async def test_two_uploads_of_one_filename_are_told_apart_by_id_through_the_tools(monkeypatch, board, tmp_path):
+    monkeypatch.setattr(server.tracker, "adapter", adapter.GithubAdapter)
+    monkeypatch.setattr(adapter, "subprocess", _KeptGists(GIST_URL, OTHER_GIST_URL))
+    await check_two_uploads_of_one_filename("7", ("abc123", "def456"), tmp_path)
 
 
 @pytest.mark.anyio

@@ -8,7 +8,7 @@ from typing import Any
 import pytest
 
 from sy_tools import server
-from sy_tools.tracker import TrackerError, latest_comment
+from sy_tools.tracker import TrackerError
 
 FIRST: dict[str, Any] = {
     "version": 1,
@@ -41,15 +41,18 @@ class Thread:
         self.failing = False
         self.truncated = False
 
-    async def get_issue(self, issue: str, latest_comment_heading: str) -> dict:
-        comments = [{"id": str(i), "body": body} for i, body in enumerate(self.bodies)]
-        return {"comments_truncated": self.truncated, **latest_comment(comments[::-1], latest_comment_heading)}
+    async def read_comments(self, issue: str) -> dict:
+        comments = [{"id": str(i), "url": f"#{i}", "author": "Ana", "body": body} for i, body in enumerate(self.bodies)]
+        return {"issue": issue, "comments": comments, "comments_truncated": self.truncated}
+
+    def as_read(self, body: str) -> str:
+        return body
 
     async def post_comment(self, issue: str, body: str) -> dict:
         if self.failing:
             raise TrackerError("the tracker is down")
         self.bodies.append(body)
-        return {"id": issue, "comment_id": str(len(self.bodies) - 1)}
+        return {"id": issue, "comment_id": str(len(self.bodies) - 1), "url": f"#{len(self.bodies) - 1}"}
 
 
 @pytest.fixture
@@ -58,15 +61,16 @@ def anyio_backend() -> str:
 
 
 @pytest.fixture
-def thread(monkeypatch) -> Thread:
+def thread(monkeypatch, tmp_path) -> Thread:
     fake = Thread()
+    monkeypatch.setattr(server.config, "scratch_dir", lambda _: tmp_path)
     monkeypatch.setattr(server.tracker, "adapter", lambda: fake)
     return fake
 
 
 def _snapshot(body: str) -> dict[str, Any]:
-    """The posted snapshot, cut out by its fence alone rather than by the tool's own reader."""
-    return json.loads(body.rsplit("```json\n", 1)[1].rsplit("\n```", 1)[0])
+    """The posted snapshot, cut out by its fence alone rather than by the tool's own reader. The record stands below."""
+    return json.loads(body.split("```json\n", 1)[1].split("\n```", 1)[0])
 
 
 async def _seed(thread: Thread, **state: Any) -> None:
@@ -250,13 +254,23 @@ async def test_a_human_half_that_would_swallow_the_snapshot_is_refused(thread, h
 
 
 @pytest.mark.anyio
+async def test_a_section_name_is_shown_as_one_line_and_one_that_holds_a_credential_blocks_nothing(thread, monkeypatch):
+    await _seed(thread, phase="BUILD", layers={"costs\nof old-horse-1": 1})
+    with pytest.raises(server.ToolError) as raised:
+        await server.report_ledger("PROJ-1", "Next.", {"layers": {}})
+    assert "costs\\nof old-horse-1" in str(raised.value) and "\n" not in str(raised.value)
+    monkeypatch.setenv(SECRET_VAR, "old-horse-1")
+    assert (await server.report_ledger("PROJ-1", "Next.", {"head": "a"}))["phase"] == "BUILD"
+
+
+@pytest.mark.anyio
 async def test_an_oversized_or_failed_post_leaves_the_stored_state_as_it_was(thread):
     await server.report_ledger("PROJ-1", "The brief.", FIRST)
     with pytest.raises(server.ToolError, match="Shorten `human`") as raised:
         await server.report_ledger("PROJ-1", "Next.", {"brief": "x" * 30_000})
     assert "split" not in str(raised.value), "a snapshot split over two comments is one no call can read"
     thread.failing = True
-    with pytest.raises(TrackerError):
+    with pytest.raises(server.ToolError, match=r"not known whether .* the tracker is down\. Make the same call again"):
         await server.report_ledger("PROJ-1", "The plan.", {"phase": "PLAN"})
     assert len(thread.bodies) == 1
     thread.failing = False

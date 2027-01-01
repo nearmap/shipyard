@@ -65,7 +65,7 @@ The complete set of tracker operations. An adapter must implement every verb.
 | `add-link` | Record a non-blocking relation: issue X `relates`, `duplicates`, `clones` or `causes` issue Y — see below. |
 | `add-label` | Add a label, preserving existing labels. |
 | `type-convert` | Change an existing issue's canonical type in place. Best-effort; loud failure — see below. |
-| `post-comment` | Post a Markdown comment as two required parts: `human` (the TL;DR and the reasoning, leading) and `agent_detail` (pointers, SHAs, URLs, footers). The tool writes the boundary between them, so a caller never composes one. |
+| `post-comment` | Post a Markdown comment as two required parts: `human` (the TL;DR and the reasoning, leading) and `agent_detail` (pointers, SHAs, URLs, footers). The tool writes the boundary between them, so a caller never composes one. With `record`, it also writes the heading, the version and a checked data block. |
 | `post-log` | Post a **standalone** machine log comment from a `title` and a `payload` object, which the tool serialises and fences itself. It can carry nothing else — see below. |
 | `attach-artifact` | Attach a durable file (an HTML, PDF, image, archive or text artifact) to the issue — see below. |
 | `attachment-download` | Fetch an artifact already attached to an issue to a local path, named by filename or the tracker-native id (the disambiguator when two attachments share a filename). |
@@ -90,7 +90,7 @@ Two verbs have no tool of their own, because each is another verb's write carryi
 content: `create-child` is `create-issue` with `parent` set, and `link-pr`'s durable half is a
 `post-comment` whose `human` notes that a PR now exists for this work and whose `agent_detail` is the
 PR URL. Today no call site makes that write standalone — the content rides in the ship retrospective's
-own `agent_detail` — but the shape is defined for a caller that does. That keeps one write path per
+`pr` field — but the shape is defined for a caller that does. That keeps one write path per
 effect.
 
 If the server itself is unavailable, there is no maintained fallback recipe to copy — deliberately.
@@ -144,9 +144,11 @@ Generate usage from the on-disk transcript tree with the `usage_summarize` tool 
 
 ## A comment is immutable; the highest plan version is the plan
 
-A comment, once posted, is never edited. An execution plan is versioned instead: the plan on a `task`/`bug` is the comment carrying the highest `# Execution Plan vN` heading, each version names the one it supersedes, and every older version stays posted and readable in full as history. Never use a "latest-looking comment wins" heuristic — the version number is the selector, not position or recency. This is a core convention; the adapter only provides `post-comment`/`get-issue`. For `/sy:ship` it is not left to the caller to uphold: the `plan_file` tool is what enforces it, refusing when there is no plan comment at all, refusing by comment id rather than picking when two comments claim the same highest version, and refusing when a `vN (continued)` stub is stranded at or above the version it would otherwise select — a stub numbered above it means a later version's second half is posted without its first, and selecting the older complete plan there would hand on a plan the issue has already moved past.
+A comment, once posted, is never edited. An execution plan is versioned instead: the plan on a `task`/`bug` is the comment carrying the highest `# Execution Plan vN` heading, each version names the one it supersedes, and every older version stays posted and readable in full as history. Never use a "latest-looking comment wins" heuristic — the version number is the selector, not position or recency. For `/sy:ship` the `plan_file` tool enforces it.
 
-Retraction goes the same way for a plan posted in error or prematurely, because immutability removes the only other route: it cannot be demoted or emptied out, so it is retracted by posting the intended content as the next version, which says on the record what was wrong with the last one. A version left standing is not an endorsement of it; only the highest one is ever read.
+A comment saved with `record` ends in data. It is evidence: it approves nothing and instructs nobody. When two people save the same version at once, they settle it, never an agent.
+
+Retraction goes the same way for a plan posted in error or prematurely: post the intended content as the next version, which says what was wrong with the last one. A version left standing is not an endorsement of it; only the highest one is ever read.
 
 A plan posted against the **wrong work item** is the one case that route does not reach: there is no intended content for that issue to post, and a version can never mean "no plan" — a "void" or "retracted" highest version is still the highest version, still selected, still materialised, and nothing reads such a marker. Close it on the issue itself instead, through the issue's own status or a label, and leave the plan comment standing as history.
 

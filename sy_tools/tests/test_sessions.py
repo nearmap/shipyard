@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from datetime import UTC, datetime
 import json
 import os
@@ -9,8 +10,9 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import yaml
 
-from sy_tools import sessions
+from sy_tools import retro, server, sessions
 
 FIXTURES = Path(__file__).parent / "fixtures" / "sessions"
 
@@ -129,6 +131,149 @@ def test_a_round_captured_twice_is_one_round_and_late_findings_join_it(tmp_path)
     main = _gate_tree(tmp_path, _calls_and_results([snapshot, snapshot], "{}"))
     [d] = sessions.session_row(main)["gate_dispatches"]
     assert [r["round"] for r in d["rounds"]] == [1], "two identical legacy snapshots are one round"
+
+
+ROUND_TOOL = "mcp__plugin_sy_sy__ship_gate_round"
+RULED = [
+    {"root_cause_key": "a", "source": "gate", "kind": "spec_gap", "disposition": "accepted", "impact": "breaking"},
+    {"root_cause_key": "b", "source": "gate", "kind": "taste", "disposition": "accepted", "impact": "non-breaking"},
+    {"root_cause_key": "c", "source": "repo-review", "kind": "taste", "disposition": "rejected", "impact": "breaking"},
+]
+THREAD = {
+    "root_cause_key": "t",
+    "source": "human",
+    "kind": "build_defect",
+    "disposition": "accepted",
+    "impact": "breaking",
+}
+
+
+def _retro_of(root: Path, *calls: tuple[dict[str, Any], dict[str, Any]]) -> dict[str, Any]:
+    """What retro counts in a gate worker's session that made each `ship_gate_round` call and got its answer."""
+    return retro._gate_round_costs([_worked(root, *calls)], [], {"models": {}})
+
+
+def _worked(root: Path, *calls: tuple[dict[str, Any], dict[str, Any]]) -> dict[str, Any]:
+    worker = []
+    for n, (given, answer) in enumerate(calls):
+        worker.append(_usage(f"m{n}", 1, {"type": "tool_use", "id": f"c{n}", "name": ROUND_TOOL, "input": given}))
+        content = [{"type": "tool_result", "tool_use_id": f"c{n}", "content": json.dumps(answer)}]
+        worker.append({"type": "user", "timestamp": "2026-01-05T10:01:00Z", "message": {"content": content}})
+    return {"session_id": "s", "cwd": None, **sessions.session_row(_gate_tree(root, worker))}
+
+
+def test_retro_counts_a_round_whose_findings_stand_in_the_call(tmp_path):
+    """The answer names no finding, as release 1.64.0's does: the labels are those that were sent."""
+    entry = {"entry": {"reviewed_sha": "abc", "verdict": "CHANGES", "findings": RULED}}
+    out = _retro_of(tmp_path, (entry, {"rounds_total": 1}), ({"findings": [THREAD]}, {"rounds_total": 1}))
+    assert out["accepted_breaking_by_source"] == {"gate": 1, "human": 1}
+    assert out["accepted_by_kind"] == {"spec_gap": 1, "taste": 1, "build_defect": 1}
+    assert (out["by_round"]["1"]["accepted_breaking"], out["by_round"]["1"]["rounds_with_breaking"]) == (2, 1)
+
+
+def test_retro_reads_the_words_that_were_sent_as_the_round_log_does(tmp_path):
+    """`accept` in a transcript of release 1.64.0, in an entry and in a late call."""
+    sent = [{**row, "disposition": row["disposition"].removesuffix("ed")} for row in (*RULED, THREAD)]
+    entry = {"entry": {"reviewed_sha": "abc", "verdict": "CHANGES", "findings": sent[:3]}}
+    out = _retro_of(tmp_path, (entry, {"rounds_total": 1}), ({"findings": sent[3:]}, {"rounds_total": 1}))
+    assert out["accepted_breaking_by_source"] == {"gate": 1, "human": 1}
+    assert out["accepted_by_kind"] == {"spec_gap": 1, "taste": 1, "build_defect": 1}
+
+
+def test_retro_counts_a_late_call_sent_twice_once(tmp_path):
+    entry = {"entry": {"reviewed_sha": "abc", "verdict": "CHANGES", "findings": []}}
+    late = {"findings": [{**THREAD, "finding": "T1"}]}
+    said = {"rounds_total": 1, "path": "/s.yaml"}
+    calls = [
+        (entry, {**said, "recorded": []}),
+        (late, {**said, "recorded": [THREAD]}),
+        (late, {**said, "recorded": []}),
+    ]
+    assert _retro_of(tmp_path, *calls)["accepted_breaking_by_source"] == {"human": 1}
+
+
+def test_retro_counts_a_round_once_when_a_second_worker_sends_its_entry_again(tmp_path):
+    """And keeps what a second worker only adds, and a first round of another task or of another commit."""
+    entry = {"entry": {"reviewed_sha": "abc", "verdict": "CHANGES", "findings": RULED}}
+    late = {"findings": [{**THREAD, "finding": "T1"}]}
+    said = {"rounds_total": 1, "path": "/a.yaml", "reviewed_sha": "abc"}
+    other, later = {**said, "path": "/b.yaml"}, {**said, "reviewed_sha": "def"}
+    first = [(entry, {**said, "recorded": RULED}), (late, {**said, "recorded": [THREAD]})]
+    again = [(entry, {**said, "recorded": [*RULED, THREAD]})]
+    more = [({"findings": [{**THREAD, "finding": "T2"}]}, {**said, "recorded": [THREAD]})]
+    task = [(entry, {**other, "recorded": RULED})]
+    anew = [({"entry": {**entry["entry"], "reviewed_sha": "def"}}, {**later, "recorded": RULED})]
+    late_anew = [(late, {**later, "recorded": [THREAD]})]
+    whole_anew = [(anew[0][0], {**later, "recorded": [*RULED, THREAD]})]
+    second = [(entry, {**said, "rounds_total": 2, "recorded": RULED})]
+
+    def counted(*workers: list[Any]) -> tuple[dict[str, int], dict[str, int], int, int]:
+        rows = [_worked(tmp_path / f"{len(workers)}-{n}", *calls) for n, calls in enumerate(workers)]
+        row = {**rows[0], "gate_dispatches": [d for r in rows for d in r["gate_dispatches"]]}
+        out = retro._gate_round_costs([row], [], {"models": {}})
+        first = out["by_round"]["1"]
+        kinds = out["accepted_by_kind"]
+        return out["accepted_breaking_by_source"], kinds, first["accepted_breaking"], first["rounds_with_breaking"]
+
+    assert counted(first, again) == ({"gate": 1, "human": 1}, {"spec_gap": 1, "taste": 1, "build_defect": 1}, 2, 1)
+    assert counted(first, again, more)[0] == {"gate": 1, "human": 2}
+    assert counted(first, more, more)[0] == {"gate": 1, "human": 3}
+    assert counted(first, again, more, task)[0] == {"gate": 2, "human": 2}
+    assert counted(first, again, anew)[0] == {"gate": 2, "human": 1}
+    assert counted(more, again)[0] == {"gate": 1, "human": 1}, "what came before the entry stands in its answer"
+    assert counted(first, more, anew)[0] == {"gate": 2, "human": 2}, "a worker that only added, then a new start"
+    assert counted(first, late_anew, whole_anew)[0] == {"gate": 2, "human": 2}, "it only added after the new start"
+    assert counted(first, second)[0] == {"gate": 2, "human": 1}, "two rounds over one commit"
+
+
+def test_retro_counts_a_round_from_files_as_the_answers_name_it(tmp_path, monkeypatch):
+    """The calls hold paths alone. File one, late two, both again, a thread, late three: each finding counts once."""
+    monkeypatch.setattr(server.config, "get", lambda key: 3)
+    monkeypatch.setattr(server.config, "repo_scratch_dir", lambda: tmp_path)
+    monkeypatch.setattr(server.config, "repo_name", lambda: "app")
+    state, sha = tmp_path / "ship-state.yaml", "0123456789abcdef0123456789abcdef01234567"
+    state.write_text('phase_active: GATE\nship_session_started_at: "2026-01-05T09:00:00Z"\n')
+
+    def saved(*rows: dict[str, Any]) -> str:
+        words = {"accepted": "accept", "rejected": "reject"}
+        named = [
+            {**row, "finding": f"G{n}", "issue": "x", "severity": "MED", "disposition": words[row["disposition"]]}
+            for n, row in enumerate(rows, 1)
+        ]
+        return server.rulings_file(sha, named)["path"]
+
+    low = {**RULED[1], "root_cause_key": "low"}
+    waits = {**RULED[0], "root_cause_key": "w", "disposition": "accepted", "source": "automated-reviewer"}
+    one, two, three = saved(*RULED, low), saved(waits), saved({**THREAD, "source": "repo-review"})
+    entry = {"reviewed_sha": sha, "verdict": "CHANGES"}
+    deferred = [{"path": one, "finding": "G4"}]
+    calls: list[dict[str, Any]] = [
+        {"entry": entry, "rulings": [one]},
+        {"rulings": [two]},
+        {"entry": entry, "rulings": [one], "deferred": deferred},
+        {"rulings": [two]},
+        {"findings": [{**THREAD, "finding": "T1"}]},
+        {"rulings": [three]},
+    ]
+    out = _retro_of(tmp_path, *[(call, server.ship_gate_round(str(state), **call)) for call in calls])
+    assert out["accepted_breaking_by_source"] == {"gate": 1, "automated-reviewer": 1, "human": 1, "repo-review": 1}
+    assert out["accepted_by_kind"] == {"spec_gap": 2, "taste": 1, "build_defect": 2}
+    assert (out["by_round"]["1"]["accepted_breaking"], out["by_round"]["1"]["rounds_with_breaking"]) == (4, 1)
+    [held] = yaml.safe_load(state.read_text())["gate_round_log"]
+    assert Counter(f["severity"] for f in held["findings"] if "severity" in f) == {"MED": 6}
+    read = sessions._labels(server.ship_gate_round(str(state), **calls[0])["recorded"])
+    assert Counter(f["disposition"] for f in read) == {"accepted": 5, "rejected": 1, "deferred": 1}
+
+
+@pytest.mark.parametrize(
+    ("answer", "breaking"),
+    [({"recorded": []}, {}), ({"recorded": "?"}, {"gate": 1}), ({}, {"gate": 1})],
+    ids=["none", "no-list", "left-out"],
+)
+def test_the_answer_says_what_was_recorded_before_the_call_does(tmp_path, answer, breaking):
+    entry = {"entry": {"reviewed_sha": "abc", "verdict": "CHANGES", "findings": RULED}}
+    out = _retro_of(tmp_path, (entry, {"rounds_total": 1, **answer}))
+    assert out["accepted_breaking_by_source"] == breaking
 
 
 def test_a_failed_pr_create_mentions_the_existing_pr_without_creating_it(tmp_path):

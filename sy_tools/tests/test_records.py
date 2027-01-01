@@ -208,6 +208,15 @@ def test_fields_that_are_null_print_none_or_nothing():
     assert "verification obligations: none\n\ntests and acceptance criteria:\n\n- AC1" in text
 
 
+@pytest.mark.parametrize("item", ["- I1: no row is dropped", "* I1", "+ I1", "1. Edit", "2) Edit", "- [ ] Edit"])
+def test_a_list_of_the_agents_own_does_not_join_the_last_printed_one(item):
+    for detail in (item, f"\n  {item}\n"):
+        text = records.compose(_record(), "Why.", detail).agent_detail
+        assert f"the `bench` task\n\nIn the agent's own words:\n\n{item}\n\nApproach: spec" in text, text
+    for detail in ("", f"## Changes\n\n{item}", f"Changes:\n\n{item}", "-5 degrees", "1.5 s", "```\n- x\n```"):
+        assert "own words" not in records.compose(_record(), "Why.", detail).agent_detail, detail
+
+
 def test_a_bail_prints_todays_yaml_and_needs_no_detail():
     halves = records.compose(_record(BAIL), "Two rules contradict.", "")
     assert halves.human == f"# Bail to spec — {BAIL_ID}\n\nTwo rules contradict."

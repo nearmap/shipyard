@@ -29,7 +29,7 @@ from pydantic import BaseModel
 from . import config, record_save, records, session_versions, working_context
 from .atomic import atomic_write
 from .cleaning import Places, shareable
-from .run_state import DRAFT
+from .run_state import way_out
 from .state_lock import StillHeld, waiting
 from .tracker import TrackerAdapter
 
@@ -284,13 +284,16 @@ class _Share:
         ruled_out, findings, questions = added
         try:
             directory = config.scratch_dir(self._issue)
-            source = working_context.choose(directory, workflow, config.repo_name())
+            here = config.repository()
+            source = working_context.choose(directory, workflow, here)
             places = working_context.places(source)
         except working_context.NoState as exc:
-            raise _Ended(str(exc), "Type it again once the run has saved its state.") from None
+            then = [way_out(owner, name, self._issue, here, repo) for name, (owner, repo) in exc.passed.items()]
+            again = "Then type it again." if then else "Type it again once the run has saved its state."
+            raise _Ended(str(exc), " ".join([*then, again])) from None
         except (ValueError, config.ConfigError) as exc:
             raise _Ended(said(exc), "Mend that, then type it again.") from None
-        measured = working_context.measure(source.state) if source.is_ship else None
+        measured = working_context.measure(source.ship) if source.ship else None
         projection = working_context.project(
             source,
             self._issue,
@@ -302,9 +305,7 @@ class _Share:
             questions=questions,
         )
         self._places = places
-        # A draft says nothing of its repository: only a run state of this one beside it does.
-        ours = source.earlier is not None or not source.is_ship
-        draft = self._draft(directory / DRAFT) if ours else None
+        draft = self._draft(source.draft) if source.draft else None
         copied = draft.digest if draft else ""
         content = json.dumps([projection.fields, projection.sources], sort_keys=True)
         self._keep(directory / FOLDER, projection)

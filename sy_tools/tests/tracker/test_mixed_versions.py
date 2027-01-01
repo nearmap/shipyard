@@ -15,7 +15,7 @@ from typing import Any
 
 import pytest
 
-from sy_tools import context_share, records, server, working_context
+from sy_tools import config, context_share, records, server, working_context
 from sy_tools.tests.test_records import SPEC
 from sy_tools.tests.test_server import (
     BAIL_AGENT,
@@ -283,6 +283,6 @@ async def test_release_1_64_0_opens_and_writes_every_state_this_checkout_wrote(t
     read = json.loads(done.stdout)
     assert read == {"run-state.json": mine, "ship-state.yaml": {"task": "PROJ-1", "pr": "4"}}
     assert mine["decisions"][0] == {"decision": "a queue", "why": "load"}
-    found = working_context.choose(tmp_path, "spec", "repo")
+    found = working_context.choose(tmp_path, "spec", config.Repository("repo"))
     assert found.settled == {("a queue", "load"): "person"}, "a write by the release does not lose who settled it"
     assert [entry["decision"] for entry in found.state["decisions"]] == ["a queue", "no table", "later"]

@@ -105,7 +105,7 @@ def saved_ship(issue: str, **fields: Any) -> Path:
 
 def draft(issue: str, text: str = "# The plan so far\n") -> None:
     """A draft of the plan that is newer than everything on the ticket."""
-    path = folder(issue) / context_share.DRAFT
+    path = folder(issue) / run_state.DRAFT
     path.write_text(text, encoding="utf-8")
     os.utime(path, (4_000_000_000, 4_000_000_000))
 
@@ -769,7 +769,7 @@ async def test_a_state_field_that_does_not_go_is_named(people):
     issue = await new_ticket(people.now("Ana"))
     saved_run(issue, dont_reread=["notes.md"])
     answer = await share(issue)
-    assert answer["left_out"] == ["dont_reread", "repo"], answer
+    assert answer["left_out"] == ["dont_reread", "repo", "repo_id"], answer
 
 
 @both_flavours
@@ -887,11 +887,11 @@ async def test_a_run_of_another_repository_is_moved_aside_with_its_draft(people)
     done = server.run_state(issue, {"workflow": "spec", "resume_command": f"/sy:spec {issue}", "next": "go"})
 
     names = [name.rpartition("Z-")[2] for name in done["set_aside"]]
-    assert names == [run_state.DECIDED_BY, context_share.DRAFT, run_state.FILENAME]
+    assert names == [run_state.DECIDED_BY, run_state.DRAFT, run_state.FILENAME]
     assert [(here / name).read_bytes() for name in done["set_aside"]] == [before[name] for name in names]
     assert all(name.startswith("of-other-repo-") for name in done["set_aside"]) and "cleared_question" not in done
     assert sorted(run_state.load(here / run_state.FILENAME)) == [
-        *("next", "repo", "resume_command", "ticket", "updated_at", "workflow")
+        *("next", "repo", "repo_id", "resume_command", "ticket", "updated_at", "workflow")
     ]
     assert "set_aside" not in server.run_state(issue, {"next": "go on"})
     answer = await share(issue)
@@ -909,7 +909,8 @@ async def test_a_ship_takes_a_draft_along_only_beside_a_run_of_this_repository(p
         saved_run(issue)
         path = folder(issue) / run_state.FILENAME
         state = json.loads(path.read_text(encoding="utf-8"))
-        path.write_text(json.dumps({**state, **({"repo": "other"} if whose == "other" else {})}), encoding="utf-8")
+        other = {"repo": "other", "repo_id": "1:2"} if whose == "other" else {}
+        path.write_text(json.dumps({**state, **other}), encoding="utf-8")
     saved_ship(issue)
     draft(issue, "# Whose?\n")
     monkeypatch.setattr(working_context, "measure", lambda state: MEASURED)
@@ -1012,10 +1013,10 @@ async def test_the_draft_goes_with_it_when_it_is_newer_than_the_plan(people, fla
     assert Path(opened["draft"]["path"]).read_text(encoding="utf-8").strip() == (
         "Evidence, not settled and not your draft: a colleague's.\n\n# The plan so far\n\nUse a queue."
     )
-    assert not (folder(issue) / context_share.DRAFT).exists(), "Ben's own draft is not made from hers"
+    assert not (folder(issue) / run_state.DRAFT).exists(), "Ben's own draft is not made from hers"
 
     people.now("Ana")
-    os.utime(folder(issue) / context_share.DRAFT, (1_000, 1_000))
+    os.utime(folder(issue) / run_state.DRAFT, (1_000, 1_000))
     saved_run(issue, next="more")
     await share(issue)
     people.now("Ben")
@@ -1335,7 +1336,7 @@ async def test_a_takeover_of_a_ship_starts_with_a_full_review(people, monkeypatc
 
     (opened,) = given["contexts"]
     assert (opened["workflow"], opened["ship"]["branch"]) == ("ship", "t-1-x")
-    assert opened["then"] == {"running": "GATE", **measured}
+    assert opened["then"] == {"running": "GATE", **measured, "unfinished_slices": None}
     slices = "unmerged slices (1, named in `then`)"
     for part in ("GATE was running at", "recommend to wait", "unpushed commits (2)", "uncommitted changes", slices):
         assert part in given["do"], part
@@ -1347,8 +1348,8 @@ async def test_a_takeover_of_a_ship_starts_with_a_full_review(people, monkeypatc
     keys = [line.partition(":")[0] for line in f"task: {block}".splitlines() if line and line[0].isalpha()]
     fresh = {key: None for key in keys if key.endswith(("_sha", "sha")) or key in ("pr", "bail")}
     assert {"ci_green_sha", "reviewed_sha", "standards_reviewed_sha"} <= set(fresh)
-    # What tells a session that resumes before BUILD that this is a takeover, and a later share whose state it is.
-    stamped = {"taken_over_from": opened["comment"], "repo": config.repo_name()}
+    # What tells a session that resumes before BUILD that this is a takeover.
+    stamped = {"taken_over_from": opened["comment"]}
     assert set(stamped) <= set(keys)
     (takeover,) = [line for line in text.splitlines() if line.startswith("`RE-ENTRY: takeover`")]
     assert "`base` is not the target branch" in takeover, "a PR whose blocker has landed is retargeted"

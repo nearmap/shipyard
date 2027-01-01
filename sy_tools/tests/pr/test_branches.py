@@ -147,6 +147,8 @@ def test_pull_requests_that_cannot_be_listed_are_not_known(origin, monkeypatch):
     found = branches.standing("t-1-x", "T-1")
     assert (found["on_origin"], found["pr"], found["stacked_on_pr"]) == ("yes", UNKNOWN, UNKNOWN)
     assert set(branches.standing(None, "T-1").values()) == {UNKNOWN}
+    assert set(branches.of_ticket("T-1", []) or []) == {"t-1-x", "old/t-1-y"}
+    assert branches.of_ticket("T-2", []) is None, "a PR can name it in its title alone"
 
 
 def test_without_a_name_the_one_pull_request_of_the_ticket_gives_it(origin, pulls):
@@ -154,6 +156,17 @@ def test_without_a_name_the_one_pull_request_of_the_ticket_gives_it(origin, pull
     assert branches.standing(None, "T-1")["branch"] == "t-1-x"
     pulls.append(pull(6, "anything", title="[T-1] a second one"))
     assert set(branches.standing(None, "T-1").values()) == {UNKNOWN}, "two of them name none"
+
+
+def test_every_branch_of_a_ticket_is_listed_and_only_origin_says_that_there_is_none(origin, pulls, tmp_path):
+    assert set(branches.of_ticket("T-1", []) or []) == {"t-1-x", "old/t-1-y"}
+    assert branches.of_ticket("1", []) == [], "a number that is a part of another key"
+    assert branches.of_ticket("T-2", ["old/t-1-y", "never-pushed"]) == ["old/t-1-y"]
+    assert branches.of_ticket("T-2", []) == []
+    pulls.append(pull(4, "main", title="T-2: a fix"))
+    assert branches.of_ticket("T-2", []) == ["main"], "a title names it too"
+    (tmp_path / "there").rename(tmp_path / "gone")
+    assert branches.of_ticket("T-1", ["t-1-x"]) is None
 
 
 @pytest.mark.parametrize(("title", "named"), [("Closes #12", True), ("Take 12 rows", False), ("Closes #123", False)])

@@ -217,6 +217,19 @@ CASES: dict[str, tuple[list[dict[str, Any]], tuple[list[str], str, str, str]]] =
         ],
         ([f"use {MARKER}"], "2 3", "", "3"),
     ),
+    "taken out, and one that it can be was left": (
+        [
+            entry("1"),
+            entry("2", f"use {MARKER}", on="1"),
+            entry("3", "use only site 4", on="2", edited=True),
+            entry("4", on="1"),
+        ],
+        ([], "2 3", "", "2 3"),
+    ),
+    "a short value with the same reason, and redacted": (
+        [entry("1"), entry("2", "use FR-12", on="1"), entry("3", f"use {MARKER}", on="1")],
+        ([f"use {MARKER}"], "2", "", "2"),
+    ),
     "a fork whose data is damaged": (
         [entry("1", "a"), damaged("2", "a", "b"), entry("3", "a", on="1")],
         (["a"], "", "", ""),

@@ -689,6 +689,12 @@ def test_on_a_phone_the_road_the_map_and_the_answers_are_lists_of_everything() -
     assert words(shared["view"]) == "W1 Tool One person can carry it."
 
 
+def test_on_a_phone_the_reasons_of_a_question_give_the_focus_to_its_first_answer() -> None:
+    button = ("panel", "reasons", "Q1")
+    pressed = run(street(), ("go", "Q1"), ("focus", *button, 0), ("click", *button))[-1]
+    assert (pressed["panel"], pressed["on"]) == ("", "Q1a")
+
+
 def test_a_removed_item_opens_from_its_link_but_stands_in_no_list() -> None:
     room = street()
     room["items"]["F1"]["removed"] = True

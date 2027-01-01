@@ -91,7 +91,7 @@ flowchart TB
   merge["Merge only with<br/>your authorization"]
   ship-->start-->|ready|build-->|"draft PR<br/>(optional human checkpoint)"|review
   review-->|findings|fix-->|"small fix"|ci
-  fix-->|"serious fix or<br/>wrong instruction"|review
+  fix-->|"serious fix, or<br/>wrong instruction (once)"|review
   review-->|"no findings"|ci-->|green|ready-->merge
 ```
 
@@ -103,18 +103,18 @@ Escalation paths are omitted.
 flowchart TB
   plan["1. Approved plan<br/>Obligations + invariants"]
   push["2. Build + push<br/>Pushed commit"]
-  subgraph controller["GATE controller: sy:ship-gate"]
+  subgraph controller["sy:ship-gate"]
     review["sy:gate: independent review<br/>Pinned, read-only checkout<br/>Check obligations<br/>Refute suspected bugs"]
     fix["Accepted fixes<br/>Fix in build worktree<br/>Push new commit"]
-    ci["CI"]
+    ci["CI on every commit"]
   end
   ready["Ready for handoff<br/>Head is CI-green<br/>Findings resolved<br/>Unreviewed fixes named"]
   merge["Merge still needs<br/>your authorization"]
-  plan-->push-->review-->fix
-  review-->|"no findings"|ready
+  plan-->push-->review-->|findings|fix
+  review-->|"no findings"|ci
   push-->ci
   fix-->|"serious: new review<br/>wrong instruction: one last review"|review
-  fix-->|"small fixes: CI only"|ci-->|green|ready-->merge
+  fix-->|"small fixes"|ci-->|green|ready-->merge
 ```
 
 ### Before the loop: whiteboard

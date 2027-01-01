@@ -12,7 +12,7 @@ Help me install and configure Shipyard in this repo. Read https://raw.githubuser
 
 ## What you get
 
-Point Shipyard at a task and it produces a PR that is ready to merge: the change is built to an approved plan, CI is green, and an independent reviewer has signed off on the exact commits you are about to merge. Alongside the PR, the ticket carries the full paper trail — the plan it was built against, a retrospective, and token and outcome logs — so the "why" survives long after the diff is gone. Only you merge, and nothing merges without your explicit word.
+Point Shipyard at a task and it produces a PR that is ready to merge: the change is built to an approved plan, CI is green, and an independent reviewer has signed off on all but the small last fixes it names. Alongside the PR, the ticket carries the full paper trail — the plan it was built against, a retrospective, and token and outcome logs — so the "why" survives long after the diff is gone. Nothing merges without your explicit word.
 
 ![Plan the roadmap, then repeat spec, ship, and user-authorized merge per task](docs/img/delivery-loop.png)
 
@@ -69,21 +69,53 @@ Three disciplines shape the workflow: challenge the decision, independently insp
 
 ### Spec
 
-`/sy:spec <task>` reads the ticket and the code, resolves the repo's engineering standards, and writes a complete plan: the approach and the strongest rejected alternative (pressure-tested by the same proposer/adversary debate, which runs on every plan before sign-off), ordered changes with file anchors, tests and acceptance criteria, and a verification obligation — a claim plus the named evidence that will prove it — for every risk lens the work activates. Before you see it, a separate `sy:spec-gate` reviewer reads the drafted plan for architecture, simplicity and correctness, and for the three things plans quietly omit: which docs the change makes stale, which figures or screenshots need a visual check, and whether a human should look at the result before the independent reviewer does. What you are then asked to approve is a short prose summary — the judgment calls, not the file inventory; the full mechanical plan lands on the ticket as the newest plan version, stamped with the commit it was planned against, once you have said yes. Not every spec ends in a plan: when research shows the premise is already delivered, invalidated, or superseded, spec shelves the task with evidence instead of building on a premise that no longer holds.
+`/sy:spec <task>` reads the ticket and the code, resolves the repo's engineering standards, and writes a complete plan: the approach and the strongest rejected alternative (pressure-tested by the same proposer/adversary debate, which runs on every plan before sign-off), ordered changes with file anchors, tests and acceptance criteria, and a verification obligation — a claim plus the named evidence that will prove it — for every risk lens the work activates. Before you see it, a separate `sy:spec-gate` reviewer reads the drafted plan for architecture, simplicity and correctness, and for the three things plans quietly omit: which docs the change makes stale, which figures or screenshots need a visual check, and whether a human should look at the result before the independent reviewer does. What you are then asked to approve is a short prose summary — the judgment calls, not the file inventory; the full mechanical plan lands on the ticket as the newest plan version, stamped with the commit it was planned against, once you have said yes. Not every spec ends in a plan: when research shows the premise is already delivered, invalidated, or superseded, spec shelves the task with evidence.
 
 ![Draft a plan with verification obligations, review it with sy:spec-gate, then obtain user approval](docs/img/verification-obligations.png)
 
 ### Ship
 
-`/sy:ship <task>` builds the approved plan to a reviewable PR. It branches from fresh `default_branch` into its own worktree (a task blocked by one open PR branches from that PR instead, is gated stacked on it, and lands with it in one atomic `gh stack merge`, or after it), implements the plan in order, discharges each verification obligation with its named evidence, gets CI green, pauses for your look first when the plan declared a pre-gate checkpoint, and runs the immutable gate described below. When head, CI-green, and reviewed commits converge, it posts the evidence, moves the task to `in-review`, and stops. You merge; then what shipped feeds the next planning round.
+`/sy:ship <task>` builds the approved plan to a reviewable PR. It works in its own worktree, branched from fresh `default_branch` or from the one open PR that blocks the task, and runs the immutable gate described below. Once CI is green and no review is due, it posts the evidence, moves the task to `in-review`, and stops. You merge; then what shipped feeds the next planning round.
 
-![The /sy:ship dispatcher owns state and user decisions; disposable START, BUILD, and GATE workers prepare a reviewable PR](docs/img/ship-states.png)
+```mermaid
+flowchart TB
+  ship["/sy:ship dispatcher<br/>durable state, user decisions"]
+  start["START: sy:ship-start<br/>Verify plan base<br/>Prepare worktree"]
+  build["BUILD: sy:ship-build<br/>Implement plan<br/>Verify obligations"]
+  subgraph gate["GATE: sy:ship-gate"]
+    review["sy:gate<br/>Independent review<br/>Pinned, read-only checkout"]
+    fix["Fix and push"]
+    ci["CI"]
+  end
+  ready["Evidence posted<br/>Stop"]
+  merge["Merge only with<br/>your authorization"]
+  ship-->start-->|ready|build-->|"draft PR<br/>(optional human checkpoint)"|review
+  review-->|findings|fix-->|"small fix"|ci
+  fix-->|"serious fix or<br/>wrong instruction"|review
+  review-->|"no findings"|ci-->|green|ready-->merge
+```
 
-Arrows show phase order; `/sy:ship` dispatches every worker and owns the optional human checkpoint, handoff, and merge authorization. Within GATE, `sy:ship-gate` coordinates CI, independent `sy:gate` review, and fixes in the build worktree. A new commit requires fresh CI and review coverage. Other decision and escalation paths are omitted.
+Escalation paths are omitted.
 
-**The review is adversarial, and it reviews exactly what you'll merge.** A separate `sy:gate` agent, in its own read-only checkout pinned to the pushed commits, reviews the plan's obligations and design invariants, not just the diff, and every bug it suspects must survive an attempt to refute it before it is reported. If a fix is pushed, the review scope resets: the PR head, the CI-green commit, and the reviewed commit must be the *same commit* before anything hands off or merges. You are never reviewing one thing and merging another.
+**The review is adversarial, and you know what it did not see.** A separate `sy:gate` agent reviews the pushed commits against the plan's obligations and design invariants, not just the diff, and tries to refute every bug it suspects before reporting it. A serious fix is always reviewed again, and the fix of a wrong instruction gets one last review. Smaller last fixes get CI but no review, and the PR record and merge question name them. CI is green on the exact commit you merge.
 
-![The GATE controller coordinates CI, independent immutable review, and fixes until the same commit is ready for handoff](docs/img/immutable-gate.png)
+```mermaid
+flowchart TB
+  plan["1. Approved plan<br/>Obligations + invariants"]
+  push["2. Build + push<br/>Pushed commit"]
+  subgraph controller["GATE controller: sy:ship-gate"]
+    review["sy:gate: independent review<br/>Pinned, read-only checkout<br/>Check obligations<br/>Refute suspected bugs"]
+    fix["Accepted fixes<br/>Fix in build worktree<br/>Push new commit"]
+    ci["CI"]
+  end
+  ready["Ready for handoff<br/>Head is CI-green<br/>Findings resolved<br/>Unreviewed fixes named"]
+  merge["Merge still needs<br/>your authorization"]
+  plan-->push-->review-->fix
+  review-->|"no findings"|ready
+  push-->ci
+  fix-->|"serious: new review<br/>wrong instruction: one last review"|review
+  fix-->|"small fixes: CI only"|ci-->|green|ready-->merge
+```
 
 ### Before the loop: whiteboard
 
@@ -137,7 +169,7 @@ claude plugin install sy@shipyard --scope project   # shared with this repo via 
 - plans record the commit they were written against; building on a materially drifted base is refused;
 - every agent that writes code gets its own isolated worktree, kept beside the repo (or wherever `worktree.root` points) so parallel work never collides;
 - `sy:gate` reviews pinned base/head commits in an isolated, read-only checkout, and every bug candidate must survive an adversarial refutation before it is reported;
-- the PR head, the CI-green commit, and the reviewed commit must be identical before handoff or merge;
+- CI is green on the PR head before handoff or merge, and `sy:gate` reviewed all but the small last fixes the PR record names;
 - nothing merges without direct user authorization.
 
 ## Layout

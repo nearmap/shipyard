@@ -16,6 +16,7 @@
 .go-on{margin-top:8px;font-size:14px;color:var(--muted)}
 .go-on code{display:inline-block;max-width:100%;color:var(--text)}
 .go-on .link{margin-left:6px}
+:is(.run,.go-on) code{white-space:pre-wrap} /* when Copy is refused, the command is copied from what is shown */
 .small{margin-top:4px;font-size:13px}
 .held{color:var(--held)}
 .tag.start-now{color:var(--ok)}
@@ -55,6 +56,7 @@ ol{padding-left:24px}
 #list-done summary{font-size:18px}
 
 /* the map */
+.viewport{overflow:clip} /* else Tab scrolls it too, under a map that keeps its own place */
 .world .node{font-size:16px;line-height:1.3}
 .world :is(.meta,.ref,.tag,.muted){font-size:15px}
 .key{flex:none}

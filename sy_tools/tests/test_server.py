@@ -2223,8 +2223,15 @@ LOSSY_LINES = [
     "<a href='http://x'>t</a>",
     "see ![i](http://x/1.png)",
     "see ![http://x/1.png](http://x/1.png)",
+    "a <!-- !!! --> b",
+    "a <!-- 🎉 --> b",
+    "see https://e.x/pkg/__init__.py",
+    "http://x/?a=*&b=*",
+    "https://x/~~a~~/b",
+    "2*3*4 = 24",
 ]
-"""Lines that lose a part when Markdown is converted: an HTML tag, a comment or an image address."""
+"""Lines that lose a part when Markdown is converted: an HTML tag, a comment, an image address, or a sign inside a
+word or an address that reads as styling."""
 
 KEPT_LINES = [
     (
@@ -2240,6 +2247,9 @@ KEPT_LINES = [
     ("`<x>` y", "<x> y"),
     ("1 < 2 and 3 > 2", "1 < 2 and 3 > 2"),
     ("a <b@c.d> e", "a b@c.d e"),
+    ("see <https://e.x/pkg/__init__.py>", "see https://e.x/pkg/__init__.py"),
+    ("**Room:** (*a*), ~~b~~. __c__!", "Room: (a), b. c!"),
+    ("`2*3*4` & ~5 🎉 snake_case", "2*3*4 & ~5 🎉 snake_case"),
 ]
 """Lines that keep every part, each with the text that a person then reads."""
 

@@ -33,14 +33,15 @@ def only_paragraph(nodes: list[Any], line: str) -> dict[str, Any]:
     said = reading(nodes[0]) if len(nodes) == 1 else None
     if not said or not said[0]:
         raise TrackerError("the line is not one paragraph of text as Markdown, so nothing was written")
-    # The converter drops HTML tags, HTML comments and image addresses without a word.
+    # The converter drops HTML tags, HTML comments, image addresses, and a `*` or `_` that it reads as styling.
     hrefs = [href for text, href in said[1] if unquote(href) not in (unquote(text), f"mailto:{text}")]
     # `[url](url)` reads as its address once. In code it stays as it was typed.
     typed = line if "`" in line else re.sub(r"(?<![!\\])\[(https?://[^\]\s]+)\]\(\1\)", r"\1", line)
-    if _letters(typed) != _letters("".join([said[0], *hrefs])):
+    if _signs(typed) != _signs("".join([said[0], *hrefs])) or _styled_inside_a_word(nodes[0]):
         raise TrackerError(
-            "the tracker would not show all of this line (an HTML tag or comment, an image, or a word in angle "
-            "brackets that reads as a tag), so nothing was written: put that in backticks, or give a plain link"
+            "the tracker would not show all of this line (an HTML tag or comment, an image, a word in angle brackets "
+            "that reads as a tag, or a `*`, `_` or `~` inside a word or an address that reads as styling), so nothing "
+            "was written: put that in backticks, and an address in angle brackets"
         )
     return nodes[0]
 
@@ -50,9 +51,20 @@ def has(nodes: list[Any], paragraph: dict[str, Any]) -> bool:
     return reading(paragraph) in [reading(node) for node in nodes]
 
 
-def _letters(text: str) -> list[str]:
-    """The letters and digits of `text`, sorted, since a link target moves behind the text."""
-    return sorted(filter(str.isalnum, unquote(text)))
+def _signs(text: str) -> list[str]:
+    """The characters of `text` but white space and Markdown's own marks, sorted, since a link target moves behind
+    the text."""
+    return sorted(sign for sign in unquote(text) if not sign.isspace() and sign not in "*_~`[]()<>\\")
+
+
+def _styled_inside_a_word(paragraph: dict[str, Any]) -> bool:
+    """Whether styling starts or ends inside a word, as in `pkg/__init__.py` or `2*3*4`, where its marks are text."""
+    runs = [
+        ({mark.get("type") for mark in part.get("marks") or []} & {"em", "strong", "strike"}, _run(part)[0])
+        for part in paragraph["content"]
+    ]
+    text = "\0".join("".join(text for _, text in same) for _, same in groupby(runs, key=lambda run: run[0]))
+    return re.search(r"\w\S*\0\S*\w", text) is not None
 
 
 def _plain(text: str) -> str:

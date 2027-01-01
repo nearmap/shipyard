@@ -20,5 +20,5 @@
 The number of the Epic's newest `# Current plan` comment is:
 
 - none, or below `<n>`: go on.
-- `<n>`, with this run's words, apart from links and escapes: posted before a crash. Go to step 6.
+- `<n>`, with this run's words and link targets, escapes aside: posted before a crash. Go to step 6.
 - any other: somebody re-planned. Read it, reconcile, and go back to step 2 with a new `<n>`.

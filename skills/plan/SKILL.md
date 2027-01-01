@@ -8,29 +8,28 @@ argument-hint: "[large objective, room link [epic reference] or existing epic ke
 effort: high
 ---
 
-Build or revise one **living Epic roadmap**. The Epic body holds the goals, and its newest `# Current plan` comment the whole current plan; executable Tasks/Bugs remain direct children. End at the roadmap and the active set's status table. Never implement or spec leaves.
+Build or revise one **living Epic roadmap**. The Epic body holds the goals, and its newest `# Current plan` comment the whole current plan; executable Tasks/Bugs remain direct children. Never implement or spec leaves.
 
 Plan against fresh `origin/<default_branch>` (`get_config {"key": "default_branch"}`) unless the user names another base. Work code read-only. Tracker writes use the `tracker` skill (`/sy:tracker`).
 
-Before anything else, run the tracker preflight (`${CLAUDE_PLUGIN_ROOT}/skills/shared/references/preflight.md`). A failure stops here with its single `## Action needed` block.
+Before anything else, run the tracker preflight (`${CLAUDE_PLUGIN_ROOT}/skills/shared/references/preflight.md`).
 
 $ARGUMENTS
 
 ## Invariants
 
 - Premise + prior-work check comes first: validate the objective's premise and search for existing, shipped, duplicate, or sibling work (tracker `find-issues` plus a code/PR search); prior delivery or duplication reshapes or ends the roadmap.
-- At most the resolved `plan.max_active_tasks` cap of leaves may be active (`ready-to-spec` to `in-review`) at once — resolve per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/config-values.md`.
-- One Task/Bug ≈ one coherent PR, spike or report. Keep far work conceptual until evidence justifies decomposition.
+- At most `plan.max_active_tasks` leaves may be active (`ready-to-spec` to `in-review`) at once; resolve it per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/config-values.md`.
+- One Task/Bug ≈ one coherent PR, spike or report.
 - An issue surfaced mid-ship earns its own leaf only when `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/scope-discipline.md` does not fold it into the current PR.
-- Roadmap, Epic and leaf text uses the repository's glossary terms when `skills.glossary` resolves non-null, per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/glossary.md` § Text.
-- The objective is stable; the path adapts to shipped evidence.
-- Ask through `AskUserQuestion` only when the answer changes seam, sequence, blocker, or outcome — see `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/user-interaction.md`. Every tracker write waits for an approval; name the mutations the go-ahead covers: create/edit the Epic or its children, move a status, post the checkpoint.
+- Roadmap, Epic and leaf text follows `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/glossary.md` § Text.
+- Ask through `AskUserQuestion` only when the answer changes seam, sequence, blocker, or outcome — see `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/user-interaction.md`. Every tracker write waits for an approval; name the mutations the go-ahead covers: create/edit the Epic or its children, move a status, post the checkpoint, update its page.
 
 ## Scope and delegation
 
 Use `sy:sweep` for large code/ticket/PR/docs surfaces and `sy:seam` only for one unresolved boundary that changes roadmap shape. At most the resolved `limits.max_depth_agents` cap in flight. Agent returns are leads; verify decisive spans.
 
-Read durable memory early (`memory_list`), per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/memory.md`, and refute a lesson this research contradicts with `memory_refute`.
+Read durable memory early (`memory_list`), and `memory_refute` a lesson this research contradicts, per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/memory.md`.
 
 Seed every agent prompt with known anchors and ground already covered.
 
@@ -42,7 +41,7 @@ Briefs and checkpoints are written under `${CLAUDE_PLUGIN_ROOT}/skills/shared/re
 NEW       objective, no Epic yet        → references/new-objective.md
 REENTRY   existing Epic                 → references/reentry.md
 SHAPING   evidence gathered             → references/roadmap-shaping.md
-CAPTURE   roadmap decisions settled     → references/checkpoint-handoff.md
+CAPTURE   roadmap decisions settled     → references/page.md, which uses references/checkpoint-handoff.md
 ```
 
 Load only the current state's reference.
@@ -51,7 +50,7 @@ Load only the current state's reference.
 
 - Boundary: between SHAPING and CAPTURE, before a Question. Before the Epic exists, key the run-state by a short slug of the objective; CAPTURE posts its `decisions` in the new Epic's first checkpoint.
 - Checkpoint: the run-state (`run_state`: `workflow: plan`, the Resume line as `resume_command`, and `next` on every write): the objective as `goal`, its `decisions`, and the evidence already read in `dont_reread`.
-- Resume: `/sy:plan <epic>`, or `/sy:plan <slug>` before the Epic exists; either reads that run-state first.
+- Resume: `/sy:plan <epic>`, or `/sy:plan <slug>` before the Epic exists; either reads that run-state first and goes on at its `next`.
 
 ## Completion bar
 

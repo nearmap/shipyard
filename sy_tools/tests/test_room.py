@@ -7,6 +7,7 @@ from copy import deepcopy
 import json
 from pathlib import Path
 import re
+import shutil
 from typing import Any
 
 import pytest
@@ -2124,8 +2125,10 @@ def test_a_read_without_the_log_serves_a_plan_but_not_a_catch_up(shed: Room) -> 
 
 def test_new_writes_the_page_as_it_is_and_a_declaration_that_guards_each_yes(tmp_path: Path) -> None:
     assert room.main(["new", str(tmp_path / "new")]) == 0
-    for name in ("index.html", "app.css", "app.js"):
-        assert (tmp_path / "new" / "page" / name).read_bytes() == (SKILL / "page" / name).read_bytes()
+    page, own, shared = tmp_path / "new" / "page", SKILL / "page", SKILL.parent / "shared" / "page"
+    assert (page / "index.html").read_bytes() == (own / "index.html").read_bytes()
+    assert (page / "app.css").read_bytes() == (shared / "draw.css").read_bytes() + (own / "app.css").read_bytes()
+    assert (page / "app.js").read_bytes() == (shared / "draw.js").read_bytes() + (own / "app.js").read_bytes()
     assert json.loads((tmp_path / "new" / "declaration.json").read_text(encoding="utf-8")) == {
         "user": {"scopes": ["profile"]},
         "db": {
@@ -2138,6 +2141,47 @@ def test_new_writes_the_page_as_it_is_and_a_declaration_that_guards_each_yes(tmp
             ]
         },
     }
+
+
+def test_new_writes_nothing_while_a_source_of_the_page_is_missing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    sources = tmp_path / "sources"
+    shutil.copytree(SKILL / "page", sources)
+    (sources / "app.js").rename(tmp_path / "app.js")
+    monkeypatch.setattr(room, "PAGE", sources)
+    assert room.main(["new", str(tmp_path / "new")]) == 2
+    assert "app.js" in capsys.readouterr().err
+    assert not (tmp_path / "new").exists()
+    (tmp_path / "app.js").rename(sources / "app.js")
+    assert room.main(["new", str(tmp_path / "new")]) == 0
+
+
+def test_new_refuses_a_folder_that_is_there_and_an_option_that_stands_alone(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    kept = tmp_path / "new" / "page" / "app.js"
+    kept.parent.mkdir(parents=True)
+    kept.write_text("mine", encoding="utf-8")
+    assert room.main(["new", str(tmp_path / "new")]) == 1
+    assert "is there already: name a new folder" in capsys.readouterr().err
+    assert kept.read_text(encoding="utf-8") == "mine"
+    with pytest.raises(SystemExit):
+        room.main(["new", str(tmp_path / "other"), "--title", "Tools"])
+    assert not (tmp_path / "other").exists()
+
+
+def test_new_says_what_to_publish_and_declare_and_how_to_make_the_first_store(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    out = tmp_path / "new"
+    assert room.main(["new", str(out)]) == 0
+    assert capsys.readouterr().out.splitlines() == [
+        f"page: {out / 'page'}: publish its 3 files",
+        f"declaration: {out / 'declaration.json'}: declare it next, whole",
+        "Then, for a new room only, save the reply that gives the person's id, and make the first store:",
+        "room new <another folder> --title TITLE --name NAME --whoami <that file>",
+    ]
 
 
 def test_the_example_in_the_form_is_a_batch_that_lands(shed: Room) -> None:
@@ -2444,6 +2488,19 @@ def test_records_since_a_rev_name_what_is_not_there(shed: Room) -> None:
     assert printed["changed"] == {"Q9a": "the room has no such item"}
     code, says = shed.run("records", read, "Q1a", "--since", "5")
     assert (code, "--since 5 is newer than this read, which is of rev 4: read the room again" in says) == (1, True)
+
+
+def test_records_give_the_present_driver_with_their_id(shed: Room) -> None:
+    def now() -> Any:
+        return json.loads(shed.run("records", shed.work / shed.read(), "Q1a")[1])["driver"]
+
+    assert now() == {"name": "Ana", "id": "u_ana"}
+    shed.turn("P1", {"room": {"acting": {"who": "P2", "until": "2026-03-12"}}})
+    assert now() == {"name": "Ana", "id": "u_ana"}
+    shed.turn("P1", {"room": {"driver": "P2"}})
+    assert now() == {"name": "Ben", "id": "u_ben"}
+    shed.put("room/main", shed.doc("room/main") | {"drove": []})
+    assert now() is None
 
 
 def test_records_answer_for_the_ids_of_builds(shed: Room) -> None:

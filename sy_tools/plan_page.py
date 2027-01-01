@@ -7,8 +7,8 @@
   plan-page make PLAN.json --out OUT --max-active N --draft
       For the go-ahead, before any ticket is written. Writes OUT/draft.md, to show and not to post.
   plan-page make PLAN.json --out OUT --max-active N
-      Once every task is in the tracker. Writes OUT/checkpoint.md, to post unchanged, and OUT/page/, and prints how to
-      publish it.
+      Once every task is in the tracker. Writes OUT/checkpoint.md, the text that the `plan` record posts, and OUT/page/,
+      and prints how to publish it.
 
 N is `plan.max_active_tasks` as the session resolved it for its own repository. A relative path starts at the folder the
 command is run from. Exit 0 when done, 1 when the plan is refused (every fault is named, nothing is written), 2 on bad
@@ -564,7 +564,7 @@ def _make(args: argparse.Namespace) -> int:
         return 0
     files = _page(data) if page and page["updated"] else {}
     _write(args.out, {"checkpoint.md": text})
-    print(f"checkpoint: {args.out / 'checkpoint.md'}: post it unchanged")
+    print(f"checkpoint: {args.out / 'checkpoint.md'}: the `plan` record posts this text, so leave `human` empty")
     if page:
         print(f"first line of the Epic's body: {page_line(page)}")
     if not files:

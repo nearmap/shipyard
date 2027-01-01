@@ -738,7 +738,7 @@ def test_make_writes_the_checkpoint_and_the_page_and_says_how_to_publish(command
     assert command.written() == ["checkpoint.md", "page/app.css", "page/app.js", "page/index.html", "page/plan.js"]
     assert (command.out / "page" / "index.html").read_text(encoding="utf-8") == "<p>a plan</p>\n"
     assert printed.splitlines() == [
-        f"checkpoint: {command.out / 'checkpoint.md'}: post it unchanged",
+        f"checkpoint: {command.out / 'checkpoint.md'}: the `plan` record posts this text, so leave `human` empty",
         "first line of the Epic's body: Plan page: <https://pages.example.com/shed> by Ana",
         f"page: {command.out / 'page'}: publish index.html, app.css, app.js, plan.js in one call over {PAGE_URL}",
         "  each time all of them: the page's own code can be newer than what stands there",

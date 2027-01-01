@@ -461,7 +461,7 @@ def test_the_map_starts_with_the_headings_also_when_its_first_column_holds_only_
 def test_an_open_task_that_is_higher_than_the_window_is_shown_from_its_top(run) -> None:
     tasks = [task("LEND-2", "Mow", "in-progress"), task("LEND-3", "Rake", "backlog", needs=["LEND-2"])]
     plan = {**numbered(), "tasks": tasks}
-    seen = run(plan, ("go", "LEND-2"), size=[911, 500], around=200, heights={"LEND-2": 400, "LEND-3": 60})[1]
+    seen = run(plan, ("go", "LEND-2"), size=[911, 560], around=260, heights={"LEND-2": 400, "LEND-3": 60})[1]
     assert {"LEND-2", "LEND-3"} <= {*seen["shown"]}
     assert "above" not in seen["signs"] and "More below" in seen["signs"]
 
@@ -470,7 +470,7 @@ def test_the_map_is_never_empty_when_no_task_is_whole(run) -> None:
     plan = row("LEND-3", "LEND-4")
     plan["tasks"].append(task("LEND-2", "Count", "done"))
     heights = {"list-done": 20, "LEND-3": 200, "LEND-4": 148}  # the done work stands beside the middle of the two
-    assert "LEND-3" in run(plan, ("go", "map"), size=[911, 500], around=225, heights=heights)[1]["shown"]
+    assert "LEND-3" in run(plan, ("go", "map"), size=[911, 560], around=285, heights=heights)[1]["shown"]
 
 
 def chain() -> dict[str, Any]:
@@ -499,7 +499,7 @@ def test_a_sign_goes_on_and_leaves_the_focus_on_what_is_seen(run) -> None:
 
 def test_a_sign_goes_on_to_the_end_when_no_task_is_whole(run) -> None:
     plan = row(*(f"LEND-{number}" for number in range(2, 7)))
-    seen = run(plan, ("go", "map"), *[("sign", "below")] * 5, size=[911, 515], around=350)
+    seen = run(plan, ("go", "map"), *[("sign", "below")] * 5, size=[911, 575], around=410)
     assert "More below" in seen[-2]["signs"] and "More below" not in seen[-1]["signs"]
     assert (seen[-2]["on"], seen[-1]["on"]) == ("below", "above")
 
@@ -520,8 +520,8 @@ def test_a_task_that_gets_the_focus_is_shown_whole_with_the_rest_of_its_step(run
     ],
 )
 def test_a_change_of_the_window_keeps_the_place(run, moves: list[tuple]) -> None:
-    sizes = [("resize", 1000, 790), ("resize", 1000, 500), ("resize", 860, 800), ("resize", 1000, 800)]
-    seen = run(chain(), ("go", "map"), *moves, *sizes, size=[1000, 800], around=100)[1 + len(moves) :]
+    sizes = [("resize", 1000, 850), ("resize", 1000, 560), ("resize", 860, 860), ("resize", 1000, 860)]
+    seen = run(chain(), ("go", "map"), *moves, *sizes, size=[1000, 860], around=160)[1 + len(moves) :]
     assert all({*tasks_on(seen[0])} & {*tasks_on(after)} for after in seen[1:])
     assert all("LEND-2" not in after["shown"] and "LEND-8" in after["shown"] for after in seen[1:])
     assert all(after["on"] != "LEND-9" or "LEND-9" in after["shown"] for after in seen)
@@ -536,35 +536,35 @@ def test_a_column_of_which_an_edge_is_seen_does_not_displace_one_that_is_whole(r
 
 
 def test_a_window_that_comes_back_shows_the_same_again(run) -> None:
-    sizes = [("resize", 1000, 899), ("resize", 1000, 500), ("resize", 1000, 1400), ("resize", 1000, 900)]
+    sizes = [("resize", 1000, 959), ("resize", 1000, 560), ("resize", 1000, 1460), ("resize", 1000, 960)]
     plan = row(*(f"LEND-{number}" for number in range(2, 22)))
-    seen = run(plan, ("go", "map"), ("drag", 0, -900), *sizes, size=[1000, 900], around=200)
+    seen = run(plan, ("go", "map"), ("drag", 0, -900), *sizes, size=[1000, 960], around=260)
     assert tasks_on(seen[-1]) == tasks_on(seen[3]) != tasks_on(seen[1])
 
 
 def test_the_place_stays_in_a_window_that_holds_no_whole_task(run) -> None:
     plan, steps = row(*(f"LEND-{number}" for number in range(2, 12))), [("sign", "below")] * 4
-    low = {"size": [911, 515], "around": 350}
-    seen = run(plan, ("go", "map"), *steps, ("resize", 911, 510), ("resize", 911, 505), **low)
+    low = {"size": [911, 575], "around": 410}
+    seen = run(plan, ("go", "map"), *steps, ("resize", 911, 570), ("resize", 911, 565), **low)
     assert "LEND-5" in seen[5]["shown"]
     assert all({*tasks_on(seen[5])} <= {*tasks_on(after)} for after in seen[6:])
     high = {f"LEND-{number}": 250 for number in range(2, 12)}
-    steps = [("go", "map"), ("drag", 0, -236), ("resize", 911, 510)]
+    steps = [("go", "map"), ("drag", 0, -236), ("resize", 911, 570)]
     dragged, after = run(plan, *steps, heights=high, **low)[2:]
     assert tasks_on(dragged) == ["LEND-2", "LEND-3"] and "LEND-3" in after["shown"]  # of the first an edge was left
 
 
 def test_a_card_higher_than_the_window_keeps_its_place(run) -> None:
     plan = chain()
-    steps = [("go", "map"), ("node", "LEND-8"), ("resize", 1000, 500)]
-    seen = run(plan, *steps, size=[1000, 510], around=210, heights={"LEND-8": 400})[-1]
+    steps = [("go", "map"), ("node", "LEND-8"), ("resize", 1000, 560)]
+    seen = run(plan, *steps, size=[1000, 570], around=270, heights={"LEND-8": 400})[-1]
     assert seen["on"] == "LEND-8" and "LEND-8" in seen["shown"]
 
 
 def test_a_high_card_of_which_an_edge_is_seen_comes_into_view_with_the_focus(run) -> None:
     plan, high = row("LEND-2", "LEND-3", "LEND-4"), {"LEND-2": 290, "LEND-3": 290}
     steps = [("go", "map"), ("sign", "below"), ("node", "LEND-3")]
-    edge, after = run(plan, *steps, size=[1000, 500], around=200, heights=high)[2:]
+    edge, after = run(plan, *steps, size=[1000, 560], around=260, heights=high)[2:]
     assert tasks_on(edge) == ["LEND-2", "LEND-3"] and "LEND-4" in after["shown"]
 
 
@@ -579,7 +579,7 @@ def test_the_open_task_keeps_its_place_when_the_window_changes(run) -> None:
     steps = [("go", "map"), ("go", "LEND-8"), ("resize", 1000, 690)]
     assert {"LEND-7", "LEND-8", "LEND-9"} <= {*run(chain(), *steps, size=[1000, 700])[-1]["shown"]}
     column = row(*(f"LEND-{number}" for number in range(2, 12)))
-    steps, high = [("go", "map"), ("go", "LEND-6"), ("resize", 1000, 500)], {"size": [1000, 900], "around": 200}
+    steps, high = [("go", "map"), ("go", "LEND-6"), ("resize", 1000, 560)], {"size": [1000, 960], "around": 260}
     assert "LEND-6" in run(column, *steps, **high)[-1]["shown"]
     dragged, after = run(column, *steps[:2], ("drag", 0, 100), steps[2], **high)[-2:]
     assert tasks_on(dragged)[0] != "LEND-6" and "LEND-6" in after["shown"]
@@ -644,9 +644,9 @@ def test_only_the_reader_changes_the_place(run, moves: list[tuple], anchor: str 
     [
         ([844, 390], True),  # phones held sideways
         ([956, 440], True),
-        ([1180, 499], True),
-        ([1180, 500], False),
-        ([821, 500], False),
+        ([1180, 559], True),
+        ([1180, 560], False),
+        ([821, 560], False),
         ([820, 900], True),
     ],
 )
@@ -707,8 +707,8 @@ def test_a_keyboard_that_makes_the_window_low_does_not_disturb_the_search(run) -
 
 def test_an_open_task_that_a_sign_has_hidden_does_not_come_back(run) -> None:
     column = row(*(f"LEND-{number}" for number in range(2, 14)))
-    steps, low = [("go", "map"), ("go", "LEND-6"), ("sign", "below"), ("resize", 1000, 500)], [1000, 520]
-    on, after = run(column, *steps, size=low, around=120)[-2:]  # an edge of its card still stands under the sign
+    steps, low = [("go", "map"), ("go", "LEND-6"), ("sign", "below"), ("resize", 1000, 560)], [1000, 580]
+    on, after = run(column, *steps, size=low, around=180)[-2:]  # an edge of its card still stands under the sign
     assert tasks_on(on) == tasks_on(after) == ["LEND-8", "LEND-9"]
 
 
@@ -742,8 +742,8 @@ def test_a_card_that_has_the_focus_is_in_view_on_the_next_tab(run) -> None:
 
 def test_the_card_that_a_sign_gave_the_focus_is_the_place_and_not_the_open_one(run) -> None:
     column = row(*(f"LEND-{number}" for number in range(2, 14)))
-    steps = [("go", "map"), ("go", "LEND-9"), ("sign", "below"), ("resize", 1000, 500)]
-    on, after = run(column, *steps, size=[1000, 900], around=200)[-2:]
+    steps = [("go", "map"), ("go", "LEND-9"), ("sign", "below"), ("resize", 1000, 560)]
+    on, after = run(column, *steps, size=[1000, 960], around=260)[-2:]
     assert on["on"] == "LEND-8" and "LEND-9" in on["shown"]  # the sign has nothing more to go on to
     assert after["on"] == "LEND-8" and "LEND-8" in after["shown"]
 
@@ -1014,6 +1014,11 @@ def test_an_address_finds_a_task_in_any_case_and_says_when_there_is_none(run) ->
     assert words(run(numbered(), ("go", "99"))[1]["head"]) == "#99 is not in this plan."
 
 
+def test_an_id_without_a_number_is_shown_by_the_search_too(run) -> None:
+    plan = {**numbered(), "tasks": [task("later-shelf", "Build a shelf", "not cut yet")]}
+    assert words(run(plan, ("type", "build"))[1]["hits"]).startswith("later-shelf Build a shelf")
+
+
 def test_an_id_with_strange_signs_opens(run) -> None:
     odd = 'shed/yard#4 "b"'
     plan = {**numbered(), "tasks": [{**task(odd, "Count", "ready", next=f"/sy:ship {odd}"), "url": f"{TRACKER}4"}]}
@@ -1084,7 +1089,8 @@ def test_a_page_without_a_plan_yet_says_where_the_plan_is(run) -> None:
     + [f"const PLAN = {json.dumps({'epic': EPIC, 'tasks': tasks})};" for tasks in ("text", [None], [{"id": 4}])],
 )
 def test_a_plan_that_is_missing_or_broken_is_said_in_words(run, script: str | None) -> None:
-    [seen] = run(script)
+    [seen] = run(script, faulty=True)
+    assert seen["logged"] == ["TypeError"]
     assert words(seen["message"]).startswith("This plan cannot be shown The file with the plan is missing or broken.")
     assert seen["view"] == ""
     assert ("tracker: LEND-1 ." in words(seen["message"])) is ("LEND-1" in (script or ""))

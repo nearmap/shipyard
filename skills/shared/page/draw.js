@@ -16,7 +16,8 @@
      missing        what is said after an address that names no item
      quiet()        whether a notice stands that no smaller message may replace
    A page can leave these out:
-     label(id)      what people read for an id, when the id itself is not that. An id has no #: an address and the search drop it
+     label(id)      what people read for an id, when the id itself is not that. An id has no #: an address and the search drop it.
+                    With it each id is shown, without it only one that holds a number
      refs.key(text) the id that a match of refs.link means, when the text itself is not the id
      refs.plain(text) how an id is set in running text where it is no link
      home(item)     the tab of one item, in place of HOME, where the kind does not say it
@@ -80,7 +81,7 @@ const byRef = (a, b) => a.id.localeCompare(b.id, 'en', { numeric: true });
 
 const icon = (kind, hollow) => page.GLYPH[kind] && html`<svg class="icon ${hollow && 'hollow'}" style="--k:var(--${kind})" viewBox="0 0 18 18" aria-hidden="true"><g>${new Html(page.GLYPH[kind][0])}</g><path d="${page.GLYPH[kind][1]}"/></svg>`;
 const chip = ([tone, text]) => text && html`<span class="tag ${tone}">${text}</span>`;
-const ref = id => /\d/.test(id) && html`<span class="ref">${label(id)}</span>`;
+const ref = id => (page.label || /\d/.test(id)) && html`<span class="ref">${label(id)}</span>`;
 const heading = x => html`<span class="kind">${icon(x.kind, page.hollow(x))}<span>${ref(x.id)} <b>${x.title}</b></span></span>`;
 const card = (x, note, cls) => html`<button class="card ${cls}" data-go="${x.id}">${icon(x.kind, page.hollow(x))}<span>${ref(x.id)} ${x.title}<small>${note}</small></span></button>`;
 const fold = (key, title, body, open = false) => html`<details class="fold" data-fold="${key}" ${(S.folds[key] ?? open) && new Html('open')}><summary>${title}</summary><div>${body}</div></details>`;

@@ -5,7 +5,8 @@
    ['wait', milliseconds], ['press', key], ['type', text], which fills in the search box, or ['fail']. On a map also
    ['node', id], which gives a node the focus as Tab does, ['sign', side], a sign pressed by keyboard, ['drag', x, y],
    ['fit'] and ['resize', width, height, milliseconds until the next step], and on a list ['scroll'], by hand, away from the card it was scrolled to.
-   `clipboard` is 'takes', 'refuses', or left out for a browser that has none.
+   `clipboard` is 'takes', 'refuses', or left out for a browser that has none. With `faulty` the page may log an error, and
+   `logged` holds the names of these; without it, one stops the run.
    It prints a list: what the page holds once it is open, then after each step. The window is as wide as a phone, where the
    page draws lists. With `size`, [width, height], it is a window of that size, with a map as large as itself when it is
    wide: a node is 100 high, or what `heights` says of its id, and a filled legend takes `legend` from the map, and the
@@ -15,8 +16,8 @@
 'use strict';
 const fs = require('fs'), vm = require('vm');
 
-let { store, cached = false, steps, clipboard, size, heights = {}, legend = 0, around = 0 } = JSON.parse(fs.readFileSync(0, 'utf8')), hash = '', now = 0;
-const byId = {}, listeners = {}, timers = [], follows = [], copied = [], selected = [];
+let { store, cached = false, steps, clipboard, size, heights = {}, legend = 0, around = 0, faulty = false } = JSON.parse(fs.readFileSync(0, 'utf8')), hash = '', now = 0;
+const byId = {}, listeners = {}, timers = [], follows = [], copied = [], selected = [], logged = [];
 let scrolled = null, focused; // what was last scrolled into view, and what was given the focus
 
 class Element {
@@ -149,7 +150,7 @@ const signs = () => byId.view.parts['.viewport']?.parts['.signs'];
 const seen = () => ({
   ...Object.fromEntries(['message', 'title', 'sub', 'head', 'view', 'panel', 'hits'].map(id => [id, byId[id]?.innerHTML || ''])),
   news: byId.news?.textContent || '', notice: byId.news?.className === 'notice', focus: document.activeElement.nth ?? null,
-  copied: [...copied], selected: [...selected],
+  copied: [...copied], selected: [...selected], logged: [...logged],
   ...size && { shown: (byId.view.parts['.world']?.nodes || []).filter(inView).map(node => node.dataset.id), signs: signs()?.innerHTML,
     on: document.activeElement.isConnected ? document.activeElement.dataset.id || document.activeElement.dataset.open || document.activeElement.dataset.further || document.activeElement.dataset.tab || document.activeElement.dataset.go || document.activeElement.id : null,
     camera: byId.view.parts['.world']?.style.transform, scrolled,
@@ -161,7 +162,7 @@ const drawnLines = () => byId.view.parts['.world']?.querySelectorAll('.edges pat
 const page = {
   document, innerWidth: size?.[0] ?? 400, innerHeight: size?.[1], CSS: { escape: String }, setTimeout: setTimer, clearTimeout: clearTimer, setInterval() {}, addEventListener: listen, scrollTo() {},
   location: { get hash() { return hash; }, set hash(value) { hash = `#${value}`; } },
-  console: { error(error) { console.error(error); process.exitCode = 1; } },
+  console: { error(error) { logged.push(error.name); if (!faulty) { console.error(error); process.exitCode = 1; } } },
   claude: { use: async () => db },
   navigator: clipboard ? { clipboard: { async writeText(text) { if (clipboard === 'refuses') throw new Error('refused'); copied.push(text); } } } : {},
   getSelection: () => ({ selectAllChildren(element) { selected.push(element); } }),

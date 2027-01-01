@@ -4,7 +4,7 @@
 'use strict';
 
 const page = {}, drawing = Drawing(page);
-const { $, small, html, plural, day, rich, refLinks, prose, bullets, S, item, icon, chip, fold, nodeHtml, group, columns, goToTab, refresh, message, tell } = drawing;
+const { $, small, html, plural, day, rich, refLinks, prose, bullets, S, item, icon, chip, heading, fold, nodeHtml, group, columns, goToTab, refresh, message, tell } = drawing;
 
 const KINDS = { task: 'Task', bug: 'Bug', spike: 'Spike', report: 'Report', outside: 'Other epic' };
 const RING = '<circle cx="9" cy="9" r="8"/>', PAPER = '<path d="M2 1h11l4 4v12H2z"/>', DIAMOND = '<path d="M9 .6 17.4 9 9 17.4.6 9z"/>', SQUARE = '<rect x="1" y="1" width="16" height="16" rx="3"/>';
@@ -18,7 +18,7 @@ const GLYPH = {
 const BEGUN = ['in-progress', 'ready or in progress', 'in-review'], ACTIVE = ['ready-to-spec', 'ready', ...BEGUN];
 const UNCUT = 'Not cut yet: there is no ticket yet';
 const READABLE = .8; // below this scale the small text of a node is under 12 px
-const asList = () => small() || innerHeight < 500; // a phone held sideways is wide, but beside a panel its map would hold no whole task
+const asList = () => small() || innerHeight < 560; // a lower map, as on a phone held sideways, holds too few whole tasks
 
 /* ---- the plan ---- */
 
@@ -87,7 +87,6 @@ const color = t => `var(--${done(t) ? 'ok' : t.held ? 'held' : t.kind === 'outsi
 const whole = name => html`<span class="ref">${name}</span>`; // it goes to the next line as one piece
 const names = found => found.map((t, i) => [i > 0 && (i === found.length - 1 ? ' and ' : ', '), whole(t.name)]);
 const code = t => whole(t.name);
-const heading = t => html`<span class="kind">${icon(t.kind, pencilled(t))}<span>${code(t)} <b>${t.title}</b></span></span>`;
 const link = (url, label) => /^https:\/\//.test(url) && html`<a href="${url}" target="_blank" rel="noopener noreferrer">${label}</a>`;
 const command = (text, look) => html`<code>${text.split(new RegExp(`(${idPattern.source})`)).map((piece, i) => i % 2 ? html`<span class="whole">${piece}</span>` : piece)}</code><button class="${look}" data-copy="${text}" aria-label="Copy ${text}">Copy</button>`;
 /* The command of a task that can start stands out. Any other may be running already, so it is only the way to go on. */
@@ -293,7 +292,8 @@ try {
     take(from);
     refresh();
   }
-} catch {
+} catch (error) {
+  console.error(error);
   message('This plan cannot be shown', html`The file with the plan is missing or broken. The plan itself is in the tracker${epic?.url && html`: ${link(epic.url, epic.id)}`}.`);
 }
 })();

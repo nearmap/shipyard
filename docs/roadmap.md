@@ -133,7 +133,7 @@ Status: started. `/sy:report` has shipped. The rest is planned: the intent recor
 
 ### Phase 6a: Checked records
 
-Status: built, not shown in full. The skills write and read each format below as a checked record. Tests and trials used a stand-in tracker. Not shown yet: a real tracker, a colleague taking over a whole `/sy:ship` run, and the proof of one whole task on the final version. Comes before Phase 4, whose run records need it.
+Status: built, and shown on a stand-in tracker. The skills write and read each format below as a checked record. Clean sessions told one whole task from its records and carried on from a colleague's working context, two writers at once lost nothing, and release 1.64.0 shipped a new spec. Not shown yet: a real tracker, and a colleague taking over a whole `/sy:ship` run. Comes before Phase 4, whose run records need it.
 
 - Goal: each step hands the next one a record that code wrote and code can check, and one person's Claude can carry on another's work without anyone re-explaining it. Serves P1, P3, P4, T3.
 - Make a checked record of these formats:

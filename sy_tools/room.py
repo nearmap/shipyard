@@ -1325,6 +1325,8 @@ class Batch:
             else:
                 known = ", ".join([*fields, "note", "notes", "removed (true, on an item in the room)"])
                 self._fault(f"{name}: {item['kind']} does not take {quoted(key)}: {quoted(value)}. It takes {known}")
+        if item.get("status") == "checked" and isinstance(given.get("waits_for"), str) and given["waits_for"].strip():
+            self._fault(f"{name}: it is checked, so it waits for nothing: leave `waits_for` out")
         _drop_empty(item, item["kind"])
         if item.get("next") and home(item["next"]) != ref:
             self._fault(f"{name}: `next` takes a step of this epic")
@@ -1885,19 +1887,22 @@ def _can_start(store: Store) -> Iterator[str]:
     for epic in store.refs("epic"):
         item, now, free = store.items[epic], state(store, epic), free_steps(store, epic)
         if item["status"] == "building":
-            # The steps before the next one are free by the rule, and built.
-            free = [step for step in free if step == item["next"]]
+            # The steps before the next one are free by the rule, and built; a fact can hold the next one through them.
+            free = [step for step in free if step == next_of(store, epic)]
         if now == "done" or not alive & {*item["serves"]}:
             continue
         if item["status"] == "building" and not named_next(store, epic)[0]:
             yield f"- {_titles(store, [epic])}, {now}: it is under way and names no next step"
         if not free:
             continue
-        says = "; ".join(_in_turn(store, epic, free)) if now in ("ready", "building") else _titles(store, free)
-        if now in ("pencilled", "not ready"):
-            owner = _owner_lacks(store, epic) if owner_of(store, epic) else ["an owner"]
-            lacks = "; ".join(filter(None, [*_unsettled(store, epic), held_next(store, epic), *owner]))
-            says += f". The epic lacks: {lacks}" if lacks else ""
+        owner = _owner_lacks(store, epic) if owner_of(store, epic) else ["an owner"]
+        if now == "building" and not given_up(store, epic):
+            # Work under way goes on without a new yes when the epic reads differently: only the owner's no stops it.
+            owner = []
+        lacks = "; ".join(filter(None, [*_unsettled(store, epic), held_next(store, epic), *owner]))
+        can = now in ("ready", "building") and not lacks
+        says = "; ".join(_in_turn(store, epic, free)) if can else _titles(store, free)
+        says += f". The epic lacks: {lacks}" if lacks else ""
         yield f"- {_titles(store, [epic])}, {now}: {store.told(says)}"
 
 
@@ -2079,8 +2084,9 @@ def catch_up(store: Store, person: str | None, on: str) -> list[str]:
             item = store.items[ref]
             yield line(store, ref, items[ref], on) if ref in items else _plain_line(store, ref)
             yield from (f"  {key}: {quoted(item[key])}" for key in fields if item.get(key))
-            if item["kind"] == "answer" and items[ref]["state"] == "proposed" and items[ref]["yes"]:
-                yield f"  yes from {store.names(items[ref]['yes'])}"
+            if item["kind"] in ("aim", "answer") and items[ref]["state"] == "proposed":
+                spoke = {"yes": yeses(store, ref), "no": said(store, ref, "no")}
+                yield from (f"  {word} from {store.names(who)}" for word, who in spoke.items() if who)
 
     def asked(questions: str, answers: str) -> Iterator[str]:
         for ref in [one for one in store.refs("question") if items[one]["state"] == questions]:
@@ -2126,7 +2132,15 @@ def _steps_told(store: Store, epic: str) -> Iterator[str]:
 
     for step in _by_order(store, epic):
         held = [] if item["status"] == "done" or is_past(step) else holding(store, step)
-        says = ["the next one"] if step == item["next"] else ["before the next one"] if is_past(step) else []
+        if step == following and item["status"] == "building":
+            held += [fact for fact in waiting_for(store, step) if fact not in held]
+        says = (
+            ["the next one"]
+            if step == item["next"] and item["status"] != "done"
+            else ["before the next one"]
+            if is_past(step)
+            else []
+        )
         says += [f"waits for {_titles(store, held)}"] if held else []
         loose = [
             ref for ref in store.items[step]["rests_on"] if ref in store.refs("answer") and not _is_agreed(store, ref)

@@ -242,7 +242,7 @@ const freeEpics = () => all('epic', e => state(e) === 'pencilled' && aimed(e));
 /* An epic that somebody can take, with the steps that wait for nothing. A card is a button and can hold no link. */
 function offer(epic) {
   const [next] = nextStep(epic), ready = state(epic) === 'ready', past = stepsPast(epic), own = stepsOf(epic.id), named = own.find(s => s.id === epic.next);
-  const under = epic.status === 'building', first = under ? named : own[0], free = freeSteps(epic).filter(s => !under || s === named);
+  const under = epic.status === 'building', first = under ? named : own[0], free = freeSteps(epic).filter(s => !under || s === next);
   const steps = (title, found) => found.length > 0 && html`<p>${title} ${found.map((s, i) => [i > 0 && ', ', refLinks([s.id]), ` ${s.title}`])}</p>`;
   const lines = ready ? [steps('Can start:', free.filter(s => s === next)), steps('Also free, but not the next step:', free.filter(s => s !== next))]
     : [free.length ? steps('Steps that wait for no step or fact:', free) : first && steps(`${first.id} comes ${under ? 'next' : 'first'} and waits for`, before(first).filter(need => !past.includes(need)))];

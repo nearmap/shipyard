@@ -1020,6 +1020,18 @@ def test_an_epic_whose_owner_left_offers_no_step_that_it_is_past() -> None:
     assert shown.endswith("E1b comes next and waits for E2a Write it")
 
 
+def test_a_next_step_that_a_fact_holds_through_an_earlier_one_is_not_offered() -> None:
+    room = road_to_take()
+    room["items"]["E1"] |= {"status": "building", "next": "E1b"}
+    room["items"]["E1b"]["needs"] = ["E1a"]
+    room["items"]["F7"] = {"kind": "fact", "title": "How many", "status": "to find"}
+    room["room"]["main"]["counts"]["items"] += 1
+    room["items"]["E1a"]["needs"] = ["F7"]
+    room["room"]["derived"]["items"]["E1"] = {"state": "pencilled", "owner": None, "next": None}
+    shown = words(pick_up(room)).partition(" E2 The list")[0]
+    assert shown.endswith("E1 The shed ✎ Pencilled")
+
+
 def test_the_title_of_a_free_step_and_the_text_of_an_aim_are_escaped() -> None:
     evil = "<img src=x onerror=run()>"
     room = road_to_take()

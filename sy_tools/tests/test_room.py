@@ -2953,6 +2953,11 @@ def test_what_a_fact_waits_for_is_stored_only_while_it_says_something(shed: Room
     new = {"as": "f", "kind": "fact", "title": "Tools are marked", "waits_for": "a walk round"}
     shed.turn("P1", {"add": [new]})
     assert shed.doc("items/F3")["waits_for"] == "a walk round"
+    over = "F3: it is checked, so it waits for nothing: leave `waits_for` out"
+    assert over in shed.refused("P1", change("F3", status="checked", source="A walk", waits_for="May"))
+    shed.turn("P1", change("F3", status="checked", source="A walk"))
+    assert over in shed.refused("P1", change("F3", waits_for="May"))
+    shed.turn("P1", change("F3", waits_for="", text="All of them"))
     assert "`waits_for` is text, and not 5" in shed.refused("P1", change("F2", waits_for=5))
     assert 'question does not take "waits_for"' in shed.refused("P1", change("Q1", waits_for="a day"))
 
@@ -3026,6 +3031,57 @@ def test_an_epic_says_that_its_next_step_is_held_or_missing(shed: Room) -> None:
     shed.turn("P2", change("E1", status="building", next=None))
     says = "it is under way and names no next step"
     assert part(checked(shed), STEPS) == [f'- E1 "The site lends", building: {says}']
+
+
+def building(shed: Room) -> None:
+    a_road(shed)
+    shed.turn("P2", yes("E1"))
+    shed.turn("P2", change("E1", status="building"))
+    assert part(checked(shed), STEPS) == ['- E1 "The site lends", building: E1a "Read the list" can start']
+
+
+@pytest.mark.parametrize(
+    ("who", "turn", "lacks"),
+    [
+        ("P1", decide("Q1", "open"), "Q1a is proposed"),
+        ("P1", change("F1", text="Nobody knows", status="to find"), "Q1a is marked look again because of F1"),
+        ("P2", no("E1"), '"Ben" says no to owning it'),
+    ],
+    ids=["its answer is open again", "a fact under its answer changed", "its owner gives it up"],
+)
+def test_no_step_of_an_epic_under_way_can_start_while_the_epic_lacks_something(
+    shed: Room, who: str, turn: Json, lacks: str
+) -> None:
+    building(shed)
+    shed.turn(who, turn)
+    line = f'- E1 "The site lends", building: E1a "Read the list". The epic lacks: {lacks}'
+    assert part(checked(shed), STEPS) == [line] and part(told(shed), STEPS) == [line]
+
+
+def test_an_epic_under_way_that_reads_differently_goes_on_without_a_new_yes(shed: Room) -> None:
+    building(shed)
+    shed.turn("P2", change("E1b", title="Show each loan"))
+    assert part(checked(shed), STEPS) == ['- E1 "The site lends", building: E1a "Read the list" can start']
+
+
+def test_a_fact_that_holds_the_next_step_through_an_earlier_one_keeps_it_from_starting(shed: Room) -> None:
+    building(shed)
+    shed.turn("P2", change("E1", next="E1b"))
+    shed.turn("P1", change("E1a", needs=["F2"]))
+    assert STEPS not in checked(shed) and "its next step E1b waits on F2" in checked(shed)
+    printed = told(shed)
+    assert STEPS not in printed
+    held = next(row for row in printed.splitlines() if row.startswith("  E1b "))
+    assert "the next one; waits for F2 " in held
+    shed.turn("P1", {"room": {"left": "P2"}})
+    assert STEPS not in checked(shed)
+
+
+def test_an_epic_that_is_done_has_no_next_step_in_the_whole_room(shed: Room) -> None:
+    building(shed)
+    assert '  E1a "Read the list": the next one\n' in told(shed)
+    shed.turn("P2", change("E1", status="done"))
+    assert '  E1a "Read the list"\n' in told(shed)
 
 
 def test_an_epic_that_serves_no_aim_of_the_goal_has_no_step_to_start(shed: Room) -> None:
@@ -3217,6 +3273,15 @@ def test_somebody_new_reads_who_said_yes_so_far_and_which_step_rests_on_an_open_
     assert '  E1a "Read the list": the next one; rests on Q1a, not agreed\n' in printed
     shed.turn("P2", yes("Q1a"))
     assert "yes from" not in told(shed) and "rests on" not in told(shed)
+
+
+def test_somebody_new_reads_who_said_no_beside_who_said_yes(shed: Room) -> None:
+    shed.turn("P1", LATE_AIM)
+    for ref in ("G2", "Q1a"):
+        shed.turn("P1", yes(ref))
+        shed.turn("P2", no(ref))
+        said = told(shed).partition(f"{ref} ")[2].splitlines()
+        assert [row for row in said if " from " in row][:2] == ['  yes from "Ana"', '  no from "Ben"']
 
 
 def test_a_decision_that_settles_nothing_yet_is_not_read_as_decided(empty: Room) -> None:

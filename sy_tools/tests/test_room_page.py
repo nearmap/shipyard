@@ -1043,3 +1043,11 @@ def test_the_panel_of_a_fact_to_find_shows_what_it_waits_for(status: str, shown:
     fact = {"kind": "fact", "title": "The price", "status": status, "waits_for": "The shop answers by letter."}
     after_title = panel(store({"F1": fact}, {}), "F1").partition("</h2>")[2]
     assert words(after_title.partition('<div class="agent">')[0]) == shown
+
+
+def test_a_fact_to_pick_up_says_what_it_waits_for() -> None:
+    facts = {f"F{n}": {"kind": "fact", "title": f"Price {n}", "status": "to find"} for n in (1, 2)}
+    facts["F2"]["waits_for"] = "a letter from the shop"
+    shown = words(run(store(facts, {}))[0]["view"].partition("Facts to find")[2])
+    assert "waits for: a letter from the shop" in shown.partition("Price 2")[2]
+    assert shown.count("waits for") == 1

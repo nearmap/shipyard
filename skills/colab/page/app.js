@@ -253,7 +253,7 @@ function pickUp() {
     ['Ready to start: ask the owner', readyEpics(), offer],
     ['Epics that need an owner', freeEpics(), offer],
     ['Questions that need an owner', all('question', q => !derived(q).owner && state(q) !== 'agreed'), q => card(q, q.owner ? ownerOf(q) : 'nobody looks after it yet')],
-    ['Facts to find', all('fact', f => state(f) === 'to find'), f => card(f)],
+    ['Facts to find', all('fact', f => state(f) === 'to find'), f => card(f, f.waits_for && `waits for: ${f.waits_for}`)],
   ].filter(([, found]) => found.length);
   return groups.length ? [html`<p>To take something, give your Claude the link to this page and say which one.</p>`,
     groups.map(([title, found, shown]) => html`<h4>${title}</h4><div class="cards">${found.map(shown)}</div>`)] : html`<p>Nothing is free. Ask the driver who needs help.</p>`;

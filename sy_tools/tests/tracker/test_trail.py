@@ -739,7 +739,7 @@ async def test_what_the_code_of_the_last_release_posts_has_no_false_gap(world):
 async def test_a_ledger_entry_with_words_after_its_heading_ends_the_hold_that_stands_before_it(world):
     """Release 1.64.0 writes the change into the heading, and its own next step takes that entry as the newest."""
     held, (_, issue) = world.now("Ana"), await a_task(world)
-    ledger = {**AFTER["mvp-ledger"][1], "follows": None}
+    ledger = {**AFTER["mvp-ledger"][1], "follows": None, "also_seen": []}
     await post(issue, "mvp-ledger", ledger)
     before = (await held.read_comments(issue))["comments"][-1]["id"]
     await post(issue, "mvp-ledger", {**ledger, "follows": before})
@@ -767,6 +767,80 @@ async def test_a_ledger_entry_with_words_after_its_heading_ends_the_hold_that_st
     # An entry of ours that saw it is the newest again.
     await post(issue, "mvp-ledger", {**ledger, "follows": last, "hold": None, "change": "decision"})
     assert [one["record"] for one in (await server.trail(issue))["records"] if "warning" in one] == []
+
+
+async def ledgers(world: World, kind: str) -> tuple[str, Callable[..., Any]]:
+    """A ticket, and how to add an entry to its ledger that says itself what it was built on and what else it saw."""
+    _, issue = await a_task(world)
+
+    async def add(author: str, follows: str | None, *also_seen: str) -> str:
+        held = world.now(author)
+        fields = {**AFTER[kind][1], "follows": follows, "also_seen": list(also_seen)}
+        record = records.new_record(
+            records.draft({"kind": kind, "fields": fields}, str),
+            on=await reference(held, issue),
+            write=f"w-{world.at:%H%M%S}",
+            program="1.65.0",
+            for_=None,
+            approved_at="",
+        )
+        await held.post_comment(issue, server._two_part("human", *records.compose(record, "Words.", "- a detail")))
+        return (await held.read_comments(issue))["comments"][-1]["id"]
+
+    return issue, add
+
+
+@both_flavours
+@pytest.mark.parametrize("kind", ["mvp-ledger", "report"])
+async def test_a_ledger_entry_that_a_later_one_has_seen_is_linked_and_no_longer_called_left_out(world, kind):
+    issue, add = await ledgers(world, kind)
+    first = await add("Ana", None)
+    hers = await add("Ana", first)
+    his = await add("Ben", first)
+    told = await server.trail(issue)
+    warning = f"comment {hers} by Ana stands before it, and it was not built on that: read both"
+    assert [one.get("warning") for one in told["records"]] == [None, None, warning]
+    assert all("also_seen" not in one for one in told["records"])
+
+    await add("Ben", his, hers)
+    told = await server.trail(issue)
+    assert [one["record"] for one in told["records"] if "warning" in one] == []
+    assert [one.get("follows") for one in told["records"]] == [
+        None,
+        f"{first}: found",
+        f"{first}: found",
+        f"{his}: found",
+    ]
+    assert [one.get("also_seen") for one in told["records"]] == [None, None, None, [f"{hers}: found"]]
+    assert told["gaps"] == []
+
+
+@both_flavours
+async def test_an_entry_that_a_ledger_names_and_that_is_not_there_is_a_gap_only_on_a_thread_read_whole(
+    world, monkeypatch
+):
+    issue, add = await ledgers(world, "mvp-ledger")
+    first = await add("Ana", None)
+    await add("Ana", "77", first, "88")
+    held = world.now("Ana")
+    on = await reference(held, issue)
+    told = await server.trail(issue)
+    last = told["records"][-1]
+    assert last["follows"] == "77: not on the thread that was read"
+    assert last["also_seen"] == [f"{first}: found", "88: not on the thread that was read"]
+    assert last["warning"].startswith("`77`, which it was built on, does not stand before it on the ticket.")
+    assert told["gaps"] == [
+        f"mvp-ledger: the entry it follows, comment 77, is no comment of {on}, which was read whole",
+        f"mvp-ledger: an entry it has seen, comment 88, is no comment of {on}, which was read whole",
+    ]
+
+    cut(monkeypatch, held, issue)
+    told = await server.trail(issue)
+    last = told["records"][-1]
+    assert last["follows"] == "77: not known: that thread was not read whole"
+    assert last["also_seen"] == [f"{first}: found", "88: not known: that thread was not read whole"]
+    assert "warning" not in last, "the page that was cut may have had it"
+    assert told["gaps"] == []
 
 
 @both_flavours
@@ -1049,9 +1123,12 @@ async def test_a_task_without_an_epic_is_told_so_and_that_is_no_gap(world):
 async def test_the_ticket_of_the_mvp_that_a_task_was_cut_from_is_read_too(world):
     held, (_, issue) = world.now("Ana"), await a_task(world)
     mvp = (await held.create_issue("task", "The first try"))["id"]
-    ledger = await post(mvp, "mvp-ledger", {**AFTER["mvp-ledger"][1], "follows": None})
+    entry_of = {**AFTER["mvp-ledger"][1], "also_seen": []}
+    ledger = await post(mvp, "mvp-ledger", {**entry_of, "follows": None, "deploys": []})
     follows = (await held.read_comments(mvp))["comments"][0]["id"]
-    await post(mvp, "mvp-ledger", {**AFTER["mvp-ledger"][1], "follows": follows, "change": "decision", "hold": None})
+    deploys = [*entry_of["deploys"], {**entry_of["deploys"][0], "target": "live_site", "sha": BASE, "smoke": "failed"}]
+    later = {"follows": follows, "change": "deploy", "hold": None, "deploys": deploys}
+    await post(mvp, "mvp-ledger", {**entry_of, **later})
     name = "PROJ-3" if held.flavour == "rich" else "3"
     cut_from = {**AFTER["mvp-reference"][1], "mvp": name}
     await post(issue, "mvp-reference", cut_from, sources=[{"what": "other", "ref": ledger["url"]}])
@@ -1059,7 +1136,10 @@ async def test_the_ticket_of_the_mvp_that_a_task_was_cut_from_is_read_too(world)
     assert (part(told, "mvp")["comments"], part(told, "mvp")["whole"]) == (2, True)
     first, second, own = told["records"]
     assert (first["on"], first["summary"]) == ("mvp", "hold; holds test_site")
-    assert (second["follows"], second["summary"]) == (f"{follows}: found", "decision")
+    assert (second["follows"], second["summary"]) == (
+        f"{follows}: found",
+        "deploy; 2 deploys, the last 0123456789ab to live_site, smoke: failed",
+    )
     assert own["sources"] == [{"what": "other", "result": "found", "record": "mvp-ledger"}]
     assert own["summary"] == f"PROJ-1/search_page@0123456789ab of {name}"
     assert told["gaps"] == []

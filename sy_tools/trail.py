@@ -164,13 +164,12 @@ async def follow(adapter: TrackerAdapter, issue: str, pr: str = "") -> dict[str,
 async def _read(part: str, on: str, read: Callable[[str], Awaitable[dict[str, Any]]], address: str) -> _Thread:
     try:
         thread = await read(on)
-        comments, name = thread["comments"], str(thread["issue"])
+        comments, name, whole = thread["comments"], str(thread["issue"]), not thread["comments_truncated"]
         # Of a ledger, the current entry alone says which one it was not built on.
-        current = {found.comment: found for found in records.current(comments, name) if found.comment}
+        current = {found.comment: found for found in records.current(comments, name, cut=not whole) if found.comment}
         found = [current.get(one.comment, one) for one in records.index(comments, name)]
         links = [str(comment.get("url") or "") for comment in comments]
         address = plain_link(name if "://" in name else next(filter(None, links), address))
-        whole = not thread["comments_truncated"]
         headed = records.headed(comments)
         found = _superseded(comments, found, headed)
         return _Thread(part, name, address, comments, whole, found, headed, thread.get("public", False))
@@ -335,11 +334,13 @@ class _Trail:
         record = found.record if records.usable(found) else None
         if record:
             text = str(thread.comment(found.comment).get("body") or "")
+            follows, seen = records.follows_of(found), records.also_seen_of(found)
             entry |= {
                 "for": _cut(record.for_ or ""),
                 "approved_by": f"{_cut(record.approved.by)}, as the agent reports" if record.approved else None,
                 "replaces": [self._replaced(found, one, thread) for one in record.replaces],
-                "follows": self._followed(found, getattr(record.body, "follows", None), thread),
+                "follows": self._entry(found, "the entry it follows", follows, thread) if follows else None,
+                "also_seen": [self._entry(found, "an entry it has seen", one, thread) for one in seen],
                 "sources": [self._source(found, one) for one in record.sources],
                 **self._more(found, record.body, thread, text),
                 "summary": _cut(_summary(record.body, text)),
@@ -398,8 +399,8 @@ class _Trail:
     def _replaced(self, found: records.Found, old: records.Replaced, thread: _Thread) -> str:
         return f"v{old.version}: {self._own(found, f'v{old.version}, which it replaces', old.comment, thread)}"
 
-    def _followed(self, found: records.Found, comment: str | None, thread: _Thread) -> str | None:
-        return f"{_cut(comment)}: {self._own(found, 'the entry it follows', comment, thread)}" if comment else None
+    def _entry(self, found: records.Found, what: str, comment: str, thread: _Thread) -> str:
+        return f"{_cut(comment)}: {self._own(found, what, comment, thread)}"
 
     def _own(self, found: records.Found, what: str, comment: str, thread: _Thread) -> str:
         """What became of a link to another comment of the same thread, by the id that a read gives it."""
@@ -598,18 +599,16 @@ def _without(label: str, what: str, thread: _Thread) -> str:
 
 def _results(spec: records.Found | None, record: records.Found) -> list[dict[str, str]]:
     """Each check of `spec`, in its order, with what the PR record says of it; then what that says beyond them."""
-    given = _body(record, records.PrBody).checks
+    given = {one.id: one for one in _body(record, records.PrBody).checks}
     ids = [one.id for one in _body(spec, records.SpecBody).checks] if spec and records.usable(spec) else None
 
     def row(one: records.PrCheck, more: Mapping[str, str]) -> dict[str, str]:
         return {"id": _cut(one.id), "result": one.result, "evidence": _cut(one.evidence), **more}
 
     if ids is None:
-        return [row(one, {}) for one in given]
-    rows = []
-    for name in ids:
-        rows += [row(one, {}) for one in given if one.id == name] or [{"id": _cut(name), "result": NO_RESULT}]
-    return rows + [row(one, {"says": "no check of that spec"}) for one in given if one.id not in ids]
+        return [row(one, {}) for one in given.values()]
+    rows = [row(given[name], {}) if name in given else {"id": _cut(name), "result": NO_RESULT} for name in ids]
+    return rows + [row(one, {"says": "no check of that spec"}) for name, one in given.items() if name not in ids]
 
 
 def _no_comment_of(thread: _Thread) -> str:
@@ -664,6 +663,9 @@ def _told(body: BaseModel, text: str) -> Iterator[str]:
         case records.MvpLedgerBody():
             yield body.change
             yield f"holds {body.hold.target}" if body.hold else ""
+            if body.deploys:
+                last = body.deploys[-1]
+                yield f"{len(body.deploys)} deploys, the last {last.sha[:12]} to {last.target}, smoke: {last.smoke}"
         case records.MvpReferenceBody():
             yield f"{body.branch}@{body.sha[:12]} of {body.mvp}"
         case records.MvpManifestBody():

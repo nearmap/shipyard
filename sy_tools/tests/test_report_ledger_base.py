@@ -38,6 +38,12 @@ def old(id: str, *decided: str, edited: bool | None = False) -> dict[str, Any]:
     return _comment(id, records.Halves("# Report ledger\n\nWhy.", _state(decided)), edited)
 
 
+def damaged(id: str, *decided: str) -> dict[str, Any]:
+    """As `old`, and a person's edit broke its data."""
+    made = old(id, *decided, edited=True)
+    return {**made, "body": made["body"].replace('"decisions":', '"decisions')}
+
+
 def _state(decided: tuple[str, ...]) -> str:
     decisions = [{"decision": name, "why": "w"} for name in decided]
     return f"```json\n{json.dumps({'schema': 'shipyard.report_ledger.v1', **FIRST, 'decisions': decisions})}\n```"
@@ -171,6 +177,50 @@ CASES: dict[str, tuple[list[dict[str, Any]], tuple[list[str], str, str, str]]] =
         [entry("1", "a"), entry("2", "a", "late", on="1"), entry("3", "a", on="1"), entry("4", "a", on="3")],
         (["a", "late"], "2", "", ""),
     ),
+    "taken out of one that is gone now, and the last release came after it": (
+        [entry("1"), entry("2", "a", on="1"), old("4"), entry("5", on="4", seen="3")],
+        # Nothing shows what "3" was: it can have followed "2", and then a person took `a` out of it.
+        ([], "2", "", "2"),
+    ),
+    "redacted, and another with the same reason": (
+        [entry("1"), entry("2", f"use {MARKER}", on="1"), entry("3", "use only site 4", on="1")],
+        (["use only site 4"], "2", "", "2"),
+    ),
+    "one with the same reason, and redacted": (
+        [entry("1"), entry("2", "use only site 4", on="1"), entry("3", f"use {MARKER}", on="1")],
+        ([f"use {MARKER}"], "2", "", "2"),
+    ),
+    "two that it can be, and redacted": (
+        [
+            entry("1"),
+            entry("2", f"use {MARKER}", on="1"),
+            entry("3", "use only site 4", "use k3y-9-zz", on="1"),
+        ],
+        # It can be either of them, and code must not put it in the place of the wrong one.
+        (["use only site 4", "use k3y-9-zz"], "2", "", "2"),
+    ),
+    "words that a person took out, and redacted in a fork": (
+        [
+            entry("1", "use only site 4"),
+            entry("2", on="1", edited=True),
+            entry("3", f"use {MARKER}", on="1", edited=True),
+            entry("4", on="2"),
+        ],
+        ([], "3", "", "3"),
+    ),
+    "redacted in one fork, another with the same reason in the other": (
+        [
+            entry("1"),
+            entry("2", f"use {MARKER}", on="1"),
+            entry("3", "use only site 4", on="1"),
+            entry("4", on="1"),
+        ],
+        ([f"use {MARKER}"], "2 3", "", "3"),
+    ),
+    "a fork whose data is damaged": (
+        [entry("1", "a"), damaged("2", "a", "b"), entry("3", "a", on="1")],
+        (["a"], "", "", ""),
+    ),
     "a marker alone says too little": (
         [entry("1", "a"), entry("2", MARKER, on="1", edited=True)],
         ([MARKER], "", "", "1"),
@@ -201,6 +251,14 @@ def test_no_decision_comes_back_and_none_goes_without_a_word(release, edited):
             assert decisions == [], "it came back"
         if touched:
             assert named, "it went without a word"
+
+
+def test_an_entry_whose_data_is_damaged_is_told_of_until_a_later_one_knows_it():
+    thread = [entry("1", "a"), damaged("2", "a", "b"), entry("3", "a", on="1")]
+    base = report_ledger.base(thread, str)
+    assert list(base.unread) == [thread[1]] and not base.missed
+    thread.append(entry("4", "a", on="3", seen=" ".join(base.also_seen)))
+    assert not report_ledger.base(thread, str).unread
 
 
 def test_a_state_that_was_given_anew_names_what_it_lacks_and_takes_nothing():

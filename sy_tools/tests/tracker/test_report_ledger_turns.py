@@ -11,7 +11,7 @@ from typing import Any
 import anyio
 import pytest
 
-from sy_tools import config, records, server
+from sy_tools import config, records, report_ledger, server
 from sy_tools.tests.test_records import HOSTILE
 from sy_tools.tests.tracker.test_mixed_versions import RELEASE, release
 from sy_tools.tests.tracker.test_record_save import ODD, _odd_posts, _odd_reads
@@ -455,7 +455,7 @@ async def test_an_earlier_try_that_shows_only_at_the_next_entry_is_named_for_its
     credential, missed = (await server.report_ledger(issue, "Building.", {"phase": "BUILD"}))["warnings"]
 
     assert credential.startswith(f"A credential that `scrub` names stands in {early['url']}, "), credential
-    assert f"made without {early['id']} by First Person" in missed, missed
+    assert f"this one builds on had {early['id']} by First Person" in missed, missed
     assert "correct-horse" not in await newest(issue)
 
 
@@ -569,8 +569,8 @@ async def test_two_machines_at_once_are_told_and_the_next_entry_has_the_decision
 
     healed = await server.report_ledger(issue, "Both.", {"phase": "PLAN"})
     assert healed["warnings"] == [
-        f"The entry that this one builds on was made without {other} by {who}. This one has the decisions from there. "
-        "Compare the other fields, and give what is missing in a next entry."
+        f"Nothing shows that the entry this one builds on had {other} by {who}. This one has the decisions from there. "
+        "Compare the other fields, and give what should still stand in a next entry."
     ]
     assert await names(issue) == ["drop site 4", "mine", "theirs"]
     assert "warnings" not in await server.report_ledger(issue, "Head.", {"head": "e"}), "said once"
@@ -587,7 +587,9 @@ async def test_every_entry_that_the_newest_did_not_see_is_named_and_gives_its_de
 
     (warning,) = (await server.report_ledger(issue, "On.", {"phase": "PLAN"}))["warnings"]
 
-    assert f"made without {', '.join(f'{entry} by First Person' for entry in (one, two, commit))}." in warning, warning
+    assert (
+        f"this one builds on had {', '.join(f'{entry} by First Person' for entry in (one, two, commit))}." in warning
+    ), warning
     assert first not in warning and await names(issue) == ["drop site 4", "theirs", "one", "two"]
 
 
@@ -619,7 +621,7 @@ async def test_an_entry_that_was_missed_is_named_also_when_it_decided_nothing(he
 
     (warning,) = (await server.report_ledger(issue, "On.", {"phase": "PLAN"}))["warnings"]
 
-    assert f"made without {missed} by Second Person" in warning
+    assert f"this one builds on had {missed} by Second Person" in warning
 
 
 @release
@@ -642,7 +644,7 @@ async def test_a_pair_made_at_once_by_the_two_releases_loses_no_decision(held, t
 
     saved = await server.report_ledger(issue, "On.", {"phase": "PLAN"})
 
-    assert len(saved["warnings"]) == 1 and f"made without {missed} by " in saved["warnings"][0], saved
+    assert len(saved["warnings"]) == 1 and f"this one builds on had {missed} by " in saved["warnings"][0], saved
     more = ["theirs, too"] if theirs_last else []
     assert sorted(await names(issue)) == sorted(["drop site 4", "ours", "theirs", *more])
     await by_the_release(held, issue, "Theirs, later.", {"phase": "BUILD"})
@@ -672,6 +674,13 @@ async def test_a_state_that_was_given_anew_with_every_decision_gives_no_warning(
     assert "warnings" not in await server.report_ledger(issue, "Anew.", FIRST)
 
 
+def drop(held: StandIn, issue: str, gone: str) -> None:
+    """A person deletes the comment `gone`."""
+    with held._state() as state:
+        _, record = held._find(state, issue)
+        record["comments"] = [one for one in record["comments"] if held._read_id(one) != gone]
+
+
 async def take_out(held: StandIn, issue: str, name: str) -> None:
     """A person takes the decision `name` out of the newest entry, in the tracker."""
     entry = (await thread(held, issue))[-1]
@@ -694,6 +703,52 @@ async def test_a_decision_that_a_person_took_out_is_named_once_and_stays_out(hel
     assert warning.startswith(f"This entry lacks decisions that stand in {second} by First Person. "), warning
     assert "ask the person" in warning and await names(issue) == ["drop site 4"]
     assert "warnings" not in await server.report_ledger(issue, "On.", {"head": "b"})
+
+
+@release
+@both_flavours
+async def test_a_decision_taken_out_stays_out_when_the_entry_it_was_taken_out_of_is_deleted(held):
+    issue = await begun(held)
+    await server.report_ledger(issue, "Two.", {"decisions": [decided("Acme pays 9")]})
+    await server.report_ledger(issue, "Three.", {"phase": "PLAN"})
+    await take_out(held, issue, "Acme pays 9")
+    await by_the_release(held, issue, "Theirs.", {"head": "a"})
+    (warning,) = (await server.report_ledger(issue, "Five.", {"head": "b"}))["warnings"]
+    assert "lacks decisions that stand in" in warning and "Acme pays 9" not in await names(issue)
+    drop(held, issue, (await thread(held, issue))[2]["id"])
+
+    answer = await server.report_ledger(issue, "Six.", {"head": "c"})
+
+    assert "Acme pays 9" not in await names(issue), "a person took it out, and an entry that is gone proves nothing"
+    assert any("lacks decisions that stand in" in told for told in answer["warnings"]), answer
+    assert "warnings" not in await server.report_ledger(issue, "Seven.", {"head": "d"}), "it is asked once"
+
+
+@release
+@both_flavours
+async def test_an_entry_whose_data_is_damaged_is_named_and_not_said_to_be_taken_over(held):
+    issue = await begun(held)
+    made = await read_and_made_by_the_release(held, issue, "T.", {"decisions": [decided("theirs")]})
+    await server.report_ledger(issue, "Ours.", {"decisions": [decided("ours")]})
+    later = await read_and_made_by_the_release(held, issue, "Later.", {"head": "a"})
+    await held.as_user("Second Person").post_comment(issue, made.replace('"phase":', '"phase'))
+    theirs = (await thread(held, issue))[-1]["id"]
+    await held.as_user("Second Person").post_comment(issue, later)
+
+    warnings = (await server.report_ledger(issue, "On.", {"head": "b"}))["warnings"]
+
+    says = f"The data of {theirs} by Second Person cannot be read, so nothing was taken from there: read its text, and "
+    assert says + "ask the person what should stand." in warnings, warnings
+    assert not any("decisions from there" in told and theirs in told for told in warnings), warnings
+    assert "warnings" not in await server.report_ledger(issue, "Next.", {"head": "c"}), "it is said once"
+
+
+def test_every_entry_whose_data_is_damaged_is_named():
+    unread = [{"id": f"c-{n}", "author": "Ana"} for n in range(7)]
+    told, named = server._ledger_warnings(report_ledger.Base(None, unread=unread), None)
+    (warning,) = told
+    assert "cannot be read, so nothing was taken from there" in warning and named == unread
+    assert all(f"c-{n} by Ana" in warning for n in range(7)), warning
 
 
 @both_flavours

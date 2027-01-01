@@ -553,6 +553,27 @@ async def test_a_ship_state_of_the_release_is_copied_before_another_repository_g
 
 
 @github
+async def test_a_gate_round_on_another_repositorys_ship_state_copies_it_first_and_says_so(people, checkout, at):  # noqa: F811
+    await new_ticket(people.now("Ana"))
+    one, two = checkout("acme/api", ACME), checkout("globex/api", GLOBEX)
+    at(one)
+    seed = {"ship_session_started_at": "2026-01-01T00:00:00Z", "gate_rounds_total": 0, "gate_round_log": []}
+    path = saved_ship("#1", worktree=str(one), repo=None, **seed)
+    server.ship_phase("dispatch", "GATE", task="#1")
+    theirs = path.read_bytes()
+    at(two)
+    sha = "b" * 40
+    row = {"finding": "G1", "root_cause_key": "lock", "issue": "The lock is never freed.", "disposition": "accept"}
+    file = server.rulings_file(sha, [row])["path"]
+    answer = server.ship_gate_round(task="#1", entry={"reviewed_sha": sha, "verdict": "CHANGES"}, rulings=[file])
+    assert [found["finding"] for found in answer["recorded"]] == ["G1"], "the round goes in"
+    assert "is of another repository" in answer.get("note", "")
+    assert [kept.read_bytes() for kept in asides(path.name)] == [theirs]
+    stamped = yaml.safe_load(path.read_text(encoding="utf-8"))["repo_id"]
+    assert stamped == f"?{run_state.stamp(config.repository())['repo_id']}", "in doubt until a person says whose it is"
+
+
+@github
 async def test_a_new_address_does_not_bring_an_older_copy_back(people, checkout, at):  # noqa: F811
     await new_ticket(people.now("Ana"))
     one = checkout("acme/api", ACME)

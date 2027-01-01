@@ -137,6 +137,7 @@ def test_useful_text_stays_whatever_stands_beside_it(value):
         ("-----BEGIN RSA PRIVATE KEY-----\nMIIE\n-----END RSA PRIVATE KEY-----\nthen", "(credential)\nthen"),
         ("-----BEGIN PRIVATE KEY-----\nMIIE", "(credential)"),
         ("Cookie: id=abc; theme=dark", "(credential)"),
+        ('sent `Cookie: id="Zk3x9QabZk3x9QabZk3x"` along', 'sent `(credential)"` along'),
     ],
 )
 def test_a_login_and_a_known_shape_go_and_the_host_stays(text, cleaned):

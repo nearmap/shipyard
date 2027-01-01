@@ -24,7 +24,7 @@ import uuid
 
 import yaml
 
-from . import config, dispatch_check
+from . import config, dispatch_check, run_state
 from .atomic import atomic_write
 from .guards.agent_tool_guard import PARENT_ADDRESS
 from .state_lock import locked
@@ -630,6 +630,7 @@ def _run_entry(runs: list[dict[str, Any]], meta: dict[str, Any]) -> dict[str, An
 def _update_state(state: Path, change: Callable[[list[dict[str, Any]]], object]) -> None:
     """Apply `change`, which edits the list it is given, to the ship state's `worker_runs`."""
     with locked(state):
+        state = run_state.where(state)  # a ship of another repository can have set this one's aside since
         loaded = _load_state(state)
         runs = list(loaded.get("worker_runs") or [])
         change(runs)
@@ -638,7 +639,7 @@ def _update_state(state: Path, change: Callable[[list[dict[str, Any]]], object])
 
 
 def _worker_runs(state: Path) -> list[dict[str, Any]]:
-    return list(_load_state(state).get("worker_runs") or [])
+    return list(_load_state(run_state.where(state)).get("worker_runs") or [])
 
 
 def _load_state(state: Path) -> dict[str, Any]:

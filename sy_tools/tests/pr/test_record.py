@@ -450,6 +450,11 @@ CREDENTIALS = [
     "sent `Cookie: id=" + "a1B2" * 6 + "; Path=/` along",
     "sent `Cookie: secure-id=" + "a1B2" * 6 + "` along",
     "sent `Basic " + "a1B2" * 6 + "==` along",
+    "ran `curl -u admin:letmein https://api.example.test`",
+    "ran `curl --user admin:correct-horse https://api.example.test`",
+    "ran `curl -su admin:12345 https://api.example.test`",
+    "sent `Cookie: a=b, session=" + "a1B2" * 6 + "` along",
+    'sent `Cookie: session="' + "a1B2" * 6 + '"` along',
 ]
 NAMES_AND_STAND_INS = [
     "`tests/test_npm.py::test_npm_install_uses_the_lockfile` passed",
@@ -475,6 +480,7 @@ MEANT = [
     "`https://user:password@example.test` stands in the manual",
     "`docker run -u app:1000` starts",
     "`docker run -u app:staff` starts",
+    "`curl -u user:password https://api.example.test` stands in the manual",
 ]
 
 

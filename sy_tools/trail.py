@@ -650,7 +650,8 @@ def _told(body: BaseModel, text: str) -> Iterator[str]:
             if ship := body.ship:
                 yield f"plan v{ship.plan_version}" if ship.plan_version else ""
                 yield f"PR {ship.pr}" if ship.pr else ""
-                yield f"{ship.running} was running" if ship.running else ""
+                # `next`, which stands below when there is no goal, says it too.
+                yield f"{ship.running} was running" if ship.running and (body.goal or not body.next) else ""
             yield body.goal or body.next or ""
         case records.RunBody():
             yield from (f"{one.decision}: {one.why}" for one in body.decisions)

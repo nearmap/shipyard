@@ -235,7 +235,7 @@ function waiting() {
   });
 }
 
-const aimed = epic => linked(epic.serves).some(aim => !aim.removed && state(aim) !== 'left out');
+const aimed = x => linked(x.serves).some(aim => !aim.removed && state(aim) !== 'left out');
 const readyEpics = () => all('epic', e => state(e) === 'ready' && aimed(e));
 const freeEpics = () => all('epic', e => state(e) === 'pencilled' && aimed(e));
 
@@ -254,7 +254,7 @@ function pickUp() {
   const groups = [
     ['Ready to start: ask the owner', readyEpics(), offer],
     ['Epics that need an owner', freeEpics(), offer, 'Nothing starts before its epic has an owner and agreed answers.'],
-    ['Questions that need an owner', all('question', q => !derived(q).owner && state(q) !== 'agreed'), q => card(q, q.owner ? ownerOf(q) : 'nobody looks after it yet')],
+    ['Questions that need an owner', all('question', q => !derived(q).owner && state(q) !== 'agreed' && (!list(q.serves).length || aimed(q))), q => card(q, q.owner ? ownerOf(q) : 'nobody looks after it yet')],
     ['Facts to find', all('fact', f => state(f) === 'to find'), f => card(f, f.waits_for && `waits for: ${f.waits_for}`)],
   ].filter(([, found]) => found.length);
   return groups.length ? [html`<p>To take something, give your Claude the link to this page and say which one.</p>`,

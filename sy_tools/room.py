@@ -1824,9 +1824,9 @@ def _yes_settles(store: Store, person: str, ref: str) -> bool:
 
 
 def _is_stuck(store: Store, ref: str) -> bool:
-    """Whether nobody's word settles it: it waits for the goal, nobody is asked, or it has no answer."""
+    """Whether nobody's word settles it: it waits for the goal, is dropped, nobody is asked, or it has no answer."""
     waits = kind_of(ref) == "question" and bool(goal_holds_back(store, ref))
-    return waits or not needed(store, ref) or not asked_on(store, ref)
+    return waits or _is_dropped(store, ref) or not needed(store, ref) or not asked_on(store, ref)
 
 
 def _no_from(store: Store, person: str, ref: str) -> list[str]:
@@ -1861,8 +1861,6 @@ def can_decide(store: Store, person: str, items: Json) -> list[str]:
         never = all(key != "driver" and store.people[key]["joined"] is None for key in away)
         if items[ref]["state"] not in ("proposed", "open") or not away or not never or _is_stuck(store, ref):
             continue
-        if _is_dropped(store, ref):
-            continue
         if kind_of(ref) == "question" and all(_facts_to_find(store, part) for part in store.parts(ref)):
             continue
         owner = owner_of(store, ref) if kind_of(ref) == "question" else None
@@ -1874,9 +1872,9 @@ def can_decide(store: Store, person: str, items: Json) -> list[str]:
 
 
 def _is_dropped(store: Store, ref: str) -> bool:
-    """Whether a question serves only aims that are left out."""
+    """Whether a question serves only aims that are left out or removed."""
     serves = store.items[ref].get("serves", [])
-    return bool(serves) and all(aim in store.refs("aim") and state(store, aim) == "left out" for aim in serves)
+    return bool(serves) and all(aim not in store.refs("aim") or state(store, aim) == "left out" for aim in serves)
 
 
 def _facts_to_find(store: Store, answer: str) -> list[str]:
@@ -1908,20 +1906,11 @@ def _can_start(store: Store) -> Iterator[str]:
                 yield f"- {_titles(store, [epic])}, {now}: no step can start yet, {waits}"
             continue
         owner = _owner_lacks(store, epic) if owner_of(store, epic) else ["an owner"]
-        if now == "building" and _word_on(store, item["owner"], epic) == "yes":
-            # Work under way goes on when the epic reads differently since its owner's yes: only their no stops it.
-            owner = []
         lacks = "; ".join(filter(None, [*_unsettled(store, epic), held_next(store, epic), *owner]))
         can = now in ("ready", "building") and not lacks
         says = "; ".join(_in_turn(store, epic, free)) if can else _titles(store, free)
         says += f". The epic lacks: {lacks}" if lacks else ""
         yield f"- {_titles(store, [epic])}, {now}: {store.told(says)}"
-
-
-def _word_on(store: Store, person: str, ref: str) -> str | None:
-    """The last yes or no of a person on an item, also on how it read before."""
-    entry = store.yes[person]["said"].get(ref) if person in store.yes else None
-    return entry["say"] if entry else None
 
 
 def _in_turn(store: Store, epic: str, free: list[str]) -> Iterator[str]:
@@ -2153,7 +2142,7 @@ def _steps_told(store: Store, epic: str) -> Iterator[str]:
         held = [] if item["status"] == "done" or is_past(step) else holding(store, step)
         if item["status"] == "building" and not is_past(step):
             # A step before the next one holds nothing itself, but a fact that it waits for still does.
-            past = [need for need in store.items[step]["needs"] if need in store.refs("step") and is_past(need)]
+            past = [need for need in store.items[step]["needs"] if need in store.parts(epic) and is_past(need)]
             held += [fact for need in past for fact in waiting_for(store, need) if fact not in held]
         says = (
             ["the next one"]

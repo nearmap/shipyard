@@ -3058,10 +3058,18 @@ def test_no_step_of_an_epic_under_way_can_start_while_the_epic_lacks_something(
     assert part(checked(shed), STEPS) == [line] and part(told(shed), STEPS) == [line]
 
 
-def test_an_epic_under_way_that_reads_differently_goes_on_without_a_new_yes(shed: Room) -> None:
+def test_a_step_under_way_needs_the_yes_of_who_owns_the_epic_now(shed: Room) -> None:
     building(shed)
+    line = '- E1 "The site lends", building: E1a "Read the list"'
     shed.turn("P2", change("E1b", title="Show each loan"))
-    assert part(checked(shed), STEPS) == ['- E1 "The site lends", building: E1a "Read the list" can start']
+    assert part(checked(shed), STEPS) == [f'{line}. The epic lacks: "Ben" has not said yes to it as it reads now']
+    shed.turn("P3", {"join": {"as": "new", "name": "Cal"}})
+    shed.turn("P3", yes("E1"))
+    shed.turn("P2", yes("E1"))
+    assert part(checked(shed), STEPS) == [f"{line} can start"]
+    shed.turn("P1", {"room": {"left": "P2"}})
+    shed.turn("P1", change("E1", owner="P3"))
+    assert part(checked(shed), STEPS) == [f'{line}. The epic lacks: "Cal" has not said yes to it as it reads now']
 
 
 def test_no_step_of_an_epic_under_way_can_start_before_its_new_owner_says_yes(shed: Room) -> None:
@@ -3099,6 +3107,23 @@ def test_what_serves_only_an_aim_that_is_left_out_is_no_work_and_no_decision(she
     assert "without people who never joined" not in printed
 
 
+def test_what_serves_only_an_aim_that_is_removed_is_no_work(shed: Room) -> None:
+    shed.turn("P1", LATE_AIM)
+    shed.turn("P1", {"add": [a_question(serves=["G2"])]})
+    assert any(row.startswith("- Q2 ") for row in part(checked(shed), NOBODY))
+    shed.turn("P1", change("G2", removed=True))
+    assert not any(row.startswith("- Q2 ") for row in part(checked(shed), NOBODY))
+
+
+def test_what_serves_only_an_aim_that_is_left_out_is_nothing_to_settle(shed: Room) -> None:
+    shed.turn("P1", LATE_AIM)
+    shed.turn("P1", decide("G2"))
+    shed.turn("P1", {"add": [a_question(serves=["G2"]), an_answer("z", "q")]})
+    assert "Q2" in checked(shed).partition("can settle these now")[2].partition("\n")[0]
+    shed.turn("P1", decide("G2", "left out"))
+    assert "Q2" not in checked(shed).partition("can settle these now")[2].partition("\n")[0]
+
+
 def test_an_epic_under_way_is_not_taken_for_a_step_of_another(shed: Room) -> None:
     an_epic(shed)
     shed.turn("P2", yes("E1"))
@@ -3112,6 +3137,15 @@ def test_a_later_step_names_the_fact_that_holds_it_through_a_past_one(shed: Room
     shed.turn("P2", change("E1", next="E1c"))
     shed.turn("P1", change("E1a", needs=["F2"]))
     assert '  E1b "Show a loan": waits for F2 ' in told(shed)
+
+
+def test_a_later_step_names_no_fact_that_holds_a_step_of_another_epic(shed: Room) -> None:
+    building(shed)
+    other = {"as": "o", "kind": "epic", "title": "The list is clean", "serves": ["G1"]}
+    first = {"as": "o1", "kind": "step", "epic": "o", "title": "Sort it", "order": 0, "needs": ["F2"]}
+    shed.turn("P1", {"add": [other, first]})
+    shed.turn("P1", change("E1c", needs=["E2a"]))
+    assert '  E1c "Write to the list": waits for E2a "Sort it"\n' in told(shed)
 
 
 def test_somebody_who_says_no_to_an_aim_that_is_left_out_was_not_decided_without(shed: Room) -> None:

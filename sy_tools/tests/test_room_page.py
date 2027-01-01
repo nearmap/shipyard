@@ -1020,6 +1020,17 @@ def test_an_epic_whose_owner_left_offers_no_step_that_it_is_past() -> None:
     assert shown.endswith("E1b comes next and waits for E2a Write it")
 
 
+def test_a_question_that_serves_only_an_aim_left_out_asks_for_no_owner() -> None:
+    room = road_to_take()
+    room["items"]["Q1"] = {"kind": "question", "title": "Who pays", "serves": ["G2"]}
+    room["items"]["G2"] = {"kind": "aim", "title": "It is free"}
+    room["room"]["main"]["counts"]["items"] += 2
+    room["room"]["derived"]["items"] |= {"Q1": {"state": "open"}, "G2": {"state": "agreed"}}
+    assert "Q1 Who pays" in words(pick_up(room))
+    room["room"]["derived"]["items"]["G2"]["state"] = "left out"
+    assert pick_up(room) and "Q1 Who pays" not in words(pick_up(room))
+
+
 def test_a_ready_epic_of_which_no_step_can_start_says_what_holds_it() -> None:
     room = road_to_take()
     room["items"]["E1"]["next"] = room["room"]["derived"]["items"]["E1"]["next"] = "E1b"

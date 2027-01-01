@@ -31,6 +31,8 @@ from sy_tools.tests.test_server import (
     BAIL_HUMAN,
     BAIL_ID,
     BAIL_RECORD,
+    KEPT_LINES,
+    LOSSY_LINES,
     PLAN_AGENT,
     PLAN_AGENT_READ_BACK,
     PLAN_HUMAN,
@@ -1451,6 +1453,194 @@ async def test_update_issue_writes_a_converted_description(credentials, monkeypa
     assert result == {"id": "PROJ-7", "updated": True, "url": f"https://{FAKE_SITE}/browse/PROJ-7"}
 
 
+def _text(text: str, *marks: dict) -> dict:
+    return {"type": "text", "text": text, **({"marks": list(marks)} if marks else {})}
+
+
+def _paragraph(*content: dict) -> dict:
+    return {"type": "paragraph", "content": list(content)}
+
+
+ROOM = "https://example.com/room/1"
+ROOM_LINE = f"Room: <{ROOM}> meta epic; cut no tasks here"
+ROOM_NODE = _paragraph(
+    _text("Room: "),
+    _text(ROOM, {"type": "link", "attrs": {"href": ROOM}}),
+    _text(" meta epic; cut no tasks here"),
+)
+BY_A_PERSON = [
+    {"type": "heading", "attrs": {"level": 2}, "content": [_text("Purpose")]},
+    {"type": "panel", "attrs": {"panelType": "warning"}, "content": [_paragraph(_text("Ask first"))]},
+    {
+        "type": "mediaSingle",
+        "attrs": {"layout": "center"},
+        "content": [{"type": "media", "attrs": {"type": "file", "id": "11111111-2222-4333-8444-555555555555"}}],
+    },
+    _paragraph(
+        {"type": "mention", "attrs": {"id": "0a1b2c3d4e5f", "text": "@Ana", "accessLevel": ""}},
+        _text(" owns "),
+        _text("this", {"type": "textColor", "attrs": {"color": "#ff5630"}}),
+        {"type": "status", "attrs": {"text": "AT RISK", "color": "red"}},
+        {"type": "hardBreak"},
+        {"type": "emoji", "attrs": {"shortName": ":warning:"}},
+    ),
+    {
+        "type": "table",
+        "attrs": {"isNumberColumnEnabled": False, "layout": "default"},
+        "content": [
+            {
+                "type": "tableRow",
+                "content": [
+                    {"type": "tableHeader", "attrs": {"background": "#deebff"}, "content": [_paragraph(_text("H"))]},
+                    {"type": "tableCell", "attrs": {}, "content": [_paragraph(_text("c"))]},
+                ],
+            }
+        ],
+    },
+    {"type": "expand", "attrs": {"title": "More"}, "content": [_paragraph(_text("some_name * here"))]},
+]
+"""A description in shapes that Jira stores and that do not survive the way through Markdown and back."""
+
+
+def _described(*nodes: dict) -> dict:
+    return {"fields": {"description": {"type": "doc", "version": 1, "content": list(nodes)}}}
+
+
+@pytest.mark.anyio
+async def test_add_line_sends_every_stored_node_as_it_was_read_and_one_paragraph(credentials, monkeypatch):
+    stored = _described(*BY_A_PERSON)
+    assert adf.markdown_to_adf(adf.adf_to_markdown(stored["fields"]["description"]))["content"] != BY_A_PERSON, (
+        "a description that Markdown can carry proves nothing here"
+    )
+    calls = _transport(monkeypatch, stored, (204, None), _described(*BY_A_PERSON, ROOM_NODE))
+
+    result = await adapter.JiraAdapter().add_line("PROJ-7", ROOM_LINE)
+
+    assert [call["method"] for call in calls] == ["GET", "PUT", "GET"]
+    assert _sent(calls[1]) == _described(*BY_A_PERSON, ROOM_NODE)
+    assert result == {"id": "PROJ-7", "url": f"https://{FAKE_SITE}/browse/PROJ-7", "created": True}
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "there",
+    [
+        ROOM_NODE,
+        _paragraph(_text(f"Room: {ROOM} meta epic;  cut no tasks here ")),
+        _paragraph(
+            _text("Room:", {"type": "strong"}),
+            _text(" "),
+            {"type": "inlineCard", "attrs": {"url": ROOM}},
+            _text(" meta epic; cut no tasks here"),
+        ),
+        _paragraph(_text(f"Room: {ROOM} meta epic;"), {"type": "hardBreak"}, _text("cut no tasks here")),
+        _paragraph(*ROOM_NODE["content"], {"type": "hardBreak"}),
+    ],
+    ids=[
+        "as-it-was-written",
+        "a-bare-address",
+        "the-link-made-a-card-by-the-editor",
+        "a-line-break-for-a-space",
+        "a-line-break-at-the-end",
+    ],
+)
+async def test_add_line_writes_nothing_when_a_paragraph_reads_the_same(credentials, monkeypatch, there):
+    calls = _transport(monkeypatch, _described(there, *BY_A_PERSON))
+
+    result = await adapter.JiraAdapter().add_line("PROJ-7", ROOM_LINE)
+
+    assert [call["method"] for call in calls] == ["GET"]
+    assert result["created"] is False
+
+
+@pytest.mark.anyio
+async def test_add_line_does_not_take_another_link_or_a_line_inside_a_panel_for_the_line(credentials, monkeypatch):
+    other = _paragraph(
+        _text("Room: "),
+        _text(ROOM, {"type": "link", "attrs": {"href": "https://example.com/room/2"}}),
+        _text(" meta epic; cut no tasks here"),
+    )
+    nodes = (other, {"type": "panel", "attrs": {"panelType": "info"}, "content": [ROOM_NODE]})
+    _transport(monkeypatch, _described(*nodes), (204, None), _described(*nodes, ROOM_NODE))
+
+    assert (await adapter.JiraAdapter().add_line("PROJ-7", ROOM_LINE))["created"] is True
+
+
+@pytest.mark.anyio
+async def test_add_line_starts_an_empty_description(credentials, monkeypatch):
+    calls = _transport(monkeypatch, {"fields": {"description": None}}, (204, None), _described(ROOM_NODE))
+
+    assert (await adapter.JiraAdapter().add_line("PROJ-7", ROOM_LINE))["created"] is True
+    assert _sent(calls[1]) == _described(ROOM_NODE)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "fields",
+    [{}, {"description": "old text"}, {"description": {"type": "doc", "version": 1}}],
+    ids=["not-shown-to-this-account", "plain-text", "no-content"],
+)
+async def test_add_line_refuses_a_description_it_cannot_add_to(credentials, monkeypatch, fields):
+    calls = _transport(monkeypatch, {"fields": fields})
+
+    with pytest.raises(TrackerError, match="not a document"):
+        await adapter.JiraAdapter().add_line("PROJ-7", ROOM_LINE)
+    assert [call["method"] for call in calls] == ["GET"]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "line", ["# heading", "- item", "    code", "<!-- hidden -->", "---", "[a]: https://x.example"]
+)
+async def test_add_line_refuses_a_line_that_is_no_paragraph(credentials, monkeypatch, line):
+    calls = _transport(monkeypatch, _described(*BY_A_PERSON))
+
+    with pytest.raises(TrackerError, match="not one paragraph"):
+        await adapter.JiraAdapter().add_line("PROJ-7", line)
+    assert [call["method"] for call in calls] == ["GET"]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("line", LOSSY_LINES)
+async def test_add_line_refuses_a_line_that_loses_a_part_before_any_write(credentials, monkeypatch, line):
+    calls = _transport(monkeypatch, _described(*BY_A_PERSON))
+
+    with pytest.raises(TrackerError, match="would not show all of this line"):
+        await adapter.JiraAdapter().add_line("PROJ-7", line)
+    assert [call["method"] for call in calls] == ["GET"]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(("line", "shown"), KEPT_LINES)
+async def test_add_line_writes_a_line_that_keeps_every_part(credentials, monkeypatch, line, shown):
+    added = adf.markdown_to_adf(line)["content"]
+    calls = _transport(monkeypatch, _described(*BY_A_PERSON), (204, None), _described(*BY_A_PERSON, *added))
+
+    assert (await adapter.JiraAdapter().add_line("PROJ-7", line))["created"] is True
+    written = _sent(calls[1])["fields"]["description"]["content"][-1]["content"]
+    assert "".join(part["text"] for part in written) == shown
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "read_back",
+    [
+        _described(*BY_A_PERSON),
+        _described(*BY_A_PERSON[:-1], ROOM_NODE),
+        _described({**BY_A_PERSON[0], "attrs": {"level": 3}}, *BY_A_PERSON[1:], ROOM_NODE),
+        TrackerError("timed out"),
+    ],
+    ids=["the-line-is-missing", "a-node-is-gone", "an-earlier-node-differs", "no-answer"],
+)
+async def test_add_line_says_that_the_line_may_be_there_when_the_read_back_is_wrong(
+    credentials, monkeypatch, read_back
+):
+    _transport(monkeypatch, _described(*BY_A_PERSON), (204, None), read_back)
+
+    with pytest.raises(TrackerError, match=r"line may be on PROJ-7 now, and the history .* former description"):
+        await adapter.JiraAdapter().add_line("PROJ-7", ROOM_LINE)
+
+
 @pytest.mark.anyio
 async def test_find_issues_searches_the_supported_endpoint_with_scoped_jql(credentials, monkeypatch):
     """`GET /search` is 410 Gone, and `/search/jql` reports no total — only `isLast` plus a token."""
@@ -2184,6 +2374,15 @@ VERB_CALLS = [
     ("get_issue", lambda a: a.get_issue("PROJ-7"), [ISSUE, THREAD]),
     ("read_comments", lambda a: a.read_comments("PROJ-7"), [ISSUE, THREAD]),
     ("update_issue", lambda a: a.update_issue("PROJ-7", "body"), [(204, None)]),
+    (
+        "add_line",
+        lambda a: a.add_line("PROJ-7", "Epic: one"),
+        [
+            {"fields": {"description": None}},
+            (204, None),
+            {"fields": {"description": adf.markdown_to_adf("Epic: one")}},
+        ],
+    ),
     ("find_issues", lambda a: a.find_issues(status="done"), [SEARCH_PAGE]),
     ("set_status", lambda a: a.set_status("PROJ-7", "in-progress"), [TRANSITIONS, (204, None), STATUS_READ]),
     ("assign", lambda a: a.assign("PROJ-7"), [MYSELF_BODY, (204, None)]),

@@ -286,6 +286,32 @@ async def update_issue(
     return {**updated, "scrub": scrub}
 
 
+@tool("add-line", writes=True)
+async def add_line(
+    issue: IssueId,
+    line: Annotated[
+        str,
+        Field(description="One line of Markdown text, without a line break. It becomes one paragraph."),
+    ],
+) -> dict[str, Any]:
+    """Add one paragraph at the end of an issue's body, leaving everything else there as it is stored.
+
+    Canonical verb `add-line`. `created: false` means that a paragraph already reads the same, and nothing was
+    written. After an error, read the issue before you call again: the line can be there. An edit that somebody
+    makes at the same moment can be lost. `line` is credential-scrubbed before the write and `scrub` names what
+    was redacted.
+    """
+    _required(issue=issue, line=line)
+    (line,), scrub = _scrub_texts(line)
+    _validate_machine_log(line)
+    if line.splitlines() != [line]:
+        raise ToolError("'line' is one line: take the line break out, or call once for each line")
+    adapter = tracker.adapter()
+    _validate_body_size(line, adapter.body_limit)
+    added = await adapter.add_line(issue, line)
+    return {**added, "scrub": scrub}
+
+
 @tool("find-issues", writes=False)
 async def find_issues(
     status: Annotated[
@@ -1486,14 +1512,14 @@ def _validate_body_size(
 def _validate_machine_log(body: str) -> None:
     """Reject a malformed `shipyard.ship_metrics.v1` block before the body it sits in is written.
 
-    Every caller that composes or accepts a body runs this — `post-log` on the body it assembles,
-    `post-comment` and `report-ledger` on their two joined halves, `create-issue` and `update-issue` on the
-    body given — so an issue body is gated identically to a comment's. A body *claims* this schema when it
-    names the id in any JSON spelling, or carries a fenced block that parses as this schema however that
-    block spelled the id. A body that claims it must carry exactly one fenced JSON object that validates
-    against the schema and nothing else that claims it; a second block, or a bare mention outside every block, is
-    refused as ambiguous rather than resolved for the caller. A body that claims nothing passes through
-    untouched: prose, a code sample, another schema's id.
+    Every caller that composes or accepts a body runs this — `post-log` on the body it assembles, `post-comment` and
+    `report-ledger` on their two joined halves, `create-issue` and `update-issue` on the body given, `add-line` on
+    its line — so an issue body is gated identically to a comment's. A body *claims* this schema when it names the
+    id in any JSON spelling, or carries a fenced block that parses as this schema however that block spelled the id.
+    A body that claims it must carry exactly one fenced JSON object that validates against the schema and nothing
+    else that claims it; a second block, or a bare mention outside every block, is refused as ambiguous rather than
+    resolved for the caller. A body that claims nothing passes through untouched: prose, a code sample, another
+    schema's id.
     """
     # Every JSON spelling of this id either names it outright or escapes part of it with a backslash, so a
     # body holding neither cannot hold a claim and is answered unscanned. Almost every body is this one.

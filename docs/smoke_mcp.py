@@ -9,7 +9,7 @@ Run it from the consuming project: the server resolves configuration from its ow
 so that project's board is the one smoked. This file names no tracker and imports no adapter, and
 `validate_config` runs first so the transcript reports whichever one the server resolved.
 
-Verbs exercised: preflight, create-issue, create-child, get-issue, update-issue, find-issues,
+Verbs exercised: preflight, create-issue, create-child, get-issue, update-issue, add-line, find-issues,
   set-status, assign, link-parent, add-dependency, add-link, add-label, post-comment, post-log, link-pr,
   attach-artifact, type-convert, attachment-download, attachment-update.
 
@@ -112,6 +112,7 @@ VERB_TOOLS: dict[str, str] = {
     "create-child": "create-issue",
     "get-issue": "get-issue",
     "update-issue": "update-issue",
+    "add-line": "add-line",
     "find-issues": "find-issues",
     "set-status": "set-status",
     "assign": "assign",
@@ -256,7 +257,7 @@ class Smoke:
 
         Split out of `call` rather than adding `plan_file` to `VERB_TOOLS`: that map's values are what
         `REQUIRED_TOOLS` and its pinned count are derived from, so a non-verb tool in it would report as
-        a nineteenth verb-serving tool.
+        another verb-serving tool.
         """
         if tool not in self.available:
             self._fail(label, f"the server exposes no tool named {tool!r}")
@@ -305,6 +306,11 @@ class Smoke:
 
         await self.call("get-issue", {"issue": epic})
         await self.call("update-issue", {"issue": epic, "body": f"# {run_tag}\n\nUpdated roadmap body.\n"})
+        line = {"issue": epic, "line": "Epic: <https://example.invalid/epic/1>"}
+        for expected in (True, False):
+            added = await self.call("add-line", line)
+            created = (added or {}).get("created")
+            self.check("add-line", created is expected, f"created is {created!r} on a call that should give {expected}")
 
         found = await self.call("find-issues", {"issue_type": "epic", "text": run_tag, "limit": 20})
         if found is not None:
@@ -644,8 +650,8 @@ def _self_test() -> None:
         f"{sorted(accounted - registered)}; only the server registers: {sorted(registered - accounted)}"
     )
     # Unique verb-serving tools, so `NON_VERB_SMOKED_TOOLS` is deliberately not folded in: a tool that
-    # serves no verb is not a nineteenth verb-serving one, and unioning it here would corrupt the figure.
-    assert len(REQUIRED_TOOLS) == 18, sorted(REQUIRED_TOOLS)
+    # serves no verb is not another verb-serving one, and unioning it here would corrupt the figure.
+    assert len(REQUIRED_TOOLS) == 19, sorted(REQUIRED_TOOLS)
     assert not (REQUIRED_TOOLS | UNEXERCISED_TOOLS) & NON_VERB_SMOKED_TOOLS, (
         "a non-verb smoked tool is also named as verb-serving or as unexercised; the three sets partition "
         f"the surface: {sorted((REQUIRED_TOOLS | UNEXERCISED_TOOLS) & NON_VERB_SMOKED_TOOLS)}"

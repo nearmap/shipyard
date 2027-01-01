@@ -119,6 +119,11 @@ GITHUB_CALLS = [
     ),
     ("get_issue", lambda a, _: a.get_issue("7"), [_json(github_tests._issue_view()), _json(github_tests._items())]),
     ("update_issue", lambda a, _: a.update_issue("7", "body"), [_EDITED]),
+    (
+        "add_line",
+        lambda a, _: a.add_line("7", "Epic: one"),
+        [_json({"url": github_tests.ISSUE_URL, "body": ""}), _EDITED, _json({"body": "Epic: one"})],
+    ),
     ("find_issues", lambda a, _: a.find_issues(), [_json([github_tests._list_row()]), _json(github_tests._items())]),
     (
         "set_status",

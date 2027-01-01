@@ -229,6 +229,15 @@ class StandIn(ABC):
             record["body"] = stored
         return {"id": self._echo(issue, number), "updated": True, "url": self._url(number)}
 
+    async def add_line(self, issue: str, line: str) -> dict:
+        """Append one paragraph to the issue's stored body, or write nothing when it is there."""
+        with self._state() as state:
+            number, record = self._find(state, issue)
+            after = self._with_line(record["body"], line)
+            if after is not None:
+                record["body"] = after
+        return {"id": self._echo(issue, number), "url": self._url(number), "created": after is not None}
+
     async def find_issues(
         self,
         *,
@@ -365,6 +374,10 @@ class StandIn(ABC):
     @abstractmethod
     def _stored(self, body: str) -> Any:
         """What the tracker keeps of a Markdown body."""
+
+    @abstractmethod
+    def _with_line(self, stored: Any, line: str) -> Any:
+        """The kept body with the line added, or None when it is there already."""
 
     @abstractmethod
     def _markdown(self, stored: Any) -> str:
@@ -576,6 +589,9 @@ class RichStandIn(StandIn):
     def _stored(self, body: str) -> Any:
         return adf.markdown_to_adf(body)
 
+    def _with_line(self, stored: Any, line: str) -> Any:
+        return jira._with_line(stored, line)
+
     def _markdown(self, stored: Any) -> str:
         return adf.adf_to_markdown(stored)
 
@@ -755,6 +771,9 @@ class MarkdownStandIn(StandIn):
 
     def _stored(self, body: str) -> Any:
         return body
+
+    def _with_line(self, stored: Any, line: str) -> Any:
+        return github._with_line(stored, line, self.body_limit)
 
     def _markdown(self, stored: Any) -> str:
         return stored
@@ -1048,6 +1067,16 @@ async def test_as_read_is_what_a_later_read_gives(held, expected):
     assert held.as_read(BODY) == expected
     assert (await held.read_comments(issue))["comments"][0]["body"] == expected
     assert (await held.get_issue(issue))["body"] == expected
+
+
+@pytest.mark.anyio
+@both_flavours
+async def test_a_line_is_added_once_and_the_body_before_it_stays(held):
+    issue, line = await new_ticket(held), "Epic: <https://example.com/epic/1>"
+    added = [(await held.add_line(issue, line))["created"] for _ in range(2)]
+    body = (await held.get_issue(issue))["body"]
+    assert added == [True, False]
+    assert body.startswith("The body.\n\n") and body.count("Epic: ") == 1
 
 
 @pytest.mark.anyio

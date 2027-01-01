@@ -284,6 +284,7 @@ function start() {
     ${missing > 0 && html`<p class="notice">${plural(missing, 'item')} of this room could not be shown here.</p>`}
     <section class="goal"><p>${!state(item('goal')).startsWith('the goal') && 'The goal '}${tag(item('goal'))}</p><h2 style="--size:${Math.max(20, Math.min(38, Math.round(6400 / item('goal').title.length)))}px">${item('goal').title}</h2>
       ${nextLine()}
+      ${store.main.tracker && html`<p>In the tracker: ${rich(store.main.tracker)}</p>`}
       <p class="muted">The codes: G is an aim, Q a question, E an epic, F a fact. Choose one to read it.</p>
       ${kept.length ? html`<div class="aims">${kept.map(aimCard)}</div>` : html`<p>${out.length ? 'Every aim is left out. The next' : 'No aims yet. The first'} thing to do is to agree what we want to reach.</p>`}
       ${out.length > 0 && fold('out', `Left out of the goal (${out.length})`, out.map(leftOut))}</section>

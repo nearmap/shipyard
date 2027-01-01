@@ -945,6 +945,83 @@ def test_an_acting_period_that_ends_early_ends_what_they_can_decide(shed: Room) 
     assert "only who drives can decide" in shed.refused("P2", decide("Q1b"))
 
 
+META = "https://example.com/browse/PROJ-7"
+
+
+def track(link: object) -> Json:
+    return {"room": {"tracker": link}}
+
+
+def about_the_epic(room_: Room) -> str:
+    """What `room check` says of the meta epic."""
+    return next(line for line in room_.run("check", room_.work / room_.read())[1].splitlines() if "Meta epic" in line)
+
+
+def test_check_says_whether_the_room_has_a_meta_epic_and_whether_the_driver_was_offered_one(empty: Room) -> None:
+    assert "tracker" not in empty.doc("room/main")
+    assert about_the_epic(empty) == "Meta epic: none yet."
+    empty.turn("P1", {"add": [{"as": "borrow", "kind": "aim", "title": "Anyone borrows a tool"}]})
+    empty.turn("P1", yes("G1"))
+    assert about_the_epic(empty) == "Meta epic: none yet, and the driver has not been offered one."
+    empty.turn("P1", track("none"))
+    assert empty.doc("room/main")["tracker"] == ""
+    assert about_the_epic(empty) == "Meta epic: none, the driver declined one."
+    empty.turn("P1", track(META))
+    assert about_the_epic(empty) == f'Meta epic: "{META}".'
+    empty.turn("P1", change("G1", title="Anyone borrows any tool"))
+    assert empty.doc("room/main")["tracker"] == META
+
+
+def test_since_shows_a_meta_epic_that_was_set_changed_or_declined(shed: Room) -> None:
+    def news(read: str) -> list[str]:
+        printed = shed.run("since", shed.work / read, "--for", "P2")[1].splitlines()
+        return [line for line in printed if "meta epic" in line]
+
+    shed.turn("P2", {})
+    shed.turn("P1", track(META))
+    assert news(shed.read()) == [f'The meta epic: was none yet, now "{META}"']
+    shed.turn("P2", {})
+    assert news(shed.read()) == []
+    shed.turn("P1", track("none"))
+    assert news(shed.read()) == [f'The meta epic: was "{META}", now none, the driver declined one']
+    shed.turn("P1", track("http://example.com/8"))
+    assert news(shed.read()) == [f'The meta epic: was "{META}", now "http://example.com/8"']
+
+
+def test_only_the_driver_sets_the_meta_epic(shed: Room) -> None:
+    shed.turn("P1", {"room": {"acting": {"who": "P2", "until": "2026-03-20"}}})
+    for link in (META, "none"):
+        assert 'only the driver, "Ana", sets `tracker`' in shed.refused("P2", track(link))
+    shed.turn("P1", {"room": {"driver": "P2"}})
+    shed.turn("P2", track(META))
+    assert 'only the driver, "Ben", sets `tracker`' in shed.refused("P1", track("none"))
+
+
+def test_a_room_that_has_a_meta_epic_takes_no_other_before_it_lets_the_first_go(shed: Room) -> None:
+    shed.turn("P1", track(META))
+    shed.turn("P1", track(META))
+    assert f'the room has the meta epic "{META}"' in shed.refused("P1", track("https://example.com/browse/PROJ-8"))
+    shed.turn("P1", track("none"))
+    shed.turn("P1", track("https://example.com/browse/PROJ-8"))
+
+
+@pytest.mark.parametrize(
+    "link",
+    [None, "", 7, "PROJ-7", "ftp://example.com/7", "https://", f"{META} and more", f"{META}>", f"see {META}", [META]],
+)
+def test_what_is_no_link_is_no_meta_epic(shed: Room, link: object) -> None:
+    assert "`tracker` takes the link of the meta epic" in shed.refused("P1", track(link))
+
+
+def test_a_meta_epic_that_is_no_text_is_refused_and_null_is_none_yet(shed: Room) -> None:
+    shed.put("room/main", shed.doc("room/main") | {"tracker": None})
+    assert about_the_epic(shed) == "Meta epic: none yet, and the driver has not been offered one."
+    shed.put("room/main", shed.doc("room/main") | {"tracker": 7})
+    saved = room_stand_in.read(shed.store, shed.work / "by-hand")
+    code, printed = shed.run("read", "--out", shed.work / "bad", *room_stand_in.arguments(saved))
+    assert code == 1 and "room/main: tracker is wrong" in printed
+
+
 def test_a_person_joins_as_themself_only(shed: Room) -> None:
     shed.turn("P1", {"room": {"invite": ["Cal"]}})
     assert "P2 is another account" in shed.refused("P3", {"join": {"as": "P2"}})

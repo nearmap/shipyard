@@ -86,7 +86,7 @@ Every handover heading block carries an `Approach:` line naming the path the wor
 
 ## Loop mapping
 
-- `/sy:colab` ↔ an Epic in `backlog` from a room's epic; `done` on its owner's word.
+- `/sy:colab` ↔ an Epic in `backlog` from a room's epic, and one meta epic for the room, created or adopted; `done` on its owner's or the driver's word.
 - `/sy:plan` ↔ epic roadmap + direct executable children created in `ready-to-spec`, or `backlog` while an open blocker holds them, at most `plan.max_active_tasks` active (`${CLAUDE_PLUGIN_ROOT}/skills/shared/references/config-values.md`).
 - `/sy:spec` ↔ task/bug assigned and `ready-to-spec` at start, + a new highest-version plan comment; the approved plan moves the task to `ready`.
 - `/sy:ship` ↔ `in-progress` on build, `in-review` at a reviewable gated PR, `done` after merge;

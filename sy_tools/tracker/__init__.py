@@ -162,6 +162,15 @@ class TrackerAdapter(Protocol):
         """Replace `issue`'s whole Markdown body with `body`; never appends."""
         ...
 
+    async def add_line(self, issue: str, line: str) -> dict:
+        """Append `line`, one line of Markdown, to `issue`'s body as its own paragraph, and verify by re-reading.
+
+        Everything else in the body stays as the tracker stored it, also what Markdown cannot say. Returns
+        `{"id", "url", "created"}`; `created: False` when a top-level paragraph already reads the same, and then
+        nothing is written. An edit that lands between the read and the write is lost.
+        """
+        ...
+
     async def find_issues(
         self,
         *,

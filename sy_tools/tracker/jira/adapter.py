@@ -33,6 +33,7 @@ from .. import (
     canonical_type,
     native_status,
     native_type,
+    paragraphs,
     status_fields,
 )
 from . import adf
@@ -234,6 +235,31 @@ class JiraAdapter:
         payload = {"fields": {"description": adf.markdown_to_adf(body)}}
         await _send_json("PUT", f"{base}{API}/issue/{issue}", auth, payload)
         return {"id": issue, "updated": True, "url": _browse(base, issue)}
+
+    async def add_line(self, issue: str, line: str) -> dict:
+        """Append `line` to `issue`'s stored description as one paragraph, then compare every earlier node.
+
+        The stored document goes back as it was read, never through Markdown: that conversion drops the id of an
+        image, colours and much else that a person put there.
+        """
+        base, auth = _credentials()
+        result = {"id": issue, "url": _browse(base, issue)}
+        before = _description(issue, await _read_fields(base, auth, issue, ("description",)))
+        after = _with_line(before, line)
+        if after is None:
+            return {**result, "created": False}
+        await _send_json("PUT", f"{base}{API}/issue/{issue}", auth, {"fields": {"description": after}})
+        unsure = f"The line may be on {issue} now, and the history of the issue has the former description"
+        try:
+            stored = _description(issue, await _read_fields(base, auth, issue, ("description",)))["content"]
+        except TrackerError as exc:
+            raise TrackerError(f"the write to {issue} could not be read back. {unsure}. {exc}") from exc
+        count = len(before["content"])
+        if stored[:count] != before["content"]:
+            raise TrackerError(f"{issue} reads back with other text changed than the added line. {unsure}")
+        if not paragraphs.has(stored[count:], after["content"][-1]):
+            raise TrackerError(f"the line is not at the end of {issue} as it reads back. {unsure}")
+        return {**result, "created": True}
 
     async def find_issues(
         self,
@@ -694,6 +720,25 @@ async def _read_issue(base: str, auth: str, issue: str, names: tuple[str, ...]) 
     if not isinstance(fields, dict):
         raise TrackerError(f"read of {issue} returned no fields block; got {_shape(item)}")
     return _str_field(item, "key"), fields
+
+
+def _description(issue: str, fields: dict) -> dict:
+    """The stored description as Jira keeps it; an empty one is a document without content."""
+    # Jira gives null for an empty description and leaves the field out when this account cannot see it.
+    if "description" in fields and fields["description"] is None:
+        return {"type": "doc", "version": 1, "content": []}
+    stored = fields.get("description")
+    if not isinstance(stored, dict) or stored.get("type") != "doc" or not isinstance(stored.get("content"), list):
+        raise TrackerError(f"the description of {issue} is not a document this adapter can add to: {_shape(stored)}")
+    return stored
+
+
+def _with_line(document: dict, line: str) -> dict | None:
+    """`document` with `line` as its last paragraph, or None when a top-level paragraph reads the same already."""
+    added = paragraphs.only_paragraph(adf.markdown_to_adf(line)["content"], line)
+    if paragraphs.has(document["content"], added):
+        return None
+    return {**document, "content": [*document["content"], added]}
 
 
 async def _thread(base: str, auth: str, key: str) -> tuple[list[dict], bool]:

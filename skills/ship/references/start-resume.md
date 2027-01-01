@@ -86,7 +86,6 @@ ship_session_id: <current session id if available>
 ship_session_started_at: <YYYY-MM-DDTHH:MM:SSZ>
 sibling_scan: <step-2 scan result: branches, open PRs, worktrees>
 stacked_on_pr: <§ Stacked run: the blocker PR number, else null>
-repo: <the folder name of the main checkout>
 taken_over_from: <on a takeover, the context's comment id, else null>
 agents_used: []
 ```

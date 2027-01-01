@@ -23,7 +23,7 @@ Before any research, read an existing Task and, unless `done`, claim it without 
 
 ## Resume a draft
 
-When `$ARGUMENTS` names an existing Task and the directory `scratch_dir {"identifier": "<key>"}` reports holds `plan-draft.md`, `run_state` gives a state there, and no plan or `# Bail to spec` comment on the Task is newer than that file, an earlier run checkpointed at sign-off per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/context-recycle.md`. Take that file as the drafted plan, with debate and spec-gate already run, and go straight to §7 Step 1. The sign-off summary names the resumed draft and its date, and any Task body or comment change made since then.
+When `$ARGUMENTS` names an existing Task, `run_state` gives a state there, the directory `scratch_dir {"identifier": "<key>"}` reports then holds `plan-draft.md`, and no plan or `# Bail to spec` comment on the Task is newer than that file, an earlier run checkpointed at sign-off per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/context-recycle.md`. Take that file as the drafted plan, with debate and spec-gate already run, and go straight to §7 Step 1. The sign-off summary names the resumed draft and its date, and any Task body or comment change made since then.
 
 ## Scope before routing
 

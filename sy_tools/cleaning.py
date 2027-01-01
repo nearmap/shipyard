@@ -3,9 +3,9 @@
 It reads credentials first, then web addresses, which stay but for a login or an e-mail address in them, then the rest.
 An address ends early rather than late: a mark taken for a part of it would hide what is behind.
 
-Not caught: a password that is a plain word in prose, behind a colon or behind a one-letter option; a token of no known
-shape with no name beside it; the bare name of a person or customer; a path or an id inside a web address; the later
-words of a folder such as `my old notes` outside quotes.
+Not caught: a password that is a plain word in prose, behind a colon or behind a one-letter option; in an address, one
+with a space or behind a host and its port; a token of no known shape with no name beside it; the bare name of a person
+or customer; a path or an id inside a web address; the later words of a folder such as `my old notes` outside quotes.
 """
 
 from __future__ import annotations
@@ -79,17 +79,37 @@ _TOKEN = re.compile(
 )
 """What the usual vendors' tokens look like, and a cookie. A name beside the value finds the others."""
 _PART = re.compile(
-    r"(?<![\w-])((?:-u|--user)[ =]?[\"']?(?!(\w+):\2\b|\d+:\d)[^\s:\"'/]{1,100}:)[^\s\"'(][^\s\"']*"
+    r"(?<![\w-])((?:-[uU]|-[fgikLNsSv]{1,8}u(?=[ =\"'])|--(?:proxy-)?user)[ =]?[\"']?"
+    r"(?!(\w+):\2\b|\d+:\d)[^\s:\"'/]{1,100}:)[^\s\"'(][^\s\"']*"
     r"|\b((?:hooks\.slack\.com/services|discord(?:app)?\.com/api/webhooks|webhook\.office\.com/webhookb2)/)[\w/@-]+"
 )
 """`curl -u user:password`, and an address that lets anybody post: what stands before the secret part stays."""
+_SLASHES = r"(?:\\?/){2}"
+_ADDRESS_OPENS = (
+    rf"(?:(?P<same>[\"'`])|(?P<angle><)|(?P<curly>\u201c)|(?P<guillemet>\u00ab)|(?<![\w+.:\"'`<\u201c\u00ab-]))"
+    rf"(?:[\w+.-]|:(?!\\?/))*+:{_SLASHES}"
+)
+"""The mark right before an address, if there is one, and its scheme."""
+_ADDRESS_ENDS = r"(?:(?(same)(?P=same)|(?(angle)>|(?(curly)\u201d|(?(guillemet)\u00bb|(?!)))))(?:[\s,;:)\]}\\]|$))"
+"""That mark's other half. Any other mark can be a part of the password."""
+_NO_HOST = r"(?:v\d+\.[\d.]*\d|sha\d{3}:[0-9a-f]{32,})(?![\w:/-]|\.\w)"
+"""What can stand behind an `@` and can be no host: a version and a digest."""
+_PORT = r":\d{1,5}(?:\\?/|[?#])"
+_WEB_HOST = rf"(?:(?<=http://)|(?<=https://)|(?<=http:\\/\\/)|(?<=https:\\/\\/))[\w-]*\.[\w.-]+{_PORT}"
+_SSH_HOST = rf"(?:(?<=ssh://)|(?<=ssh:\\/\\/))(?:[^\s/:@]+@)?[^\s/:@]+{_PORT}"
+_OWN_HOST = rf"(?:localhost|\d{{1,3}}(?:\.\d{{1,3}}){{3}})(?:{_PORT}|:\d{{1,5}}(?![\w@]))"
 _LOGIN = re.compile(
-    rf"(https?:(?:\\?/){{2}})(?:[\w.~%!$&+=-]*:(?!//|\d{{1,5}}(?:[^\w@]|$))[^{_ENDS.replace("'", '')}@\\]{{0,500}}@"
-    r"|(?:[\w~%!$&+=:-]|\.(?!\.)){1,500}@)+"
-    r"|\b(?!https?:)([a-z][a-z0-9+-]{0,20}://)[\w.~%!$&+=-]*:[^\s@\"`<>\\/]{1,500}@",
+    rf"({_ADDRESS_OPENS})(?!{_WEB_HOST}|{_SSH_HOST}|{_OWN_HOST})"
+    rf"[^\s/?#:\"'`<>\ue000]{{0,200}}:(?!{_SLASHES})(?:(?!{_ADDRESS_ENDS})[^\s\ue000]){{1,2000}}@(?!{_NO_HOST})",
     re.IGNORECASE,
 )
-"""A user, with or without a password, before the host of an address."""
+"""A user and a password before the host of an address, whatever its scheme.
+
+The password goes up to the last `@` of the word, as nobody can tell where one that holds an `@` or a `/` ends. What its
+client reads as a host and its port is no login; but a login can look like one, as in `db:5/x@y`.
+"""
+_USER = re.compile(rf"(\bhttps?:{_SLASHES})(?:(?:[\w~%!$&+=:-]|\.(?!\.)){{1,500}}@)+", re.IGNORECASE)
+"""A user alone, which can be a token. In another scheme it stays, as in `ssh://git@host`."""
 _STANDS_IN = re.compile(r"\$[A-Z][A-Z0-9_]+|\$?\{+\w+\}+|\*+|x+")
 """What a text puts where a password would stand."""
 
@@ -111,7 +131,10 @@ _VALUE = re.compile(
 )
 """A value without quotes. A mark inside it belongs to it when neither a space, a next name nor a marker follows."""
 _MORE_WORDS = frozenset(
-    {"AUTHORIZATION", "BEARER", "JWT", "PASS", "PASSPHRASE", "PGPASSWORD", "PWD", "SIG", "SIGNATURE", "SSHPASS"}
+    [
+        *("AUTHORIZATION", "BEARER", "DBPASS", "JWT", "PASS", "PASSPHRASE", "PGPASSWORD", "PW", "PWD", "SIG"),
+        *("SIGNATURE", "SSHPASS"),
+    ]
 )
 _OFTEN_PLAIN = frozenset({"KEY", "KEYS", "AUTH", "PAT", "SIG", "SIGNATURE"})
 """Words that name other things too, such as a ticket's key: there only a long mix of letters and digits counts."""
@@ -133,6 +156,10 @@ _NO_SECRET = re.compile(
 """A placeholder, a version, a ticket, a constant, an address, or a path, which is cleaned as one."""
 
 
+_LOOK = 2_000
+"""How much of a value is read before it counts as one."""
+
+
 def _without_values(text: str, paths: Iterable[re.Pattern[str]]) -> tuple[str, int]:
     """`text` without the literal value that stands beside each name of a credential, and how many there were.
 
@@ -141,6 +168,7 @@ def _without_values(text: str, paths: Iterable[re.Pattern[str]]) -> tuple[str, i
     of `paths` opens: the start of a path taken with it would leave the rest of the path.
     """
     kept, at, times = [], 0, 0
+    opening = _openings(text, paths)
     for found in _NAMED.finditer(text):
         name, sep = found[1], found[2]
         if text[max(0, found.start() - 1) : found.start()] == "\\":
@@ -152,19 +180,39 @@ def _without_values(text: str, paths: Iterable[re.Pattern[str]]) -> tuple[str, i
         if sep == " " and not option and not _PASSWORD.search(words):  # as in a `.netrc`
             continue
         setting = sep == "=" and (option or name.isupper())
-        start, end, how = _span(text, found.end(2), setting, paths)
+        start, end, how = _span(text, found.end(2), setting, opening, _LOOK)
         shown, close = text[start:end], text[end : end + 2]
         before = text[max(0, found.start() - 3) : found.start()].rstrip()
         if sep == "=" and not how and not before.endswith(("(", ",")) and close[:1] not in (",", ")"):
             how = "setting"  # and no argument of a call
         if len(shown) >= 4 and (sep.strip() != ">" or close == "</") and _is_value(words, sep.strip(), shown, how):
+            if not how.startswith(("quote", "call")) and end - start > _LOOK // 2:  # a longer one goes to its end
+                end = _span(text, found.end(2), setting, opening, len(text))[1]
             kept += [text[at:start], CREDENTIAL]
             at, times = end, times + 1
     return "".join([*kept, text[at:]]), times
 
 
-def _span(text: str, at: int, setting: bool, paths: Iterable[re.Pattern[str]]) -> tuple[int, int, str]:
-    """Where the value at `at` begins and ends, and what holds it: `quote`, `call`, `setting` or nothing."""
+def _openings(text: str, paths: Iterable[re.Pattern[str]]) -> Callable[[int], int]:
+    """Where the next of `paths` opens from a place on, asked in rising order: each part of `text` is read once."""
+    held = {path: -1 for path in paths}
+
+    def following(start: int) -> int:
+        for path, at in held.items():
+            if at < start:
+                found = path.search(text, start)
+                held[path] = found.start() if found else len(text)
+        return min(held.values(), default=len(text))
+
+    return following
+
+
+def _span(text: str, at: int, setting: bool, opening: Callable[[int], int], look: int) -> tuple[int, int, str]:
+    """Where the value at `at` begins and ends, and what holds it: `quote`, `call`, `setting` or nothing.
+
+    It reads no more than `look` characters of one without quotes: names can follow each other in one long word, and
+    each would read it all.
+    """
     opened = _OPENED.match(text, at)
     assert opened  # each part of it may be missing
     start, call, quote = opened.end(), opened[1], opened[2]
@@ -174,10 +222,9 @@ def _span(text: str, at: int, setting: bool, paths: Iterable[re.Pattern[str]]) -
     if call and not setting:
         return start, start, "call"
     start = opened.start(1) if call else start  # a password may hold `(`
-    if (value := _VALUE.match(text, start)) is None:
+    if (value := _VALUE.match(text, start, start + look)) is None:
         return start, start, ""
-    opens = (path.search(text, start, value.end() + 80) for path in paths)
-    end = min([value.end(), *(path.start() for path in opens if path)])
+    end = min(value.end(), opening(start))
     return start, start + len(text[start:end].rstrip("()[]{}.,;:!?*|&")), "setting" if setting else ""
 
 
@@ -262,6 +309,7 @@ _LOCAL = re.compile(
             rf"{_AT}(?:{_S}(?:var|usr|export|nfs|data|srv|host|System{_S}Volumes{_S}Data)|{_S}[A-Za-z](?={_S}Users))?"
             rf"{_S}(?:home|Users){_S}(?=[^\s'\"`<>|),;])",
             rf"{_AT}\.\.(?:{_S}\.\.){{2,}}{_S}(?:home|Users){_S}",
+            rf"{_AT}{_S}(?:net|nas){_S}(?:home|[Uu]sers){_S}",
             rf"{_AT}{_S}(?:root|tmp)(?![\w-]|\.\w)",
             rf"{_AT}(?:{_S}run)?{_S}(?:mnt|media|cygdrive|Volumes){_S}",
             rf"{_AT}{_S}(?:private|var{_S}folders|run{_S}user){_S}",
@@ -332,7 +380,8 @@ def clean(text: str, places: Places) -> tuple[str, int]:
         return part
 
     text = swap(_TOKEN, CREDENTIAL, swap(_KEY_BLOCK, CREDENTIAL, text))
-    text = swap(_LOGIN, lambda match: match[1] or match[2], text)
+    for login in (_LOGIN, _USER):
+        text = swap(login, lambda match: match[1], text)
     known = _known_places(places)
     text, times = _without_values(text, [_WEB, _LOCAL_BACK, _LOCAL, *([known[0]] if known else [])])
     changed += times
@@ -362,7 +411,7 @@ def without_known_credentials(text: str) -> str:
 
     def login(match: re.Match[str]) -> str:
         # A user alone, as in `ssh://git@host`, gives nobody access, nor does the name of a variable.
-        password = match[0].partition("//")[2].partition(":")[2].removesuffix("@")
+        password = match[0].removeprefix(match[1]).partition(":")[2].removesuffix("@")
         return CREDENTIAL if password and not _STANDS_IN.fullmatch(password) else match[0]
 
     return _LOGIN.sub(login, _TOKEN.sub(CREDENTIAL, _KEY_BLOCK.sub(CREDENTIAL, text)))

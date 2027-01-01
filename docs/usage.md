@@ -84,11 +84,11 @@ A plan, and most comments that Shipyard posts after it, end with a small block o
 
 ## Hand a run to a colleague
 
-`/sy:afk share` posts what the run knows on its ticket: the goal, the decisions and who settled each, what is done or ruled out, the open questions and the next step. It never asks or waits. The reply shows the text and link, or why nothing was posted.
+`/sy:afk share` posts what the run knows on its ticket: the goal, the decisions and who settled each, what is done or ruled out, the open questions and the next step. It never waits. The reply shows the text and link, or why not, and may ask which repository it belongs to.
 
 - **What stays on your machine:** transcripts. Cut from the text are local paths, e-mail addresses, ids, and credentials that this session's environment holds, of a well-known shape, or written as a value beside a credential's name. Nothing else private is cut, so read what was posted.
 - **A drafted plan** goes along as an attachment. On GitHub that is a secret gist, which anybody with the link can open.
-- **An issue in a public repository** gets nothing until you type `/sy:afk share public` for it.
+- **An issue in a public repository** gets nothing until you type `/sy:afk share public`.
 
 Your colleague, on this version or newer, types `/sy:spec <task>` or `/sy:ship <task>`. Their Claude asks them whether to carry on. A ship keeps its branch and PR, and its review starts anew. They are told what you had not pushed, and what was still running: stop that first. When you come back, your Claude asks you too.
 

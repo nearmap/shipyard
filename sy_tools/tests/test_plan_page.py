@@ -572,6 +572,13 @@ def test_done_work_no_longer_runs_at_the_same_time(command: Command) -> None:
     assert "At the same time" not in command.checkpoint(small({"together": [["SHOP-1", "SHOP-2"]]}))
 
 
+def test_a_path_or_stack_is_in_the_order_until_all_of_it_is_done(command: Command) -> None:
+    done = {"state": "done", "next": GONE}
+    begun = command.checkpoint(small({"SHOP-2": done}))
+    assert "- Critical path: SHOP-1 → SHOP-2 → SHOP-3\n- Stack: SHOP-2 → SHOP-3\n" in begun
+    assert "## Order" not in command.checkpoint(small({"SHOP-2": done, "SHOP-3": done}))
+
+
 def test_a_console_that_cannot_print_a_name_stops_nothing(command: Command, monkeypatch: pytest.MonkeyPatch) -> None:
     file = command.path / "plan.json"
     file.write_text(json.dumps(small({"page": SMALL["page"] | {"by": "\u0141ucja"}})), encoding="utf-8")

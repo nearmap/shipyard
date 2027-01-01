@@ -286,6 +286,10 @@ class Plan:
         """Whether both ids are tasks that are not done: once either is, no blocker has to join them."""
         return all(ref in self.own and self.own[ref].state != DONE for ref in (one, other))
 
+    def until_done(self, ids: list[str]) -> list[str]:
+        """The ids of a path or a stack, or none once all of it is done."""
+        return ids if any(self.own[one].state != DONE for one in ids) else []
+
     def waits_for(self, task: Work) -> set[str]:
         """Every id that the task waits for, directly or through work that is not done."""
         found: set[str] = set()
@@ -455,8 +459,8 @@ def checkpoint(data: Json) -> str:
     now = [task for task in undone if task.state in ACTIVE or plan.startable(task)]
     open_together = [[one for one in group if plan.own[one].state != DONE] for group in plan.together]
     order = [
-        *_chain("Critical path", " → ", plan.critical),
-        *(line for stack in plan.stacks for line in _chain("Stack", " → ", stack)),
+        *_chain("Critical path", " → ", plan.until_done(plan.critical)),
+        *(line for stack in plan.stacks for line in _chain("Stack", " → ", plan.until_done(stack))),
         *(line for group in open_together if len(group) > 1 for line in _chain("At the same time", ", ", group)),
     ]
     phases = [f"- {_opening(f'{one["title"]}: {one["state"]}')}" for one in data.get("phases", [])]

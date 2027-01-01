@@ -2520,6 +2520,85 @@ async def test_update_issue_and_post_comment_report_what_the_write_returned(monk
     assert posted == {"id": ISSUE_URL, "comment_id": "1", "url": COMMENT_URL}, posted
 
 
+ROOM_LINE = "Room: <https://example.com/room/1> meta epic; cut no tasks here"
+BY_A_PERSON = "## Purpose\r\n\r\n> [!WARNING]\r\n> Ask @ana first\r\n\r\n- [ ] a *task*\r\n\r\n```\ncode\n```\n"
+
+
+def _described(body: str) -> tuple[int, str, str]:
+    return _json({"url": ISSUE_URL, "body": body})
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("body", "after"),
+    [
+        (BY_A_PERSON, f"{BY_A_PERSON}\n\n{ROOM_LINE}"),
+        ("", ROOM_LINE),
+        ("text about `<!--`", f"text about `<!--`\n\n{ROOM_LINE}"),
+        (f"```\n{ROOM_LINE}\n```", f"```\n{ROOM_LINE}\n```\n\n{ROOM_LINE}"),
+    ],
+    ids=["written-by-a-person", "empty", "a-comment-mark-in-code", "the-line-stands-only-in-code"],
+)
+async def test_add_line_appends_after_a_blank_line_and_reads_back(monkeypatch, board, body, after):
+    fake = _install(monkeypatch, _described(body), (0, f"{ISSUE_URL}\n", ""), _described(after))
+
+    added = await adapter.GithubAdapter().add_line("7", ROOM_LINE)
+
+    assert fake.calls[1][1:] == ["issue", "edit", ISSUE_URL, *REPO_ARGS, "--body", after], fake.calls[1]
+    assert added == {"id": ISSUE_URL, "url": ISSUE_URL, "created": True}
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "there",
+    [
+        ROOM_LINE,
+        "Room: https://example.com/room/1 meta epic; cut no tasks here",
+        "**Room:** [https://example.com/room/1](https://example.com/room/1) meta epic; cut no tasks here",
+    ],
+)
+async def test_add_line_writes_nothing_when_a_paragraph_reads_the_same(monkeypatch, board, there):
+    fake = _install(monkeypatch, _described(f"Purpose\n\n{there}\n\nmore"))
+
+    added = await adapter.GithubAdapter().add_line("7", ROOM_LINE)
+
+    assert len(fake.calls) == 1, fake.calls
+    assert added == {"id": ISSUE_URL, "url": ISSUE_URL, "created": False}
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("body", "line", "says"),
+    [
+        ("```\ncode", ROOM_LINE, "open code block or HTML comment"),
+        ("~~~\ncode\n```", ROOM_LINE, "open code block or HTML comment"),
+        ("text\n\n<!-- hidden", ROOM_LINE, "open code block or HTML comment"),
+        ("x" * (adapter.GithubAdapter.body_limit - 20), ROOM_LINE, "this tracker takes"),
+        ("text", "- item", "not one paragraph"),
+    ],
+    ids=["open-fence", "fence-closed-by-the-wrong-mark", "open-comment", "too-long", "not-a-paragraph"],
+)
+async def test_add_line_refuses_what_it_cannot_add_before_any_write(monkeypatch, board, body, line, says):
+    fake = _install(monkeypatch, _described(body))
+
+    with pytest.raises(TrackerError, match=says):
+        await adapter.GithubAdapter().add_line("7", line)
+    assert len(fake.calls) == 1, fake.calls
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "read_back",
+    [_described(BY_A_PERSON), _described(f"Another purpose\n\n{ROOM_LINE}"), (1, "", "HTTP 502")],
+    ids=["the-line-is-missing", "earlier-text-differs", "no-answer"],
+)
+async def test_add_line_says_that_the_line_may_be_there_when_the_read_back_is_wrong(monkeypatch, board, read_back):
+    _install(monkeypatch, _described(BY_A_PERSON), (0, f"{ISSUE_URL}\n", ""), read_back)
+
+    with pytest.raises(TrackerError, match=r"line may be on 7 now, and the edit history .* former body"):
+        await adapter.GithubAdapter().add_line("7", ROOM_LINE)
+
+
 @pytest.mark.anyio
 @pytest.mark.parametrize("asked", ["7", "#7", ISSUE_URL])
 async def test_read_comments_gives_one_reference_for_every_spelling_and_reads_no_board(monkeypatch, board, asked):

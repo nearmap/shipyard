@@ -33,6 +33,7 @@ TOOL_NAMES = {
     "accounts",
     "add-dependency",
     "add-label",
+    "add-line",
     "add-link",
     "agent_model",
     "assign",
@@ -115,6 +116,7 @@ WIRING = [
     ),
     ("get-issue", {"issue": "PROJ-2", "latest_comment_heading": "  "}, "get_issue", ("PROJ-2",), {}),
     ("update-issue", {"issue": "PROJ-3", "body": "replacement"}, "update_issue", ("PROJ-3", "replacement"), {}),
+    ("add-line", {"issue": "PROJ-3", "line": "Epic: <x>"}, "add_line", ("PROJ-3", "Epic: <x>"), {}),
     (
         "find-issues",
         {"status": "ready", "issue_type": "bug", "parent": "PROJ-4", "text": "seam", "limit": 5, "page_token": "abc"},
@@ -529,6 +531,7 @@ case here re-derive it; the guard's behaviour is the same at any limit.
 SIZE_WRITES = [
     ("create-issue", lambda filler: {"issue_type": "task", "title": "T", "body": filler}, lambda filler: filler),
     ("update-issue", lambda filler: {"issue": "PROJ-1", "body": filler}, lambda filler: filler),
+    ("add-line", lambda filler: {"issue": "PROJ-1", "line": filler}, lambda filler: filler),
     (
         "post-comment",
         lambda filler: {"issue": "PROJ-1", "human": "TL;DR: sized.", "agent_detail": filler},
@@ -1440,6 +1443,15 @@ async def test_a_body_that_is_not_a_ship_metrics_log_passes_through_unvalidated(
     assert recorder.calls[0][1] == ("PROJ-1", body), f"{case} must reach the adapter byte-for-byte"
 
 
+@pytest.mark.anyio
+@pytest.mark.parametrize("line", ["", "  ", "one\ntwo", "one\n", "one\r\ntwo", "one\u2028two"])
+async def test_a_line_that_is_empty_or_more_than_one_is_refused_before_any_tracker_call(monkeypatch, line):
+    monkeypatch.setattr(server.tracker, "adapter", pytest.fail)
+    async with mcp.Client(server.mcp) as client:
+        result = await client.call_tool("add-line", {"issue": "PROJ-1", "line": line})
+    assert result.is_error is True, f"{line!r} was accepted: {result.content}"
+
+
 BODY_WRITES = [
     ("update-issue", lambda body: {"issue": "PROJ-1", "body": body}),
     ("create-issue", lambda body: {"issue_type": "task", "title": "T", "body": body}),
@@ -1450,9 +1462,14 @@ The machine-log gate is the body's, not the comment's: a log written into an iss
 unvalidated-metrics incident, so each of these writes has to refuse what `post-comment` refuses.
 """
 
+ADD_LINE = ("add-line", lambda line: {"issue": "PROJ-1", "line": line})
+"""Apart from `BODY_WRITES`, whose ordinary bodies have more than one line."""
+
 
 @pytest.mark.anyio
-@pytest.mark.parametrize(("tool", "arguments"), BODY_WRITES, ids=[t for t, _ in BODY_WRITES])
+@pytest.mark.parametrize(
+    ("tool", "arguments"), [*BODY_WRITES, ADD_LINE], ids=[*(t for t, _ in BODY_WRITES), "add-line"]
+)
 @pytest.mark.parametrize(
     ("case", "body"),
     [
@@ -1593,7 +1610,9 @@ def _body_sent(recorder: _Recorder) -> str:
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize(("tool", "arguments"), SCRUB_WRITES, ids=[t for t, _ in SCRUB_WRITES])
+@pytest.mark.parametrize(
+    ("tool", "arguments"), [*SCRUB_WRITES, ADD_LINE], ids=[*(t for t, _ in SCRUB_WRITES), "add-line"]
+)
 async def test_a_known_credential_value_never_reaches_the_adapter_through_a_body(monkeypatch, tool, arguments):
     """The gap this closes: three writes handed a caller's body to the tracker with no scrub at all.
 
@@ -1604,7 +1623,7 @@ async def test_a_known_credential_value_never_reaches_the_adapter_through_a_body
     monkeypatch.setenv(FAKE_SECRET_VAR, FAKE_SECRET)
     recorder = _Recorder()
     monkeypatch.setattr(server.tracker, "adapter", lambda: recorder)
-    text = f"TL;DR: the run exported {FAKE_SECRET} and then logged {FAKE_SECRET} again.\n"
+    text = f"TL;DR: the run exported {FAKE_SECRET} and then logged {FAKE_SECRET} again."
     async with mcp.Client(server.mcp) as client:
         result = await client.call_tool(tool, arguments(text))
     assert result.is_error is False, result.content

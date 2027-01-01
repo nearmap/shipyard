@@ -286,6 +286,32 @@ async def update_issue(
     return {**updated, "scrub": scrub}
 
 
+@tool("add-line", writes=True)
+async def add_line(
+    issue: IssueId,
+    line: Annotated[
+        str,
+        Field(description="One line of Markdown text, without a line break. It becomes one paragraph."),
+    ],
+) -> dict[str, Any]:
+    """Add one paragraph at the end of an issue's body, leaving everything else there as it is stored.
+
+    Canonical verb `add-line`. `created: false` means that a paragraph already reads the same, and nothing was
+    written. After an error, read the issue before you call again: the line can be there. An edit that somebody
+    makes at the same moment can be lost. `line` is credential-scrubbed before the write and `scrub` names what
+    was redacted.
+    """
+    _required(issue=issue, line=line)
+    (line,), scrub = _scrub_texts(line)
+    _validate_machine_log(line)
+    if line.splitlines() != [line]:
+        raise ToolError("'line' is one line: take the line break out, or call once for each line")
+    adapter = tracker.adapter()
+    _validate_body_size(line, adapter.body_limit)
+    added = await adapter.add_line(issue, line)
+    return {**added, "scrub": scrub}
+
+
 @tool("find-issues", writes=False)
 async def find_issues(
     status: Annotated[

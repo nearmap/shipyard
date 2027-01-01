@@ -794,6 +794,25 @@ def test_a_link_in_text_ends_before_its_full_stop_and_opens_beside_the_page() ->
     ) in markup
 
 
+@pytest.mark.parametrize("held", [{}, {"tracker": None}, {"tracker": ""}], ids=["absent", "null", "declined"])
+def test_the_goal_shows_the_meta_epic_as_a_link_and_nothing_when_there_is_none(held: dict[str, Any]) -> None:
+    link = "https://example.com/browse/PROJ-7"
+    room = store({"G1": {"kind": "aim", "title": "Within a day"}}, {"G1": {"state": "agreed"}})
+    room["room"]["main"] |= {"tracker": link}
+    goal = run(room)[0]["view"].partition('<section class="goal">')[2].partition("</section>")[0]
+    assert f'<p>In the tracker: <a href="{link}" target="_blank" rel="noopener noreferrer">{link}</a></p>' in goal
+    del room["room"]["main"]["tracker"]
+    room["room"]["main"] |= held
+    assert "In the tracker" not in run(room)[0]["view"]
+
+
+def test_the_meta_epic_is_text_when_it_is_no_web_address() -> None:
+    room = store({"G1": {"kind": "aim", "title": "Within a day"}}, {"G1": {"state": "agreed"}})
+    room["room"]["main"]["tracker"] = '"><img src=x onerror=run()> javascript:run()'
+    view = run(room)[0]["view"]
+    assert "<img" not in view and 'href="javascript' not in view
+
+
 def test_an_address_finds_an_item_in_any_case_and_says_when_there_is_none() -> None:
     room = store({"Q1": {"kind": "question", "title": "Where?"}}, {"Q1": {"state": "open"}})
     newer = store({**room["items"], "Q2": {"kind": "question", "title": "Who?"}}, {})

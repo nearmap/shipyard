@@ -78,6 +78,8 @@ LOG_ID = re.compile(r"[0-9]{6}")
 REF = re.compile(r"([GQFAEWL])([1-9][0-9]{0,4})([a-z]?)")
 READ = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,59}")
 NAME_IN_FILE = re.compile(r"[a-z][a-z0-9-]{0,39}")
+# A link stands in angle brackets in an issue's text, so what ends one there cannot be in it.
+LINK = re.compile(r"https?://[^\s\"'<>`]+")
 
 Json = dict[str, Any]
 
@@ -249,6 +251,8 @@ MAIN: Form = {
     "counts": entry_of({"items": COUNT, "log": COUNT}),
     "drove": list_of(entry_of({"who": PERSON, "from": REV, "to": maybe(REV), "until": maybe(DATE)})),
 }
+# Absent is a room whose driver was never offered a meta epic, an empty text one whose driver declined it.
+MAIN_MAY_HAVE: Form = {"tracker": maybe(TEXT)}
 MEMBER: Form = {"name": TEXT, "uid": maybe(UID), "joined": maybe(REV), "left": maybe(REV), "seen": REV}
 MEMBER |= {"on": maybe(DATE), "spoke": maybe(REV)}
 MARKS: Form = {"agreed": map_of(REV, kind_of), "look": map_of(map_of(REV, kind_of), kind_of)}
@@ -268,6 +272,7 @@ YES: Form = {
 }
 FACE: Form = {"title": TEXT, "goal": TEXT, "driver": maybe(PERSON)}
 FACE |= {"acting": maybe(entry_of({"who": PERSON, "until": DATE})), "people": map_of(TEXT, str)}
+FACE |= MAIN_MAY_HAVE
 LOG: Form = {"who": PERSON, "on": DATE, "did": TEXT, "changed": list_of(ANY_REF), "added": list_of(ANY_REF)}
 LOG |= {"was": map_of(entry_of({}), kind_of), "said_was": map_of(list_of(entry_of(WORDS)), kind_of)}
 LOG["room_was"] = entry_of({}, may=FACE)
@@ -808,7 +813,7 @@ def _main_of(room: dict[str, tuple[Json, int]]) -> Json:
     if not isinstance(people, dict) or not people or not all(map(PERSON_KEY.fullmatch, people)):
         raise Refused("room/main: people is not one object with entries by their keys, P1 and on", BY_HAND)
     faults = [one for key, person in people.items() for one in wrong(f"room/main, people.{key}", person, MEMBER, main)]
-    if faults := faults + wrong("room/main", main, MAIN, main):
+    if faults := faults + wrong("room/main", main, MAIN | _some(MAIN_MAY_HAVE, main), main):
         raise Refused(*faults, BY_HAND)
     # The server may give keys in another order, and lists of people in `room/derived` follow this one.
     main["people"] = dict(sorted(people.items(), key=lambda one: int(one[0][1:])))
@@ -1040,7 +1045,7 @@ class Batch:
         return False
 
     def _room(self) -> None:
-        room, known = self.changes.get("room", {}), ("goal", "title", "invite", "left", "driver", "acting")
+        room, known = self.changes.get("room", {}), ("goal", "title", "invite", "left", "driver", "acting", "tracker")
         if extra := sorted(set(room) - set(known)):
             self._fault(f"`room` has no field {quoted(extra)}: it takes {', '.join(known)}")
         vote = self.changes.get("names_driver")
@@ -1061,6 +1066,8 @@ class Batch:
                     self._new_person(free)
         if "left" in room and self._must_drive("say that somebody left"):
             self._leave(room["left"])
+        if "tracker" in room:
+            self._track(room["tracker"])
 
     def _is_here(self, key: object, part: str) -> bool:
         person = self.new.people.get(key) if isinstance(key, str) else None
@@ -1106,6 +1113,20 @@ class Batch:
             self._end_acting()
         else:
             self._fault('`acting` is an object such as {"who": "P2", "until": "2027-03-14"}, or "none" to end it')
+
+    def _track(self, link: object) -> None:
+        now, stored = driver(self.old), self.old.main.get("tracker")
+        if self.me != now:
+            # Not somebody who acts for them: the Epic is assigned to the account that sets this.
+            self._fault(f"only the driver, {self.new.name(now or 'driver')}, sets `tracker`, in their own session")
+        elif link != "none" and not (isinstance(link, str) and link.isprintable() and LINK.fullmatch(link)):
+            self._fault('`tracker` takes the link of the meta epic, one http or https address, or "none"')
+        elif link not in ("none", stored) and stored:
+            self._fault(
+                f'the room has the meta epic {quoted(stored)}. To give it another, first write "tracker": "none"'
+            )
+        else:
+            self.new.main["tracker"] = "" if link == "none" else link
 
     def _end_acting(self, who: str | None = None) -> None:
         for turn in self.new.main["drove"]:
@@ -1591,6 +1612,7 @@ def face(store: Store) -> Json:
         status[key] = f"{quoted(person['name'])} {now}"
     acting = [{"who": one["who"], "until": one["until"]} for one in drove if one["to"] is None and one["until"]]
     found = {"title": store.main["title"], "goal": store.main["goal"], "driver": driver(store)}
+    found["tracker"] = store.main.get("tracker")
     return found | {"acting": acting[-1] if acting else None, "people": status}
 
 
@@ -1751,15 +1773,24 @@ def can_settle(store: Store, person: str, items: Json) -> list[str]:
     return [says + ", ".join(found)] if found else []
 
 
+def _meta_epic(link: str | None) -> str:
+    """What the room holds of its meta epic, in words."""
+    return quoted(link) if link else "none yet" if link is None else "none, the driver declined one"
+
+
 def check(store: Store, on: str) -> tuple[list[str], bool]:
     """The report on one read, and whether it has a problem."""
     items, found, goal = derive(store)["items"], list(problems(store)), store.main["goal_agreed"]
     # Without somebody's words the states cannot be as they were stored: that is no problem of its own.
     lost = store.ignored.keys() & {person["uid"] for person in store.people.values()}
+    meta = _meta_epic(store.main.get("tracker"))
+    if store.main.get("tracker") is None and goal is not None:
+        meta += ", and the driver has not been offered one"
     notes, wrong = [*store.ignored.values(), *(found if lost else [])], [] if lost else found
     lines = [
         f"{quoted(store.main['title'])}, rev {store.rev}. Drives now: {store.names(drive_now(store, on)) or 'nobody'}.",
         f"Goal: {quoted(store.main['goal'])}, {'not agreed yet' if goal is None else f'first agreed at rev {goal}'}.",
+        f"Meta epic: {meta}.",
         *(["Problems:", *(f"- {problem}" for problem in wrong)] if wrong else []),
         *(["Notes:", *(f"- {note}" for note in notes)] if notes else []),
         *_who_is_who(store),
@@ -1779,6 +1810,8 @@ def _room_changes(store: Store, was: Json) -> Iterator[str]:
     for key in ("title", "goal"):
         if key in moved:
             yield f"The {key}: was {quoted(moved[key])}, now {quoted(now[key])}"
+    if "tracker" in moved:
+        yield f"The meta epic: was {_meta_epic(moved['tracker'])}, now {_meta_epic(now['tracker'])}"
     if "driver" in moved:
         yield f"Who drives: was {store.name(moved['driver'] or 'driver')}, now {store.name(now['driver'] or 'driver')}"
     if "acting" in moved:

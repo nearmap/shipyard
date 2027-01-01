@@ -30,6 +30,7 @@ import time
 from typing import Any
 
 from anyio import to_thread
+from marklas import to_adf
 
 from ... import config
 from ...secrets import DEFAULT_MIN_LENGTH, redactable_vars, scrub_text
@@ -41,6 +42,7 @@ from .. import (
     canonical_type,
     native_status,
     native_type,
+    paragraphs,
     status_fields,
 )
 
@@ -151,6 +153,10 @@ class GithubAdapter:
     async def update_issue(self, issue: str, body: str) -> dict:
         """Replace `issue`'s Markdown description with `body`."""
         return await to_thread.run_sync(self._sync_update_issue, issue, body)
+
+    async def add_line(self, issue: str, line: str) -> dict:
+        """Append `line` to `issue`'s Markdown body as one paragraph."""
+        return await to_thread.run_sync(self._sync_add_line, issue, line)
 
     async def find_issues(
         self,
@@ -305,6 +311,27 @@ class GithubAdapter:
         """Replace the description, taking the URL `gh` prints as the confirmation of the write."""
         url = _edit(issue, "--body", body)
         return {"id": url, "updated": True, "url": url}
+
+    def _sync_add_line(self, issue: str, line: str) -> dict:
+        """Append one paragraph and prove by a second read that the body before it is unchanged."""
+        data = _view(issue, "url,body")
+        url, body = str(data.get("url") or ""), data.get("body")
+        if not url or not isinstance(body, str):
+            raise TrackerError(f"gh issue view {issue} returned no issue with a body; treat the read as failed.")
+        after = _with_line(body, line, self.body_limit)
+        if after is None:
+            return {"id": url, "url": url, "created": False}
+        _edit(url, "--body", after)
+        unsure = f"The line may be on {issue} now, and the edit history of the issue has the former body"
+        try:
+            stored = str(_view(url, "body").get("body") or "")
+        except TrackerError as exc:
+            raise TrackerError(f"the write to {issue} could not be read back. {unsure}. {exc}") from exc
+        if not stored.startswith(body):
+            raise TrackerError(f"{issue} reads back with other text changed than the added line. {unsure}")
+        if not paragraphs.has(_top_level(stored), _top_level(line)[0]):
+            raise TrackerError(f"the line is not on {issue} as it reads back. {unsure}")
+        return {"id": url, "url": url, "created": True}
 
     def _sync_find_issues(
         self,
@@ -842,6 +869,33 @@ def _edit(issue: str, flag: str, value: str) -> str:
             f"{_safe(url) or 'no output'}"
         )
     return url
+
+
+def _top_level(body: str) -> list[dict[str, Any]]:
+    """The top-level nodes of a Markdown body, to tell a paragraph from the same words in code or a comment."""
+    try:
+        return to_adf(body)["content"]
+    except Exception as exc:
+        raise TrackerError(f"the body could not be read as Markdown ({type(exc).__name__}: {_safe(str(exc))})") from exc
+
+
+def _with_line(body: str, line: str, limit: int) -> str | None:
+    """`body` with `line` as its last paragraph, or None when a top-level paragraph reads the same already."""
+    added = paragraphs.only_paragraph(_top_level(line))
+    if paragraphs.has(_top_level(body), added):
+        return None
+    after = f"{body}\n\n{line}" if body else line
+    if not paragraphs.has(_top_level(after)[-1:], added):
+        raise TrackerError(
+            "the body ends inside an open code block or HTML comment, so the line would not show. Nothing was "
+            "written: a person has to close that block first."
+        )
+    if len(after) > limit:
+        raise TrackerError(
+            f"with the line the body has {len(after):,} characters, and this tracker takes {limit:,}. Nothing was "
+            "written."
+        )
+    return after
 
 
 def _view(issue: str, fields: str) -> dict[str, Any]:

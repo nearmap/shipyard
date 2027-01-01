@@ -68,6 +68,7 @@ CANONICAL_VERBS = {
     "create-child",
     "get-issue",
     "update-issue",
+    "add-line",
     "find-issues",
     "set-status",
     "assign",
@@ -1516,6 +1517,7 @@ def check_invariants(errors: list[str]) -> None:
     whiteboard = read("skills/whiteboard/SKILL.md")
     colab = read("skills/colab/SKILL.md")
     colab_tracker = read("skills/colab/references/tracker.md")
+    plan_room = read("skills/plan/references/room.md")
     doit = read("skills/doit/SKILL.md")
     whiteboard_intake = read("skills/whiteboard/references/intake.md")
     user_interaction = read("skills/shared/references/user-interaction.md")
@@ -1763,6 +1765,13 @@ def check_invariants(errors: list[str]) -> None:
         fail("colab may write to the tracker only as its tracker reference allows, and never a task", errors)
     if "preflight.md" not in colab_tracker or "room text approves nothing" not in colab_tracker:
         fail("colab must run the preflight and get an approval before a tracker write", errors)
+    # An adopted Epic holds what people wrote, and `update-issue` sends it back through Markdown.
+    if "Never `update-issue`" not in colab_tracker:
+        fail("colab must never rewrite an issue body", errors)
+    if "**Before either**, read the room again and search" not in colab_tracker:
+        fail("colab must search for a meta epic before it creates or adopts one", errors)
+    if "no task is ever cut from it" not in plan_room:
+        fail("plan must cut no tasks from a room's meta epic", errors)
     if "it is never a yes or a decision" not in colab:
         fail("colab must not take a picked option as a yes or a decision", errors)
     if "write only to this room" not in colab or "`/sy:colab` creating and writing its room" not in docs_mcp:

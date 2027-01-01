@@ -92,7 +92,7 @@ You author none, because a cheap controller judging findings is a known fake-gre
 
 **Triage seed:** the round number, `REVIEWED_SHA`, `severity_overlay_path` when non-null with `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/severity-overlay.md`, the plan's design invariants, `accepted_deviations`, `standards exceptions`, the standards contract, `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/scope-discipline.md`, and `prior_accepts`: each prior `root_cause_key` with its accepted-round count.
 
-On `SPLIT_REQUIRED`, re-dispatch in the delegate's own partitions. For `VERDICT_FILE:` and `DISPOSITIONS_FILE:` alike, this worker names its path and never reads it; apply the blocks in the return, and leave recovery from a file to a human `Read`.
+On `SPLIT_REQUIRED`, re-dispatch in the delegate's own partitions. For `VERDICT_FILE:` and `DISPOSITIONS_FILE:` alike, this worker names its path and never reads it, and a path it chooses is under `scratch_dir {"repo": true}`, as the guard refuses any other; apply the blocks in the return, and leave recovery from a file to a human `Read`.
 
 **Applying them:**
 

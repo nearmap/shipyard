@@ -313,6 +313,15 @@ def test_more_forms_of_a_login_and_a_home_go(text):
     assert "hunter22pw" not in made and "bobby" not in made
 
 
+@pytest.mark.parametrize(
+    "host", ["v7.2:6379/0", "v7.2/0", "v1.2.example.com/x", "v2.1.db.example.com:5432/app", "sha256.example.com/x"]
+)
+@pytest.mark.parametrize("scheme", ["https", "postgres", "redis"])
+def test_a_host_that_starts_like_a_version_ends_a_login(scheme, host):
+    for word in ("Zk3x9Qab", "Zk3x/9Qab"):
+        assert clean(f"{scheme}://bob:{word}@{host}", PLACES)[0] == f"{scheme}://{host}"
+
+
 def test_a_long_credential_goes_to_its_end():
     assert clean("token=" + "aZ3x9Q" * 5_000 + " then", PLACES)[0] == "token=(credential) then"
 

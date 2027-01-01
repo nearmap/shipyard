@@ -656,3 +656,4 @@ async def test_an_older_context_without_data_may_name_a_branch(people, monkeypat
     given = await server.context_file(issue)
     assert [read["version"] for read in given["contexts"]] == [2, 1]
     assert "start fresh" not in given["do"] and "ask its author" in given["do"]
+    assert "only if the text of v2 names no branch" in given["do"], "without its data nothing says that it names none"

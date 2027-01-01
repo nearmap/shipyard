@@ -286,7 +286,9 @@ def _do(issue: str, opened: list[dict[str, Any]], on_origin: list[str] | None) -
     if (times := sum(context["version"] == top for context in opened)) > 1:
         says.append(f"v{top} stands {times} times: name each one with its `by`, and choose none.")
     if older := [f"`contexts[{at}]`" for at, context in enumerate(opened) if context["version"] != top]:
-        says.append(f"Of the older {' and '.join(older)} only the `ship` still counts: v{top} names no branch.")
+        # A context without its data says nothing here of a branch, and its text can name one.
+        counts = f"only the `ship` still counts, and only if the text of v{top} names no branch"
+        says.append(f"Of the older {' and '.join(older)} {counts}.")
     # A fresh start beside work that is there would do it twice, on whichever machine it is.
     fresh = _all_gone(opened) and not on_origin and not any("ship" in read and read["yours"] for read in opened)
     says.append(f"Ask the person once: carry on, carry on except …{', start fresh' if fresh else ''}, or wait.")

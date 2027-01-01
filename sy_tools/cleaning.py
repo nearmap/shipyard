@@ -92,7 +92,7 @@ _ADDRESS_OPENS = (
 """The mark right before an address, if there is one, and its scheme."""
 _ADDRESS_ENDS = r"(?:(?(same)(?P=same)|(?(angle)>|(?(curly)\u201d|(?(guillemet)\u00bb|(?!)))))(?:[\s,;:)\]}\\]|$))"
 """That mark's other half. Any other mark can be a part of the password."""
-_NO_HOST = r"(?:v\d+\.[\d.]*\d|sha\d{3}:[0-9a-f]{32,})(?![\w-])"
+_NO_HOST = r"(?:v\d+\.[\d.]*\d|sha\d{3}:[0-9a-f]{32,})(?![\w:/-]|\.\w)"
 """What can stand behind an `@` and can be no host: a version and a digest."""
 _PORT = r":\d{1,5}(?:\\?/|[?#])"
 _WEB_HOST = rf"(?:(?<=http://)|(?<=https://)|(?<=http:\\/\\/)|(?<=https:\\/\\/))[\w-]*\.[\w.-]+{_PORT}"

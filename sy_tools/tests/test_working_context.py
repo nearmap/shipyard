@@ -140,18 +140,21 @@ def test_the_workflow_that_the_session_drives_says_which_state_is_read(folder):
         ("spec", run_state.FILENAME, "spec", "2026-01-01T07:00:00+00:00"),
         ("", run_state.SHIP_FILENAME, "ship", "1970-01-01T00:33:20+00:00"),
     ):
-        found = working_context.choose(folder, driven, "repo")
+        found = working_context.choose(folder, driven, config.Repository("repo"))
         assert (found.path.name, found.workflow, found.at) == (name, workflow, at), driven
     os.utime(folder / run_state.FILENAME, (3_000, 3_000))
-    assert working_context.choose(folder, "", "repo").path.name == run_state.FILENAME, "without a name, the newer one"
+    assert working_context.choose(folder, "", config.Repository("repo")).path.name == run_state.FILENAME, (
+        "without a name, the newer one"
+    )
 
 
 def test_a_ship_share_takes_only_goal_and_decisions_from_the_state_that_spec_left(folder):
     (folder / run_state.DECIDED_BY).write_text(
         json.dumps([{"decision": "a queue", "why": "load", "by": "person"}]), encoding="utf-8"
     )
-    made = project(working_context.choose(folder, "ship", "repo"))
-    assert (made.fields["workflow"], made.fields["resume"], made.fields["next"]) == ("ship", "/sy:ship T-1", None)
+    made = project(working_context.choose(folder, "ship", config.Repository("repo")))
+    assert (made.fields["workflow"], made.fields["resume"]) == ("ship", "/sy:ship T-1")
+    assert made.fields["next"] == "GATE was running", "and not what the spec run had ahead"
     assert made.fields["goal"] == "make it fast"
     assert made.fields["decisions"] == [
         {"decision": "a queue", "why": "load", "by": "person", "from": "spec"},
@@ -163,27 +166,27 @@ def test_a_ship_share_takes_only_goal_and_decisions_from_the_state_that_spec_lef
 
 def test_a_state_of_another_repository_is_not_shared_on_a_ticket_of_the_same_name(folder, tmp_path):
     with pytest.raises(working_context.NoState, match="no state file of a spec run"):
-        working_context.choose(folder, "spec", "other")
-    with pytest.raises(working_context.NoState, match=f"; {run_state.SHIP_FILENAME} is of another repository, or of a"):
-        working_context.choose(folder, "ship", "other")
+        working_context.choose(folder, "spec", config.Repository("other"))
+    with pytest.raises(working_context.NoState, match=f"; {run_state.SHIP_FILENAME} is of another repository$"):
+        working_context.choose(folder, "ship", config.Repository("other"))
     old = {"task": "T-1", "worktree": "/gone"}  # as 1.64.0 writes it: nothing says whose it is
     (folder / run_state.SHIP_FILENAME).write_text(yaml.safe_dump(old), encoding="utf-8")
     with pytest.raises(working_context.NoState, match=run_state.SHIP_FILENAME):
-        working_context.choose(folder, "ship", "repo")
-    assert working_context.choose(folder, "", "repo").path.name == run_state.FILENAME
+        working_context.choose(folder, "ship", config.Repository("repo"))
+    assert working_context.choose(folder, "", config.Repository("repo")).path.name == run_state.FILENAME
     theirs = tmp_path / "theirs"
     subprocess.run(["git", "init", "-q", str(theirs)], check=True)
     state = {"repo": "repo", "worktree": str(theirs)}  # a worktree that is there says more than the stamp
     (folder / run_state.SHIP_FILENAME).write_text(yaml.safe_dump(state), encoding="utf-8")
     with pytest.raises(working_context.NoState):
-        working_context.choose(folder, "ship", "repo")
-    assert working_context.choose(folder, "", "repo").path.name == run_state.FILENAME
+        working_context.choose(folder, "ship", config.Repository("repo"))
+    assert working_context.choose(folder, "", config.Repository("repo")).path.name == run_state.FILENAME
 
 
 def test_a_missing_state_is_told_apart_from_one_that_cannot_be_read(folder):
     (folder / run_state.SHIP_FILENAME).unlink()
     with pytest.raises(working_context.NoState, match="no state file of a ship run"):
-        working_context.choose(folder, "ship", "repo")
+        working_context.choose(folder, "ship", config.Repository("repo"))
     for name, driven, text in (
         (run_state.SHIP_FILENAME, "ship", "a: [\n"),
         (run_state.SHIP_FILENAME, "ship", "- a\n"),
@@ -191,18 +194,18 @@ def test_a_missing_state_is_told_apart_from_one_that_cannot_be_read(folder):
     ):
         (folder / name).write_text(text, encoding="utf-8")
         with pytest.raises(ValueError, match=f"^{name} cannot be read: ") as raised:
-            working_context.choose(folder, driven, "repo")
+            working_context.choose(folder, driven, config.Repository("repo"))
         assert not isinstance(raised.value, working_context.NoState)
 
 
 def test_a_broken_state_of_the_earlier_run_does_not_stop_a_ship_share(folder):
     (folder / run_state.FILENAME).write_text("{", encoding="utf-8")
-    assert working_context.choose(folder, "ship", "repo").earlier is None
+    assert working_context.choose(folder, "ship", config.Repository("repo")).earlier is None
 
 
 def test_the_digest_changes_with_every_file_a_share_is_made_from_and_with_nothing_else(folder):
     def digest() -> str:
-        return working_context.choose(folder, "ship", "repo").digest
+        return working_context.choose(folder, "ship", config.Repository("repo")).digest
 
     seen = [digest()]
     os.utime(folder / run_state.SHIP_FILENAME, (9_000, 9_000))
@@ -221,7 +224,7 @@ def test_the_digest_changes_with_every_file_a_share_is_made_from_and_with_nothin
 def test_a_workflow_that_shipyard_does_not_have_is_not_named(folder):
     state = json.loads((folder / run_state.FILENAME).read_text(encoding="utf-8"))
     (folder / run_state.FILENAME).write_text(json.dumps({**state, "workflow": "client-x"}), encoding="utf-8")
-    fields = project(working_context.choose(folder, "client-x", "repo")).fields
+    fields = project(working_context.choose(folder, "client-x", config.Repository("repo"))).fields
     assert (fields["workflow"], fields["resume"], fields["decisions"][0]["from"]) == (None, None, "not recorded")
 
 
@@ -461,7 +464,7 @@ def test_only_the_named_fields_of_a_ship_state_pass():
         "state_at": "2026-01-01T07:00:00+00:00",
         "resume": "/sy:ship T-1",
         "goal": None,
-        "next": None,
+        "next": "GATE was running",
         "decisions": [
             {"decision": "Built inline, no sy:slice delegation.", "why": None, "by": None, "from": "ship"},
             {
@@ -493,6 +496,7 @@ def test_only_the_named_fields_of_a_ship_state_pass():
             "unpushed_commits": 0,
             "uncommitted": "no",
             "unmerged_slices": ["s2"],
+            "unfinished_slices": None,
             "bail": "T-1-v1-GATE-r2",
         },
         "draft": None,
@@ -503,6 +507,49 @@ def test_only_the_named_fields_of_a_ship_state_pass():
     resolved = project(source({**state, "bail_resolved_by": 2}, run_state.SHIP_FILENAME)).fields["ship"]
     assert resolved["bail"] is None, "a later plan answered it"
     assert {resolved[name] for name in measured} == {None}, "what was not measured is not known"
+
+
+def printed(fields: dict[str, Any]) -> str:
+    draft = records.draft({"kind": "context", "fields": fields}, str)
+    record = records.new_record(draft, on="T-1", write="w", program="1", for_="Ana", approved_at="")
+    return records.compose(record, "x", "").agent_detail
+
+
+def test_a_ship_says_what_is_built_and_what_is_not_begun():
+    slices = [
+        {"id": "S1", "status": "integrated", "sha": SHA},
+        {"id": "S2", "status": "running", "worktree": "/not/there"},
+        {"id": "S3 of bob@example.com", "status": "pending"},
+    ]
+    state = {"phase_checkpoint": {"slices": slices}, "phase_active": "BUILD"}
+    made = project(source(state, run_state.SHIP_FILENAME), measured={"unmerged_slices": []}).fields
+    assert made["ship"]["unfinished_slices"] == ["S2", "S3 of (e-mail address)"]
+    assert made["ship"]["unmerged_slices"] == []
+    assert made["done"] == [{"item": "slice S1", "evidence": SHA}]
+    assert made["next"] == "slices not finished: S2, S3 of (e-mail address); BUILD was running"
+    text = printed(made)
+    assert "- slices not finished: S2; S3 of" in text and "- commits of slices not merged: none" in text
+    ended = {"phase_checkpoint": {"slices": slices[:1]}}
+    made = project(source(ended, run_state.SHIP_FILENAME)).fields
+    assert (made["next"], made["ship"]["unfinished_slices"]) == (None, [])
+    review = {"phase_checkpoint": {"pending": [{"root_cause_key": "k", "status": "pending"}], "pushed": SHA}}
+    made = project(source(review, run_state.SHIP_FILENAME)).fields
+    assert (made["next"], made["ship"]["unfinished_slices"]) == (None, None), "a finding is no slice"
+
+
+def test_a_ship_decision_that_no_person_is_marked_for_says_so():
+    taken: list[Any] = [
+        {"choice": "a", "source": "owner_ruling"},
+        {"choice": "b", "source": "build"},
+        {"choice": "c"},
+        "d",
+    ]
+    taken += [{"choice": "e", "source": ["owner_ruling"]}, {"choice": "f", "source": ""}]
+    made = project(source({"accepted_deviations": taken}, run_state.SHIP_FILENAME)).fields
+    assert [entry["by"] for entry in made["decisions"]] == ["person", "agent", None, None, "agent", None]
+    text = printed(made)
+    assert text.count("not marked as a person's decision") == 3
+    assert (text.count("settled by a person"), text.count("settled by the agent")) == (1, 2)
 
 
 def test_every_free_text_of_a_run_is_scrubbed_and_cleaned():

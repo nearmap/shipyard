@@ -25,22 +25,59 @@ _NOTE_IT = (
     f"has a `ship`, only once `{SHIP_FILENAME}` is here (on a fresh run after START's `done`)"
 )
 """When an answer may be noted. Earlier, a session that drops loses the warning; for a wait, the next one never asks."""
+_MOST_BRANCHES = 10
 
 
 def newest(comments: Iterable[Mapping[str, Any]], on: str, held: Notes, *, own: bool = True) -> list[records.Found]:
     """Every context at the newest version that somebody else shared; with `own`, this machine's when nobody did."""
-    found = [read for read in records.index(comments, on) if read.kind == KIND]
-    mine = [read.version or 0 for read in found if held.own(read.comment, read.write)]
-    theirs = [
-        read
-        for read in found
-        if not held.own(read.comment, read.write)
-        # What was opened here and then shared over is in this machine's own context by now.
-        and not (read.comment in held.opened and (read.version or 0) < max(mine, default=0))
-    ]
+    found = _contexts(comments, on)
+    mine = [read for read in found if held.own(read.comment, read.write)]
+
+    def taken_in(read: records.Found) -> bool:
+        """What was opened here and then shared over is in this machine's own context by now, but its branch is only in
+        one that has a `ship` too."""
+        later = [other for other in mine if _version(other) > _version(read)]
+        return read.comment in held.opened and any(_has_ship(other) or not _may_ship(read) for other in later)
+
+    theirs = [read for read in found if not held.own(read.comment, read.write) and not taken_in(read)]
     chosen = theirs or (found if own else [])
-    top = max((read.version or 0 for read in chosen), default=0)
-    return [read for read in chosen if (read.version or 0) == top]
+    top = max(map(_version, chosen), default=0)
+    return [read for read in chosen if _version(read) == top]
+
+
+def _contexts(comments: Iterable[Mapping[str, Any]], on: str) -> list[records.Found]:
+    return [read for read in records.index(comments, on) if read.kind == KIND]
+
+
+def _version(found: records.Found) -> int:
+    return found.version or 0
+
+
+def _body(found: records.Found) -> records.ContextBody | None:
+    body = found.record.body if found.record else None
+    return body if isinstance(body, records.ContextBody) else None
+
+
+def _has_ship(found: records.Found) -> bool:
+    return (body := _body(found)) is not None and body.ship is not None
+
+
+def _may_ship(found: records.Found) -> bool:
+    """Whether it has a `ship`, or no data that would say so."""
+    return _has_ship(found) or _body(found) is None
+
+
+def _older_ships(comments: Iterable[Mapping[str, Any]], on: str, chosen: list[records.Found]) -> list[records.Found]:
+    """The newest contexts below `chosen` that have a `ship`, and those between that may, when none of `chosen` does.
+
+    A plan shared after a ship says nothing of its branch, which is still there.
+    """
+    if any(map(_has_ship, chosen)):
+        return []
+    below = [read for read in _contexts(comments, on) if _version(read) < _version(chosen[0])]
+    newest_ship = max((_version(read) for read in below if _has_ship(read)), default=0)
+    older = [read for read in below if _may_ship(read) and _version(read) >= newest_ship]
+    return sorted(older, key=_version, reverse=True)
 
 
 def without_contexts(read: dict[str, Any], issue: str) -> dict[str, Any]:
@@ -132,6 +169,8 @@ async def open_newest(adapter: TrackerAdapter, issue: str) -> dict[str, Any]:
     chosen = newest(comments, on, held)
     if not chosen:
         return {"contexts": [], "do": "Nobody has shared a working context on this ticket."}
+    mine = all(held.own(found.comment, found.write) for found in chosen)
+    chosen += [] if mine else _older_ships(comments, on, chosen)
     folder = config.scratch_dir(issue) / FOLDER
     folder.mkdir(exist_ok=True)
     opened = []
@@ -141,7 +180,22 @@ async def open_newest(adapter: TrackerAdapter, issue: str) -> dict[str, Any]:
         opened.append(await _opened(adapter, issue, found, comment, folder, on, thread, yours=yours))
     ids = [found.comment for found in chosen]
     await note(on, lambda held: setattr(held, "opened", list(dict.fromkeys([*held.opened, *ids]))))
-    return {"contexts": opened, "do": _do(issue, opened)}
+    answer: dict[str, Any] = {"contexts": opened}
+    if not mine and _all_gone(opened):
+        named = [body.ship.branch for found in _contexts(comments, on) if (body := _body(found)) and body.ship]
+        found = await to_thread.run_sync(branches.of_ticket, _key(on), [name for name in named if name])
+        answer["on_origin"] = None if found is None else [one_line(name) for name in found[:_MOST_BRANCHES]]
+    return {**answer, "do": _do(issue, opened, answer.get("on_origin", []))}
+
+
+def _key(on: str) -> str:
+    return on.rstrip("/").rpartition("/")[2]
+
+
+def _all_gone(opened: list[dict[str, Any]]) -> bool:
+    """Whether origin has neither a branch nor a PR of any `ship` there: a fresh start would leave none beside it."""
+    ships = [context["ship"] for context in opened if "ship" in context]
+    return all((ship["on_origin"], ship["pr_state"]) == ("no", None) for ship in ships)
 
 
 async def _opened(
@@ -195,9 +249,8 @@ async def _opened(
             answer["draft"]["outdated"] = True
     # Without its data, nobody can say that it is not from a ship run.
     if ship or about is None:
-        key = on.rstrip("/").rpartition("/")[2]
-        answer["ship"] = await to_thread.run_sync(branches.standing, ship.branch if ship else None, key)
-        then = {"running", "pushed_head", "unpushed_commits", "uncommitted", "unmerged_slices"}
+        answer["ship"] = await to_thread.run_sync(branches.standing, ship.branch if ship else None, _key(on))
+        then = {"running", "pushed_head", "unpushed_commits", "uncommitted", "unmerged_slices", "unfinished_slices"}
         answer["then"] = counts.ship.model_dump(include=then) if counts and counts.ship else None
     return answer
 
@@ -220,7 +273,7 @@ def _age(posted: datetime | None) -> str | None:
     return f"{count} {unit}" if minutes < 48 * 60 else f"{minutes // (24 * 60)} days"
 
 
-def _do(issue: str, opened: list[dict[str, Any]]) -> str:
+def _do(issue: str, opened: list[dict[str, Any]], on_origin: list[str] | None) -> str:
     """What the agent does with what was opened.
 
     It is an order to the agent, so no text from outside stands in it, a name or a branch included: it points to the
@@ -229,15 +282,26 @@ def _do(issue: str, opened: list[dict[str, Any]]) -> str:
     if all(context["yours"] for context in opened):
         return "It is your own share from this machine: go on from your own state."
     says = []
-    if len(opened) > 1:
-        says.append(
-            f"v{opened[0]['version']} stands {len(opened)} times: name each one with its `by`, and choose none."
-        )
-    ships = [(at, context) for at, context in enumerate(opened) if "ship" in context]
-    # With no branch and no PR of it on origin, a fresh start leaves nothing of theirs beside it.
-    fresh = all((context["ship"]["on_origin"], context["ship"]["pr_state"]) == ("no", None) for _, context in ships)
+    top = opened[0]["version"]
+    if (times := sum(context["version"] == top for context in opened)) > 1:
+        says.append(f"v{top} stands {times} times: name each one with its `by`, and choose none.")
+    if older := [f"`contexts[{at}]`" for at, context in enumerate(opened) if context["version"] != top]:
+        # A context without its data says nothing here of a branch, and its text can name one.
+        counts = f"only the `ship` still counts, and only if the text of v{top} names no branch"
+        says.append(f"Of the older {' and '.join(older)} {counts}.")
+    # A fresh start beside work that is there would do it twice, on whichever machine it is.
+    fresh = _all_gone(opened) and not on_origin and not any("ship" in read and read["yours"] for read in opened)
     says.append(f"Ask the person once: carry on, carry on except …{', start fresh' if fresh else ''}, or wait.")
-    for at, context in ships:
+    if on_origin:
+        says.append("`on_origin` has branches of this ticket that no opened context names: tell them.")
+    elif on_origin is None:
+        says.append("Whether origin has another branch of it is not known: look before a fresh start.")
+    for at, context in enumerate(opened):
+        if "ship" not in context:
+            continue
+        if context["yours"]:
+            says.append(f"The `ship` of `contexts[{at}]` is the person's own: go on from your own state.")
+            continue
         says += [f"For `contexts[{at}]`:"] if len(opened) > 1 else []
         says += _of_ship(context)
     says.append(
@@ -278,6 +342,8 @@ def _of_ship(context: Mapping[str, Any]) -> list[str]:
     unknown = [name.replace("_", " ") for name in names if then[name] is None]
     if missing:
         says.append(f"Tell them what is only on its author's machine: {', '.join(missing)}.")
+    if then["unfinished_slices"]:
+        says.append(f"Slices not finished there: {len(then['unfinished_slices'])}, named in `then`.")
     if unknown:
         says.append(f"Not known there: {', '.join(unknown)}.")
     return says

@@ -38,6 +38,11 @@ MEASURE_SECONDS = 20.0
 class NoState(ValueError):
     """There is no state file of the run that is asked for."""
 
+    def __init__(self, why: str, passed: Mapping[str, tuple[str, object]] | None = None) -> None:
+        super().__init__(why)
+        self.passed = passed or {}
+        """Each state file that is there and does not count, with `run_state.whose`'s answer and the name in it."""
+
 
 @dataclass(frozen=True)
 class Source:
@@ -56,60 +61,84 @@ class Source:
     """For a ship run, the state that an earlier workflow left on the ticket."""
     settled: Mapping[tuple[str, str], str] = field(default_factory=dict)
     """Who settled each decision, by its `(decision, why)`."""
+    draft: Path | None = None
+    """Where the draft of the run state is, if it has one: a draft says nothing of its repository, only that does."""
+    beside: Mapping[str, Any] | None = None
+    """For another workflow, the ship state beside it: its branch and pull request go on."""
+    passed: tuple[str, ...] = ()
+    """The state files beside it that are not known to be of this repository, so nothing of them is shared."""
 
     @property
     def is_ship(self) -> bool:
-        return self.path.name == run_state.SHIP_FILENAME
+        return run_state.is_ship(self.path)
+
+    @property
+    def ship(self) -> Mapping[str, Any] | None:
+        """The state of the ship on this ticket, whichever workflow is shared."""
+        return self.state if self.is_ship else self.beside
 
 
-def choose(directory: Path, workflow: str, repo: str) -> Source:
+def choose(directory: Path, workflow: str, here: config.Repository) -> Source:
     """The state in the ticket's scratch `directory` of the run that this session drives.
 
     `run-state.json` stays behind when a ship starts, so both files are normal: `workflow` says which one counts, and
-    without it the newer one does. A file of another repository than `repo`, the `config.repo_name()` of this one, does
-    not count, as two repositories can have a ticket of one name.
+    without it the newer one does. `run_state.look` says which file that is and whether it counts for `here`.
 
     Raises `NoState` when that file is not there, and `ValueError` when it cannot be read.
     """
-    run, ship = directory / run_state.FILENAME, directory / run_state.SHIP_FILENAME
+    run, ship = run_state.FILENAME, run_state.SHIP_FILENAME
     driven = workflow.strip().removeprefix("/").removeprefix("sy:")
-    if driven:
-        files = [ship if driven == "ship" else run]
-    else:
-        files = sorted((path for path in (ship, run) if path.is_file()), key=_written, reverse=True)
-    passed = []
-    for path in files:
-        if not path.is_file():
+    names = (
+        [ship if driven == "ship" else run]
+        if driven
+        else sorted((ship, run), key=lambda name: -run_state.written(directory / name))
+    )
+    raw: dict[Path, bytes] = {}
+    at: dict[Path, float] = {}
+
+    def read(path: Path) -> dict[str, Any]:
+        raw[path], at[path] = _bytes(path)
+        return _parsed(raw[path], path)
+
+    passed: dict[str, tuple[str, object]] = {}
+    for name in names:
+        found = run_state.look(directory, name, here, read)
+        if found is None:
             continue
-        text = _bytes(path)
-        state = _parsed(text, path)
-        if _foreign(path, state, repo):
-            passed.append(path.name)
+        if found.owner != "ours":
+            passed[name] = found.owner, found.state.get("repo")
             continue
-        read = [text]
-        earlier = None
-        if path == ship and run.is_file():
-            try:
-                left = _bytes(run)
-                earlier = _parsed(left, run)
-            except ValueError:  # it adds to a ship share, and is no reason against one
-                earlier = None
-            else:
-                earlier = None if _foreign(run, earlier, repo) else earlier
-                read += [left] if earlier else []
-        settled = run_state.decided_by(directory)
-        read.append(repr(sorted(settled.items())).encode())
-        named = "ship" if path == ship else _known_workflow(state.get("workflow"))
-        stamp = None if path == ship else state.get("updated_at")
-        return Source(path, named, _moment(stamp, path), _digest(read), state, earlier, settled)
-    other = f"; {' and '.join(passed)} is of another repository, or of a worktree that is gone" if passed else ""
+        other = None
+        with contextlib.suppress(ValueError):  # it adds to a share, and is no reason against one
+            other = run_state.look(directory, run if name == ship else ship, here, read)
+        if other and other.owner != "ours":
+            passed[ship if name == run else run], other = (other.owner, other.state.get("repo")), None
+        driving = found if name == run else other
+        settled = run_state.decided_by(directory, driving.beside(run_state.DECIDED_BY).name) if driving else {}
+        parts = [raw[found.path], *([raw[other.path]] if other else []), repr(sorted(settled.items())).encode()]
+        return Source(
+            path=found.path,
+            workflow="ship" if name == ship else _known_workflow(found.state.get("workflow")),
+            at=_moment(None if name == ship else found.state.get("updated_at"), at[found.path]),
+            digest=_digest(parts),
+            state=found.state,
+            earlier=other.state if other and name == ship else None,
+            settled=settled,
+            draft=driving.beside(run_state.DRAFT) if driving else None,
+            beside=other.state if other and name == run else None,
+            passed=tuple(passed),
+        )
     wanted = f"a {driven} run" if driven else "a run"
-    raise NoState(f"there is no state file of {wanted} on this ticket in this repository{other}")
+    why = [f"there is no state file of {wanted} on this ticket in this repository"]
+    says = {"other": "is of another repository", "doubt": "can be of another repository"}
+    why += [f"{name} {says[owner]}" for name, (owner, _) in passed.items()]
+    raise NoState("; ".join(why), passed)
 
 
-def _bytes(path: Path) -> bytes:
+def _bytes(path: Path) -> tuple[bytes, float]:
+    """What a file holds and when it was written."""
     try:
-        return path.read_bytes()
+        return path.read_bytes(), path.stat().st_mtime
     except OSError as exc:
         raise ValueError(f"{path.name} cannot be read: {exc.strerror}") from None
 
@@ -117,7 +146,7 @@ def _bytes(path: Path) -> bytes:
 def _parsed(raw: bytes, path: Path) -> dict[str, Any]:
     try:
         text = raw.decode("utf-8")
-        if path.name != run_state.SHIP_FILENAME:
+        if not run_state.is_ship(path):
             return run_state.parsed(text, path)
         loaded = yaml.safe_load(text)
     except (ValueError, RecursionError, yaml.YAMLError) as exc:
@@ -127,22 +156,12 @@ def _parsed(raw: bytes, path: Path) -> dict[str, Any]:
     return loaded
 
 
-def _written(path: Path) -> int:
-    return path.stat().st_mtime_ns
-
-
-def _foreign(path: Path, state: Mapping[str, Any], repo: str) -> bool:
-    worktree = None if path.name == run_state.FILENAME else _directory(state.get("worktree"))
-    # Without a worktree the state's own `repo` counts. One of 1.64.0 has none, and what nobody can place is not ours.
-    return (config.repo_name(worktree) if worktree else state.get("repo")) != repo
-
-
-def _moment(stamp: object, path: Path) -> str:
+def _moment(stamp: object, written: float) -> str:
     try:
         when = datetime.fromisoformat(str(stamp))
         when = when if when.tzinfo else when.replace(tzinfo=UTC)
     except ValueError:
-        when = datetime.fromtimestamp(path.stat().st_mtime, UTC)
+        when = datetime.fromtimestamp(written, UTC)
     return when.astimezone(UTC).isoformat(timespec="seconds")
 
 
@@ -178,11 +197,11 @@ def places(source: Source) -> Places:
     except (config.ConfigError, accounts.AccountError, AssertionError, OSError, RuntimeError) as exc:
         raise ValueError(f"the places to clean out of the text are not known: {exc}") from None
     found: dict[str, list[str]] = {"worktree": [], "cwd": [], "session_id": [], "ship_session_id": [], "account": []}
-    _collect([source.state, source.earlier], found)
+    _collect([source.state, source.earlier, source.beside], found)
     for name in (run_state.FILENAME, run_state.SHIP_FILENAME):
         with contextlib.suppress(ValueError):  # a ticket may have none
             other = source.path.parent / name
-            _collect(_parsed(_bytes(other), other), found)
+            _collect(_parsed(_bytes(other)[0], other), found)
     with contextlib.suppress(OSError, ValueError, RecursionError):
         _collect(json.loads((source.path.parent / ticket_session.FILENAME).read_text(encoding="utf-8")), found)
     return Places(
@@ -291,7 +310,7 @@ def project(
     """The fields of a `context` record for `ticket`, from `source` and what the agent adds.
 
     Only the fields named here pass; any other is left out and named in `left_out`. Every text is scrubbed, then
-    cleaned. `measured` is `measure`'s answer for a ship run. The agent gives `ruled_out` as `{option, why}`,
+    cleaned. `measured` is `measure`'s answer for `source.ship`. The agent gives `ruled_out` as `{option, why}`,
     `findings` as `{text, link}` and `questions` as `{question, options, context, owner}`, each with only its first
     key required. `draft` is the attached copy's `{id, filename}`.
 
@@ -299,8 +318,12 @@ def project(
     belong to a run that has ended.
     """
     make = _Make(scrub, places)
+    make.left |= set(source.passed)
     state, ship = source.state, source.is_ship
     make.skipped(state, _SHIP_FIELDS if ship else _RUN_FIELDS)
+    built, unfinished = _built(make, source.ship)
+    told = ("accepted_deviations", "pending_question", "pregate_checkpoint_request_text")
+    make.left |= {f"ship.{name}" for name in told if (source.beside or {}).get(name)}
     goal_from = (source.earlier or {}) if ship else state
     decided = _decisions(make, goal_from.get("decisions"), _origin(source), source.settled)
     threads: list[Any] = [] if ship else state.get("open_threads") or []
@@ -314,15 +337,15 @@ def project(
         "state_at": source.at,
         "resume": f"/sy:{source.workflow} {ticket}" if source.workflow else None,
         "goal": make.text(goal_from.get("goal")),
-        "next": None if ship else make.text(state.get("next")),
+        "next": _ship_next(state, unfinished) if ship else make.text(state.get("next")),
         "decisions": decided,
-        "done": [] if ship else make.rows(state.get("done"), "done", "item", "evidence"),
+        "done": built if ship else make.rows(state.get("done"), "done", "item", "evidence"),
         "open_threads": [text for text in (make.text(thread, "open_threads") for thread in threads) if text],
         "questions": _questions(make, state.get("pending_question"), "pending_question", owner=False)
         + _questions(make, list(questions), "questions", owner=True),
         "ruled_out": make.rows(list(ruled_out), "ruled_out", "option", "why"),
         "findings": make.rows(list(findings), "findings", "text", "link", flat=True),
-        "ship": _ship(make, state, measured or {}, places) if ship else None,
+        "ship": _ship(make, source.ship, measured or {}, unfinished, places) if source.ship else None,
         "draft": {"id": draft["id"], "filename": draft["filename"]} if draft else None,
     }
     return Projection(fields, _sources(make, state.get("tracker_record")), make.changed, sorted(make.left))
@@ -415,7 +438,7 @@ def _decisions(
 
 
 def _deviations(make: _Make, given: object) -> list[dict[str, str | None]]:
-    """What the run decided against its plan. Only `source: owner_ruling` says who settled it."""
+    """What the run decided against its plan. `source: owner_ruling` marks a person's; another source is not one's."""
     made = []
     for entry in _entries(given):
         row: dict[str, Any] = {"decision": entry}
@@ -423,7 +446,8 @@ def _deviations(make: _Make, given: object) -> list[dict[str, str | None]]:
         if isinstance(entry, Mapping):
             make.skipped(entry, ("source", "finding", "choice"), "accepted_deviations.")
             row = {"decision": entry.get("choice"), "why": entry.get("finding")}
-            by = "person" if entry.get("source") == "owner_ruling" else None
+            source = entry.get("source")
+            by = "person" if source == "owner_ruling" else "agent" if source else None
         made += [
             {**kept, "by": by, "from": "ship"} for kept in make.rows([row], "accepted_deviations", "decision", "why")
         ]
@@ -451,7 +475,35 @@ def _questions(make: _Make, given: object, name: str, *, owner: bool) -> list[di
     return made
 
 
-def _ship(make: _Make, state: Mapping[str, Any], measured: Mapping[str, Any], places: Places) -> dict[str, Any]:
+def _built(make: _Make, state: Mapping[str, Any] | None) -> tuple[list[dict[str, str | None]], list[str] | None]:
+    """The slices that a ship state calls integrated, as `done` entries, and the names of all others.
+
+    The others are None when the state lists no slice, which does not say that there is none.
+    """
+    checkpoint = (state or {}).get("phase_checkpoint")
+    listed = _entries_below(checkpoint, top=True)
+    done: list[dict[str, str | None]] = []
+    rest = []
+    for name, entry in listed:
+        shown = make.line(name) or records.NOT_RECORDED
+        if _integrated(entry):
+            done.append({"item": f"slice {shown}", "evidence": make.line(entry.get("sha"))})
+        else:
+            rest.append(shown)
+    return done, rest if listed else None
+
+
+def _ship_next(state: Mapping[str, Any], unfinished: list[str] | None) -> str | None:
+    """What the state itself says is ahead, as a fact: a ship keeps no `next` of its own."""
+    phase = state.get("phase_active")
+    says = [f"slices not finished: {', '.join(unfinished)}"] if unfinished else []
+    says += [f"{phase} was running"] if phase in ship_events.PHASES else []
+    return "; ".join(says) or None
+
+
+def _ship(
+    make: _Make, state: Mapping[str, Any], measured: Mapping[str, Any], unfinished: list[str] | None, places: Places
+) -> dict[str, Any]:
     bail, phase, version = state.get("bail"), state.get("phase_active"), state.get("plan_version")
     open_bail = None
     if bail and state.get("bail_resolved_by") is None:
@@ -474,6 +526,7 @@ def _ship(make: _Make, state: Mapping[str, Any], measured: Mapping[str, Any], pl
         "unpushed_commits": measured.get("unpushed_commits"),
         "uncommitted": measured.get("uncommitted"),
         "unmerged_slices": None if slices is None else [make.line(name) or records.NOT_RECORDED for name in slices],
+        "unfinished_slices": unfinished,
         "bail": open_bail,
     }
 
@@ -585,13 +638,17 @@ def _slices(checkpoint: object) -> _Slices:
     found = _entries_below(checkpoint, top=True)
     if not found and not (isinstance(checkpoint, Mapping) and checkpoint.get("slices") in ([], {})):
         raise _Unknown
-    return [(name, entry) for name, entry in found if str(entry.get("status")).strip().casefold() != "integrated"]
+    return [(name, entry) for name, entry in found if not _integrated(entry)]
+
+
+def _integrated(entry: Mapping[str, Any]) -> bool:
+    return str(entry.get("status")).strip().casefold() == "integrated"
 
 
 def _entries_below(value: object, name: str = "", *, top: bool = False) -> _Slices:
     if isinstance(value, list):
         return [found for inner in value for found in _entries_below(inner)]
-    if not isinstance(value, Mapping):
+    if not isinstance(value, Mapping) or "root_cause_key" in value:  # a finding, which can have a status too
         return []
     inside = [found for key, inner in value.items() for found in _entries_below(inner, str(key))]
     # The checkpoint as a whole may have a status of its own.

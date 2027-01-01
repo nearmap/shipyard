@@ -434,7 +434,10 @@ function opening(id) {
 const ACTIONS = {
   leftout() { S.folds.out = true; goToTab('start'); $('view').querySelector('[data-fold=out] > summary').focus(); },
   question: id => goToTab('answers', { question: id }),
-  reasons: id => goToTab('answers', { question: id, open: small() ? null : S.open }),
+  reasons(id) {
+    goToTab('answers', { question: id, open: small() ? null : S.open });
+    if (small()) document.querySelector(`#view [data-open="${answersOf(id)[0].id}"]`).focus(); // its button went with the panel
+  },
 };
 
 /* ---- following the database ---- */

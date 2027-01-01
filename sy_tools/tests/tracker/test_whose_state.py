@@ -13,7 +13,7 @@ from typing import Any
 import pytest
 import yaml
 
-from sy_tools import config, run_state, server
+from sy_tools import accounts, config, gate_stop, run_state, server
 from sy_tools.pr import branches
 from sy_tools.tests.tracker.test_context_share import (
     NOWHERE,
@@ -422,51 +422,119 @@ async def test_two_repositories_that_take_turns_each_go_on_from_their_own_state(
     assert len(asides()) == 2, "what the release left, and the state of the one whose turn it is not"
 
 
-@github
-async def test_a_write_that_is_cut_off_after_its_copy_makes_no_second_one(people, checkout, at, monkeypatch):  # noqa: F811
-    await new_ticket(people.now("Ana"))
-    at(checkout("acme/api"))
-    saved_run("#1", goal="LEFT")
-    unstamped(state_file("#1"))
+def killed_at(monkeypatch, is_last):
+    """A move ends right before the rename for which `is_last(path, target)` is true."""
+    rename = Path.rename
 
-    def killed(*_: object) -> None:
-        raise KeyboardInterrupt
+    def cut_off(path: Path, target: Path) -> Path:
+        if is_last(path, target):
+            raise KeyboardInterrupt
+        return rename(path, target)
 
-    with monkeypatch.context() as cut:
-        cut.setattr(run_state, "atomic_write", killed)
-        with pytest.raises(KeyboardInterrupt):
-            saved_run("#1", next="NEW")
-    saved_run("#1", next="NEW")
-    assert len(asides()) == 1 and json.loads(asides()[0].read_text(encoding="utf-8"))["goal"] == "LEFT"
+    monkeypatch.setattr(Path, "rename", cut_off)
 
 
 @github
-async def test_a_draft_follows_its_state_when_the_move_was_cut_off(people, checkout, at, monkeypatch):  # noqa: F811
+async def test_a_draft_follows_its_state_when_the_way_back_was_cut_off(people, checkout, at, monkeypatch):  # noqa: F811
     await new_ticket(people.now("Ana"))
     one, two = checkout("acme/api", ACME), checkout("globex/api", GLOBEX)
     at(one)
     saved_run("#1", goal="OWN", next="OWN")
     draft("#1", "# OWN\n")
-    rename = Path.rename
-
-    def cut_off(path: Path, target: Path) -> Path:
-        if (path.name if config.repo_root() == two else target.name) == run_state.FILENAME:
-            raise KeyboardInterrupt
-        return rename(path, target)
-
     at(two)
-    with monkeypatch.context() as cut:
-        cut.setattr(Path, "rename", cut_off)
-        with pytest.raises(KeyboardInterrupt):
-            saved_run("#1", next="FOREIGN")
     saved_run("#1", next="FOREIGN")
     at(one)
     with monkeypatch.context() as cut:
-        cut.setattr(Path, "rename", cut_off)
+        killed_at(cut, lambda _, target: target.name == run_state.FILENAME)
         with pytest.raises(KeyboardInterrupt):
             server.run_state("#1")
     assert server.run_state("#1")["state"]["next"] == "OWN"
     assert (folder("#1") / run_state.DRAFT).read_text(encoding="utf-8") == "# OWN\n"
+
+
+@github
+async def test_what_a_cut_off_move_left_goes_to_no_other_state(people, checkout, at, monkeypatch):  # noqa: F811
+    await new_ticket(people.now("Ana"))
+    one, two = checkout("acme/api", ACME), checkout("globex/api", GLOBEX)
+    at(one)
+    saved_run("#1", goal="ACME")
+    draft("#1", "# ACME\n")
+    at(two)
+    with monkeypatch.context() as cut:
+        killed_at(cut, lambda path, _: path.name == run_state.FILENAME)
+        with pytest.raises(KeyboardInterrupt):
+            saved_run("#1", goal="GLOBEX", decisions=[])
+    at(one)
+    draft("#1", "# ACME, later\n")
+    at(two)
+    saved_run("#1", goal="GLOBEX", decisions=[])
+    at(one)
+    server.run_state("#1")
+    at(two)
+    assert server.run_state("#1")["state"]["goal"] == "GLOBEX"
+    assert not (folder("#1") / run_state.DRAFT).exists()
+    assert "- draft: none" in (await share("#1"))["text"]
+
+
+@github
+@pytest.mark.parametrize("git_answers", [True, False])
+async def test_a_review_is_booked_in_its_own_ship(people, checkout, at, tmp_path, monkeypatch, git_answers):  # noqa: F811
+    await new_ticket(people.now("Ana"))
+    one, two = checkout("acme/api", ACME), checkout("globex/api", GLOBEX)
+    seed = {
+        "repo": None,
+        "gate_rounds_total": 0,
+        "gate_round_log": [],
+        "ship_session_started_at": "2027-01-01T00:00:00Z",
+    }
+    at(one)
+    path = saved_ship("#1", worktree=str(one), **seed)
+    server.ship_phase("dispatch", "GATE", task="#1")
+    path.rename(path.with_name(f"of-api-1-{path.name}"))
+    at(two)
+    saved_ship("#1", worktree=str(two), **seed)
+    server.ship_phase("dispatch", "GATE", task="#1")
+
+    at(one)
+    last = f"TL;DR: safe to ship\nREVIEWED_SHA: {'a' * 40}\nVERDICT_FILE: /x/v.md"
+    said = (("user", f"Plan: {path.parent}/plan.md"), ("assistant", last))
+    transcript = tmp_path / "gate.jsonl"
+    transcript.write_text("\n".join(json.dumps({"type": who, "message": {"content": text}}) for who, text in said))
+    with monkeypatch.context() as git_fails:
+        if not git_answers:
+            git_fails.setattr(config, "repository", lambda *_: (_ for _ in ()).throw(config.ConfigError("git hangs")))
+        gate_stop.record({"agent_type": "sy:gate", "agent_transcript_path": str(transcript)})
+        accounts._update_state(path, lambda runs: runs.append({"run_id": "r1"}))
+        assert [run["run_id"] for run in accounts._worker_runs(path)] == ["r1"]
+        built = []
+        git_fails.setattr(server.review_bundle_module, "standards_scope", lambda *_: {})
+        git_fails.setattr(server.review_bundle_module, "build", lambda *given: built.append(given[-1]) or tmp_path)
+        (tmp_path / "metadata.json").write_text('{"files": [], "governing": []}', encoding="utf-8")
+        server.review_bundle(str(one), "b" * 40, "a" * 40, task="#1")
+        assert (built[0] == path) is not git_answers, "the reviewer gets the findings of its own ship"
+    stands = yaml.safe_load(path.read_text(encoding="utf-8"))
+    assert (stands["gate_rounds_total"], len(stands.get("worker_runs") or [])) == ((0, 0) if git_answers else (1, 1))
+    assert server.ship_gate_round(task="#1")["rounds_total"] == (1 if git_answers else 0)
+
+
+@github
+async def test_a_ship_step_finds_its_state_when_it_is_set_aside_right_then(people, checkout, at, monkeypatch):  # noqa: F811
+    await new_ticket(people.now("Ana"))
+    one = checkout("acme/api", ACME)
+    at(one)
+    path = saved_ship("#1", worktree=str(one), pr=5, repo=None)
+    server.ship_phase("dispatch", "BUILD", task="#1")
+    is_file, moved = Path.is_file, []
+
+    def then_moved(here: Path, **more: bool) -> bool:
+        there = is_file(here, **more)
+        if here == path and there and not moved:
+            moved.append(path.rename(path.with_name(f"of-api-1-{path.name}")))
+        return there
+
+    monkeypatch.setattr(Path, "is_file", then_moved)
+    server.ship_phase("return", "BUILD", outcome="done", task="#1")
+    assert moved and yaml.safe_load(path.read_text(encoding="utf-8"))["pr"] == 5
 
 
 @github
@@ -482,6 +550,27 @@ async def test_a_ship_state_of_the_release_is_copied_before_another_repository_g
     at(one)
     back = server.ship_phase("dispatch", "BUILD", task="#1")
     assert "is back" in back["note"] and yaml.safe_load(path.read_text(encoding="utf-8"))["pr"] == 5
+
+
+@github
+async def test_a_gate_round_on_another_repositorys_ship_state_copies_it_first_and_says_so(people, checkout, at):  # noqa: F811
+    await new_ticket(people.now("Ana"))
+    one, two = checkout("acme/api", ACME), checkout("globex/api", GLOBEX)
+    at(one)
+    seed = {"ship_session_started_at": "2026-01-01T00:00:00Z", "gate_rounds_total": 0, "gate_round_log": []}
+    path = saved_ship("#1", worktree=str(one), repo=None, **seed)
+    server.ship_phase("dispatch", "GATE", task="#1")
+    theirs = path.read_bytes()
+    at(two)
+    sha = "b" * 40
+    row = {"finding": "G1", "root_cause_key": "lock", "issue": "The lock is never freed.", "disposition": "accept"}
+    file = server.rulings_file(sha, [row])["path"]
+    answer = server.ship_gate_round(task="#1", entry={"reviewed_sha": sha, "verdict": "CHANGES"}, rulings=[file])
+    assert [found["finding"] for found in answer["recorded"]] == ["G1"], "the round goes in"
+    assert "is of another repository" in answer.get("note", "")
+    assert [kept.read_bytes() for kept in asides(path.name)] == [theirs]
+    stamped = yaml.safe_load(path.read_text(encoding="utf-8"))["repo_id"]
+    assert stamped == f"?{run_state.stamp(config.repository())['repo_id']}", "in doubt until a person says whose it is"
 
 
 @github

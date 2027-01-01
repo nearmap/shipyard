@@ -82,7 +82,7 @@ _TOKEN = re.compile(
     r"|(?:AKIA|ASIA)[A-Z0-9]{16}|AIza[\w-]{30,}|AT[AC]TT[\w=-]{20,}|AGE-SECRET-KEY-\w{20,}"
     r"|\d{8,10}:AA[\w-]{30,}|pypi-Ag[\w-]{20,}|(?:SG|ya29)\.[\w.-]{20,}|eyJ[\w-]{10,}\.[\w-]{10,}(?:\.[\w-]*)?"
     r"|(?P<sent>(?:[Bb]earer|[Bb]asic)\s(?=\S{0,200}\d)[\w.~+/=-]{16,}"
-    r"|[Cc]ookie:\s?(?=[\w.-]{1,80}=)[^\n\"'`\\(]+))",
+    r"|[Cc]ookie:\s?(?=[\w.-]{1,80}=)(?:=\"(?=[^\s\"]{16,}\")|[^\n\"'`\\(])+))",
     re.ASCII,
 )
 """What the usual vendors' tokens look like, and a cookie. A name beside the value finds the others."""
@@ -459,7 +459,7 @@ def _sent(text: str) -> str:
     """Whether what a request sends is a credential, by its form: `known`, `maybe`, or nothing."""
     if (scheme := re.match(r"(?:bearer|basic)\s", text, re.IGNORECASE)) is not None:
         return "maybe" if _LIKE_WORDS.fullmatch(text[scheme.end() :].strip("./~=-")) else "known"
-    values = [part for part in text.partition(":")[2].split(";") if not _OF_A_COOKIE.fullmatch(part)]
+    values = [part for part in re.split("[;,]", text.partition(":")[2]) if not _OF_A_COOKIE.fullmatch(part)]
     if any(_LIKE_TOKEN.match(value.partition("=")[2]) for value in values):
         return "known"
     return "maybe" if any("=" in value for value in values) else ""
@@ -486,8 +486,12 @@ def _part(match: re.Match[str], which: str) -> str:
     shown = value.rstrip("`.,;:!?)]")
     if _STANDS_IN.fullmatch(shown) or re.search(r"u[ =]?[\"']?\+", before):  # `date -u +%H:%M`
         return match[0]
-    # `docker run -u app:staff` names a group, and a number can be one too.
-    found = "maybe" if match[1] and re.fullmatch(r"[a-z_-]+|\d{1,5}", shown) else "known"
+    # `docker run -u app:staff` names a group, and a number can be one too. Behind `curl` it is a password,
+    # which a manual may only name, as in `curl -u user:password`.
+    small = match[1] and re.fullmatch(r"[a-z_-]+|\d{1,5}", shown)
+    line = match.string.rfind("\n", 0, match.start()) + 1
+    curl = small and match.string.find("curl", line, match.start()) >= 0
+    found = "maybe" if small and (not curl or re.fullmatch(_SAID, shown)) else "known"
     return f"{before}{CREDENTIAL}{value[len(shown) :]}" if found == which else match[0]
 
 

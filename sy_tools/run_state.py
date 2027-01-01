@@ -198,6 +198,18 @@ def look(
     return there
 
 
+def where(path: Path) -> Path:
+    """The file that holds this repository's state of the name and folder of `path`, as `look` says.
+
+    It is `path` itself when no state is known to be this repository's, and when git or a file does not say.
+    """
+    try:
+        found = look(path.parent, path.name, config.repository())
+    except (config.ConfigError, OSError, ValueError):
+        return path
+    return found.path if found else path
+
+
 @dataclass
 class Settled:
     """What `settle` left standing, and how a write goes on from it."""
@@ -229,7 +241,8 @@ def settle(
     """Make what stands at `filename` what `look` says, and carry out what a person said in the `repo` of `fields`.
 
     `run_state` and the three ship tools call it first, under the file's lock; nothing else moves, copies or claims a
-    state. `accounts` and `gate_stop` only add to one that a step of the same run has settled.
+    state. `accounts` and `gate_stop` add to one that they find with `where`, under the same lock, and
+    `review_bundle` reads the findings of that one.
 
     Null is about what stands there now, also after an earlier yes: it is set aside, without a stamp that names this
     repository. Then an own state that was set aside comes back, and what stood there makes room. This repository's name
@@ -353,41 +366,17 @@ def _with(filename: str) -> tuple[str, ...]:
 
 
 def _set_aside(found: Found, *, copy: bool = False) -> list[str]:
-    """Rename what a run left, so that nothing of it reads as this one's; the new names. A copy is made only once."""
-    directory, names = found.path.parent, _with(found.path.name)
-    there = [name for name in names if (directory / name).is_file()]
-    if copy and any(_same(aside, directory, names) for aside in directory.glob(f"of-*-{names[-1]}")):
-        return []
+    """Rename or copy what a run left, so that nothing of it reads as this one's or is lost; the new names."""
+    directory = found.path.parent
+    there = [name for name in _with(found.path.name) if (directory / name).is_file()]
     repo = re.sub(r"[^A-Za-z0-9_-]+", "-", str(found.state.get("repo") or "unknown"))[:60]
     lead = f"of-{repo}-{datetime.now(UTC):%Y%m%dT%H%M%S%fZ}-"
-    if not copy:
-        lead = _cut_off(directory, repo, names, there) or lead
     for name in there:
         if copy:
             shutil.copy2(directory / name, directory / f"{lead}{name}")
         else:
             (directory / name).rename(directory / f"{lead}{name}")
     return [f"{lead}{name}" for name in there]
-
-
-def _same(aside: Path, directory: Path, names: tuple[str, ...]) -> bool:
-    """Whether the state `aside` and what goes with it are, byte for byte, what stands there."""
-    lead = aside.name.removesuffix(names[-1])
-
-    def held(path: Path) -> bytes | None:
-        return path.read_bytes() if path.is_file() else None
-
-    return all(held(directory / f"{lead}{name}") == held(directory / name) for name in names)
-
-
-def _cut_off(directory: Path, repo: str, names: tuple[str, ...], there: list[str]) -> str | None:
-    """The lead of a move that ended before the state itself went, so that its parts stay together."""
-    for name in names[:-1]:
-        for part in directory.glob(f"of-{repo}-*-{name}"):
-            lead = part.name.removesuffix(name)
-            if not any((directory / f"{lead}{each}").exists() for each in (names[-1], *there)):
-                return lead
-    return None
 
 
 def _deny(path: Path) -> None:
@@ -594,9 +583,9 @@ def session_run(transcript: Path) -> Path | None:
     """The state file this session's own main thread last wrote through a state tool, else none.
 
     Reads only structured `tool_use` input and the paired `tool_result`'s JSON `path`, never message text. A
-    `run_state` or `ship_gate_round` call counts only as a write (non-empty `fields`; any of `entry`, `findings`
-    or `human_thread_fix`). An error result is no result; so is a result that is not a JSON string, which also
-    prints one stderr warning however many there are. An unreadable or missing transcript names no run.
+    `run_state` or `ship_gate_round` call counts only when it writes, as `_writes` says. An error result is no
+    result; so is a result that is not a JSON string, which also prints one stderr warning however many there
+    are. An unreadable or missing transcript names no run.
     """
     markers = tuple(name.encode() for name in STATE_TOOLS)
     pending: dict[str, str] = {}

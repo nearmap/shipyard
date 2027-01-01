@@ -5,11 +5,12 @@ from __future__ import annotations
 import itertools
 import re
 import subprocess
+import time
 
 import pytest
 
 from sy_tools import config
-from sy_tools.cleaning import Places, clean
+from sy_tools.cleaning import Places, clean, without_known_credentials, without_named_values
 
 UUID = "0f8fad5b-d9cb-469f-a165-70867728950e"
 PLACES = Places(
@@ -141,6 +142,44 @@ def test_useful_text_stays_whatever_stands_beside_it(value):
 def test_a_login_and_a_known_shape_go_and_the_host_stays(text, cleaned):
     assert clean(text, PLACES) == (cleaned, 1)
     assert clean(cleaned, PLACES) == (cleaned, 0)
+
+
+MADE = "A1b2C3d4" * 32
+B64 = MADE.replace("C3", "_-")
+VENDORS = {
+    **dict.fromkeys(("ghp_", "gho_", "ghu_", "ghs_", "ghr_"), MADE[:36]),
+    "ghs_123456_": f"eyJ{MADE[:40]}.eyJ{MADE[:80]}.{B64[:80]}",
+    "github_pat_": f"{MADE[:22]}_{MADE[:59]}",
+    "glpat-": B64[:20],
+    "hf_": "aBcDeFgH" * 4 + "aB",
+    "npm_": MADE[:36],
+    "whsec_": B64[:32].replace("_-", "+/"),
+    **{f"shp{one}_": "0a1b2c3d" * 4 for one in ("at", "ca", "pa", "ss")},
+    "dop_v1_": "0a1b2c3d" * 8,
+    "lin_api_": MADE[:40],
+    **{f"{one}k_{mode}_": MADE[:24] for one in "sr" for mode in ("live", "test")},
+    "dckr_pat_": B64[:27],
+}
+"""What the vendors' tokens are made of, by their own descriptions: each prefix, and a value of its length and signs."""
+
+
+@pytest.mark.parametrize("prefix", VENDORS)
+def test_a_token_of_each_vendor_goes_whole(prefix):
+    made, _ = clean(f"with `{prefix}{VENDORS[prefix]}` it ran", PLACES)
+    # One that holds dots goes part by part.
+    assert re.fullmatch(r"with `\(credential\)(\.\(credential\))*` it ran", made), made
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        *("test_npm_install_uses_the_lockfile", "test_pat_is_refused_when_it_has_expired", "hf_hub_download_retries"),
+        *("test_ghp_token_is_refused_in_a_record", "test_whsec_value_is_read_from_the_header"),
+        *("npm_config_legacy_peer_deps=true", "sk_test_mode_is_off_in_production", "test_npm_runs_on_node_18_17.py"),
+    ],
+)
+def test_a_tests_name_that_opens_like_a_token_stays(text):
+    assert clean(text, PLACES) == (text, 0)
 
 
 @pytest.mark.parametrize(
@@ -345,3 +384,14 @@ def test_a_long_text_of_any_shape_is_cleaned_in_time():
     )
     done = subprocess.run(["python", "-c", code], cwd=config.plugin_root(), timeout=300, capture_output=True, text=True)
     assert (done.returncode, done.stdout) == (0, ""), done.stderr
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["Bearer " + "ab/" * 22 + "zZ9zZ8", "Cookie: a=" + "a" * 40_000, "npm_" * 30_000 + "a"],
+    ids=lambda text: text[:6],
+)
+def test_what_opens_like_a_token_is_told_from_words_in_time(text):
+    start = time.process_time()
+    without_named_values(without_known_credentials(text))
+    assert time.process_time() - start < 1.5

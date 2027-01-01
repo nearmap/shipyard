@@ -2846,7 +2846,7 @@ def test_only_who_is_here_and_spoke_too_early_is_named(shed: Room) -> None:
 # ---- what can go on, and the whole room for somebody new ----
 
 NOBODY = "Work that needs nobody:\n"
-STEPS = "Steps that wait for no step or fact:\n"
+STEPS = "Steps that wait for no step or fact, each once its epic lacks nothing:\n"
 STILL = "Still to find, and waits:\n"
 
 
@@ -3144,7 +3144,7 @@ E1 "The site lends": not ready; owner "Ben"; waits on "Ben"; "Ben" has not said 
 E2 "Repairs": pencilled; no owner yet
   result: "A tool works again"
   E2a "Mend one": waits for E1a "Read the list", F2 "One branch changes its tools every week"
-Steps that wait for no step or fact:
+Steps that wait for no step or fact, each once its epic lacks nothing:
 - E1 "The site lends", not ready: E1a "Read the list", E1c "Write to the list". The epic lacks: \
 "Ben" has not said yes to it as it reads now
 Facts:
@@ -3179,6 +3179,19 @@ def test_who_was_invited_reads_also_what_was_decided_without_them_and_what_waits
     assert 'Decided without "Cal":\n' in told(shed, "P3")
     shed.turn("P3", yes("Q2a"))
     assert told(shed, "P3").startswith("Since rev 16, others sent 0 batches. The room is at rev 16.\n")
+
+
+def test_somebody_new_reads_who_said_yes_so_far_and_which_step_rests_on_an_open_answer(shed: Room) -> None:
+    step = {"as": "list", "kind": "step", "epic": "site", "title": "Read the list", "order": 1, "rests_on": ["Q1a"]}
+    epic = {"as": "site", "kind": "epic", "title": "The site lends", "serves": ["G1"], "next": "list"}
+    shed.turn("P1", {"add": [epic, step]})
+    shed.turn("P1", yes("Q1a"))
+    printed = told(shed)
+    assert '  yes from "Ana"\n' in printed.partition("Q1a ")[2].partition("Q1b ")[0]
+    assert "yes from" not in printed.partition("Q1b ")[2]
+    assert '  E1a "Read the list": the next one; rests on Q1a, not agreed\n' in printed
+    shed.turn("P2", yes("Q1a"))
+    assert "yes from" not in told(shed) and "rests on" not in told(shed)
 
 
 def test_the_whole_room_needs_no_log_and_an_unknown_key_is_sent_to_it(shed: Room) -> None:

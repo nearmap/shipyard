@@ -241,22 +241,22 @@ const freeEpics = () => all('epic', e => state(e) === 'pencilled' && aimed(e));
 
 /* An epic that somebody can take, with the steps that wait for nothing. A card is a button and can hold no link. */
 function offer(epic) {
-  const [next] = nextStep(epic), ready = state(epic) === 'ready', free = freeSteps(epic).filter(s => !stepsPast(epic).includes(s));
+  const [next] = nextStep(epic), [first] = stepsOf(epic.id), ready = state(epic) === 'ready', free = freeSteps(epic).filter(s => !stepsPast(epic).includes(s));
   const steps = (title, found) => found.length > 0 && html`<p>${title} ${found.map((s, i) => [i > 0 && ', ', refLinks([s.id]), ` ${s.title}`])}</p>`;
   const lines = ready ? [steps('Can start:', free.filter(s => s === next)), steps('Also free, but not the next step:', free.filter(s => s !== next))]
-    : [html`<p>Nothing starts before it has an owner and agreed answers.</p>`, steps('Steps that wait for no step or fact:', free)];
+    : [free.length ? steps('Steps that wait for no step or fact:', free) : first && steps(`${first.id} comes first and waits for`, before(first))];
   return html`<article class="offer">${card(epic, ready && (free.includes(next) ? ownerOf(epic) : ownerAndNext(epic)))}${lines}</article>`;
 }
 
 function pickUp() {
   const groups = [
     ['Ready to start: ask the owner', readyEpics(), offer],
-    ['Epics that need an owner', freeEpics(), offer],
+    ['Epics that need an owner', freeEpics(), offer, 'Nothing starts before its epic has an owner and agreed answers.'],
     ['Questions that need an owner', all('question', q => !derived(q).owner && state(q) !== 'agreed'), q => card(q, q.owner ? ownerOf(q) : 'nobody looks after it yet')],
     ['Facts to find', all('fact', f => state(f) === 'to find'), f => card(f, f.waits_for && `waits for: ${f.waits_for}`)],
   ].filter(([, found]) => found.length);
   return groups.length ? [html`<p>To take something, give your Claude the link to this page and say which one.</p>`,
-    groups.map(([title, found, shown]) => html`<h4>${title}</h4><div class="cards">${found.map(shown)}</div>`)] : html`<p>Nothing is free. Ask the driver who needs help.</p>`;
+    groups.map(([title, found, shown, rule]) => html`<h4>${title}</h4>${rule && html`<p>${rule}</p>`}<div class="cards">${found.map(shown)}</div>`)] : html`<p>Nothing is free. Ask the driver who needs help.</p>`;
 }
 
 /* One line for somebody new: what there is to do, each part a link to its section below. */

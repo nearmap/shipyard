@@ -1722,7 +1722,7 @@ def write_files(out: Path, found: Mapping[str, Json | None], versions: dict[str,
 
 # ---- what the commands print ----
 
-CAN_START = "Steps that wait for no step or fact:"
+CAN_START = "Steps that wait for no step or fact, each once its epic lacks nothing:"
 SIDES = {"for": "under", "against": "against"}
 
 
@@ -2065,6 +2065,8 @@ def catch_up(store: Store, person: str | None, on: str) -> list[str]:
             item = store.items[ref]
             yield line(store, ref, items[ref], on) if ref in items else _plain_line(store, ref)
             yield from (f"  {key}: {quoted(item[key])}" for key in fields if item.get(key))
+            if item["kind"] == "answer" and items[ref]["state"] == "proposed" and items[ref]["yes"]:
+                yield f"  yes from {store.names(items[ref]['yes'])}"
 
     def asked(questions: str, answers: str) -> Iterator[str]:
         for ref in [one for one in store.refs("question") if items[one]["state"] == questions]:
@@ -2101,11 +2103,15 @@ def _plain_line(store: Store, ref: str) -> str:
 
 
 def _steps_told(store: Store, epic: str) -> Iterator[str]:
-    """Each step of an epic by its order, with what it waits for."""
+    """Each step of an epic by its order, with what it waits for and the answers it rests on that are not agreed."""
     for step in _by_order(store, epic):
         held = holding(store, step) if store.items[epic]["status"] != "done" else []
         says = ["the next one"] if step == store.items[epic]["next"] else []
         says += [f"waits for {_titles(store, held)}"] if held else []
+        loose = [
+            ref for ref in store.items[step]["rests_on"] if ref in store.refs("answer") and not _is_agreed(store, ref)
+        ]
+        says += [f"rests on {', '.join(loose)}, not agreed"] if loose else []
         yield f"  {_titles(store, [step])}{': ' if says else ''}{'; '.join(says)}"
 
 

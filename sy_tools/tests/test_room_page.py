@@ -996,9 +996,17 @@ def test_a_next_step_that_waits_stays_named_beside_the_steps_that_are_free() -> 
 def test_a_pencilled_epic_says_what_must_come_before_its_free_steps() -> None:
     shown = pick_up(road_to_take()).partition("Epics that need an owner")[2]
     assert words(shown) == (
-        "E2 The list ✎ Pencilled Nothing starts before it has an owner and agreed answers. "
+        "Nothing starts before its epic has an owner and agreed answers. E2 The list ✎ Pencilled "
         "Steps that wait for no step or fact: E2a Write it"
     )
+
+
+def test_a_pencilled_epic_without_a_free_step_says_what_its_first_one_waits_for() -> None:
+    room = road_to_take()
+    room["items"]["E2a"]["needs"] = ["E1a"]
+    shown = words(pick_up(room).partition("Epics that need an owner")[2])
+    assert "E2a comes first and waits for E1a" in shown
+    assert "Steps that wait" not in shown
 
 
 def test_an_epic_whose_owner_left_offers_no_step_that_it_is_past() -> None:

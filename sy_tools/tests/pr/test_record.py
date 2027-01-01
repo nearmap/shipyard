@@ -466,9 +466,11 @@ async def test_a_refusal_shows_the_words_around_a_path_and_no_credential_that_th
     assert "old-horse-1" not in message and "`<REDACTED:SY_TEST_PR_TOKEN> (local path) seconds`" in message, message
 
 
-async def test_a_home_folder_in_no_usual_place_is_a_path_of_this_machine_too(host, monkeypatch):
-    monkeypatch.setenv("HOME", "/people/ana")
-    message = await refused(pr_record_of(), "The log is in /people/ana/out.txt now.")
+async def test_a_home_folder_in_no_usual_place_is_a_path_of_this_machine_too(host, tmp_path, monkeypatch):
+    home = tmp_path / "people" / "ana"  # one that a save may make its folder in
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setattr(pr_record.cleaning, "_LOCAL", re.compile("(?!)"))
+    message = await refused(pr_record_of(), f"The log is in {home}/out.txt now.")
     assert "human: names a path of this machine, `in (local path) now.`" in message, message
 
 

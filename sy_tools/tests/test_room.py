@@ -2898,20 +2898,19 @@ def test_a_report_without_such_work_has_no_part_for_it(shed: Room) -> None:
 
 def test_a_pencilled_epic_of_one_step_that_stands_alone_is_asked_about(shed: Room) -> None:
     def hints() -> list[str]:
-        return [one for one in part(checked(shed), NOBODY) if "one step" in one]
+        return part(checked(shed), "Epics of one step, each maybe a step of another epic:\n")
 
     def epic(name: str, **fields: Any) -> list[Json]:
         whole = {"as": name, "kind": "epic", "title": f"Epic {name}", "serves": ["G1"], **fields}
         return [whole, {"as": f"{name}-1", "kind": "step", "epic": name, "title": f"Step {name}", "order": 1}]
 
     shed.turn("P1", {"add": [*epic("one"), *epic("two"), *epic("three", owner="P2")]})
-    asks = "one step: is it a step of another epic?"
-    assert hints() == [f'- E1 "Epic one": {asks}', f'- E2 "Epic two": {asks}']
+    assert hints() == ['- E1 "Epic one"', '- E2 "Epic two"']
     shed.turn("P1", change("E3a", needs=["E1a"]))
-    assert hints() == [f'- E2 "Epic two": {asks}']
+    assert hints() == ['- E2 "Epic two"']
     shed.turn("P1", change("E3a", needs=[]))
     shed.turn("P1", change("E1a", needs=["E3a"]))
-    assert hints() == [f'- E2 "Epic two": {asks}']
+    assert hints() == ['- E2 "Epic two"']
     shed.turn("P1", {"add": [{"as": "s", "kind": "step", "epic": "E2", "title": "More", "order": 2}]})
     assert hints() == []
 
@@ -2932,6 +2931,10 @@ def test_a_fact_that_waits_for_something_is_no_work_and_moves_nothing_else(shed:
     assert report.endswith(f'{STILL}- F2 "One branch changes its tools every week": "The count of \\"May\\""\n')
     shed.turn("P1", change("F2", status="checked", source="the count"))
     assert STILL not in checked(shed) and NOBODY not in checked(shed)
+    # The wait is over with the check: a fact that is open again is work again.
+    assert "waits_for" not in shed.doc("items/F2")
+    shed.turn("P1", change("F2", status="to find"))
+    assert STILL not in checked(shed) and "- F2 " in checked(shed).partition(NOBODY)[2]
 
 
 def test_what_a_fact_waits_for_is_stored_only_while_it_says_something(shed: Room) -> None:
@@ -3010,6 +3013,19 @@ def test_an_epic_under_way_whose_owner_left_names_no_step_that_is_built(shed: Ro
     shed.turn("P1", {"room": {"left": "P2"}})
     line = '- E1 "The site lends", pencilled: E1c "Write to the list". The epic lacks: an owner'
     assert part(checked(shed), STEPS) == [line]
+
+
+def test_an_epic_says_that_its_next_step_is_held_or_missing(shed: Room) -> None:
+    an_epic(shed)
+    more = {"as": "s", "kind": "step", "epic": "E1", "title": "Write to the list", "order": 2}
+    shed.turn("P1", {"add": [more], **change("E1a", needs=["F2"])})
+    shed.turn("P2", yes("E1"))
+    lacks = "The epic lacks: its next step E1a waits on F2"
+    assert part(checked(shed), STEPS) == [f'- E1 "The site lends", not ready: E1b "Write to the list". {lacks}']
+    shed.turn("P1", change("E1a", needs=[]))
+    shed.turn("P2", change("E1", status="building", next=None))
+    says = "it is under way and names no next step"
+    assert part(checked(shed), STEPS) == [f'- E1 "The site lends", building: {says}']
 
 
 def test_an_epic_that_serves_no_aim_of_the_goal_has_no_step_to_start(shed: Room) -> None:
@@ -3192,6 +3208,16 @@ def test_somebody_new_reads_who_said_yes_so_far_and_which_step_rests_on_an_open_
     assert '  E1a "Read the list": the next one; rests on Q1a, not agreed\n' in printed
     shed.turn("P2", yes("Q1a"))
     assert "yes from" not in told(shed) and "rests on" not in told(shed)
+
+
+def test_a_decision_that_settles_nothing_yet_is_not_read_as_decided(empty: Room) -> None:
+    aim = {"as": "aim", "kind": "aim", "by": "P1", "title": "Anyone borrows a tool"}
+    asked = a_question(serves=["aim"], affects=["P2"])
+    empty.turn("P1", {"room": {"invite": ["Ben"]}})
+    empty.turn("P1", {"add": [aim, asked, an_answer("one", "q")]})
+    empty.turn("P1", decide("Q1a"))
+    assert empty.says("Q1a").startswith("proposed")
+    assert "Decided without" not in told(empty, "P2")
 
 
 def test_the_whole_room_needs_no_log_and_an_unknown_key_is_sent_to_it(shed: Room) -> None:

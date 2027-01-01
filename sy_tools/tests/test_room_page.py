@@ -1014,7 +1014,10 @@ def test_an_epic_whose_owner_left_offers_no_step_that_it_is_past() -> None:
     room["items"]["E1"] |= {"status": "building", "next": "E1b"}
     room["room"]["derived"]["items"]["E1"] = {"state": "pencilled", "owner": None, "next": "E1b"}
     shown = words(pick_up(room)).partition(" E2 The list")[0]
-    assert shown.endswith("Steps that wait for no step or fact: E1b Build, E1c Buy a lock")
+    assert shown.endswith("Steps that wait for no step or fact: E1b Build")
+    room["items"]["E1b"]["needs"] = ["E2a"]
+    shown = words(pick_up(room)).partition(" E2 The list")[0]
+    assert shown.endswith("E1b comes next and waits for E2a Write it")
 
 
 def test_the_title_of_a_free_step_and_the_text_of_an_aim_are_escaped() -> None:
@@ -1057,7 +1060,7 @@ def test_a_fact_to_pick_up_says_what_it_waits_for() -> None:
     facts = {f"F{n}": {"kind": "fact", "title": f"Price {n}", "status": "to find"} for n in (1, 2)}
     facts["F2"]["waits_for"] = "a letter from the shop"
     view = words(run(store(facts, {}))[0]["view"])
-    assert "No yes is missing. Some facts to find wait, below." in view and "Nothing waits on anybody" not in view
+    assert "Only facts to find wait, below." in view and "Nothing waits on anybody" not in view
     shown = view.partition("Facts to find")[2]
     assert "waits for: a letter from the shop" in shown.partition("Price 2")[2]
     assert shown.count("waits for") == 1

@@ -241,10 +241,11 @@ const freeEpics = () => all('epic', e => state(e) === 'pencilled' && aimed(e));
 
 /* An epic that somebody can take, with the steps that wait for nothing. A card is a button and can hold no link. */
 function offer(epic) {
-  const [next] = nextStep(epic), [first] = stepsOf(epic.id), ready = state(epic) === 'ready', free = freeSteps(epic).filter(s => !stepsPast(epic).includes(s));
+  const [next] = nextStep(epic), ready = state(epic) === 'ready', past = stepsPast(epic), own = stepsOf(epic.id), named = own.find(s => s.id === epic.next);
+  const under = epic.status === 'building', first = under ? named : own[0], free = freeSteps(epic).filter(s => !under || s === named);
   const steps = (title, found) => found.length > 0 && html`<p>${title} ${found.map((s, i) => [i > 0 && ', ', refLinks([s.id]), ` ${s.title}`])}</p>`;
   const lines = ready ? [steps('Can start:', free.filter(s => s === next)), steps('Also free, but not the next step:', free.filter(s => s !== next))]
-    : [free.length ? steps('Steps that wait for no step or fact:', free) : first && steps(`${first.id} comes first and waits for`, before(first))];
+    : [free.length ? steps('Steps that wait for no step or fact:', free) : first && steps(`${first.id} comes ${under ? 'next' : 'first'} and waits for`, before(first).filter(need => !past.includes(need)))];
   return html`<article class="offer">${card(epic, ready && (free.includes(next) ? ownerOf(epic) : ownerAndNext(epic)))}${lines}</article>`;
 }
 
@@ -302,7 +303,7 @@ function start() {
       <p><button class="link" data-tab="road">See how the epics connect</button></p>` : html`<p>No epics yet.</p>`}</section>
     <div class="two">
       <section><h3>Happening now</h3>${now.length ? html`<div class="cards">${now.map(e => card(e, ownerAndNext(e)))}</div>` : html`<p>No epic is under way.</p>`}
-        <h3 id="waits" tabindex="-1">What waits on whom</h3>${held.length ? held : html`<p>${all('fact', f => state(f) === 'to find' && f.waits_for).length ? 'No yes is missing. Some facts to find wait, below.' : 'Nothing waits on anybody.'}</p>`}
+        <h3 id="waits" tabindex="-1">What waits on whom</h3>${held.length ? held : html`<p>${all('fact', f => state(f) === 'to find' && f.waits_for).length ? 'Only facts to find wait, below.' : 'Nothing waits on anybody.'}</p>`}
         <h3 id="pickup" tabindex="-1">What can I pick up?</h3>${pickUp()}</section>
       <section>${gaps.length > 0 && html`<h3>Gaps in the plan</h3>${bullets(gaps.map(withNames))}`}
         <h3>How this room works</h3>${bullets(RULES)}

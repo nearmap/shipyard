@@ -20,8 +20,8 @@ starts at the folder the command is run from):
       Problems, states, what waits on whom, what the driver can settle now, marks and gaps. Where there is any, also:
       what the driver can decide at once without people who were invited and never joined, which is an offer and right
       only when they have the link; the steps that wait for no step or fact, with what their epic lacks; and the facts
-      to find that wait, with their `waits_for`. The work that needs nobody stands last: questions without an answer
-      and the other facts to find. An epic of one step there is a hint, and no work that is left.
+      to find that wait, with their `waits_for`; and the epics of one step, which may be too small. The work that needs
+      nobody stands last: questions without an answer and the other facts to find.
   room since <read> --for P2
       What others changed since this person's last batch, and what waits on them. Needs a read with --log. Who has sent
       nothing yet but a join gets the whole room as it reads now, each item that is not removed by its title, and what
@@ -962,14 +962,19 @@ def _says_nothing(value: object) -> bool:
     return value is None or (isinstance(value, str) and not value.strip())
 
 
+def _drop_empty(item: Json, kind: str) -> None:
+    """Take out each field that stands only while it says something: what a checked fact waited for is over."""
+    for name in MAY_HAVE.get(kind, {}):
+        if _says_nothing(item.get(name)) or item.get("status") == "checked":
+            item.pop(name, None)
+
+
 def _fill(item: Json, kind: str) -> None:
     """In an item, null and a key that is not there are one thing: the empty value, or no key where that may be."""
     for name in MAY_BE_ABSENT:
         if item.get(name) in (None, False):
             item.pop(name, None)
-    for name in MAY_HAVE.get(kind, {}):
-        if _says_nothing(item.get(name)):
-            item.pop(name, None)
+    _drop_empty(item, kind)
     for name, one in FIELDS[kind].items():
         if item.get(name) is None:
             item[name] = deepcopy(one.empty)
@@ -1320,6 +1325,7 @@ class Batch:
             else:
                 known = ", ".join([*fields, "note", "notes", "removed (true, on an item in the room)"])
                 self._fault(f"{name}: {item['kind']} does not take {quoted(key)}: {quoted(value)}. It takes {known}")
+        _drop_empty(item, item["kind"])
         if item.get("next") and home(item["next"]) != ref:
             self._fault(f"{name}: `next` takes a step of this epic")
         if item["kind"] == "question" and not is_new:
@@ -1381,8 +1387,6 @@ class Batch:
             elif kind.refs and one not in self.new.refs(*kind.refs):
                 self._fault(f"{name}: `{key}` names {one}, which is not in the room")
         item[key] = value
-        if key in MAY_HAVE.get(item["kind"], {}) and _says_nothing(value):
-            del item[key]
 
     def _add_notes(self, name: str, item: Json, notes: object) -> None:
         """Add the notes that are new, each with who wrote it when that is not who said it."""
@@ -1882,12 +1886,16 @@ def _can_start(store: Store) -> Iterator[str]:
         if item["status"] == "building":
             # The steps before the next one are free by the rule, and built.
             free = [step for step in free if step == item["next"]]
-        if now == "done" or not free or not alive & {*item["serves"]}:
+        if now == "done" or not alive & {*item["serves"]}:
+            continue
+        if item["status"] == "building" and not named_next(store, epic)[0]:
+            yield f"- {_titles(store, [epic])}, {now}: it is under way and names no next step"
+        if not free:
             continue
         says = "; ".join(_in_turn(store, epic, free)) if now in ("ready", "building") else _titles(store, free)
         if now in ("pencilled", "not ready"):
             owner = _owner_lacks(store, epic) if owner_of(store, epic) else ["an owner"]
-            lacks = "; ".join([*_unsettled(store, epic), *owner])
+            lacks = "; ".join(filter(None, [*_unsettled(store, epic), held_next(store, epic), *owner]))
             says += f". The epic lacks: {lacks}" if lacks else ""
         yield f"- {_titles(store, [epic])}, {now}: {store.told(says)}"
 
@@ -1916,7 +1924,7 @@ def _waits_for(store: Store) -> Iterator[str]:
 
 
 def _needs_nobody(store: Store) -> Iterator[str]:
-    """Work that an agent can do before anybody is asked, and last a hint on each pencilled epic of one step."""
+    """Work that an agent can do before anybody is asked."""
     for ref in store.refs("question"):
         if not store.parts(ref):
             yield f"- {_titles(store, [ref])}: no answer yet"
@@ -1927,10 +1935,14 @@ def _needs_nobody(store: Store) -> Iterator[str]:
             named = {word: [one for one in answers if ref in answers[one][key]] for key, word in SIDES.items()}
             under = " and ".join(f"{word} {', '.join(found)}" for word, found in named.items() if found)
             yield f"- {_titles(store, [ref])}: still to find{under and f', {under}'}"
+
+
+def _of_one_step(store: Store) -> Iterator[str]:
+    """Each pencilled epic with one step that no other epic needs, which may be too small to be an epic."""
     for ref in store.refs("epic"):
         steps = store.parts(ref)
         if state(store, ref) == "pencilled" and len(steps) == 1 and not _joined_to_others(store, steps[0]):
-            yield f"- {_titles(store, [ref])}: one step: is it a step of another epic?"
+            yield f"- {_titles(store, [ref])}"
 
 
 def _joined_to_others(store: Store, step: str) -> bool:
@@ -1981,6 +1993,7 @@ def check(store: Store, on: str) -> tuple[list[str], bool]:
         lines += can_settle(store, person, items) + can_decide(store, person, items)
     lines += show_gaps(store) + _part(CAN_START, _can_start(store))
     lines += _part("Still to find, and waits:", _waits_for(store))
+    lines += _part("Epics of one step, each maybe a step of another epic:", _of_one_step(store))
     return [*lines, *_part("Work that needs nobody:", _needs_nobody(store))], bool(wrong)
 
 
@@ -2120,6 +2133,8 @@ def _decided_without(store: Store, person: str) -> Iterator[str]:
     for ref in store.refs("aim", "question"):
         if made := decision(store, ref):
             _, on, entry = made
+            if state(store, on) != entry["to"]:
+                continue
             if person in (without(store, on) if entry["to"] == "agreed" else entry["for"]):
                 yield on
 

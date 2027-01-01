@@ -26,7 +26,7 @@ For every kind:
 
 ## The goal
 
-`goal` in `room` is one short sentence, about 20 words, for a person who hears of this for the first time: what is different when it is done. It covers the aims that are not left out and does not list them. Rewrite it in each batch that adds, changes or leaves out one; nobody says yes to it. The room's `title` must still fit it.
+`goal` in `room` is one short sentence, about 20 words, for somebody new: what is different when it is done. It covers the aims that are not left out and does not list them. Rewrite it in each batch that adds, changes or leaves out one; nobody says yes to it. The room's `title` must still fit it.
 
 - An aim's title says who can do what when this is done. Its text says why it matters and how we will see that it is true, and names who looks after the result later when somebody knows.
 - An aim is for a person or a team who gets something. A piece of work, a way to build, and agreeing with each other are not aims. When an aim says how, take the how out and ask it as a question.

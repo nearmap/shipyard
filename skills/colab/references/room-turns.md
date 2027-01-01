@@ -12,7 +12,7 @@ Start with two to five questions, each asking one thing. One that depends on ano
 
 ## Join
 
-1. The room does not open: it may be private or gone. Ask the person to get access from whoever sent it, and stop.
+1. The room does not open: ask the person to get access from whoever sent it, and stop.
 2. Somebody new: run `room since <read> --for new` and catch them up from it. Then, before any question, write their own entry with `join`: as the invited entry that is theirs, else as `new`. Ask which when you cannot tell.
    - The server refuses because they cannot edit the page: its owner can make them Editor, per `page.md` § Share it. Until then offer lines that somebody who can write adds as `notes` in their name, once the driver has invited them, never as a yes or a no.
 3. Anybody else: the goal first, then what `room since` prints. For both, per `tracker.md`, what is planned, being built, in review and done for each epic the tracker has. Somebody the driver decided for is asked nothing about those answers, but can still type a yes or a no: say so.
@@ -24,17 +24,17 @@ Start with two to five questions, each asking one thing. One that depends on ano
 
 1. **Find the aims.** Take them from what the person says and from each plan they bring. Read a plan for its purpose first: who is it for, what is true for them at the end, and who looks after the result. They bring a plan later: ask those three things now, in one question, and note on the first aim that a plan comes. Ask for it on their next turn.
    - List the plan's headings, the parts of the sentence that opened the room, each open decision and each wait on somebody outside, a line each: an aim, something else, or left out. An aim names everybody and everything that the plan's purpose names for them, and an item keeps each condition that the plan puts on it. Show the list, and before you close give each line its reference.
-2. **Ask what is missing, and for a yes, in one question.** Show the aims, numbered. Beside them, show each purpose of their plan that no aim has, and each aim that their plan does not have. Then ask, for a typed answer: "What is missing, what does not belong, and which do you say yes to?" An aim that says no more than the person did has their yes. When you drafted a part, such as how we will see it, show the whole aim in your next call and ask there.
+2. **Ask what is missing, and for a yes, in one question.** Show the aims, numbered. Beside them, show each purpose of their plan that no aim has, and each aim that their plan does not have. Then ask, for a typed answer: "What is missing, what does not belong, and which do you say yes to?" Words with which a person adds an aim are their yes to it only when the aim says no more than they did. When you drafted a part, such as how we will see it, show the whole aim in your next call and ask there.
 3. **Keep every purpose in sight.** One that no aim has becomes a proposed aim. When the person who brought it says to leave it out, add it all the same and write their no: that alone leaves it out while nobody else has said yes to it. Later it takes a no from everyone, or the driver's decision `left out`: first show the driver that person's words. Never turn a purpose into a question, an answer or a Later item yourself.
 4. **Go on while it waits.** People can add facts, questions, answers and yeses before the goal is agreed; no answer settles before it is. The driver need not wait for somebody who was asked and gave no view, on an aim as on a question.
 5. **Pencil the road.** On the turn the goal is agreed for the first time, do § Does the road reach the goal, then the offer of `tracker.md` § The meta epic.
 
-Somebody who joins when the goal is agreed is asked the same. The aims stay agreed. What they miss becomes a proposed aim, and what they object to becomes their no.
+Somebody who joins later is asked the same. The aims stay agreed: what they miss becomes a proposed aim, and what they object to their no.
 
 ## Change the goal
 
 1. Add the new aim, or change the words of the old one, with the person's words as a note.
-2. In the same batch, go through each agreed answer, each that somebody said yes to, each epic, and each left out aim and Later item once. Give `look` to an answer that the change makes wrong or incomplete, and to nothing else. Name an epic or a Later item that it makes wrong in step 3, and write why in its `notes`. Change `serves` where it is now different. Do this again when a later answer in the same turn says more about the aim.
+2. In the same batch, go through each agreed answer, each that somebody said yes to, each epic, and each left out aim and Later item once. Give `look` to an answer that the change makes wrong or incomplete, and to nothing else. Name an epic or a Later item that it makes wrong in step 3, and write why in its `notes`. Change `serves` where it is now different. Again when a later answer in the turn says more about the aim.
 3. Tell the person what must be looked at again and by whom, what still holds, and which work goes on. Work under way stops only on its owner's word. When an aim is left out, an epic that serves no other aim waits on its owner; one in pencil is removed, and a step that another epic needs moves there.
 4. Do § Does the road reach the goal.
 
@@ -44,7 +44,7 @@ Somebody who joins when the goal is agreed is asked the same. The aims stay agre
 - It names each epic that serves no aim: ask why it is here.
 - A step can start only when no fact in the room, and nothing in a plan you read this session, says that it waits for a person, a team or a date. A step that needs the same person, data or fact `to find` as a waiting step waits too. Put such a wait in the room as a fact `to find` with `waits_for`, and name it in the step's `needs`. Give the reason for each `needs` on another epic in the step's `text`, or say that it is your guess.
 - Give each epic a `next`, unless its first step waits.
-- Each part that § Open step 2 found, and each issue there, has a step, or a fact that says why it stays or drops out. Read an aim's steps against each part of the aim: name the part that no step delivers. When a team outside the room has to take something over, add a fact `to find`: do they agree?
+- Each part and issue from § Open step 2 has a step, or a fact that says why it stays or drops out. Read an aim's steps against each part of the aim: name the part that no step delivers. When a team outside the room has to take something over, add a fact `to find`: do they agree?
 - All epics of an aim are done, and the way to see it is not true yet: ask what is missing.
 
 ## A plan someone already has

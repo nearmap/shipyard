@@ -123,7 +123,8 @@ def _of_another(epic: object, on: str) -> list[str]:
     if not isinstance(name, str) or not isinstance(url, str):
         return []  # a fault of its own
     if "://" in on:
-        same = plain_link(url) == plain_link(on)
+        number = re.split(r"[/#]", name.strip().rstrip("/"))[-1].casefold()
+        same = plain_link(url) == plain_link(on) and number == plain_link(on).rpartition("/")[2]
     else:
         own = on.rpartition("#")[2].casefold()
         same = own == name.rpartition("#")[2].casefold() and own in re.split(r"[^\w-]+", url.casefold())
@@ -185,6 +186,7 @@ async def write_newest(adapter: tracker.TrackerAdapter, issue: str) -> dict[str,
         "path": str(path),
         "checkpoint": number,
         "comment": records.shown(found[0].comment),
+        "by": records.shown(found[0].author or "an unknown author"),
         "do": f"Make `plan-{number + 1}.json` from it, and save that on `base_version: {number}`. The decisions, what "
         "is not in the room and the state of its answers stand in the comment.",
     }

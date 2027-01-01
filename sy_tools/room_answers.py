@@ -13,7 +13,7 @@ the folder the command is run from):
       Refuses an item that holds the value of a credential in this environment.
   room-answers same <old> <new>
       Whether the new file says what the old one does, from its line `---` on and in its data. What moves with the
-      epic's state and next step alone does not count.
+      epic's state alone does not count.
   room-answers read <file> [REF ...]
       Those items, or all, as JSON. A field that is empty is left out: an answer without `doubts` has none. `yes` and
       `decided` hold only what counts. In `needs`, a step with an `epic` waits for that epic, which is not done.
@@ -150,7 +150,12 @@ def save(read: Path, epic: str, file: Path, link: str) -> str:
     if not item or item.get("removed") or not room.rests_on(store, epic):
         raise Refused(f"{epic} is no epic of this room that rests on an answer, so it has no answers to save")
     content = _content(file)
-    text, _ = _split(content)
+    text, data = _split(content)
+    if re.sub(r"^```json\n.*?(?:^```$|\Z)", "", data or "", flags=re.MULTILINE | re.DOTALL).strip():
+        raise Refused(
+            f"{shown(file, 300)} has text below its data that is not ours: move it out of the file first, then run"
+            " `save` again"
+        )
     day = SAVED.search(text)
     due = room.settled(store, epic, link, day[1] if day and is_date(day[1]) else "a day")
     if text.rstrip("\n") != due.rstrip("\n"):

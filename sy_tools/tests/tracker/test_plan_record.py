@@ -345,6 +345,19 @@ async def test_a_plan_of_another_epic_is_refused(held):
     assert await ids(held, first) == []
 
 
+@pytest.mark.parametrize("flavour", ["markdown"])
+async def test_the_id_of_the_epic_in_the_plan_is_checked_beside_its_url(held):
+    first = await new_epic(held)
+    await new_epic(held)
+    theirs = plan_of(held, first)
+    theirs["epic"]["id"] = "#2"
+    message = await refused(first, of(write_file("#2", theirs)))
+    assert f"it is the plan of #2, {first}, and this record goes on {first}: give that Epic's plan" in message
+    for good in ("#1", "octocat/repo#1", "1", first):
+        plan = {**theirs, "epic": {**theirs["epic"], "id": good}}
+        assert (await server.record_check(of(write_file(first, plan)), first))["valid"] is True, good
+
+
 # ---- a stored plan that is broken, and one that is newer -------------------------------------------------------------
 
 
@@ -761,6 +774,18 @@ async def test_the_newest_plan_is_written_back_to_a_file_of_its_own_name(held):
     assert (read["checkpoint"], read["comment"]) == (1, (await ids(held, epic))[0])
     assert read["do"].startswith("Make `plan-2.json` from it, and save that on `base_version: 1`."), read
     assert Path(mine).read_text(encoding="utf-8") == "my own, and not saved yet"
+
+
+@both_flavours
+async def test_a_plan_that_is_written_back_comes_with_who_posted_it(held, tmp_path, monkeypatch):
+    epic = await new_epic(held)
+    await saved_at(held, epic, 1)
+    assert (await server.plan_data(epic))["by"] == "First Person"
+    other = stand_in(tmp_path / "state", held.flavour, "Second Person")
+    monkeypatch.setattr(server.tracker, "adapter", lambda: other)
+    await saved_at(other, epic, 2, 1)
+    read = await server.plan_data(epic)
+    assert (read["checkpoint"], read["by"]) == (2, "Second Person")
 
 
 async def _nothing_there(held: StandIn, epic: str) -> None:

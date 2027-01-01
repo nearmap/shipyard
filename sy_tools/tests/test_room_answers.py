@@ -371,6 +371,19 @@ def test_save_refuses_a_file_that_this_read_does_not_give(
     assert f"line {line} is the first that differs. Make it again with `room records {kept} E1 --save" in printed
 
 
+@pytest.mark.parametrize("below", ["\nBen's own note: call the shed first.\n", "`shed` key: Ben has it.\n"])
+def test_save_refuses_to_drop_what_a_person_wrote_below_the_data_or_in_its_place(
+    saved: Path, kept: Path, run: Command, below: str
+) -> None:
+    for above in (saved.read_text(encoding="utf-8"), TODAYS):
+        saved.write_text(above + "\n" + below, encoding="utf-8")
+        before = saved.read_bytes()
+        code, printed = run("save", kept, "E1", saved, "--link", LINK)
+        assert (code, saved.read_bytes() == before) == (1, True)
+        if "```" in above or below.startswith("`"):
+            assert "has text below its data that is not ours: move it out of the file first" in printed
+
+
 def test_save_refuses_a_file_of_another_read_link_or_epic(shed: Room, run: Command) -> None:
     second_epic(shed)
     shed.turn("P1", {"add": [{"as": "e", "kind": "epic", "title": "Later"}]})

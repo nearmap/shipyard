@@ -594,9 +594,9 @@ def session_run(transcript: Path) -> Path | None:
     """The state file this session's own main thread last wrote through a state tool, else none.
 
     Reads only structured `tool_use` input and the paired `tool_result`'s JSON `path`, never message text. A
-    `run_state` or `ship_gate_round` call counts only as a write (non-empty `fields`; any of `entry`, `findings`
-    or `human_thread_fix`). An error result is no result; so is a result that is not a JSON string, which also
-    prints one stderr warning however many there are. An unreadable or missing transcript names no run.
+    `run_state` or `ship_gate_round` call counts only when it writes, as `_writes` says. An error result is no
+    result; so is a result that is not a JSON string, which also prints one stderr warning however many there
+    are. An unreadable or missing transcript names no run.
     """
     markers = tuple(name.encode() for name in STATE_TOOLS)
     pending: dict[str, str] = {}

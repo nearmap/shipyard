@@ -16,7 +16,7 @@ import subprocess
 import sys
 from typing import Any
 
-from . import config, ship_events
+from . import config, run_state, ship_events
 from .atomic import atomic_write
 from .state_lock import locked
 
@@ -44,6 +44,7 @@ def record(event: dict[str, Any]) -> Path | None:
     except ImportError:
         return _in_plugin_env(event)
     with locked(state):
+        state = run_state.where(state)  # a ship of another repository can have set this one's aside since
         loaded = yaml.safe_load(state.read_text(encoding="utf-8"))
         written = (
             ship_events.open_round(loaded, fields["REVIEWED_SHA"], fields.get("TL;DR", ""), fields["VERDICT_FILE"])

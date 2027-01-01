@@ -39,6 +39,7 @@ FOUND = "found"
 GAP = "not on the thread that was read"
 ELSEWHERE = "elsewhere and not read"
 CUT = "not known: that thread was not read whole"
+NO_SUCH_PLACE = "not known: that page was read, and this place on it was not"
 """What became of a link. Only `GAP` is a gap."""
 
 NO_RESULT = "no result"
@@ -53,7 +54,10 @@ TEXT = 600
 """The most characters of what a PR record says to a person. It stands in no data, and no other tool reads it."""
 HEADINGS = 10
 """The most headings of comments that are no record to name."""
-ON_ONE_MACHINE = "only those on this machine: any other is recorded on the machine that ran the review, not here"
+ON_ONE_MACHINE = (
+    "only those on this machine: any other is recorded on the machine that ran the review, not here, and a review that "
+    "found nothing has no file"
+)
 OTHER_HOST = "on a host that this session does not use: ask the person about it"
 """Why a link in a record was not followed. It does not say to give it as `pr`: that would send the token there."""
 
@@ -80,6 +84,13 @@ class _Thread:
 
     def usable(self, kind: str) -> list[records.Found]:
         return [found for found in self.found if found.kind == kind and found.record and records.usable(found)]
+
+    def not_counted_after(self, mark: records.Found, *kinds: str) -> list[records.Found]:
+        """The entries of `kinds` that were posted after `mark` and whose data does not count, oldest first."""
+        named = {one.comment: one for one in [*self.headed, *self.found] if one.kind in kinds}
+        ids = [str(one.get("id") or "") for one in self.comments]
+        later = [named[name] for name in ids[ids.index(mark.comment) + 1 :] if name in named]
+        return [one for one in later if not records.usable(one)]
 
     def comment(self, name: str) -> Mapping[str, Any]:
         return next((one for one in self.comments if str(one.get("id")) == name), {})
@@ -125,7 +136,7 @@ async def follow(adapter: TrackerAdapter, issue: str, pr: str = "") -> dict[str,
         absent.append({"part": "epic", "says": why})
 
     for name in dict.fromkeys(_body(found, records.MvpReferenceBody).mvp for found in own.usable("mvp-reference")):
-        if any(_is(name, thread) for thread in threads):
+        if any(_is(name, own, thread) for thread in threads):
             continue
         if "://" in name and not _on_a_host_of_ours(name, own):
             absent.append({"part": "mvp", "says": f"the MVP reference names {_cut(name, LONG)}, {OTHER_HOST}"})
@@ -146,7 +157,7 @@ async def follow(adapter: TrackerAdapter, issue: str, pr: str = "") -> dict[str,
         for thread in threads
         for found in [*thread.found, *thread.headed]
     ]
-    entries += [(at, trail.ruled(path, says)) for at, path, says in kept]
+    entries += [(at, trail.ruled(at, path, says)) for at, path, says in kept]
     entries.sort(key=lambda one: one[0] or datetime.max.replace(tzinfo=UTC))
     seen = [_part(thread, named_by if thread is pull else "") for thread in threads]
     return {
@@ -205,13 +216,10 @@ def _beside(own: _Thread, name: str) -> str:
     return f"{page}/{name.casefold()}" if last == own.on.casefold() else ""
 
 
-def _is(name: str, thread: _Thread) -> bool:
-    """Whether `name` is a way to write the ticket of `thread`: its reference, its link, or its number alone."""
-    name = name.strip()
-    if "://" in name:
-        return plain_link(name) == thread.address
-    number = re.fullmatch(r"#?(\d+)", name)
-    return name.casefold() == thread.on.casefold() or bool(number and thread.address.endswith(f"/{number[1]}"))
+def _is(name: str, own: _Thread, thread: _Thread) -> bool:
+    """Whether `name`, as a record of `own` writes it, is the ticket of `thread`."""
+    address = _beside(own, name)
+    return name.casefold() == thread.on.casefold() or bool(address and address == thread.address)
 
 
 def _on_a_host_of_ours(url: str, own: _Thread) -> bool:
@@ -228,25 +236,34 @@ def _host(url: str) -> str:
     return plain_link(url).partition("//")[2].partition("/")[0]
 
 
+def _names_a_pr(found: records.Found) -> bool:
+    match found.record.body if found.record and records.usable(found) else None:
+        case records.RunBody(pr=pr) | records.ContextBody(ship=records.ShipRun(pr=pr)):
+            return bool(pr)
+    return False
+
+
 async def _pull(own: _Thread, given: str) -> tuple[_Thread | None, str]:
     """The pull request to follow and what names it, or None and why there is none."""
     url, named_by = given.strip(), "`pr`"
     if not url:
-        runs = [body.pr for found in own.usable("run") if (body := _body(found, records.RunBody)).pr]
-        ships = [ship for found in own.usable("context") if (ship := _body(found, records.ContextBody).ship)]
-        ships = [ship for ship in ships if ship.pr]
-        if runs:
-            url, named_by = str(runs[-1]), "the run record"
-            if not _on_a_host_of_ours(url, own):
-                return None, f"{named_by} names {_cut(url, LONG)}, {OTHER_HOST}"
-        elif ships:
-            number, branch = cast(int, ships[-1].pr), ships[-1].branch
-            named_by = "a shared ship run"
-            url = (await to_thread.run_sync(branches.address, number, branch) if branch else None) or ""
-            if not url:
-                return None, f"{named_by} names PR {number}, and which one that is is not known: give its link as `pr`"
-        else:
+        newest = next((found for found in reversed(own.found) if _names_a_pr(found)), None)
+        if newest is None:
             return None, "no record that was read names one: when there is one, give its link as `pr`"
+        late = own.not_counted_after(newest, "run", "context")
+        also = f"; a later {_label(late[-1])} does not count and may name another PR: read its text" if late else ""
+        if newest.kind == "run":
+            url, named_by = str(_body(newest, records.RunBody).pr), "the run record"
+            if not _on_a_host_of_ours(url, own):
+                return None, f"{named_by} names {_cut(url, LONG)}, {OTHER_HOST}{also}"
+        else:
+            ship = cast(records.ShipRun, _body(newest, records.ContextBody).ship)
+            number, named_by = cast(int, ship.pr), "a shared ship run"
+            url = (await to_thread.run_sync(branches.address, number, ship.branch) if ship.branch else None) or ""
+            if not url:
+                why = "which one that is is not known: give its link as `pr`"
+                return None, f"{named_by} names PR {number}, and {why}{also}"
+        named_by += also
     url = re.split(r"[?#]", url, maxsplit=1)[0]
     return await _read("pr", url, pr_records.Store().read_comments, plain_link(url)), named_by
 
@@ -283,7 +300,7 @@ def _rulings(
                 ours = path.name.partition("-")[0] in shas
                 others += not ours
             else:
-                ours = _is(says.on, own) or _body(says, rulings.RulingsBody).reviewed_sha in shas
+                ours = _is(says.on, own, own) or _body(says, rulings.RulingsBody).reviewed_sha in shas
             if ours:
                 kept.append((datetime.fromtimestamp(path.stat().st_mtime, UTC), path, says))
     except (OSError, ValueError, config.ConfigError) as exc:
@@ -314,7 +331,10 @@ def _passed_over(thread: _Thread) -> str:
     # A record without an entry is the second post of one save.
     counts = Counter(records.heading(body) for body in bodies if records.parse(body) is None)
     plain = counts.pop("", 0)
-    named = [f"`{_cut(name, 60)}`" + (f" {count} times" if count > 1 else "") for name, count in counts.items()]
+    named = [
+        f"`{_cut(name, 60).replace('`', "'")}`" + (f" {count} times" if count > 1 else "")
+        for name, count in counts.items()
+    ]
     more = [f"{len(named) - HEADINGS} other headings"] if len(named) > HEADINGS else []
     return "; ".join([*named[:HEADINGS], *more, *([f"{plain} without a heading"] if plain else [])])
 
@@ -362,13 +382,13 @@ class _Trail:
             }
         return {name: value for name, value in entry.items() if value not in (None, "", [])}
 
-    def ruled(self, path: Path, says: records.Record | str) -> dict[str, Any]:
+    def ruled(self, at: datetime, path: Path, says: records.Record | str) -> dict[str, Any]:
         """As `entry`, for a file of rulings."""
         entry = {
             "record": f"rulings {_cut(path.name.partition('-')[0])}",
             "on": "this machine",
             "state": "checked",
-            "when": datetime.fromtimestamp(path.stat().st_mtime, UTC).isoformat(timespec="seconds"),
+            "when": at.isoformat(timespec="seconds"),
             "link": _cut(path, LONG),
         }
         if isinstance(says, str):
@@ -386,7 +406,8 @@ class _Trail:
         if isinstance(body, records.RunBody) and body.pr:
             return {"pr": _cut(body.pr, LONG), "pr_record": self._pr_record(found, body.pr)}
         if isinstance(body, records.PrBody):
-            said = text.strip().partition("\n")[2].partition("<details>")[0]
+            # The half for an agent opens with this caption. The half for a person can have a `<details>` of its own.
+            said = text.strip().partition("\n")[2].partition("<summary>Below this line")[0].rpartition("<details>")[0]
             return {"text": _cut(said, TEXT)}
         return {}
 
@@ -475,7 +496,9 @@ class _Trail:
         groups: list[dict[str, Any]] = []
         spec, record, why = self._built()
         if record:
-            groups.append({"spec": _label(spec) if spec else "not known", "checks": _results(spec, record)})
+            by = _cut(f"{_label(record)} by {record.author or 'an unknown author'}")
+            results = _results(spec, record)
+            groups.append({"spec": _label(spec) if spec else "not known", "from": by, "checks": results})
         if why:
             says.append(why)
         elif spec and _label(spec) != label:
@@ -518,15 +541,12 @@ class _Trail:
 
     def _bails(self) -> list[dict[str, str]]:
         """Each bail and the spec that names it as answered."""
-        specs = [found for found in self.own.found if found.kind == "spec"]
         said = {}
-        for at, bail in enumerate(self.own.found):
-            if bail.kind != "bail":
-                continue
+        for bail in (found for found in self.own.found if found.kind == "bail"):
             answers = [
                 one for one in self.own.usable("spec") if _body(one, records.SpecBody).resolves_bail == bail.name
             ]
-            unsure = [one for one in self.own.found[at:] if one in specs and not records.usable(one)]
+            unsure = self.own.not_counted_after(bail, "spec")
             if answers:
                 says = ", ".join(map(_label, answers))
             elif unsure:
@@ -541,15 +561,9 @@ class _Trail:
 
 
 def _at(ref: str, threads: list[_Thread]) -> _Link:
-    """What a source leads to. An older record names a comment by an id, which says nothing of where it stands."""
-    if "://" not in ref:
-        for thread in threads:
-            for comment in thread.comments:
-                if ref in (str(comment.get("id")), _number(str(comment.get("url") or ""))):
-                    return _Link(FOUND, thread, _record_of(comment, thread))
-        return _Link(ELSEWHERE)
+    """What a source leads to."""
     address = plain_link(ref)
-    thread = next((thread for thread in threads if thread.address == address), None)
+    thread = next((thread for thread in threads if address and thread.address == address), None)
     if thread is None:
         return _Link(ELSEWHERE)
     place = _place(ref)
@@ -564,7 +578,7 @@ def _at(ref: str, threads: list[_Thread]) -> _Link:
     # A pull request has comments of other sorts, which its thread does not have. Only a link of the sort that was
     # read can be missed.
     sorts = {_sort(str(comment.get("url") or "")) for one in threads for comment in one.comments}
-    return _Link(GAP if _sort(ref) in sorts else ELSEWHERE, thread)
+    return _Link(GAP if _sort(ref) in sorts else NO_SUCH_PLACE, thread)
 
 
 def _place(url: str) -> str:

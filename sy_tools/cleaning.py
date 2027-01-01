@@ -67,14 +67,22 @@ _KEY_BLOCK = re.compile(
     r"-----BEGIN [A-Z ]{0,40}PRIVATE KEY(?: BLOCK)?-----(?:.*?-----END [A-Z ]{0,60}-----|.*)", re.DOTALL
 )
 """A private key, up to its end or, where that is missing, up to the end of the text."""
+_NAME = r"(?!(?:[a-z]{1,20}\d{0,3}|\d{1,3})(?:[_-](?:[a-z]{1,20}\d{0,3}|\d{1,3})){1,20}(?![\w-]))"
+"""Not at small words with `_` between them: a test such as `npm_install_uses_the_lockfile` opens like a token.
+
+The bounds keep the search short where one such opening follows another.
+"""
 _TOKEN = re.compile(
     rf"(?:(?<![A-Za-z0-9])|{_NEW})(?:"
-    r"g(?:h[opsur]_\w{16,}|l(?:pat|rt|dt)-[\w-]{10,})"
-    r"|(?:hf|npm|whsec|shp(?:at|ca|pa|ss)|dop_v1|lin_api|[sr]k_(?:live|test)|[a-z]{2,8}_pat)_\w{16,}"
+    rf"g(?:h[opsur]_{_NAME}\w{{16,}}|l(?:pat|rt|dt)-[\w-]{{10,}})"
+    rf"|(?:hf|npm|shp(?:at|ca|pa|ss)|dop_v1|lin_api|[sr]k_(?:live|test))_{_NAME}\w{{16,}}"
+    rf"|[a-z]{{2,8}}_pat_{_NAME}[\w-]{{16,}}"
+    rf"|whsec_{_NAME}[\w+/]{{16,}}=*"
     r"|(?:xox[a-z]|xapp)-[\w-]{10,}|sk-(?=[\w-]{0,80}\d)[\w-]{20,}"
     r"|(?:AKIA|ASIA)[A-Z0-9]{16}|AIza[\w-]{30,}|AT[AC]TT[\w=-]{20,}|AGE-SECRET-KEY-\w{20,}"
     r"|\d{8,10}:AA[\w-]{30,}|pypi-Ag[\w-]{20,}|(?:SG|ya29)\.[\w.-]{20,}|eyJ[\w-]{10,}\.[\w-]{10,}(?:\.[\w-]*)?"
-    r"|(?:[Bb]earer|[Bb]asic)\s(?=\S{0,200}\d)[\w.~+/=-]{16,}|[Cc]ookie:\s?(?=[\w.-]{1,80}=)[^\n\"'`\\(]+)",
+    r"|(?P<sent>(?:[Bb]earer|[Bb]asic)\s(?=\S{0,200}\d)[\w.~+/=-]{16,}"
+    r"|[Cc]ookie:\s?(?=[\w.-]{1,80}=)[^\n\"'`\\(]+))",
     re.ASCII,
 )
 """What the usual vendors' tokens look like, and a cookie. A name beside the value finds the others."""
@@ -110,7 +118,11 @@ client reads as a host and its port is no login; but a login can look like one, 
 """
 _USER = re.compile(rf"(\bhttps?:{_SLASHES})(?:(?:[\w~%!$&+=:-]|\.(?!\.)){{1,500}}@)+", re.IGNORECASE)
 """A user alone, which can be a token. In another scheme it stays, as in `ssh://git@host`."""
-_STANDS_IN = re.compile(r"\$[A-Z][A-Z0-9_]+|\$?\{+\w+\}+|\*+|x+")
+_SAID = r"(?:pass(?:word|wd)?|pwd?|secret|token)"
+"""The word for a password where a manual shows no real one."""
+_STANDS_IN = re.compile(
+    rf"\$(?:[A-Z][A-Z0-9_]+|[a-z]+(?:_[a-z]+)+|{_SAID}|\(.*)|\$?\{{+\w+\}}+|<[\w -]+>|%(?:\(\w+\))?s|\.{{3}}|\*+|x+"
+)
 """What a text puts where a password would stand."""
 
 _NAMED = re.compile(
@@ -406,20 +418,77 @@ def clean(text: str, places: Places) -> tuple[str, int]:
     return re.sub(_ADDRESS, lambda match: next(back), text), changed
 
 
+_LIKE_TOKEN = re.compile(r"\s*(?=\S*[A-Za-z])(?=\S*\d)[^\s,]{16,}")
+_SMALL = r"(?:[A-Z]?[a-z]+\d{0,3}|[A-Z]+|\d{1,3})"
+_LIKE_WORDS = re.compile(rf"{_SMALL}(?:[/._-]+{_SMALL})+")
+"""A path or a test's name, and no token: each of its parts is one plain word, with a short number at most."""
+_BARE = re.compile(r"(?=\D*\d)[A-Za-z0-9]{20,}:?@")
+"""A token that stands as the user of an address."""
+_OF_A_COOKIE = re.compile(
+    r"\s*(?:samesite|path|domain|expires|max-age|httponly|secure|partitioned)\s*(?:=.*)?", re.IGNORECASE | re.DOTALL
+)
+"""What a cookie says of itself and no value of it."""
+
+
 def without_known_credentials(text: str) -> str:
-    """`text` with a marker for each credential that its own form gives away: a vendor's token, a key, a login."""
+    """`text` with a marker for each credential that its own form gives away, whatever stands beside it.
 
-    def login(match: re.Match[str]) -> str:
-        # A user alone, as in `ssh://git@host`, gives nobody access, nor does the name of a variable.
-        password = match[0].removeprefix(match[1]).partition(":")[2].removesuffix("@")
-        return CREDENTIAL if password and not _STANDS_IN.fullmatch(password) else match[0]
+    So a vendor's token, a key, a login, an address that lets anybody post, and what a request sends. What has such a
+    form and can be meant otherwise stays: `without_named_values` takes that.
+    """
 
-    return _LOGIN.sub(login, _TOKEN.sub(CREDENTIAL, _KEY_BLOCK.sub(CREDENTIAL, text)))
+    def token(match: re.Match[str]) -> str:
+        return CREDENTIAL if match["sent"] is None or _sent(match["sent"]) == "known" else match[0]
+
+    text = _TOKEN.sub(token, _KEY_BLOCK.sub(CREDENTIAL, text))
+    text = _LOGIN.sub(lambda match: CREDENTIAL if _login(match) == "known" else match[0], text)
+    # A user alone, as in `ssh://git@host`, gives nobody access unless it is a token itself.
+    text = _USER.sub(lambda match: CREDENTIAL if _BARE.fullmatch(match[0], match.end(1)) else match[0], text)
+    return _PART.sub(lambda match: _part(match, "known"), text)
 
 
 def without_named_values(text: str) -> str:
     """`text` with a marker for each value that stands beside a credential's name, which can mean something else."""
+    text = _TOKEN.sub(lambda at: CREDENTIAL if at["sent"] and _sent(at["sent"]) == "maybe" else at[0], text)
+    text = _LOGIN.sub(lambda match: CREDENTIAL if _login(match) == "maybe" else match[0], text)
+    text = _PART.sub(lambda match: _part(match, "maybe"), text)
     return _without_values(text, [_WEB, _LOCAL_BACK, _LOCAL])[0]
+
+
+def _sent(text: str) -> str:
+    """Whether what a request sends is a credential, by its form: `known`, `maybe`, or nothing."""
+    if (scheme := re.match(r"(?:bearer|basic)\s", text, re.IGNORECASE)) is not None:
+        return "maybe" if _LIKE_WORDS.fullmatch(text[scheme.end() :].strip("./~=-")) else "known"
+    values = [part for part in text.partition(":")[2].split(";") if not _OF_A_COOKIE.fullmatch(part)]
+    if any(_LIKE_TOKEN.match(value.partition("=")[2]) for value in values):
+        return "known"
+    return "maybe" if any("=" in value for value in values) else ""
+
+
+def _login(match: re.Match[str]) -> str:
+    """As `_sent`, of a match of `_LOGIN`."""
+    password = match[0].removeprefix(match[1]).partition(":")[2].removesuffix("@")
+    if _STANDS_IN.fullmatch(password):
+        return ""
+    if re.fullmatch(_SAID, password, re.IGNORECASE):  # `https://user:password@host`, as a manual has it
+        return "maybe"
+    if not re.match(_PORT, f":{password}"):
+        return "known"
+    # A host and its port more often than a password, as in `postgres://db:5432/app?x=a@b`; but it can hold an address.
+    inner = _LOGIN.search(f"{password}@")
+    return (inner and _login(inner)) or "maybe"
+
+
+def _part(match: re.Match[str], which: str) -> str:
+    """`match` of `_PART` with a marker for its secret part, where that is one of `which`."""
+    before = match[1] or match[3]
+    value = match[0][len(before) :]
+    shown = value.rstrip("`.,;:!?)]")
+    if _STANDS_IN.fullmatch(shown) or re.search(r"u[ =]?[\"']?\+", before):  # `date -u +%H:%M`
+        return match[0]
+    # `docker run -u app:staff` names a group, and a number can be one too.
+    found = "maybe" if match[1] and re.fullmatch(r"[a-z_-]+|\d{1,5}", shown) else "known"
+    return f"{before}{CREDENTIAL}{value[len(shown) :]}" if found == which else match[0]
 
 
 def _cut(opening: re.Pattern[str], rest: re.Pattern[str], text: str, kinds: list[str] | None) -> tuple[str, int]:

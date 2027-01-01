@@ -859,17 +859,23 @@ def _ledger_warnings(
     if missed:
         older = f" and {len(missed) - 5} before them" if len(missed) > 5 else ""
         told.append(
-            f"The entry that this one builds on was made without {names(missed[-5:])}{older}. This one has the "
-            "decisions from there. Compare the other fields, and give what is missing in a next entry."
+            f"Nothing shows that the entry this one builds on had {names(missed[-5:])}{older}. This one has the "
+            "decisions from there. Compare the other fields, and give what should still stand in a next entry."
+        )
+    if base.unread:
+        told.append(
+            f"The data of {names(base.unread)} cannot be read, so nothing was taken from there: read its text, "
+            "and ask the person what should stand."
         )
     if base.cut:
         told.append(f"A decision stands with a value redacted in {names(base.cut)}, so this entry has it that way too.")
     if lacking:
         told.append(
-            f"This entry lacks decisions that stand in {names(lacking)}. They may have been taken out on purpose, so "
-            "they were not added: ask the person, and give again those that should stand. Compare the other fields too."
+            f"This entry lacks decisions that stand in {names(lacking)}. They may have been taken out or redacted on "
+            "purpose, so they were not added: ask the person, and give again those that should stand. Compare the "
+            "other fields too."
         )
-    return told, [*missed, *base.cut, *lacking]
+    return told, [*missed, *base.unread, *base.cut, *lacking]
 
 
 def _ledger_record(base: report_ledgers.Base) -> dict[str, Any]:

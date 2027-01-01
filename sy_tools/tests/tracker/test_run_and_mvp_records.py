@@ -321,12 +321,13 @@ async def test_an_entry_from_an_old_read_is_saved_and_names_the_one_it_did_not_s
     stale = await save(issue, of("mvp-ledger", follows=first))
 
     says = (
-        "added {} after the entry you read: carry its rules, decisions, deploys, hold, bugs, harvest and "
-        "`read_on_resume` over in a next entry and name it there in `also_seen`."
+        "added {} after the entry you read: compare its rules, decisions, deploys, hold, bugs, harvest and "
+        "`read_on_resume` with yours, and give what should still stand in a next entry, and name it there in "
+        "`also_seen`."
     )
     assert (stale["state"], stale["warnings"]) == ("checked", [f"Second Person {says.format(second)}"]), stale
     third = (await ids(held, issue))[-1]
-    between = f"comment {second} by Second Person stands before it, and it was not built on that: read both"
+    between = f"comment {second} by Second Person stands before it, and nothing shows that it had that: read both"
     assert await listed(issue) == [f"mvp-ledger: checked, comment {third} by First Person. {between}"]
 
     blind = await save(issue, of("mvp-ledger"), "No read at all.")
@@ -335,7 +336,7 @@ async def test_an_entry_from_an_old_read_is_saved_and_names_the_one_it_did_not_s
 
     last = (await ids(held, issue))[-1]
     overlooked = await save(issue, of("mvp-ledger", follows=last), "On the newest one.")
-    assert f"added {third} and the entry you built on was made without" in str(overlooked["warnings"]), overlooked
+    assert f"added {third} and nothing shows that the entry you built on had" in str(overlooked["warnings"]), overlooked
     assert "stands before" in str(await listed(issue)), "an entry that only stands above them ends no warning"
 
     last = (await ids(held, issue))[-1]
@@ -361,7 +362,9 @@ async def test_after_a_clash_no_entry_goes_on_in_silence_until_one_has_what_the_
     for n in range(3):
         last = (await ids(held, issue))[-1]
         saved = await save(issue, of("mvp-ledger", follows=last, decisions=[ben]), f"Overlooked, {n}.")
-        assert f"added {hers} and the entry" in str(saved["warnings"]) and his not in str(saved["warnings"]), saved
+        assert f"added {hers} and nothing shows that the entry" in str(saved["warnings"]) and his not in str(
+            saved["warnings"]
+        ), saved
         assert f"comment {hers} by" in str(await listed(issue))
 
     last = (await ids(held, issue))[-1]
@@ -385,6 +388,56 @@ async def test_the_entry_it_follows_can_be_named_as_the_save_of_it_named_it(held
         assert stored.record.model_dump()["body"]["follows"] == (await ids(held, issue))[0]
 
 
+HOLD = {"target": "test site", "since": "2026-01-02", "side_effect": "users see the new page"}
+
+
+@both_flavours
+@pytest.mark.parametrize("lost", ["deleted", "cut out", "typed wrongly", "a real fork"])
+async def test_a_hold_that_was_released_is_not_asked_for_again_when_the_way_back_is_lost(held, lost):
+    """1 holds the site and 2 releases it. Whatever breaks the way from the newest to 1, nobody is told to reopen it."""
+    issue = await new_ticket(held)
+    await save(issue, of("mvp-ledger", hold=HOLD, change="hold"), "Held.")
+    (first,) = await ids(held, issue)
+    follows = "nonsense" if lost == "typed wrongly" else first
+    await save(issue, of("mvp-ledger", follows=follows, hold=None, change="hold"), "Released.")
+    released = (await ids(held, issue))[-1]
+    if lost == "a real fork":
+        await save(issue, of("mvp-ledger", follows=first, hold=HOLD), "Beside it, from the older one.")
+        released = (await ids(held, issue))[-1]
+    await save(issue, of("mvp-ledger", follows=released, hold=None), "Next.")
+    *_, last = await ids(held, issue)
+    with held._state() as state:
+        _, record = held._find(state, issue)
+        for one in [one for one in record["comments"] if held._read_id(one) == released]:
+            if lost == "deleted":
+                record["comments"].remove(one)
+    if lost == "cut out":
+        body = next(one["body"] for one in (await held.read_comments(issue))["comments"] if one["id"] == released)
+        held.edit_comment(issue, released, body.split("```json")[0].rstrip() + "\n\n</details>\n")
+
+    told = (await save(issue, of("mvp-ledger", follows=last, hold=None), "After."))["warnings"]
+
+    assert len(told) == 1, told
+    assert "nothing shows that the entry you built on had it: compare its rules" in told[0], told
+    assert "give what should still stand in a next entry" in told[0] and "carry" not in told[0], told
+    (read,) = await listed(issue)
+    assert "nothing shows that it had that" in read and "was not built" not in read, read
+
+
+@both_flavours
+async def test_a_base_that_is_more_than_one_reference_is_refused_and_an_id_from_nowhere_is_named(held):
+    issue = await new_ticket(held)
+    saved = await save(issue, of("mvp-ledger"))
+    for more in (f"{saved['comment_id']}, not 11", f"nothing from {saved['comment_id']}", f"10 and {saved['url']}"):
+        with pytest.raises(server.ToolError, match="one comment, by its id or link and no other word"):
+            await save(issue, of("mvp-ledger", follows=more), "Next.")
+    assert len(await ids(held, issue)) == 1, "nothing was posted"
+    (warning,) = (
+        await save(issue, of("mvp-ledger", follows=saved["comment_id"], also_seen=["77777"]), "With one from nowhere.")
+    )["warnings"]
+    assert warning == "`also_seen` names `77777`, and no entry of this ledger on the ticket has that id."
+
+
 @both_flavours
 async def test_of_many_entries_that_were_left_out_the_last_five_are_named_and_the_rest_counted(held):
     issue = await new_ticket(held)
@@ -393,7 +446,7 @@ async def test_of_many_entries_that_were_left_out_the_last_five_are_named_and_th
     listed_ids = await ids(held, issue)
     (warning,) = saved["warnings"]
     assert [one in warning for one in listed_ids[:7]] == [False] * 2 + [True] * 5
-    assert ", with 2 more before them, after the entry you read: carry their rules" in warning, warning
+    assert ", with 2 more before them, after the entry you read: compare their rules" in warning, warning
 
 
 @both_flavours
@@ -401,7 +454,10 @@ async def test_an_entry_that_follows_nothing_on_the_ticket_is_told_so_and_not_th
     issue = await new_ticket(held)
     await save(issue, of("mvp-ledger"))
     (warning,) = (await save(issue, of("mvp-ledger", follows="99999"), "Next."))["warnings"]
-    assert warning.startswith("`99999`, which it was built on, does not stand before it") and "carry" not in warning
+    assert (
+        warning.startswith("`99999`, which it was built on, does not stand before it") and "compare its" not in warning
+    )
+    assert "give what should still stand in a next entry" in warning
 
 
 @both_flavours

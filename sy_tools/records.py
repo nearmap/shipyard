@@ -193,6 +193,15 @@ def _name_like(value: str) -> bool:
 Line = Annotated[
     Text, _Shape(re.compile(r"[^\x00-\x08\x0a-\x1f\x7f-\x9f\u2028\u2029]+").fullmatch, "one line of text", "text")
 ]
+Ref = Annotated[
+    Text,
+    _Shape(
+        re.compile(r"(?:comment )?#?[^\s`#\x00-\x1f\x7f-\x9f][^\s`\x00-\x1f\x7f-\x9f]*").fullmatch,
+        "one comment, by its id or link and no other word",
+        "id",
+    ),
+]
+"""One comment of the ticket, as a person or a read names it."""
 Token = Annotated[
     Text, _Shape(re.compile(r"[^\s`\x00-\x1f\x7f-\x9f]+").fullmatch, "one word without a back-tick", "word")
 ]
@@ -827,15 +836,17 @@ IN_DATA = "in the data below"
 class MvpLedgerBody(Strict):
     """The whole state of an MVP at one entry. The lists stand in this data alone, and not in the text."""
 
-    follows: Line | None = Field(description="The id of the entry you build on")
-    also_seen: list[Line] = Field(
+    follows: Ref | None = Field(description="The id of the entry you build on")
+    also_seen: list[Ref] = Field(
         default=[],
         description="The id of each other entry you carried over or left out on purpose, else reads go on naming it",
     )
     change: Literal["rule", "decision", "deploy", "hold", "bug", "harvest"]
     rules: list[Line] = Field(description="Every live rule, verbatim, the brief's included")
     decisions: list[OwnerDecision] = Field(description="Every one so far")
-    deploys: list[Deploy] = Field(description="Every one so far")
+    deploys: list[Deploy] = Field(
+        description="Every one so far; `version_check`: what it answered; `smoke`: pass or fail, with numbers"
+    )
     hold: Hold | None
     bugs: list[Bug]
     harvest: Sha | None = Field(description="The reference SHA")
@@ -1801,7 +1812,7 @@ def not_there(follows: str | None) -> str:
     """What to say when the entry that a ledger's entry was built on does not stand before it."""
     return (
         f"`{shown(follows or '')}`, which it was built on, does not stand before it on the ticket. Compare it with the "
-        "last entry that does, and give what it lacks in a next entry"
+        "last entry that does, and give what should still stand in a next entry"
     )
 
 
@@ -1828,7 +1839,7 @@ def current(comments: Iterable[Comment], on: str, *, cut: bool = False) -> list[
             read = replace(read, warning=not_there(follows_of(read)))
         for entry in (missed or [])[-1:]:
             other = who(_text(entry, "id"), _text(entry, "author"))
-            read = replace(read, warning=f"{other} stands before it, and it was not built on that: read both")
+            read = replace(read, warning=f"{other} stands before it, and nothing shows that it had that: read both")
         found.append(read)
     return found
 

@@ -108,6 +108,8 @@ class Base(NamedTuple):
     """Each decision that the newest entry lacks and may have lost on purpose, with the last entry that has it."""
     cut: Sequence[Comment] = ()
     """The entries that have a decision of the newest one with a value redacted: `stored` has it so too."""
+    unread: Sequence[Comment] = ()
+    """The entries that the newest one was built without and whose own data cannot be read."""
     also_seen: Sequence[str] = ()
     """The ids for `also_seen` in the record of the next entry."""
     last_whole: Comment | None = None
@@ -125,7 +127,8 @@ def base(comments: Iterable[Comment], clean: Callable[[str], str], before: str |
     - an entry that led to the newest one was compared with it then, and is not asked again;
     - it stands there with a value redacted: nothing. The other way about, the redacted one takes its place;
     - it was surely never seen, as decisions only append and nobody took it out: it is taken over;
-    - else it is only named, once, for the person to settle.
+    - else it is only named, once, for the person to settle: also where it only may be the redacted one, or where an
+      entry on the way is gone.
     """
     entries, place = records.entries(comments, KIND)
     entries = entries[: place.get(before)] if before else entries
@@ -143,6 +146,9 @@ def base(comments: Iterable[Comment], clean: Callable[[str], str], before: str |
         for decision in read[at].decisions.each:
             if known.has(decision):
                 continue
+            if known.may_have(decision):
+                doubtful[at].append(decision)
+                continue
             plain = known.plain_form_of(decision)
             if stored and plain is not None and known.each[plain] not in read[at].decisions.each:
                 stored.decisions[plain] = decision
@@ -156,11 +162,14 @@ def base(comments: Iterable[Comment], clean: Callable[[str], str], before: str |
 
     if stored:
         redacted = dict.fromkeys(decision for one in read for decision in one.decisions.marked)
+        for one in [one for one in taken if any(_may_be(cut, one) for cut in redacted)]:
+            doubtful[max(at for at in thread.open if one in read[at].decisions.each)].append(one)
+            del taken[one]
         safe = (next((cut for cut in redacted if _redacted(cut, one)), one) for one in taken)
         stored.decisions += dict.fromkeys(safe)
     # With a record, the newest entry says what it did not see. Without one, only a decision that it lacks shows that.
     says = stored is not None and thread.top == last
-    missed = [at for at in thread.open if says and at > thread.lost]
+    missed = [at for at in thread.open if says and at > thread.lost and not read[at].damaged]
     missed += [
         at for at in (thread.open if says else range(last)) if not taken.keys().isdisjoint(read[at].decisions.each)
     ]
@@ -173,6 +182,7 @@ def base(comments: Iterable[Comment], clean: Callable[[str], str], before: str |
         [entries[at] for at in sorted(set(missed))],
         [(entries[at], decision) for decision, at in sorted(unsettled.items(), key=lambda one: one[1])],
         [entries[at] for at in sorted(set(cut))],
+        [entries[at] for at in thread.open if read[at].damaged],
         [str(entries[at]["id"]) for at in thread.open],
         next((entry for entry, one in zip(reversed(entries), reversed(read), strict=True) if one.state), None),
     )
@@ -189,9 +199,15 @@ class _Decisions:
         """Whether `decision` is among them, as it is or with a value taken out."""
         return decision in self._all or any(_redacted(one, decision) for one in self.marked)
 
+    def may_have(self, decision: Decision) -> bool:
+        """Whether `decision` and one of them may be the same but for a value taken out, and nothing shows that."""
+        return any(_may_be(one, decision) for one in self.marked) or (
+            _marked(decision) and any(_may_be(decision, one) for one in self.each)
+        )
+
     def knows(self, decision: Decision) -> bool:
-        """As `has`, also where `decision` is the one with a value taken out."""
-        return self.has(decision) or self.plain_form_of(decision) is not None
+        """As `has`, also where `decision` is the one with a value taken out, and where nothing shows that it is."""
+        return self.has(decision) or self.plain_form_of(decision) is not None or self.may_have(decision)
 
     def plain_form_of(self, decision: Decision) -> int | None:
         """The place of the one that `decision` is with a value taken out."""
@@ -211,13 +227,17 @@ class _Read:
         found = records.parse(body)
         # Also of an edited entry: a person who takes a decision out leaves its record as it was.
         self.record = found.record if found else None
+        self.damaged = self.state is None and (self.record is not None or SCHEMA_ID in body)
+        """Whether it held a state that nothing reads now. A text without one never did."""
         data = cast(records.ReportBody, self.record.body) if self.record else None
         self.below = place.get(data.follows) if data and data.follows else None
         named = [place.get(one) for one in (data.follows, *data.also_seen) if one] if data else []
         self.built_on = [at for at in named if at is not None]
         self.lost = bool(data and data.follows) and self.below is None
         """Whether the entry that it follows is not on the ticket."""
-        self.unsure = data is None or len(self.built_on) < len(named)
+        self.gone = len(self.built_on) < len(named)
+        """Whether any entry that it names is not on the ticket: nothing shows what that one led to."""
+        self.unsure = data is None or self.gone
         """Whether it can have a decision from an entry that nothing here names."""
 
 
@@ -230,6 +250,8 @@ class _Thread:
         """The newest entry that says what it was built on. One of the last release stands on that, or beside it."""
         self.lost = -1
         """The last entry whose own way back is lost: nobody can tell what it saw of those before it."""
+        self.unsure = -1
+        """The last entry on the way that names one which is gone: that one may have led to any before it."""
         self.settled = self._settled()
         """Each entry that led to the one at `top`. What it decided was compared then."""
         self.open = [at for at in range(self.last) if at not in self.settled]
@@ -255,6 +277,8 @@ class _Thread:
                 at, whole = next((below for below in range(at - 1, -1, -1) if self.read[below].record), None), False
                 continue
             found.update(one.built_on)
+            if one.gone:
+                self.unsure = max(self.unsure, at)
             if one.lost:
                 self.lost = at
                 break
@@ -268,7 +292,7 @@ class _Thread:
                 self.top is not None and self.read[self.top].decisions.knows(decision)
             )
             self._lost_on_purpose[decision] = dropped or self._may_be_taken_out(decision)
-        if at < self.lost or self._lost_on_purpose[decision]:
+        if at < self.unsure or self._lost_on_purpose[decision]:
             return False
         return self.top == self.last or all(one.edited is False and one.state for one in self.read[at:])
 
@@ -314,14 +338,35 @@ def _marked(decision: Decision) -> bool:
 @lru_cache(maxsize=2048)
 def _whole_of(cut: str) -> re.Pattern[str]:
     """What fits each text that `cut` can be, with a value in the place of each marker."""
-    return re.compile(".+".join(map(re.escape, _MARKER.split(cut))), re.DOTALL)
+    return re.compile("(.+)".join(map(re.escape, _MARKER.split(cut))), re.DOTALL)
+
+
+_PLAIN = re.compile(r".{1,5}|.*\s.*|[^\W\d_]+(?:[._-][^\W\d_]+)*", re.DOTALL)
+"""What stands in a marker's place and need not be a credential: words, or less than `secrets` ever takes out."""
+
+
+def _values(now: Decision, was: Decision) -> list[str] | None:
+    """What stands in `was` in the place of each marker of `now`, or None when `now` cannot come from `was`.
+
+    A text that is a marker and nothing else says too little.
+    """
+    # Asked for each pair of a long thread, and nearly none fits.
+    if (said := _whole_of(now.decision).fullmatch(was.decision)) is None or now == was or not _marked(now):
+        return None
+    why = _whole_of(now.why).fullmatch(was.why)
+    return [*said.groups(), *why.groups()] if why and re.search(r"\w", _MARKER.sub("", now.decision)) else None
 
 
 def _redacted(now: Decision, was: Decision) -> bool:
-    """Whether `now` is `was` with a value taken out. A text that is a marker and nothing else says too little."""
-    if now == was or not _marked(now) or not re.search(r"\w", _MARKER.sub("", now.decision)):
-        return False
-    return all(_whole_of(cut).fullmatch(whole) for cut, whole in ((now.decision, was.decision), (now.why, was.why)))
+    """Whether `now` is `was` with a value taken out."""
+    values = _values(now, was)
+    return values is not None and not any(map(_PLAIN.fullmatch, values))
+
+
+def _may_be(now: Decision, was: Decision) -> bool:
+    """Whether `now` can be `was` with a value taken out, or another decision: "use (a marker)", "use only site 4"."""
+    values = _values(now, was)
+    return values is not None and any(map(_PLAIN.fullmatch, values))
 
 
 def lacking(decided: Base, entry: ReportLedgerV1) -> list[Comment]:

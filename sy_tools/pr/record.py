@@ -130,7 +130,10 @@ def faults(request: record_save.Request) -> list[str]:
                 "or in words"
             )
         if at := _marked(name, text, cleaning.CREDENTIAL, cleaning.without_known_credentials):
-            said.append(f"{at[0]}: holds a credential, `{at[1]}`: say it in words, and tell the person where it stood")
+            said.append(
+                f"{at[0]}: holds what looks like a credential, `{at[1]}`: say it in words, and if it is a real one, "
+                "tell the person where it stood"
+            )
         if comment.ANY_MARKER.search(text):
             said.append(f"{name}: holds a shipyard:agent marker, which only the tool writes")
     return said
@@ -142,8 +145,8 @@ def warnings(request: record_save.Request, clean: Callable[[str], str]) -> list[
         _marked(name, clean(text), cleaning.CREDENTIAL, cleaning.without_named_values) for name, text in _texts(request)
     )
     return [
-        f"{at[0]}: `{at[1]}` may stand for a credential, by the name beside it. If it is one, tell the person: it has "
-        "to be replaced, and taken out here."
+        f"{at[0]}: `{at[1]}` may stand for a credential. If it is one, tell the person: it has to be replaced, "
+        "and taken out here."
         for at in found
         if at
     ]
@@ -157,8 +160,8 @@ def _marked(name: str, text: str, marker: str, without: Callable[[str], str]) ->
     for number, line in enumerate(text.splitlines(), 1):
         cut = without(line)
         if cut.count(marker) > line.count(marker):
-            before, _, after = cut.partition(marker)
-            words = " ".join([*before.split()[-1:], marker, *after.split()[:1]]).replace("`", "").strip()
+            before, _, after = cut.replace("`", " ").partition(marker)
+            words = " ".join([*before.split()[-1:], marker, *after.split()[:1]])
             return f"{name}, line {number}" if "\n" in text else name, records.shown(words)
     return name, marker
 

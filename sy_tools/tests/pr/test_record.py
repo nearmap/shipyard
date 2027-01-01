@@ -437,6 +437,44 @@ CREDENTIALS = [
     "gave ghp_" + "a1B2" * 9 + " back",
     "sent Bearer " + "a1B2" * 9 + " along",
     "-----BEGIN PRIVATE KEY-----\nMIIx\n-----END PRIVATE KEY-----",
+    "posts to https://hooks.slack.com/services/T0/B0/" + "a1B2" * 6 + " now",
+    "posts to https://discord.com/api/webhooks/12345/" + "a1B2" * 6 + " now",
+    "ran `curl -u ana:n0rthpass1 https://api.example.test`",
+    "clone https://" + "a1B2" * 10 + "@git.example.test/a.git",
+    "clone https://" + "a1B2" * 10 + ":@git.example.test/a.git",
+    "clone https:\\/\\/ana:n0rth@git.example.test\\/a.git",
+    "clone https:\\/\\/" + "a1B2" * 10 + "@git.example.test\\/a.git",
+    "url=`amqp://ana:n0rth@5/x@mq.example.test/a`",
+    "opens `http://api:8080/cb?next=https://ana:n0rth@git.example.test/a`",
+    "gave dckr_pat_a_B2-" + "a1B2" * 6 + " back",
+    "sent `Cookie: id=" + "a1B2" * 6 + "; Path=/` along",
+    "sent `Cookie: secure-id=" + "a1B2" * 6 + "` along",
+    "sent `Basic " + "a1B2" * 6 + "==` along",
+]
+NAMES_AND_STAND_INS = [
+    "`tests/test_npm.py::test_npm_install_uses_the_lockfile` passed",
+    "`test_pat_is_refused_when_it_has_expired` and `hf_hub_download_retries` passed",
+    "`test_ghp_token_is_refused_in_a_record` passed",
+    "`npm_config_legacy_peer_deps=true` is gone, `sk_test_mode_is_off_in_production` too",
+    "the response sets `Set-Cookie: SameSite=Lax; Path=/`",
+    "`curl -u ana:$PASS`, `curl -u ana:<password>` and `docker run -u 1000:1000` are documented",
+    "`curl -u ana:$(pass show api)` is documented, and `date -u +%Y-%m-%dT%H:%M:%SZ` printed the time",
+    '`docker run --rm --user "$(id -u):$(id -g)" app` passed',
+    "`postgres://app:$password@db` and `postgres://app:...@db` are read, `postgres://app:%(password)s@db` is filled",
+    "`postgres://app:%s@db` is filled, and `redis://:$redis_password@cache` is read",
+    "`ssh://git@git.example.test/a/b.git` works",
+    "`https:\\/\\/ana:$PASS@git.example.test\\/a.git` and `https://ana@git.example.test/a.git` are documented",
+]
+MEANT = [
+    "reads `postgres://db:5432/app?x=a@b`",
+    "opens `http:\\/\\/api:8080\\/@scope\\/pkg`",
+    "Basic tests/unit/test_login2.py passes",
+    "Bearer test_auth2_is_refused_here passes",
+    "sends `Cookie: theme=dark`",
+    "Cookie: theme=dark in tests/unit/test_login2.py is read",
+    "`https://user:password@example.test` stands in the manual",
+    "`docker run -u app:1000` starts",
+    "`docker run -u app:staff` starts",
 ]
 
 
@@ -444,8 +482,28 @@ CREDENTIALS = [
 @pytest.mark.parametrize("text", CREDENTIALS)
 async def test_a_credential_that_its_form_gives_away_is_refused_and_not_shown(host, field, text):
     (fault,) = pr_record.faults(given(field, text))
-    assert "holds a credential, `" in fault and "(credential)" in fault and "say it in words" in fault, fault
+    assert (
+        "holds what looks like a credential, `" in fault and "(credential)" in fault and "say it in words" in fault
+    ), fault
     assert "n0rth" not in fault and "a1B2" not in fault and "MIIx" not in fault, fault
+
+
+@pytest.mark.parametrize("text", NAMES_AND_STAND_INS)
+def test_a_tests_name_and_what_stands_in_for_a_credential_pass(host, text):
+    assert pr_record.faults(given("evidence", text)) == [] == pr_record.warnings(given("evidence", text), str)
+
+
+@pytest.mark.parametrize("text", MEANT)
+def test_what_may_be_a_credential_or_may_be_meant_so_is_only_named(host, text):
+    assert pr_record.faults(given("evidence", text)) == []
+    (warning,) = pr_record.warnings(given("evidence", text), str)
+    assert "may stand for a credential" in warning, warning
+
+
+@pytest.mark.parametrize("found", ["/home/ana/out.txt", "ghp_" + "a1B2" * 9])
+def test_a_refusal_shows_the_words_around_what_stands_in_backticks(host, found):
+    (fault,) = pr_record.faults(given("human", f"The log `{found}` is new."))
+    assert re.search(r"`log \((?:local path|credential)\) is`", fault), fault
 
 
 async def test_a_value_beside_a_credentials_name_is_saved_and_named(host):

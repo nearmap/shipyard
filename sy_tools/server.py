@@ -1730,7 +1730,8 @@ def review_bundle(
         standards = review_bundle_module.standards_scope(
             root, base_sha, head_sha, standards_reviewed_sha.strip(), standards_sources or []
         )
-        out = review_bundle_module.build(root, base_sha, head_sha, description, state)
+        own = run_states.where(state) if state else None
+        out = review_bundle_module.build(root, base_sha, head_sha, description, own)
     except (AssertionError, ValueError, subprocess.CalledProcessError, config.ConfigError) as exc:
         raise ToolError(f"review_bundle refused: {exc}") from None
     loaded = json.loads((out / "metadata.json").read_text(encoding="utf-8"))
@@ -2256,15 +2257,16 @@ def _state_path(tool: str, path: str, task: str) -> Path:
     state = Path(path) if path.strip() else config.scratch_dir(task) / "ship-state.yaml"
     if not state.is_absolute():
         raise ToolError(f"{str(state)!r} is not absolute; a relative path resolves against an unpredictable cwd")
-    aside = [] if state.is_file() else sorted(kept.name for kept in state.parent.glob(f"of-*-{state.name}"))
-    if aside:
-        with locked(state):
-            _settled(state)  # its own can be among those
     if not state.is_file():
-        raise ToolError(
-            f"no ship state file at {str(state)!r}; the ship START phase seeds it and this tool never creates one"
-            + (f". Set aside there, and not known to be this repository's: {', '.join(aside)}" if aside else "")
-        )
+        aside = sorted(kept.name for kept in state.parent.glob(f"of-*-{state.name}"))
+        if aside:
+            with locked(state):
+                _settled(state)  # its own can be among those
+        if not state.is_file():
+            raise ToolError(
+                f"no ship state file at {str(state)!r}; the ship START phase seeds it and this tool never creates one"
+                + (f". Set aside there, and not known to be this repository's: {', '.join(aside)}" if aside else "")
+            )
     return state
 
 

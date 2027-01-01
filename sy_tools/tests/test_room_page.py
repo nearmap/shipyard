@@ -1056,6 +1056,8 @@ def test_the_panel_of_a_fact_to_find_shows_what_it_waits_for(status: str, shown:
 def test_a_fact_to_pick_up_says_what_it_waits_for() -> None:
     facts = {f"F{n}": {"kind": "fact", "title": f"Price {n}", "status": "to find"} for n in (1, 2)}
     facts["F2"]["waits_for"] = "a letter from the shop"
-    shown = words(run(store(facts, {}))[0]["view"].partition("Facts to find")[2])
+    view = words(run(store(facts, {}))[0]["view"])
+    assert "No yes is missing. Some facts to find wait, below." in view and "Nothing waits on anybody" not in view
+    shown = view.partition("Facts to find")[2]
     assert "waits for: a letter from the shop" in shown.partition("Price 2")[2]
     assert shown.count("waits for") == 1

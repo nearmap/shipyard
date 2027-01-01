@@ -302,7 +302,7 @@ function start() {
       <p><button class="link" data-tab="road">See how the epics connect</button></p>` : html`<p>No epics yet.</p>`}</section>
     <div class="two">
       <section><h3>Happening now</h3>${now.length ? html`<div class="cards">${now.map(e => card(e, ownerAndNext(e)))}</div>` : html`<p>No epic is under way.</p>`}
-        <h3 id="waits" tabindex="-1">What waits on whom</h3>${held.length ? held : html`<p>Nothing waits on anybody.</p>`}
+        <h3 id="waits" tabindex="-1">What waits on whom</h3>${held.length ? held : html`<p>${all('fact', f => state(f) === 'to find' && f.waits_for).length ? 'No yes is missing. Some facts to find wait, below.' : 'Nothing waits on anybody.'}</p>`}
         <h3 id="pickup" tabindex="-1">What can I pick up?</h3>${pickUp()}</section>
       <section>${gaps.length > 0 && html`<h3>Gaps in the plan</h3>${bullets(gaps.map(withNames))}`}
         <h3>How this room works</h3>${bullets(RULES)}

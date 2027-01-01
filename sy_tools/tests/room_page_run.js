@@ -1,9 +1,9 @@
 /* Runs the room page's script with node alone, on a stand-in for the browser and for the database.
    Usage: node room_page_run.js <app.js>, with { store, cached, steps } as JSON on stdin.
-   A step: ['go', address], ['store', store, cached], ['focus', region, name, value, nth], ['wait', milliseconds],
-   ['type', text], which fills in the search box, or ['fail'].
-   It prints a list: what the page holds once it is open, then after each step. The window is as wide as a phone, where the
-   page draws lists; it does not run the graphs, the layout or the styles. */
+   A step: ['go', address], ['store', store, cached], ['focus', region, name, value, nth], ['click', region, name, value, nth],
+   ['wait', milliseconds], ['type', text], which fills in the search box, or ['fail'].
+   It prints a list: what the page holds once it is open, then after each step; `on` is the item of the card with the focus.
+   The window is as wide as a phone, where the page draws lists; it does not run the graphs, the layout or the styles. */
 'use strict';
 const fs = require('fs'), vm = require('vm');
 
@@ -60,6 +60,10 @@ const STEPS = {
   go(address) { hash = `#${address}`; listeners.hashchange.forEach(run => run()); },
   store(newer, saved = false) { store = newer; cached = saved; follows.forEach(({ give }) => give()); wait(100); },
   focus(region, name, value, nth) { byId[region].all(`data-${name}="${value}"`)[nth].focus(); },
+  click(region, name, value, nth = 0) {
+    const target = { closest: () => byId[region].all(`data-${name}="${value}"`)[nth] };
+    listeners.click.forEach(run => run({ target, preventDefault() {} }));
+  },
   wait,
   type(text) { byId.find.value = text; byId.find.listeners.input(); },
   fail() { follows.forEach(({ failed }) => failed({ code: 'revoked' })); },
@@ -68,6 +72,7 @@ const STEPS = {
 const seen = () => ({
   ...Object.fromEntries(['message', 'sub', 'head', 'view', 'panel'].map(id => [id, byId[id]?.innerHTML || ''])),
   news: byId.news?.textContent || '', notice: byId.news?.className === 'notice', focus: document.activeElement.nth ?? null,
+  on: document.activeElement.isConnected ? document.activeElement.dataset.open ?? null : null,
 });
 
 const page = {

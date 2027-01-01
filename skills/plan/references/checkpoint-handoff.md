@@ -2,7 +2,7 @@
 
 ## Epic body = goals
 
-The body starts with the `Plan page:` line, then the `Room:` line, each in its own paragraph when there is one. It holds the North Star, constraints, what is out of scope, a link to the repository's roadmap doc when it has one, and the line "The current plan is the newest `# Current plan` comment." Edit it only when one of those or the room's driver changes, or to drop an old map or pointer. Each edit is a full rewrite.
+The body starts with the `Plan page:` line, then the `Room:` line, each in its own paragraph when there is one: `Room: <https://...> E2; driven by <name> (<id>)`, the link in angle brackets and the `driver` from `room records`; with none, end before its `;`. It holds the North Star, constraints, what is out of scope, a link to the repository's roadmap doc when it has one, and the line "The current plan is the newest `# Current plan` comment." Rewrite it, always whole, only when one of those or the room's driver changes, is missing or misplaced, or to drop an old map or pointer.
 
 ## Checkpoint = the whole current plan
 
@@ -11,7 +11,7 @@ With a `Room:` line, do steps 8 and 9 of `room.md` first. Re-entry reads only th
 - what changed and why: what shipped, and what retrospectives, usage and verdicts taught you;
 - the active set, in order (at most `plan.max_active_tasks`, per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/config-values.md`): key, outcome, kickoff line;
 - the queue, in order: what each item waits for, a held item's trigger, and which are not yet decomposed;
-- for each spike, the question it answers and the queued work that waits for it;
+- for each spike, the question it answers and the queued work that waits for it, which stays conceptual until the verdict;
 - critical path, blockers, each stack as a chain (`TASK-1 → TASK-2`), parallel-safe set, and each phase with its state.
 
 A leaf's kickoff line is the command `${CLAUDE_PLUGIN_ROOT}/skills/doit/SKILL.md` § 2 routes it to, `/sy:doit <task>` when no route there holds, and `/sy:spec <task>` when unsure. A step only a person can do gets no command: name who does it.

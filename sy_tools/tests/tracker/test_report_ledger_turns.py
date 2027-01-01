@@ -14,6 +14,7 @@ import pytest
 from sy_tools import config, records, server
 from sy_tools.tests.test_records import HOSTILE
 from sy_tools.tests.tracker.test_mixed_versions import RELEASE, release
+from sy_tools.tests.tracker.test_record_save import ODD, _odd_posts, _odd_reads
 from sy_tools.tests.tracker.test_stand_in import StandIn, new_ticket, stand_in, use_config
 
 both_flavours = pytest.mark.parametrize("flavour", ["rich", "markdown"])
@@ -245,7 +246,10 @@ async def test_each_entry_says_which_one_it_was_built_on_and_a_later_read_checks
     second = await server.report_ledger(issue, "The plan.", PLAN)
 
     one, two = await thread(held, issue)
-    assert [record_in(entry["body"])["body"] for entry in (one, two)] == [{"follows": None}, {"follows": one["id"]}]
+    assert [record_in(entry["body"])["body"] for entry in (one, two)] == [
+        {"follows": None, "also_seen": []},
+        {"follows": one["id"], "also_seen": []},
+    ]
     for saved in (first, second):
         assert (saved["kind"], saved["state"]) == ("report", "checked"), saved
         assert "warnings" not in saved and "already_saved" not in saved
@@ -413,6 +417,96 @@ async def test_a_credential_learned_after_a_lost_try_is_not_sent_with_it(held, m
     assert "correct-horse" not in (await newest(issue)) and "use <REDACTED:SY_TEST_LEDGER_TOKEN>" in await newest(issue)
 
 
+USES = {"phase": "PLAN", "decisions": [decided("use correct-horse")]}
+
+
+async def try_that_shows_late(held: StandIn, issue: str, monkeypatch, reads: int) -> None:
+    """A try at `USES` whose reply is lost, that `reads` reads miss, and that holds what is a credential by now."""
+    held.delay_comment(reads)
+    held.lose_reply()
+    await refused(issue, "The plan.", USES)
+    monkeypatch.setenv("SY_TEST_LEDGER_TOKEN", "correct-horse")
+
+
+@both_flavours
+@pytest.mark.parametrize("reads", [1, 2], ids=["at the read back", "after it was confirmed"])
+async def test_an_earlier_try_that_shows_late_is_named_for_its_credential(held, monkeypatch, reads):
+    issue = await begun(held)
+    await try_that_shows_late(held, issue, monkeypatch, reads)
+
+    first = await server.report_ledger(issue, "The plan.", USES)
+    second = await server.report_ledger(issue, "The plan.", USES)
+
+    _, early, clean = [entry["url"] for entry in await thread(held, issue)]
+    assert (first["state"], "already_saved" in first, second["already_saved"]) == ("checked", False, True)
+    assert "warnings" in second and ("warnings" in first) is (reads == 1), first
+    for told in (answer["warnings"][0] for answer in (first, second) if "warnings" in answer):
+        assert told.startswith(f"A credential that `scrub` names stands in {early}, "), told
+    assert f"stands in {clean}" not in str((first, second)) and not {"causes", "read_id"} & (first | second).keys()
+
+
+@both_flavours
+async def test_an_earlier_try_that_shows_only_at_the_next_entry_is_named_for_its_credential_there(held, monkeypatch):
+    issue = await begun(held)
+    await try_that_shows_late(held, issue, monkeypatch, 2)
+    assert "warnings" not in await server.report_ledger(issue, "The plan.", USES)
+    _, early, _ = await thread(held, issue)
+
+    credential, missed = (await server.report_ledger(issue, "Building.", {"phase": "BUILD"}))["warnings"]
+
+    assert credential.startswith(f"A credential that `scrub` names stands in {early['url']}, "), credential
+    assert f"made without {early['id']} by First Person" in missed, missed
+    assert "correct-horse" not in await newest(issue)
+
+
+@both_flavours
+@pytest.mark.parametrize("word", ["a future agent session", "shipyard.record", "replaces"])
+async def test_a_credential_that_equals_a_word_of_the_tool_is_not_said_to_stand_in_the_entry(held, monkeypatch, word):
+    monkeypatch.setenv("SY_TEST_LEDGER_TOKEN", word)
+    issue = await new_ticket(held)
+    for _ in range(2):
+        saved = await server.report_ledger(issue, "The brief.", FIRST)
+        assert (saved["state"], saved["scrub"]["redactions"]) == ("checked", 0) and "warnings" not in saved, saved
+
+
+@both_flavours
+async def test_a_value_from_outside_stands_in_a_ledgers_message_as_one_line_that_is_cut_and_escaped(held, monkeypatch):
+    issue, said = await begun(held), []
+    with monkeypatch.context() as odd:
+        _odd_posts(held, odd)
+        held.delay_comment(2)
+        await server.report_ledger(issue, "The plan.", PLAN)
+        said.append(await refused(issue, "Building.", BUILD))
+    await held.as_user(ODD).post_comment(issue, "# Report ledger\n\nA person's own entry.")
+    _odd_reads(held, monkeypatch, id=ODD, url=ODD)
+    said.append(await refused(issue, "Building.", BUILD))
+    said += (await server.report_ledger(issue, "The plan.", PLAN))["warnings"]
+    ledger = {
+        "rules": [],
+        "decisions": [],
+        "deploys": [],
+        "hold": None,
+        "bugs": [],
+        "harvest": None,
+        "read_on_resume": [],
+    }
+    record = {"kind": "mvp-ledger", "fields": {"follows": None, "change": "rule", **ledger}}
+    for human in ("One.", "Two."):
+        said += (await server.post_comment(issue, human, "x", record)).get("warnings", [])
+
+    for says in (
+        "no read shows it yet",
+        "no valid snapshot",
+        "not stand before",
+        "stands above it by now",
+        "its rules",
+    ):
+        assert len([message for message in said if says in message]) == 1, (says, said)
+    for message in said:
+        own = "not stand before" in message  # the id in it is one that this program wrote
+        assert message.isprintable() and (own or "\\u202e" in message) and len(message) < 8_000, message[:3_000]
+
+
 @both_flavours
 async def test_a_credential_learned_later_makes_no_earlier_entry_look_missed(held, monkeypatch):
     issue = await begun(held)
@@ -495,6 +589,21 @@ async def test_every_entry_that_the_newest_did_not_see_is_named_and_gives_its_de
 
 
 @both_flavours
+async def test_of_many_entries_that_were_missed_the_last_five_are_named_and_the_decisions_of_all_are_there(held):
+    issue = await begun(held)
+    for n in range(7):
+        await server.report_ledger(issue, f"Entry {n}.", {"decisions": [decided(f"d{n}")]})
+    await held.as_user("Second Person").post_comment(issue, await without_record(held, issue, "theirs", on=0))
+    mine = [entry["id"] for entry in await thread(held, issue)][1:8]
+
+    (warning,) = (await server.report_ledger(issue, "On.", {"phase": "PLAN"}))["warnings"]
+
+    assert [one in warning for one in mine] == [False] * 2 + [True] * 5
+    assert " and 2 before them. This one has the decisions from there." in warning, warning
+    assert set(await names(issue)) == {"drop site 4", "theirs", *(f"d{n}" for n in range(7))}
+
+
+@both_flavours
 async def test_an_entry_that_was_missed_is_named_also_when_it_decided_nothing(held):
     issue = await begun(held)
     theirs = held.as_user("Second Person")
@@ -543,9 +652,84 @@ async def test_a_state_that_was_given_anew_brings_no_older_decision_back(held):
     issue = await begun(held)
     await held.post_comment(issue, "# Report ledger\n\nA person's own entry, with no data.")
     saved = await server.report_ledger(issue, "Anew.", {**FIRST, "decisions": [decided("new")]})
-    assert "warnings" not in saved
-    await server.report_ledger(issue, "On.", {"phase": "PLAN"})
+    first = (await thread(held, issue))[0]["id"]
+    (warning,) = saved["warnings"]
+    assert warning.startswith(f"This entry lacks decisions that stand in {first} by First Person. "), warning
+    later = await server.report_ledger(issue, "On.", {"phase": "PLAN"})
+    assert "warnings" not in later, "it is said once"
     assert await names(issue) == ["new"]
+
+
+@both_flavours
+async def test_a_state_that_was_given_anew_with_every_decision_gives_no_warning(held):
+    issue = await begun(held)
+    await held.post_comment(issue, "# Report ledger\n\nA person's own entry, with no data.")
+    first = (await thread(held, issue))[0]["id"]
+    assert f"copied from comment {first} by First Person, the last that holds one" in await refused(issue, "A.", PLAN)
+    assert "warnings" not in await server.report_ledger(issue, "Anew.", FIRST)
+
+
+async def take_out(held: StandIn, issue: str, name: str) -> None:
+    """A person takes the decision `name` out of the newest entry, in the tracker."""
+    entry = (await thread(held, issue))[-1]
+    state = state_in(entry["body"])
+    state["decisions"] = [one for one in state["decisions"] if one["decision"] != name]
+    top, rest = entry["body"].split("```json\n", 1)
+    held.edit_comment(issue, entry["id"], f"{top}```json\n{json.dumps(state)}\n```{rest.split(f'{chr(10)}```', 1)[1]}")
+
+
+@both_flavours
+async def test_a_decision_that_a_person_took_out_is_named_once_and_stays_out(held):
+    issue = await begun(held)
+    await server.report_ledger(issue, "Two.", {"decisions": [decided("two")]})
+    await server.report_ledger(issue, "The commit.", {"head": "abc"})
+    second = (await thread(held, issue))[1]["id"]
+    await take_out(held, issue, "two")
+
+    (warning,) = (await server.report_ledger(issue, "On.", {"phase": "PLAN"}))["warnings"]
+
+    assert warning.startswith(f"This entry lacks decisions that stand in {second} by First Person. "), warning
+    assert "ask the person" in warning and await names(issue) == ["drop site 4"]
+    assert "warnings" not in await server.report_ledger(issue, "On.", {"head": "b"})
+
+
+@both_flavours
+async def test_what_an_entry_lacks_is_said_again_when_the_answer_was_lost(held):
+    issue = await begun(held)
+    await server.report_ledger(issue, "Two.", {"decisions": [decided("two")]})
+    await take_out(held, issue, "drop site 4")
+    held.lose_reply()
+    with pytest.raises(server.ToolError):
+        await server.report_ledger(issue, "On.", {"phase": "PLAN"})
+    again = await server.report_ledger(issue, "On.", {"phase": "PLAN"})
+    assert again["already_saved"] and "This entry lacks decisions" in again["warnings"][0], again
+    await held.as_user("Second Person").post_comment(issue, await without_record(held, issue, "theirs"))
+    later = await server.report_ledger(issue, "On.", {"phase": "PLAN"})
+    assert "This entry lacks decisions" in str(later["warnings"]), "also when a colleague added one since"
+
+
+@both_flavours
+async def test_a_try_that_was_lost_is_not_sent_over_an_edit_that_came_since(held):
+    issue = await begun(held)
+    await server.report_ledger(issue, "Two.", {"decisions": [decided("log in with old-horse-1")]})
+    held.fail_post()
+    with pytest.raises(server.ToolError):
+        await server.report_ledger(issue, "On.", {"phase": "PLAN"})
+    await take_out(held, issue, "log in with old-horse-1")
+    await server.report_ledger(issue, "On.", {"phase": "PLAN"})
+    assert "old-horse-1" not in await newest(issue)
+
+
+@both_flavours
+async def test_a_credential_that_one_process_knows_does_not_come_back_from_another(held, monkeypatch):
+    issue = await new_ticket(held)
+    await server.report_ledger(issue, "Brief.", {**FIRST, "decisions": [decided("log in with old-horse-1")]})
+    with monkeypatch.context() as knows:
+        knows.setenv("SY_TEST_LEDGER_TOKEN", "old-horse-1")
+        await server.report_ledger(issue, "Plan.", {"phase": "PLAN"})
+    other = await server.report_ledger(issue, "Head.", {"head": "a"})
+    assert "warnings" not in other
+    assert await names(issue) == ["log in with <REDACTED:SY_TEST_LEDGER_TOKEN>"]
 
 
 @both_flavours
@@ -604,6 +788,7 @@ async def test_an_entry_whose_state_alone_is_too_long_is_refused_before_the_post
     issue = await begun(held)
     message = await refused(issue, "Long.", await filled(held, issue, room=-1))
     assert "it was refused: 1 over" in message and "Shorten `human`, or any field but `decisions`" in message, message
+    assert "If only those are left, tell the person, and go on on a new Task." in message, message
     assert "counts twice" not in message and "without `record`" not in message
     assert len(await thread(held, issue)) == 1 and copies(tmp_path) == []
 

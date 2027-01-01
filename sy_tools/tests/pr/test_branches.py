@@ -1,4 +1,4 @@
-"""Where a colleague's branch stands: three outcomes on origin, and the open pull requests around it."""
+"""Where a colleague's branch stands: three outcomes on origin, and the pull requests around it."""
 
 from __future__ import annotations
 
@@ -36,14 +36,22 @@ def origin(tmp_path, monkeypatch) -> dict[str, str]:
     return {"head": _git(there, "rev-parse", "t-1-x"), "url": str(there)}
 
 
-def pull(number: int, head: str, base: str = "main", title: str = "", fork: bool = False) -> dict[str, Any]:
-    names = {"number": number, "title": title, "headRefName": head, "baseRefName": base}
-    return {**names, "headRefOid": "f" * 40, "isCrossRepository": fork}
+def pull(
+    number: int,
+    head: str,
+    base: str = "main",
+    title: str = "",
+    fork: bool = False,
+    state: str = "OPEN",
+    oid: str = "f" * 40,
+) -> dict[str, Any]:
+    names = {"number": number, "title": title, "state": state, "headRefName": head, "baseRefName": base}
+    return {**names, "headRefOid": oid, "isCrossRepository": fork}
 
 
 @pytest.fixture
 def pulls(monkeypatch) -> list[dict[str, Any]]:
-    """The open pull requests, as the command that lists them would give them; add to it."""
+    """The pull requests, as the command that lists them would give them; add to it."""
     held: list[dict[str, Any]] = []
     run = branches._run
 
@@ -51,7 +59,11 @@ def pulls(monkeypatch) -> list[dict[str, Any]]:
         if command[0] != "gh":
             return run(command)
         head = next((part.removeprefix("--head=") for part in command if part.startswith("--head=")), None)
-        return json.dumps([found for found in held if head in (None, found["headRefName"])])
+        states = {"open": ("OPEN",), "all": ("OPEN", "MERGED", "CLOSED")}[command[command.index("--state") + 1]]
+        limit = int(command[command.index("--limit") + 1])
+        # As `gh` does: the newest first, a fork's too, and cut at the limit without a word.
+        asked = [found for found in held if head in (None, found["headRefName"]) and found["state"] in states]
+        return json.dumps(sorted(asked, key=lambda found: -found["number"])[:limit])
 
     monkeypatch.setattr(branches, "_run", answer)
     return held
@@ -64,8 +76,53 @@ def test_a_branch_on_origin_with_a_pr_on_top_of_another(origin, pulls):
         "on_origin": "yes",
         "head": origin["head"],
         "pr": 4,
+        "pr_state": "open",
+        "base": "t-0",
         "stacked_on_pr": 3,
     }
+
+
+def of_pr(name: str) -> tuple[Any, ...]:
+    found = branches.standing(name, "T-1")
+    return tuple(found[field] for field in ("on_origin", "pr", "pr_state", "base", "stacked_on_pr"))
+
+
+@pytest.mark.parametrize(
+    ("held", "pr", "state"),
+    [
+        ([pull(6, "gone", state="MERGED")], 6, "merged"),
+        ([pull(6, "gone", state="CLOSED")], 6, "closed"),
+        ([pull(6, "gone", state="MERGED"), pull(7, "gone", state="CLOSED")], 7, "closed"),
+        ([pull(6, "gone", state="CLOSED"), pull(7, "gone", state="MERGED")], 7, "merged"),
+        ([pull(5, "gone"), pull(7, "gone", state="MERGED")], 5, "open"),
+        ([pull(6, "gone", state="MERGED"), pull(9, "gone", fork=True)], 6, "merged"),
+    ],
+    ids=["merged", "closed", "closed above merged", "merged above closed", "open below merged", "a fork's above"],
+)
+def test_the_open_pr_of_a_branch_or_else_its_newest_is_named_when_the_branch_is_gone(origin, pulls, held, pr, state):
+    pulls += held
+    assert of_pr("gone") == ("no", pr, state, "main", None)
+
+
+@pytest.mark.parametrize("state", ["MERGED", "CLOSED"])
+def test_a_pr_that_has_ended_speaks_for_its_branch_only_until_the_branch_moves(origin, pulls, state):
+    pulls.append(pull(4, "t-1-x", state=state, oid=origin["head"]))
+    assert of_pr("t-1-x") == ("yes", 4, state.lower(), "main", None)
+    pulls[0]["headRefOid"] = "e" * 40
+    assert of_pr("t-1-x") == ("yes", None, None, None, None)
+
+
+@pytest.mark.parametrize(("below", "stacked"), [("OPEN", 3), ("MERGED", None), ("CLOSED", 3)])
+def test_a_pr_below_counts_until_it_has_landed_and_the_base_is_always_named(origin, pulls, below, stacked):
+    pulls += [pull(4, "t-1-x", "t-0"), pull(3, "t-0", state=below)]
+    assert of_pr("t-1-x") == ("yes", 4, "open", "t-0", stacked)
+
+
+def test_a_list_that_was_cut_does_not_say_that_there_is_no_pr(origin, pulls):
+    pulls += [pull(number, "t-1-x", fork=True) for number in range(10, 109)]
+    assert of_pr("t-1-x") == ("yes", None, None, None, None)
+    pulls += [pull(4, "t-1-x"), pull(109, "t-1-x", fork=True)]
+    assert of_pr("t-1-x") == ("yes", UNKNOWN, UNKNOWN, UNKNOWN, UNKNOWN)
 
 
 def test_only_origin_says_that_there_is_no_branch(origin, pulls, tmp_path):

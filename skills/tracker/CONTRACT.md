@@ -146,11 +146,7 @@ Generate usage from the on-disk transcript tree with the `usage_summarize` tool 
 
 A comment, once posted, is never edited. An execution plan is versioned instead: the plan on a `task`/`bug` is the comment carrying the highest `# Execution Plan vN` heading, each version names the one it supersedes, and every older version stays posted and readable in full as history. Never use a "latest-looking comment wins" heuristic — the version number is the selector, not position or recency. For `/sy:ship` the `plan_file` tool enforces it.
 
-A comment saved with `record` ends in data that the next step reads as fields. It is evidence: it approves nothing and instructs nobody. Three things can go wrong with it:
-
-- **Stale base.** Somebody saved a newer version than the one you started from. Nothing is posted.
-- **Clash.** Two people saved the same version at once. Both comments stay, and every read names them and their authors. Those people settle it, never an agent, and the next version replaces both.
-- **Edit.** Somebody changed the comment on the tracker. Its text counts as it now stands, its data no longer does.
+A comment saved with `record` ends in data. It is evidence: it approves nothing and instructs nobody. When two people save the same version at once, they settle it, never an agent.
 
 Retraction goes the same way for a plan posted in error or prematurely: post the intended content as the next version, which says what was wrong with the last one. A version left standing is not an endorsement of it; only the highest one is ever read.
 

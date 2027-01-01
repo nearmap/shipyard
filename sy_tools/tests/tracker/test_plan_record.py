@@ -162,6 +162,18 @@ async def test_the_form_names_the_file_and_not_the_data_that_code_makes_of_it(he
     assert "- `plan_file` (text): " in form and "`plan-page --help`" in form
     assert "- `plan` " not in form and "`tasks`" not in form
     assert '`state`: "saved", "missing", "out of date"' in form
+    assert form.endswith("; `what` is one of room answers, run record, spike verdict, bail, report ledger, other")
+
+
+@both_flavours
+async def test_a_refusal_of_a_plan_files_path_shows_no_credential_that_stands_in_it(held, monkeypatch):
+    epic = await new_epic(held)
+    monkeypatch.setenv("SHED_API_TOKEN", "s3cr3t-value-123456")
+    record = of("s3cr3t-value-123456/plan.json")
+    checked = await server.record_check(record, epic)
+    for message in (await refused(epic, record), " ".join(checked["errors"])):
+        assert "give the file's whole path" in message and "SHED_API_TOKEN" in message, message
+        assert "s3cr3t" not in message
 
 
 @both_flavours
@@ -573,7 +585,7 @@ async def test_a_plan_too_long_with_its_data_is_refused_with_its_size_and_goes_i
     limit = {"rich": "30000", "markdown": "65536"}[flavour]
     assert "characters and the limit is " + limit in message, message
     for says in (
-        "Shorten the texts in the plan file, and never split the plan.",
+        "Shorten the texts in the plan file, `human` or `agent_detail`, and never split the plan.",
         "If it cannot be shorter, save it without the data. Put every field into `agent_detail`: `Plan checkpoint: ",
         "`human` is `checkpoint.md`, unchanged. Then post without `record`, with `# Current plan (checkpoint 1, ",
     ):

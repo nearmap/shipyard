@@ -25,7 +25,6 @@ from .records import SCHEMA_ID, Line, Record, Sha, Strict, Text, as_json, shown
 KIND = "rulings"
 FORM = 1
 """Raised with any change to what `printed` makes of the same data, since `read` compares the two."""
-NOT_GIVEN = "none"
 WORDS = {
     "source": ship_events.SOURCES,
     "kind": ship_events.KINDS,
@@ -37,7 +36,7 @@ WORDS = {
 SHOWN_IDS = 10
 INLINE = (
     "Nothing was written. Give the right path, or that file's rows from the return that named it: as `entry.findings` "
-    "with no `rulings`, or, when other files are recorded, after them as late `findings`."
+    "with no `rulings`, or, once the pass is recorded, as late `findings`."
 )
 """The way out of every file that a round cannot take."""
 
@@ -92,7 +91,6 @@ def save(
     reviewed_sha: str,
     notes: str,
     on: str,
-    verdict_files: list[str],
     program: str,
     folder: Path,
     clean: Clean,
@@ -107,7 +105,7 @@ def save(
         # `splitlines` knows every line end; half of a surrogate pair is no character, and no file takes it.
         return clean("\n".join(text.splitlines()).encode(errors="replace").decode()).strip()
 
-    sha, about = reviewed_sha.strip(), _one_line(cleaned(on))
+    sha, about = reviewed_sha.strip(), _label(on, cleaned)
     faults = []
     if not re.fullmatch(r"[0-9a-f]{40}", sha):
         faults.append("reviewed_sha: must be the full commit SHA that was reviewed, 40 lower-case hex digits")
@@ -130,9 +128,7 @@ def save(
             "program": program,
             "for": None,
             "approved": None,
-            "sources": [
-                {"what": "findings", "ref": ref} for file in verdict_files if (ref := _one_line(cleaned(file)))
-            ],
+            "sources": [],
             "write": write,
             "body": body,
         }
@@ -158,7 +154,7 @@ def printed(body: RulingsBody) -> str:
     for row in body.rows:
         labels = ("finding", "source", "kind", "severity", "impact", "disposition", "root_cause_key")
         # A `;` ends a label there.
-        head = [f"{name.upper()}: {(getattr(row, name) or NOT_GIVEN).replace(';', ',')}" for name in labels]
+        head = [f"{name.upper()}: {(getattr(row, name) or ship_events.NOT_GIVEN).replace(';', ',')}" for name in labels]
         place = ":".join(part for part in (row.file, row.line) if part)
         options = [
             text if text.startswith("(") else f"({ascii_lowercase[at % 26]}) {text}"
@@ -179,30 +175,40 @@ def printed(body: RulingsBody) -> str:
 
 
 def read(
-    paths: list[str], reviewed_sha: str | None, deferred: list[dict[str, str]] | None
+    paths: list[str],
+    reviewed_sha: str | None,
+    deferred: list[dict[str, str]] | None,
+    recorded: Mapping[str, ship_events.RulingsFile] | None = None,
 ) -> list[ship_events.RulingsFile]:
     """The files at `paths` for the round over `reviewed_sha`, each accepted row that `deferred` names now `deferred`.
 
     Raises one `Unusable` that names every file that is missing, cut, changed, without data or of another commit,
-    with the other way to give its rows. A None `reviewed_sha` is not compared.
+    with the other way to give its rows. A None `reviewed_sha` is not compared. A path in `recorded` is one that a
+    round has: it is not read again, and which round may name it is for `ship_events` to say.
     """
     files: dict[str, ship_events.RulingsFile] = {}
     faults = []
     for path in dict.fromkeys(os.path.normpath(path.strip()) for path in paths):
-        found = _read(path)
+        held = (recorded or {}).get(path)
+        found = held or _read(path)
         if isinstance(found, str):
             faults.append(f"{shown(path, 300)} {found}")
-        elif reviewed_sha is not None and found.reviewed_sha != reviewed_sha:
+        elif held is None and reviewed_sha is not None and found.reviewed_sha != reviewed_sha:
             faults.append(
                 f"{shown(path, 300)} rules on {found.reviewed_sha}, and this round reviews {shown(reviewed_sha)}"
             )
         elif found.write not in {file.write for file in files.values()}:  # a copy of one that is in already
             files[path] = found
-    if faults or not files:
-        raise Unusable(f"{'; '.join(faults) or '`rulings` names no file'}. {INLINE}")
+    if not paths:
+        raise Unusable(
+            "`rulings` names no file. Nothing was written. Leave it out: a pass that found nothing says so with "
+            "`findings: []` in `entry`."
+        )
+    if faults:
+        raise Unusable(f"{'; '.join(faults)}. {INLINE}")
     for given in deferred or []:
         path, finding = os.path.normpath(given.get("path", "").strip()), _one_line(given.get("finding", ""))
-        row = next((row for row in files[path].rows if row["finding"] == finding), None) if path in files else None
+        row = next((row for row in files[path].rows if row.get("finding") == finding), None) if path in files else None
         if row is not None and row.get("disposition") in ("accept", "deferred"):
             row["disposition"] = "deferred"
             continue
@@ -312,15 +318,16 @@ def _taken(row: object, cleaned: Clean) -> dict[str, Any]:
     made: dict[str, Any] = {}
     unknown = []
     for key, value in row.items():
-        name = _one_line(cleaned(str(key)))
+        name = _label(str(key), cleaned)
         if name not in Row.model_fields:
-            plain = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False, default=str)
+            plain = value if isinstance(value, str) else json.dumps(_inside(value, cleaned), ensure_ascii=False)
             unknown.append((name, f"{name}: {cleaned(plain)}"))
         elif name == "options":
             made[name] = [t for v in value if (t := text(v)) is not None] if isinstance(value, list) else value
         else:
             taken = text(value)
-            made[name] = _one_line(taken) or None if name in ONE_LINE and isinstance(taken, str) else taken
+            made[name] = _label(taken, cleaned) or None if name in ONE_LINE and isinstance(taken, str) else taken
+    made |= {name: None for name in ship_events.LABELS if ship_events.not_given(made.get(name))}
     if made.get("options") is None:
         made["options"] = []
     made["escalate"] = made.get("escalate") or "none"
@@ -333,8 +340,23 @@ def _taken(row: object, cleaned: Clean) -> dict[str, Any]:
     return made
 
 
+def _label(text: str, cleaned: Clean) -> str:
+    """`text` as one line. It is cleaned before and after, as a mark taken out of a credential makes it whole."""
+    return cleaned(_one_line(cleaned(text)))
+
+
+def _inside(value: object, cleaned: Clean) -> object:
+    """A value for JSON with each text in it cleaned first, since JSON writes a quote in a credential as two marks."""
+    if isinstance(value, Mapping):
+        return {cleaned(str(key)): _inside(held, cleaned) for key, held in value.items()}
+    if isinstance(value, list):
+        return [_inside(held, cleaned) for held in value]
+    return value if value is None or isinstance(value, (bool, int, float)) else cleaned(str(value))
+
+
 def _one_line(text: str) -> str:
-    return re.sub(r"[\x00-\x1f\x7f-\x9f]", "", " ".join(text.split()))
+    # The marks first, but for those that are space: a space that one hid at an edge goes with the others.
+    return " ".join(re.sub(r"(?!\s)[\x00-\x1f\x7f-\x9f]", "", text).split())
 
 
 def _name(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:

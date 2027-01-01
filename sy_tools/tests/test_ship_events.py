@@ -788,8 +788,10 @@ def test_only_a_whole_late_call_that_names_its_findings_is_a_repeat():
     assert added(t1, unnamed) == ["T1", "-"] and added(t1, unnamed) == ["T1", "-"], "one row names no finding"
     assert added() == []
     run |= ship_events.finish_round(run, False, ["gate-finding"])
-    assert added(t1, t2) == ["T1", "T2"], "a finished round takes no repeat"
+    assert added(t1, t2) == [] and "transition_log" not in run, "a repeat is one after the finish too"
+    assert added(t3, t1) == ["T3", "T1"]
     assert run["transition_log"][-1]["illegal"] == ["SHIP-S08 findings added to round 1 after it finished"]
+    assert added(t3, t1) == [], "also when it came after the finish"
 
 
 def test_a_repeated_late_call_whose_rows_were_deferred_for_recurrence_changes_nothing():
@@ -930,8 +932,10 @@ def test_release_1_64_0_drops_an_argument_it_does_not_know_without_a_word(state)
     )
     assert refused[0] and "SHIP-S01 round entry missing findings" in refused[1]
     assert not late[0] and json.loads(late[1])["rounds_total"] == 0 and "recorded" not in json.loads(late[1])
-    assert not empty[0] and json.loads(empty[1])["rounds_total"] == 1
+    assert not empty[0] and json.loads(empty[1])["rounds_total"] == 1 and "recorded" not in json.loads(empty[1])
     assert yaml.safe_load(state.read_text())["gate_round_log"][0]["findings"] == []
+    [added] = _called_on_the_release({"path": p, "findings": [_finding("k")]})
+    assert json.loads(added[1])["rounds_total"] == 1, "the rows go in as late findings, and make no second round"
 
 
 SHA = "0123456789abcdef0123456789abcdef01234567"
@@ -1054,7 +1058,8 @@ def test_the_answer_lists_what_the_round_holds_and_of_a_late_call_what_it_added(
         },
     ]
     assert _words(server.ship_gate_round(p, rulings=[late])["recorded"]) == [("T1", "accepted")]
-    assert server.ship_gate_round(p, rulings=[late])["recorded"] == []
+    again = server.ship_gate_round(p, rulings=[late])
+    assert again["recorded"] == [] and first["reviewed_sha"] == again["reviewed_sha"] == SHA, "retro reads the commit"
     thread = {**_finding("human"), "source": "human", "finding": "T2"}
     assert _words(server.ship_gate_round(p, findings=[thread])["recorded"]) == [("T2", "accepted")]
     assert server.ship_gate_round(p, findings=[thread])["recorded"] == []
@@ -1079,7 +1084,7 @@ def test_a_file_brings_its_rows_once_however_often_it_is_sent(state, ruled):
         "file": late,
         "write": Path(late).stem.rpartition("-")[2],
         "rows": [2, 3],
-        "late": True,
+        "holds": [["T1", "thread"]],
     }
 
 
@@ -1153,15 +1158,246 @@ def test_clearing_deferrals_leaves_a_row_that_was_deferred_for_recurrence(state,
     assert out["recurrence_deferred"] == ["name"]
 
 
-def test_another_file_another_verdict_or_a_finished_round_is_a_new_round(state, ruled):
+def test_another_file_is_a_new_round_but_another_verdict_or_a_finish_is_not(state, ruled):
     p, one, two = str(state), ruled(RULED), ruled(RULED)
     server.ship_gate_round(p, entry=_entry(), rulings=[one])
     server.ship_gate_round(p, entry=_entry(), rulings=[two])
-    server.ship_gate_round(p, entry=_entry(), rulings=[two, one])
+    with pytest.raises(server.ToolError, match=f"{one} is in round 1"):
+        server.ship_gate_round(p, entry=_entry(), rulings=[two, one])
     server.ship_gate_round(p, entry=_entry(verdict="safe"), rulings=[two])
     server.ship_gate_round(p, human_thread_fix=False, next_round_causes=["gate-finding"])
     server.ship_gate_round(p, entry=_entry(verdict="safe"), rulings=[two])
-    assert [f["file"] for entry in _held(state) for f in entry["rulings"]] == [one, two, two, one, two, two]
+    assert [f["file"] for entry in _held(state) for f in entry["rulings"]] == [one, two]
+
+
+FINISHED: dict[str, Any] = {"human_thread_fix": False, "next_round_causes": ["gate-finding"]}
+
+
+def _files(state: Path) -> list[list[str]]:
+    return [[f["file"] for f in entry.get("rulings", [])] for entry in _held(state)]
+
+
+def test_an_entry_that_names_a_file_of_the_open_round_is_that_round_whatever_its_verdict_says(state, ruled):
+    p, one, two, three = str(state), ruled(RULED, NIT), ruled({**DECLINED, "source": "linter"}), ruled(LATE)
+    server.ship_gate_round(p, entry=_entry(), rulings=[one])
+    nit = [{"path": one, "finding": "G2"}]
+    out = server.ship_gate_round(p, entry=_entry(verdict="not safe: two"), rulings=[one], deferred=nit)
+    assert _words(out["recorded"]) == [("G1 = S1", "accepted"), ("G2", "deferred")]
+    out = server.ship_gate_round(p, entry=_entry(verdict="not safe"), rulings=[one, two])
+    assert [f["finding"] for f in out["recorded"]] == ["G1 = S1", "G2", "S2"]
+    assert [label.startswith("SHIP-S10 finding style source 'linter'") for label in out["illegal"]] == [True]
+    out = server.ship_gate_round(p, entry=_entry(), rulings=[three, two])
+    assert _files(state) == [[one, two, three]] and out["rounds_total"] == 1
+    assert (out["budget"]["used"], out["prior_accepts"]) == (1, {"lock": 1, "name": 1, "thread": 1})
+    server.ship_gate_round(p, entry=_entry(), rulings=[ruled(RULED)])
+    assert len(_held(state)) == 2, "files that the round has not are a new pass"
+
+
+def test_a_finished_round_sent_again_changes_nothing_and_the_run_goes_on(state, ruled):
+    """As a worker does that takes over: it is told what stands, and no file of its round stops it."""
+    p, one = str(state), ruled(RULED, NIT)
+    server.ship_gate_round(p, entry=_entry(), rulings=[one])
+    before = state.read_text()
+    server.ship_gate_round(p, **FINISHED)
+    done = state.read_text()
+    Path(one).unlink()
+    out = server.ship_gate_round(p, entry=_entry(verdict="again"), rulings=[one])
+    assert state.read_text() == done and out["budget"]["used"] == 1
+    assert _words(out["recorded"]) == [("G1 = S1", "accepted"), ("G2", "accepted")]
+    with pytest.raises(server.ToolError, match="the round is finished, so leave them as they are"):
+        server.ship_gate_round(p, entry=_entry(), rulings=[one], deferred=[{"path": one, "finding": "G2"}])
+    server.ship_gate_round(p, entry=_entry(reviewed_sha="f" * 40), rulings=[ruled(RULED, sha="f" * 40)])
+    assert len(_held(state)) == 2
+    state.write_text(before)
+    assert server.ship_gate_round(p, entry=_entry(), rulings=[one])["rounds_total"] == 1, "the state went back a step"
+    state.write_text(yaml.safe_dump(SEED))
+    with pytest.raises(server.ToolError, match=r"is not there\. Nothing was written\. .*`entry\.findings`"):
+        server.ship_gate_round(p, entry=_entry(), rulings=[one])
+
+
+@pytest.mark.parametrize(
+    "again", ["entry", "with-a-new-file", "with-a-late-one", "late", "another-commit", "hook-entry"]
+)
+def test_a_file_of_another_round_is_refused_with_that_rounds_number(state, ruled, again):
+    p, one, new = str(state), ruled(RULED), ruled(LATE)
+    server.ship_gate_round(p, entry=_entry(), rulings=[one])
+    server.ship_gate_round(p, **FINISHED)
+    if again in ("late", "hook-entry"):
+        run = yaml.safe_load(state.read_text())
+        state.write_text(yaml.safe_dump(run | (ship_events.open_round(run, SHA, "x", "/v/2") or {})))
+    elif again in ("entry", "with-a-late-one"):
+        server.ship_gate_round(p, entry=_entry(), rulings=[ruled(DECLINED)])
+        server.ship_gate_round(p, rulings=[new])
+    before = state.read_text()
+    given: dict[str, Any] = {"entry": _entry(reviewed_sha="f" * 40 if again == "another-commit" else SHA)}
+    given = {} if again == "late" else given
+    sent = [one, new] if again.startswith("with") else [one]
+    with pytest.raises(server.ToolError) as refused:
+        server.ship_gate_round(p, rulings=sent, **given)
+    assert str(refused.value).startswith(f"`rulings`: {one} is in round 1, so its findings are recorded: do not")
+    assert new not in str(refused.value) and state.read_text() == before
+    Path(one).unlink()
+    with pytest.raises(server.ToolError, match="is in round 1, so its findings are recorded: do not"):
+        server.ship_gate_round(p, rulings=sent, **given)
+
+
+def _hooked(state: Path) -> None:
+    """The hook opens a round over `SHA`."""
+    run = yaml.safe_load(state.read_text())
+    n = len(run["gate_round_log"])
+    state.write_text(yaml.safe_dump(run | (ship_events.open_round(run, SHA, "x", f"/v/{n}") or {})))
+
+
+def test_a_finished_round_that_only_late_files_filled_is_known_by_them(state, ruled):
+    """And a pass with a file of its own is a new round there, as is one whose round the hook opens."""
+    p, late, new = str(state), ruled(LATE), ruled(RULED)
+    _hooked(state)
+    server.ship_gate_round(p, rulings=[late])
+    server.ship_gate_round(p, **FINISHED)
+    before = state.read_text()
+    out = server.ship_gate_round(p, entry=_entry(), rulings=[late])
+    assert state.read_text() == before and _words(out["recorded"]) == [("T1", "accepted")]
+    with pytest.raises(server.ToolError, match="the round is finished, so leave them as they are"):
+        server.ship_gate_round(p, entry=_entry(), rulings=[late], deferred=[{"path": late, "finding": "T1"}])
+    with pytest.raises(server.ToolError, match="is in round 1"):
+        server.ship_gate_round(p, entry=_entry(), rulings=[late, new])
+    assert server.ship_gate_round(p, entry=_entry(), rulings=[new])["rounds_total"] == 2
+    state.write_text(before)
+    _hooked(state)
+    with pytest.raises(server.ToolError, match="is in round 1"):
+        server.ship_gate_round(p, entry=_entry(), rulings=[late])
+
+
+def _over_the_late(state: Path, *rows: dict[str, Any]) -> None:
+    """What release 1.64.0 leaves of a round of the hook when it records the entry: `rows` in place of all findings."""
+    run = yaml.safe_load(state.read_text())
+    run["gate_round_log"][-1] |= _entry(findings=list(rows)) | {"recorded": True}
+    state.write_text(yaml.safe_dump(run))
+
+
+def test_a_late_file_whose_rows_an_older_build_wrote_over_is_named_until_they_are_back(state, ruled):
+    p, late = str(state), ruled(LATE, NIT)
+    _hooked(state)
+    assert server.ship_gate_round(p, rulings=[late])["illegal"] == []
+    _over_the_late(state, {k: v for k, v in RULED.items() if k != "finding"}, NIT)
+    lost = [
+        f"SHIP-S04 round 1 has lost findings of {late}: T1 (key thread). Send them as late `findings`, each with that "
+        "`finding` and `root_cause_key`"
+    ]
+    assert server.ship_gate_round(p)["illegal"] == lost
+    with pytest.raises(server.ToolError, match="deferred: T1 is not in"):
+        server.ship_gate_round(p, entry=_entry(), rulings=[late], deferred=[{"path": late, "finding": "T1"}])
+    assert server.ship_gate_round(p, **FINISHED)["illegal"] == lost
+    _hooked(state)
+    assert server.ship_gate_round(p)["illegal"] == lost, "also when another round follows"
+    out = server.ship_gate_round(p, findings=[LATE])
+    assert out["illegal"] == [] and _words(out["recorded"]) == [("T1", "accepted")]
+
+
+def test_a_row_that_an_older_build_took_with_fewer_labels_is_not_named_as_lost(state, ruled):
+    """1.64.0 asks for no `finding`, and stores a key that was sent as `none`."""
+    p, keyless = str(state), {**NIT, "root_cause_key": None}
+    _hooked(state)
+    server.ship_gate_round(p, rulings=[ruled(LATE, keyless)])
+    unnamed = {k: v for k, v in LATE.items() if k != "finding"}
+    _over_the_late(state, unnamed, {**keyless, "root_cause_key": "None"})
+    assert server.ship_gate_round(p)["illegal"] == []
+    _over_the_late(state, {**LATE, "root_cause_key": None}, keyless, {**_finding("x"), "finding": ["no id"]})
+    assert server.ship_gate_round(p)["illegal"] == []
+    _over_the_late(state, {**LATE, "root_cause_key": "other"}, {**NIT, "finding": "other"})
+    [label] = server.ship_gate_round(p)["illegal"]
+    assert "T1 (key thread), G2 (key None). Send" in label, "another finding is another one"
+
+
+def test_a_file_that_lost_many_rows_names_the_first_ten(state, ruled):
+    _hooked(state)
+    server.ship_gate_round(str(state), rulings=[ruled(*({**LATE, "finding": f"T{n}"} for n in range(12)))])
+    _over_the_late(state)
+    [label] = server.ship_gate_round(str(state))["illegal"]
+    assert "T9 (key thread) and 2 more. Send" in label and "T10" not in label
+
+
+@pytest.mark.parametrize("how", ["gone", "changed"])
+def test_what_became_of_a_file_after_its_round_was_recorded_changes_nothing(state, ruled, how):
+    p, one, late = str(state), ruled(RULED, NIT, WAITING), ruled(LATE)
+    nit = [{"path": one, "finding": "G2"}]
+    server.ship_gate_round(p, entry=_entry(), rulings=[one], deferred=nit)
+    server.ship_gate_round(p, rulings=[late])
+    before = state.read_text()
+    for path in map(Path, (one, late)):
+        path.unlink() if how == "gone" else path.write_text("x")
+    server.ship_gate_round(p, entry=_entry(), rulings=[one])
+    server.ship_gate_round(p, entry=_entry(), rulings=[one, late], deferred=nit)
+    assert server.ship_gate_round(p, rulings=[late])["recorded"] == [] and state.read_text() == before
+    out = server.ship_gate_round(p, entry=_entry(), rulings=[one], deferred=[{"path": one, "finding": "G1 = S1"}])
+    words = ["deferred", "accepted", "escalated", "accepted"]
+    assert [word for _, word in _words(out["recorded"])] == words and out["rounds_total"] == 1
+
+
+def test_a_late_files_deferral_stands_in_the_call_that_fills_the_hooks_round(state, ruled):
+    run = yaml.safe_load(state.read_text())
+    state.write_text(yaml.safe_dump(run | (ship_events.open_round(run, SHA, "not safe", "/v/v1") or {})))
+    p, one, late = str(state), ruled(RULED), ruled(LATE)
+    server.ship_gate_round(p, rulings=[late])
+    thread = [{"path": late, "finding": "T1"}]
+    out = server.ship_gate_round(p, entry=_entry(), rulings=[one, late], deferred=thread)
+    assert _words(out["recorded"]) == [("G1 = S1", "accepted"), ("T1", "deferred")]
+
+
+def test_a_pass_without_findings_is_told_its_call(state):
+    with pytest.raises(server.ToolError, match=re.escape("so with `findings: []` in `entry`")):
+        server.ship_gate_round(str(state), entry=_entry(), rulings=[])
+    assert server.ship_gate_round(str(state), entry=_entry(findings=[]))["rounds_total"] == 1
+
+
+LABELLED = [
+    ({"disposition": "none", "escalate": "owner-choice"}, "escalated", "breaking", 1),
+    ({"impact": "none"}, "accepted", "breaking", 1),
+    ({"impact": None}, "accepted", "breaking", 1),
+    ({"impact": "breaking (crash)"}, "accepted", "breaking", 1),
+    ({"impact": "major", "disposition": None, "escalate": "plan-contract"}, "escalated", "breaking", 1),
+    ({"impact": "non-breaking"}, "accepted", "non-breaking", 0),
+]
+
+
+@pytest.mark.parametrize(("given", "ruling", "impact", "used"), LABELLED)
+@pytest.mark.parametrize("way", ["file", "inline", "late", "stored"])
+def test_a_missing_label_and_an_odd_impact_count_alike_on_every_way(state, ruled, given, ruling, impact, used, way):
+    p, row, low = str(state), {**RULED, **given}, {**NIT, "disposition": "deferred"}
+    if way == "file":
+        out = server.ship_gate_round(p, entry=_entry(), rulings=[ruled(row)])
+    elif way == "inline":
+        out = server.ship_gate_round(p, entry=_entry(findings=[row]))
+    elif way == "late":
+        server.ship_gate_round(p, entry=_entry(findings=[]))
+        out = server.ship_gate_round(p, findings=[row])
+    else:
+        log = [{**_entry(findings=[row]), "terminal_pass": False, "round": 1}]
+        state.write_text(yaml.safe_dump({**SEED, "gate_rounds_total": 1, "gate_round_log": log}))
+        out = server.ship_gate_round(p, entry=_entry(findings=[row]))
+        assert out["rounds_total"] == 1, "a round of an older build is known again"
+    assert [(f["disposition"], f["impact"]) for f in out["recorded"]] == [(ruling, impact)]
+    server.ship_gate_round(p, findings=[low])
+    out = server.ship_gate_round(p, **FINISHED)
+    assert (out["budget"]["used"], out["next_pass_terminal"]) == (used, not used)
+
+
+def test_an_escalation_written_as_none_is_no_ruling():
+    row = {**_finding("k"), "disposition": None}
+    assert [ship_events.as_logged({**row, "escalate": word})["disposition"] for word in ("None", "x")] == [
+        None,
+        "escalated",
+    ]
+
+
+def test_findings_whose_key_is_the_word_none_share_no_cause(state):
+    """Also in rounds that release 1.64.0 stored, beside a key that does recur."""
+    rows = [_finding("none"), _finding("None", impact="non-breaking"), _finding("k")]
+    log = [{**_round(*rows), "round": n, "human_thread_fix": False} for n in (1, 2)]
+    state.write_text(yaml.safe_dump({**SEED, "gate_rounds_total": 2, "gate_round_log": log}))
+    out = server.ship_gate_round(str(state), entry=_round(*rows))
+    assert (out["prior_accepts"], out["breaking_recurrences"]) == ({"k": 3}, ["k"])
+    assert [f["disposition"] for f in out["recorded"]] == ["accepted"] * 3 and out["recurrence_deferred"] == []
 
 
 def test_files_on_a_round_the_hook_opened_stand_before_what_came_late_to_it(state, ruled):
@@ -1190,6 +1426,29 @@ def test_files_on_a_round_the_hook_opened_stand_before_what_came_late_to_it(stat
     assert state.read_text() == before
     out = server.ship_gate_round(p, entry=_entry(), rulings=[one, late], deferred=[{"path": late, "finding": "T1"}])
     assert [word for _, word in _words(out["recorded"])] == ["accepted", "accepted", "deferred", "accepted"]
+
+
+def test_a_late_call_that_the_entry_of_the_hooks_round_brings_again_stands_once(state, ruled):
+    """In one piece, and each row with a `finding`: without one, equal rows may be two threads."""
+    seed = yaml.safe_load(state.read_text())
+    state.write_text(yaml.safe_dump(seed | (ship_events.open_round(seed, SHA, "not safe", "/v/v1") or {})))
+    p, late = str(state), ruled(LATE)
+    t1, t2, t3, own = ({**_finding(key), "finding": key} for key in ("t1", "t2", "t3", "own"))
+    unnamed = {**_finding("t4"), "issue": "x"}
+    for rows in ([t3], [t1, t2], [unnamed]):
+        server.ship_gate_round(p, findings=rows)
+    server.ship_gate_round(p, rulings=[late])
+    entry = _entry(findings=[t1, t2, own, unnamed])
+    out = server.ship_gate_round(p, entry=entry)
+    assert [f["finding"] for f in out["recorded"]] == ["t1", "t2", "own", None, "t3", None, "T1"]
+    [held] = _held(state)
+    assert held["late_calls"] == [[4, 5], [0, 2], [5, 6]] and held["rulings"][0]["rows"] == [6, 7]
+    before = state.read_text()
+    for rows in ([t3], [t1, t2], [unnamed]):
+        server.ship_gate_round(p, findings=rows)
+    server.ship_gate_round(p, rulings=[late])
+    server.ship_gate_round(p, entry=entry)
+    assert state.read_text() == before, "each of these calls is still known again"
 
 
 def test_an_entry_that_names_a_file_the_hooks_round_already_has_takes_it_once(state, ruled):
@@ -1297,6 +1556,16 @@ async def test_a_client_records_the_files_and_reads_what_was_recorded(state, rul
 
 
 @release
+def test_release_1_64_0_writes_its_entry_over_what_came_late_to_the_hooks_round(state, ruled):
+    _hooked(state)
+    server.ship_gate_round(str(state), rulings=[ruled(LATE)])
+    run = yaml.safe_load(state.read_text())
+    after, _ = _by_the_release(run, ["record_round", _entry(findings=[RULED]), None, None])
+    _over_the_late(state, RULED)
+    assert after["gate_round_log"] == [{**_held(state)[0], "round": 1}] and len(ship_events.lost_rows(after)) == 1
+
+
+@release
 def test_release_1_64_0_opens_a_round_recorded_from_files_counts_it_and_goes_on(state, ruled):
     p, one = str(state), ruled(RULED, NIT, DECLINED)
     server.ship_gate_round(p, entry=_entry(), rulings=[one], deferred=[{"path": one, "finding": "G2"}])
@@ -1308,6 +1577,7 @@ def test_release_1_64_0_opens_a_round_recorded_from_files_counts_it_and_goes_on(
         ["finish_round", False, ["gate-finding"]],
         ["record_round", _round(_finding("lock")), None, None],
     )
+    assert ship_events.lost_rows(after) == []
     assert answers[0] == ship_events.derive(run, 5)
     assert [a["budget"]["used"] for a in answers] == [1, 1, 1, 2]
     assert answers[-1]["prior_accepts"] == ship_events.derive(after, 5)["prior_accepts"]

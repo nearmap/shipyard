@@ -12,7 +12,7 @@ from typing import Any
 import pytest
 import yaml
 
-from sy_tools import accounts, config, records, run_state, server, working_context
+from sy_tools import accounts, cleaning, config, records, run_state, server, working_context
 from sy_tools.working_context import Places, Source
 
 SHIP_FIXTURE = Path(__file__).parent / "fixtures" / "ship_state" / "mid-gate-d98b090.yaml"
@@ -92,7 +92,7 @@ def full_run_state(text: str) -> dict[str, Any]:
             }
         ],
         "dont_reread": [text],
-        "tracker_record": "1001",
+        "tracker_record": "https://example.com/c/1001",
     }
 
 
@@ -125,7 +125,8 @@ def folder(tmp_path) -> Path:
         "pending_question": [{"question": "Post the plan?", "options": ["yes"], "context": "step 7"}],
     }
     (tmp_path / run_state.FILENAME).write_text(json.dumps(run), encoding="utf-8")
-    ship = {"task": "T-1", "worktree": "/gone", "phase_active": "GATE", "accepted_deviations": ["no table"]}
+    ship = {"task": "T-1", "repo": "repo", "worktree": "/gone", "phase_active": "GATE"}
+    ship["accepted_deviations"] = ["no table"]
     (tmp_path / run_state.SHIP_FILENAME).write_text(yaml.safe_dump(ship), encoding="utf-8")
     os.utime(tmp_path / run_state.FILENAME, (1_000, 1_000))
     os.utime(tmp_path / run_state.SHIP_FILENAME, (2_000, 2_000))
@@ -163,10 +164,17 @@ def test_a_ship_share_takes_only_goal_and_decisions_from_the_state_that_spec_lef
 def test_a_state_of_another_repository_is_not_shared_on_a_ticket_of_the_same_name(folder, tmp_path):
     with pytest.raises(working_context.NoState, match="no state file of a spec run"):
         working_context.choose(folder, "spec", "other")
-    assert working_context.choose(folder, "ship", "other").earlier is None
+    with pytest.raises(working_context.NoState, match=f"; {run_state.SHIP_FILENAME} is of another repository, or of a"):
+        working_context.choose(folder, "ship", "other")
+    old = {"task": "T-1", "worktree": "/gone"}  # as 1.64.0 writes it: nothing says whose it is
+    (folder / run_state.SHIP_FILENAME).write_text(yaml.safe_dump(old), encoding="utf-8")
+    with pytest.raises(working_context.NoState, match=run_state.SHIP_FILENAME):
+        working_context.choose(folder, "ship", "repo")
+    assert working_context.choose(folder, "", "repo").path.name == run_state.FILENAME
     theirs = tmp_path / "theirs"
     subprocess.run(["git", "init", "-q", str(theirs)], check=True)
-    (folder / run_state.SHIP_FILENAME).write_text(yaml.safe_dump({"worktree": str(theirs)}), encoding="utf-8")
+    state = {"repo": "repo", "worktree": str(theirs)}  # a worktree that is there says more than the stamp
+    (folder / run_state.SHIP_FILENAME).write_text(yaml.safe_dump(state), encoding="utf-8")
     with pytest.raises(working_context.NoState):
         working_context.choose(folder, "ship", "repo")
     assert working_context.choose(folder, "", "repo").path.name == run_state.FILENAME
@@ -261,10 +269,10 @@ def test_a_workflow_that_shipyard_does_not_have_is_not_named(folder):
     ],
 )
 def test_what_belongs_to_a_machine_or_a_person_is_cut_and_the_rest_of_the_text_stays(text, cleaned):
-    made, count = working_context.clean(text, PLACES)
+    made, count = cleaning.clean(text, PLACES)
     assert made == cleaned
     assert count >= 1
-    assert working_context.clean(made, PLACES) == (made, 0), "a second pass finds nothing"
+    assert cleaning.clean(made, PLACES) == (made, 0), "a second pass finds nothing"
 
 
 @pytest.mark.parametrize(
@@ -283,21 +291,21 @@ def test_what_belongs_to_a_machine_or_a_person_is_cut_and_the_rest_of_the_text_s
     ],
 )
 def test_text_that_says_nothing_of_a_machine_stays_as_it_is(text):
-    assert working_context.clean(text, PLACES) == (text, 0)
+    assert cleaning.clean(text, PLACES) == (text, 0)
 
 
 def test_a_folder_below_this_home_is_known_in_its_short_forms_too(monkeypatch):
     monkeypatch.setenv("HOME", "/srv/people/ana")
     here = Places(repo=("/srv/people/ana/src/repo",), private=("/srv/people/ana",))
     for text in ("~/src/repo/a.py", "$HOME/src/repo/a.py", "${HOME}/src/repo/a.py", "/srv/people/ana/src/repo/a.py"):
-        assert working_context.clean(text, here) == ("a.py", 1)
-    assert working_context.clean("/srv/people/ana/x", here) == ("(local path)", 1)
+        assert cleaning.clean(text, here) == ("a.py", 1)
+    assert cleaning.clean("/srv/people/ana/x", here) == ("(local path)", 1)
 
 
 @pytest.mark.parametrize("unit", ["x", "/", "\\", "a'", "\\a", "a.a", "/home/", "`", "A ", "/home/a B "])
 def test_a_long_text_of_any_shape_is_cleaned_in_time(unit):
     done = subprocess.run(
-        ["python", "-c", f"from sy_tools.working_context import *; clean({unit!r} * 40_000, Places(('/srv/w/repo',)))"],
+        ["python", "-c", f"from sy_tools.cleaning import *; clean({unit!r} * 40_000, Places(('/srv/w/repo',)))"],
         cwd=config.plugin_root(),
         timeout=30,
         capture_output=True,
@@ -366,11 +374,11 @@ def test_the_places_come_from_the_config_and_from_what_the_state_files_hold(mach
         )
     )
     note = "`{}` (only on the first machine)"
-    assert working_context.clean(text, found)[0] == " ".join(
+    assert cleaning.clean(text, found)[0] == " ".join(
         ["a", "b", "c", "d", note.format("e"), note.format("f"), *["(local path)"] * 5]
     )
     ids = "first-session ship-session worker-session ana-work seat-two"
-    assert working_context.clean(ids, found)[0] == "(session id) (session id) (session id) (account) (account)"
+    assert cleaning.clean(ids, found)[0] == "(session id) (session id) (session id) (account) (account)"
 
 
 def test_without_a_config_nothing_can_be_cleaned_so_it_is_an_error(machine, monkeypatch):
@@ -422,7 +430,7 @@ def test_only_the_named_fields_of_a_run_state_pass():
         "ship": None,
         "draft": {"id": "att-1", "filename": "T-1-context-v1-draft.md"},
     }
-    assert made.sources == [{"what": "tracker record", "ref": "1001"}]
+    assert made.sources == [{"what": "tracker record", "ref": "https://example.com/c/1001"}]
     assert "unknown" not in json.dumps([made.fields, made.sources])
     assert made.left_out == sorted(
         [
@@ -532,8 +540,16 @@ def test_a_branch_that_cleaning_would_change_is_not_named_at_all():
     assert "branch" in made.left_out
 
 
-def test_a_tracker_record_that_is_no_id_or_address_is_left_out():
-    for record, ref in (("https://example.com/c/1", "https://example.com/c/1"), ("#12", "#12"), ("the note", None)):
+def test_a_branch_that_holds_an_accounts_name_is_still_named():
+    state = {"branch": "ana-work/t-1-x", "pregate_checkpoint_request_text": "ask ana-work"}
+    made = project(source(state, run_state.SHIP_FILENAME))
+    assert made.fields["ship"]["branch"] == "ana-work/t-1-x" and "branch" not in made.left_out
+    assert made.fields["open_threads"] == ["Changes asked for at the pre-gate checkpoint: ask (account)"]
+
+
+def test_a_tracker_record_that_is_no_address_is_left_out():
+    address = "https://example.com/c/1"
+    for record, ref in ((address, address), ("#12", None), ("1001", None), ("the note", None)):
         made = project(source({**full_run_state("x"), "tracker_record": record}))
         assert [entry["ref"] for entry in made.sources] == ([ref] if ref else [])
         assert ("tracker_record" in made.left_out) is (ref is None)

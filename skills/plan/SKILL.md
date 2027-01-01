@@ -23,7 +23,7 @@ $ARGUMENTS
 - One Task/Bug ≈ one coherent PR, spike or report.
 - An issue surfaced mid-ship earns its own leaf only when `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/scope-discipline.md` does not fold it into the current PR.
 - Roadmap, Epic and leaf text follows `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/glossary.md` § Text.
-- Ask through `AskUserQuestion` only when the answer changes seam, sequence, blocker, or outcome — see `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/user-interaction.md`. Every tracker write waits for an approval; name the mutations the go-ahead covers: create/edit the Epic or its children, move a status, post the checkpoint, publish its page.
+- Ask through `AskUserQuestion` only when the answer changes seam, sequence, blocker, or outcome — see `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/user-interaction.md`. Every tracker write waits for an approval; name the mutations the go-ahead covers: create/edit the Epic or its children, move a status, post the checkpoint, update its page.
 
 ## Scope and delegation
 

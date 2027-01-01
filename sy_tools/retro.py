@@ -1369,6 +1369,23 @@ def _versions(rows: list[dict[str, Any]]) -> str:
     return ", ".join(found)
 
 
+def _each_round_once(dispatches: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """`dispatches` with a round's findings taken out where a later one's answer lists that whole round again.
+
+    A round is the same by state file, number and commit: one session can ship two tasks, or one task twice.
+    """
+    whole: set[tuple[Any, Any, Any]] = set()
+    kept = []
+    for d in reversed(dispatches):
+        rounds = []
+        for e in d["rounds"]:
+            again = (e.get("state"), e.get("round"), e.get("commit")) in whole
+            rounds.append({**e, "findings": []} if again else e)
+        kept.append({**d, "rounds": rounds})
+        whole |= {(e.get("state"), e.get("round"), e.get("commit")) for e in rounds if e.get("whole")}
+    return kept[::-1]
+
+
 def _gate_round_costs(rows: list[dict[str, Any]], prs: list[dict[str, Any]], prices: dict[str, Any]) -> dict[str, Any]:
     """Cost of each GATE round against the breaking findings it accepted, by round, repository, path and version.
 
@@ -1378,7 +1395,8 @@ def _gate_round_costs(rows: list[dict[str, Any]], prs: list[dict[str, Any]], pri
     is numbered after the session's previous round and counted in `unlogged`, its findings unknown; a verdict over
     a `REVIEWED_SHA` the session already reviewed opens no round, and a dispatch recording only round numbers the
     session already recorded adds its cost and findings to the latest of them without opening one; by round, each
-    finding counts under the round its log entry names. `closing` is
+    finding counts under the round its log entry names. An answer with the `whole` round replaces what the run's
+    earlier dispatches recorded of it. `closing` is
     the work after a session's last round, such as CI, promotion and thread replies. Its repository and path
     (the PR's `Approach:` marker) come from the PR its session links to, else `unknown`. `source` and `kind`
     exist only on rounds recorded after they were added; earlier findings count under `unrecorded`.
@@ -1399,7 +1417,7 @@ def _gate_round_costs(rows: list[dict[str, Any]], prs: list[dict[str, Any]], pri
     for r in rows:
         pr = pr_of.get(r["session_id"]) or {}
         repo = pr.get("repo") or _remote_slug(r.get("cwd")) or "unknown"
-        carried, last, reviewed, dispatches = 0.0, 0, set(), list(r.get("gate_dispatches") or [])
+        carried, last, reviewed, dispatches = 0.0, 0, set(), _each_round_once(r.get("gate_dispatches") or [])
         recorded: set[int] = set()
         broke: set[int] = set()
         broke_by_entry: set[int] = set()

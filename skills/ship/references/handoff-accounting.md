@@ -10,18 +10,16 @@ Distinct from BUILD's leaked-token content-QA grep (`${CLAUDE_PLUGIN_ROOT}/skill
 
 ## 1. Human retrospective comment
 
-Post it last: its `sources` name the plan, each bail, the PR record, and the logs of § 2 and § 3. `post-comment` with the `record` that `record_check {"record": {"kind": "run"}}` lists; code writes the heading and its `Approach:` line. Its `human` part is clear prose:
+Post it last: its `sources` name the plan, each bail, the PR record (state's `pr_record`), and the logs of § 2 and § 3. `post-comment` with the `record` that `record_check {"record": {"kind": "run"}}` lists; code writes the `Approach:` line. Its `human` part is clear prose:
 
 - shipped vs plan, and why it diverged;
 - what the plan missed;
 - hindsight: knowing what the build showed, whether you would build it the same way from scratch, and what you would change if not;
 - lessons for next `/sy:plan`;
-- the standards-doc edits this run made in-branch, and a concrete proposed edit to the repo's standards doc — whatever `/sy:standards resolve` names as authority — only for a new team-process decision none of them captured, or "none" otherwise; a proposal lands through the bounded-fix → focused-delta-gate → merge sub-flow in `${CLAUDE_PLUGIN_ROOT}/skills/ship/references/merge-accounting.md` like any other finding, never special-cased as "just docs";
+- the standards-doc edits this run made in-branch, and a concrete proposed edit to the repo's standards doc — whatever `/sy:standards resolve` names as authority — only for a new team-process decision none of them captured, or "none" otherwise; a proposal lands through the bounded-fix → focused-delta-gate → merge sub-flow in `${CLAUDE_PLUGIN_ROOT}/skills/ship/references/merge-accounting.md`;
 - follow-ups.
 
-Its `agent_detail` part is the receipts a later session needs and a reader does not: the CI outcome, and the requested-plus-observed gate coverage.
-
-Do **not** embed token or metrics JSON in this comment.
+Its `agent_detail` part: the CI outcome, and the requested-plus-observed gate coverage.
 
 While writing the retro, distill any durable, cross-cutting, tool/skill-level lesson (not repo trivia) into cross-session memory — `memory_add` per the write bar in `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/memory.md`. A refutation this run already applied — drained as each phase returned, per the worker contract — is not redone here.
 
@@ -101,7 +99,7 @@ These are settled definitions, not restatements: several of them were being coun
 - `human_review_defects` — defaults to `0` and is **never** `null`: "no human found anything" is a real observation available at ship time, where `null` would make a clean run indistinguishable from an unfinished record. It counts more than defects — a human-directed scope or behaviour reversal after observing a run belongs here too, because the signal being tracked is "a human had to intervene on substance", not "a human found a bug".
 - `pregate_checkpoint_declared` — straight from the plan's `pre-gate checkpoint` field: whether one was declared at all. Never `null`; a plan that declared none records `false`.
 - `pregate_checkpoint_changes_requested` — how many times the checkpoint sent work back to BUILD before an eventual proceed. `0` either way — for a run that declared no checkpoint and for one that was waved straight through. Unlike `plan_divergence_count`, this one is genuinely incremented by the parent as the run goes (`${CLAUDE_PLUGIN_ROOT}/skills/ship/SKILL.md` § Pre-gate checkpoint).
-- `gate_false_pass` — unknowable at ship time: always post it as `null`. When a human or CI later finds a defect the gate passed, post the whole log again as a new comment, with this set. It is the shadow-run signal for whether the gate can be trusted without its human backstop; the backstop is retained until that record says otherwise.
+- `gate_false_pass` — unknowable at ship time: always post it as `null`. When a human or CI later finds a defect the gate passed, post the whole log again as a new comment, with this set.
 - `gate_false_pass_reason` — required whenever `gate_false_pass` is not `null`, and rejected as missing otherwise.
 - `post_merge_defect` / `rollback` — also `null` at ship time, and set the same way.
 - `lead_time_seconds` — merge timestamp (`gh pr view --json mergedAt`) minus `ship_session_started_at` from the state file. Wall-clock delivery time, deliberately **not** a transcript span or a sum of session durations: a run paused overnight took overnight.

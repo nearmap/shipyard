@@ -61,14 +61,16 @@ def latest_comment(newest_first: list[dict], heading: str, with_newer: bool = Fa
     return {"comments": kept, "comments_total": len(newest_first), "comments_matching": len(matching)}
 
 
-def about_comments(newest_first: list[dict], on: str, heading: str | None = None, with_newer: bool = False) -> dict:
-    """What a `get-issue` read of the ticket `on` adds to its comment page.
+def about_comments(
+    newest_first: list[dict], on: str, heading: str | None = None, with_newer: bool = False, *, cut: bool = False
+) -> dict:
+    """What a `get-issue` read of the ticket `on` adds to its comment page, which `cut` says is not all there is.
 
     `records` has one line for each comment saved with data, oldest first, and of a kind without version and name
     one for the current comment alone. It is read from the whole page, so a clash is named even when `heading` then
     narrows `comments` as `latest_comment` does.
     """
-    found = [records.line(read) for read in records.current(newest_first, on) if read.state != "old"]
+    found = [records.line(read) for read in records.current(newest_first, on, cut=cut) if read.state != "old"]
     narrowed = latest_comment(newest_first, heading, with_newer) if heading else {}
     return {**({"records": found} if found else {}), **narrowed}
 
@@ -120,7 +122,7 @@ class TrackerAdapter(Protocol):
         With `latest_comment_heading`, `comments` holds only the newest comment whose body starts with it,
         and with `with_newer` those posted after it, plus the counts `latest_comment` adds. `ref` is the
         tracker's own reference for the issue, the `issue` of `read_comments`, or None where the answer had
-        none. Each comment's `edited` is as in `read_comments`. `about_comments` adds `records`.
+        none. Each comment is as in `read_comments`. `about_comments` adds `records`.
 
         `taken_by` names everybody assigned but this account, as the tracker shows them: `[]` when there is
         nobody else, None when that is not known, which never fails the read. Who this account is costs one

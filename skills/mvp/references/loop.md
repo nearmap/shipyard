@@ -2,12 +2,7 @@
 
 ## The ledger entry
 
-Every entry is a `post-comment` whose `human` half says what changed, in the user's words, with the `record` that `record_check {"record": {"kind": "mvp-ledger"}}` lists. It is a full snapshot (`${CLAUDE_PLUGIN_ROOT}/skills/shared/references/context-recycle.md` § Every decision survives a resume). Its `agent_detail` half holds the deploys so far:
-
-```text
-deploys:
-- target: <name>; sha: <pushed SHA>; version_check: <result>; smoke: pass | fail <numbers>
-```
+Every entry is a `post-comment` whose `human` half says what changed, in the user's words, with the `record` that `record_check {"record": {"kind": "mvp-ledger"}}` lists. It is a full snapshot (`${CLAUDE_PLUGIN_ROOT}/skills/shared/references/context-recycle.md` § Every decision survives a resume).
 
 A posted entry is never edited; a correction is the next entry.
 

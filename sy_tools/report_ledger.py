@@ -1,19 +1,23 @@
 """The `shipyard.report_ledger.v1` snapshot in each `# Report ledger` entry, and the moves an analysis run may make.
 
 `sy_tools/server.py`'s `report-ledger` tool is the one writer. The newest entry on the tracker is the only copy of
-the state, so a session on another machine resumes from it. The record beside a snapshot says only which entry it was
-built on: release 1.64.0 reads a snapshot too, and refuses one with a key it does not know.
+the state, so a session on another machine resumes from it. The record beside a snapshot says only which entries it was
+made from: release 1.64.0 reads a snapshot too, and refuses one with a key it does not know.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
+from collections import defaultdict
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from functools import lru_cache
 import json
-from typing import Annotated, Any, Literal, NamedTuple
+import re
+from typing import Annotated, Any, Literal, NamedTuple, cast
 
 from pydantic import Field, NonNegativeInt, StrictInt, ValidationError
 
-from .records import Comment, Strict, Text, as_json, blocks, index, left_out, passed_over
+from . import records
+from .records import Comment, Strict, Text, as_json, blocks
 
 SCHEMA_ID = "shipyard.report_ledger.v1"
 """The `schema` value that makes a fenced JSON block a snapshot of this shape."""
@@ -23,7 +27,7 @@ KIND = "report"
 """The kind of the record beside a snapshot."""
 
 
-class Decision(Strict):
+class Decision(Strict, frozen=True):
     decision: Text
     why: Text
 
@@ -96,45 +100,235 @@ class Base(NamedTuple):
     """What the next entry is built on."""
 
     newest: Comment | None
-    stored: ReportLedgerV1 | None
-    """The newest entry's state, then each earlier decision that it lacks; None when it holds no snapshot."""
-    missed: list[Comment]
+    stored: ReportLedgerV1 | None = None
+    """The newest entry's state, then each decision that it surely never saw; None when it holds no snapshot."""
+    missed: Sequence[Comment] = ()
     """The entries that the newest one was built without."""
+    doubtful: Sequence[tuple[Comment, Decision]] = ()
+    """Each decision that the newest entry lacks and may have lost on purpose, with the last entry that has it."""
+    cut: Sequence[Comment] = ()
+    """The entries that have a decision of the newest one with a value redacted: `stored` has it so too."""
+    also_seen: Sequence[str] = ()
+    """The ids for `also_seen` in the record of the next entry."""
+    last_whole: Comment | None = None
+    """The last entry that holds a snapshot."""
 
 
-def base(comments: Iterable[Comment], on: str, clean: Callable[[str], str]) -> Base:
-    """What an entry made now on the ticket `on` is built on. Decisions are compared as `clean` leaves them.
+def base(comments: Iterable[Comment], clean: Callable[[str], str], before: str | None = None) -> Base:
+    """What an entry made now is built on, or was that stands as the comment `before`.
 
-    Two sessions can build on one entry, and the last release does not say which one it built on. But `decisions` only
-    append, so an earlier one that the newest entry lacks was not seen by it, and is taken over.
+    Decisions are compared as `clean` leaves them.
+
+    Two sessions can build on one entry, a person can take a decision out, and the last release does not say which
+    entry it built on. So of each decision that the newest entry lacks, one of these holds:
+
+    - an entry that led to the newest one was compared with it then, and is not asked again;
+    - it stands there with a value redacted: nothing. The other way about, the redacted one takes its place;
+    - it was surely never seen, as decisions only append and nobody took it out: it is taken over;
+    - else it is only named, once, for the person to settle.
     """
-    comments = list(comments)
-    entries = passed_over(comments, KIND, None)
-    newest = entries[-1] if entries else None
-    stored = snapshot(str(newest["body"])) if newest else None
-    if newest is None or stored is None:
-        return Base(newest, None, [])
-    read = next((read for read in index(comments, on) if read.comment == str(newest["id"])), None)
-    unseen = [entry["id"] for entry in left_out(comments, read)] if read else []
-    known = [*(snapshot(str(newest["body"]), clean) or stored).decisions]
-    missed = []
-    for entry, state in _states(entries[:-1], clean):
-        lacking = [decision for decision in state.decisions if decision not in known]
-        if lacking or entry["id"] in unseen:
-            missed.append(entry)
-        stored.decisions += lacking
-    return Base(newest, stored, missed)
+    entries, place = records.entries(comments, KIND)
+    entries = entries[: place.get(before)] if before else entries
+    place = {name: at for name, at in place.items() if at < len(entries)}
+    if not entries:
+        return Base(None)
+    thread = _Thread([_Read(entry, clean, place) for entry in entries])
+    read, last, known = thread.read, thread.last, thread.read[-1].decisions
+    stored = snapshot(str(entries[last]["body"]))
+
+    taken: dict[Decision, None] = {}
+    cut: list[int] = []
+    doubtful: dict[int, list[Decision]] = defaultdict(list)
+    for at in thread.open:
+        for decision in read[at].decisions.each:
+            if known.has(decision):
+                continue
+            plain = known.plain_form_of(decision)
+            if stored and plain is not None and known.each[plain] not in read[at].decisions.each:
+                stored.decisions[plain] = decision
+                cut.append(at)
+            elif stored and thread.surely_missed(at, decision):
+                taken[decision] = None
+            else:
+                doubtful[at].append(decision)
+    for at in thread.compared_again(unread=stored is None):
+        doubtful[at] += [one for one in read[at].decisions.each if not known.has(one)]
+
+    if stored:
+        redacted = dict.fromkeys(decision for one in read for decision in one.decisions.marked)
+        safe = (next((cut for cut in redacted if _redacted(cut, one)), one) for one in taken)
+        stored.decisions += dict.fromkeys(safe)
+    # With a record, the newest entry says what it did not see. Without one, only a decision that it lacks shows that.
+    says = stored is not None and thread.top == last
+    missed = [at for at in thread.open if says and at > thread.lost]
+    missed += [
+        at for at in (thread.open if says else range(last)) if not taken.keys().isdisjoint(read[at].decisions.each)
+    ]
+    unsettled: dict[Decision, int] = {}
+    for at in sorted(doubtful):
+        unsettled |= {decision: at for decision in doubtful[at] if decision not in taken}
+    return Base(
+        entries[last],
+        stored,
+        [entries[at] for at in sorted(set(missed))],
+        [(entries[at], decision) for decision, at in sorted(unsettled.items(), key=lambda one: one[1])],
+        [entries[at] for at in sorted(set(cut))],
+        [str(entries[at]["id"]) for at in thread.open],
+        next((entry for entry, one in zip(reversed(entries), reversed(read), strict=True) if one.state), None),
+    )
 
 
-def _states(entries: list[Comment], clean: Callable[[str], str]) -> list[tuple[Comment, ReportLedgerV1]]:
-    """Each entry with its state, oldest first, since the last one without: the one after that gave every field anew."""
-    found = []
-    for entry in reversed(entries):
-        state = snapshot(str(entry["body"]), clean)
-        if state is None:
-            break
-        found.append((entry, state))
-    return found[::-1]
+class _Decisions:
+    """What one entry decided."""
+
+    def __init__(self, each: Sequence[Decision]) -> None:
+        self.each, self.marked = each, [one for one in each if _marked(one)]
+        self._all = frozenset(each)
+
+    def has(self, decision: Decision) -> bool:
+        """Whether `decision` is among them, as it is or with a value taken out."""
+        return decision in self._all or any(_redacted(one, decision) for one in self.marked)
+
+    def knows(self, decision: Decision) -> bool:
+        """As `has`, also where `decision` is the one with a value taken out."""
+        return self.has(decision) or self.plain_form_of(decision) is not None
+
+    def plain_form_of(self, decision: Decision) -> int | None:
+        """The place of the one that `decision` is with a value taken out."""
+        # Asked for each decision of each entry, and nearly none has a marker.
+        found = enumerate(self.each) if _marked(decision) else ()
+        return next((at for at, one in found if _redacted(decision, one)), None)
+
+
+class _Read:
+    """One entry, as `base` compares it. The entries that it names are places in the thread."""
+
+    def __init__(self, entry: Comment, clean: Callable[[str], str], place: Mapping[str, int]) -> None:
+        body = str(entry["body"])
+        self.state = snapshot(body, clean)
+        self.decisions = _Decisions(self.state.decisions if self.state else [])
+        self.edited = entry.get("edited")
+        found = records.parse(body)
+        # Also of an edited entry: a person who takes a decision out leaves its record as it was.
+        self.record = found.record if found else None
+        data = cast(records.ReportBody, self.record.body) if self.record else None
+        self.below = place.get(data.follows) if data and data.follows else None
+        named = [place.get(one) for one in (data.follows, *data.also_seen) if one] if data else []
+        self.built_on = [at for at in named if at is not None]
+        self.lost = bool(data and data.follows) and self.below is None
+        """Whether the entry that it follows is not on the ticket."""
+        self.unsure = data is None or len(self.built_on) < len(named)
+        """Whether it can have a decision from an entry that nothing here names."""
+
+
+class _Thread:
+    """The entries of one ledger, oldest first, and which of them the newest one has dealt with."""
+
+    def __init__(self, read: Sequence[_Read]) -> None:
+        self.read, self.last = read, len(read) - 1
+        self.top = next((at for at in range(self.last, -1, -1) if read[at].record), None)
+        """The newest entry that says what it was built on. One of the last release stands on that, or beside it."""
+        self.lost = -1
+        """The last entry whose own way back is lost: nobody can tell what it saw of those before it."""
+        self.settled = self._settled()
+        """Each entry that led to the one at `top`. What it decided was compared then."""
+        self.open = [at for at in range(self.last) if at not in self.settled]
+        """Each entry that no such way leads to."""
+        led = (one for at in self.settled - {self.top} for one in read[at].decisions.each)
+        self._led = _Decisions(list(dict.fromkeys(led)))
+        self._lost_on_purpose: dict[Decision, bool] = {}
+        """Of each decision once: a long thread repeats all of them in each entry."""
+
+    def _settled(self) -> set[int]:
+        """See `settled`. The one at `top` is among them only when it is the newest.
+
+        Where such a way crosses an entry without a record, it goes on below the last one with a record: the entry
+        above it has in `also_seen` whatever that leaves out.
+        """
+        found: set[int] = set()
+        at, whole = self.top, self.top == self.last
+        while at is not None:
+            one = self.read[at]
+            if whole:
+                found.add(at)
+            if one.record is None:
+                at, whole = next((below for below in range(at - 1, -1, -1) if self.read[below].record), None), False
+                continue
+            found.update(one.built_on)
+            if one.lost:
+                self.lost = at
+                break
+            at, whole = one.below, True
+        return found
+
+    def surely_missed(self, at: int, decision: Decision) -> bool:
+        """Whether the newest entry lacks `decision`, of the one at `at`, only because it never saw that."""
+        if decision not in self._lost_on_purpose:
+            dropped = self._led.knows(decision) and not (
+                self.top is not None and self.read[self.top].decisions.knows(decision)
+            )
+            self._lost_on_purpose[decision] = dropped or self._may_be_taken_out(decision)
+        if at < self.lost or self._lost_on_purpose[decision]:
+            return False
+        return self.top == self.last or all(one.edited is False and one.state for one in self.read[at:])
+
+    def _may_be_taken_out(self, decision: Decision) -> bool:
+        """Whether an edited entry lacks `decision`, and the one it was built on, or one built on it, has that."""
+
+        def on(above: int, below: int) -> bool:
+            one = self.read[above]
+            return below in one.built_on or (below < above and one.unsure)
+
+        has = [at for at, one in enumerate(self.read) if one.decisions.knows(decision)]
+        edited = [at for at, one in enumerate(self.read) if one.edited is not False and at not in has]
+        return any(on(max(at, near), min(at, near)) for at in edited for near in has)
+
+    def compared_again(self, *, unread: bool) -> list[int]:
+        """What the one at `top` was built on, when an edit or a state given anew can have lost what it had from there.
+
+        Below one of them that was edited too, what that was built on. Where it is not known whether the one at `top`
+        was edited, only the one it follows: else what it leaves out on purpose would be named for ever.
+        """
+        if self.top is None:
+            return []
+        one, found = self.read[self.top], list[int]()
+        unread = unread and self.top == self.last
+        if one.edited is None and not unread:
+            return [] if one.below is None else [one.below]
+        ahead = list(one.built_on) if one.edited or unread else []
+        while ahead:
+            below = ahead.pop()
+            if below not in found:
+                found.append(below)
+                ahead += self.read[below].built_on if self.read[below].edited else []
+        return found
+
+
+_MARKER = re.compile(r"<REDACTED:[^>]*>")
+
+
+def _marked(decision: Decision) -> bool:
+    return _MARKER.search(f"{decision.decision}\n{decision.why}") is not None
+
+
+@lru_cache(maxsize=2048)
+def _whole_of(cut: str) -> re.Pattern[str]:
+    """What fits each text that `cut` can be, with a value in the place of each marker."""
+    return re.compile(".+".join(map(re.escape, _MARKER.split(cut))), re.DOTALL)
+
+
+def _redacted(now: Decision, was: Decision) -> bool:
+    """Whether `now` is `was` with a value taken out. A text that is a marker and nothing else says too little."""
+    if now == was or not _marked(now) or not re.search(r"\w", _MARKER.sub("", now.decision)):
+        return False
+    return all(_whole_of(cut).fullmatch(whole) for cut, whole in ((now.decision, was.decision), (now.why, was.why)))
+
+
+def lacking(decided: Base, entry: ReportLedgerV1) -> list[Comment]:
+    """Each entry that has a `doubtful` decision which `entry` lacks: its caller may have given it again."""
+    has = _Decisions(entry.decisions).has
+    found = [comment for comment, decision in decided.doubtful if not has(decision)]
+    return [one for i, one in enumerate(found) if i == 0 or one is not found[i - 1]]
 
 
 _NEXT_PHASES: dict[Phase, tuple[Phase, ...]] = {
@@ -156,23 +350,29 @@ def next_entry(
     `unread`, when an entry exists but holds no snapshot: then any state is taken, since there is none to compare.
     Raises `ValueError` naming every refused field, with the stored value and the values it may take.
     """
+    # Through `clean` before the moves are compared: a name in it can hold a credential that is only known now.
+    stored = _checked(stored.model_dump(by_alias=True), clean) if stored else None
     merged: dict[str, Any] = stored.model_dump(by_alias=True) if stored else {"schema": SCHEMA_ID}
     if stored and fields.get("version", stored.version) != stored.version:
         merged["sign_off"] = "none"
     given = fields.get("decisions")
     if stored and isinstance(given, list):
         fields = {**fields, "decisions": [*merged["decisions"], *given]}
-    try:
-        entry = ReportLedgerV1.model_validate({**merged, **fields}, context=clean)
-    except ValidationError as exc:
-        raise ValueError(
-            "; ".join(f"{'.'.join(str(part) for part in e['loc'])}: {e['msg']}" for e in exc.errors())
-        ) from None
+    entry = _checked({**merged, **fields}, clean)
     entry.decisions = [d for i, d in enumerate(entry.decisions) if d not in entry.decisions[:i]]
     refused = _state_refusals(entry) + ([] if unread else _move_refusals(stored, entry))
     if refused:
         raise ValueError("; ".join(refused))
     return entry
+
+
+def _checked(state: dict[str, Any], clean: Callable[[str], str]) -> ReportLedgerV1:
+    try:
+        return ReportLedgerV1.model_validate(state, context=clean)
+    except ValidationError as exc:
+        raise ValueError(
+            "; ".join(f"{'.'.join(records.shown(part) for part in e['loc'])}: {e['msg']}" for e in exc.errors())
+        ) from None
 
 
 def _state_refusals(entry: ReportLedgerV1) -> list[str]:
@@ -217,11 +417,12 @@ def _move_refusals(stored: ReportLedgerV1 | None, entry: ReportLedgerV1) -> list
         if entry.version == stored.version:
             check("rigour", stored.rigour, entry.rigour, (stored.rigour,), "; it changes only with a new version")
         for section in layers.keys() - entry.layers.keys():
-            refused.append(f"layers.{section}: stored {layers[section]!r}, got nothing; a removed section is 'dropped'")
+            name = records.shown(section)
+            refused.append(f"layers.{name}: stored {layers[section]!r}, got nothing; a removed section is 'dropped'")
     for section, layer in entry.layers.items():
-        was = layers.get(section)
+        was, name = layers.get(section), records.shown(section)
         if was is None or was == "dropped":
-            check(f"layers.{section}", was, layer, (1, "dropped"))
+            check(f"layers.{name}", was, layer, (1, "dropped"))
         elif entry.phase != "PLAN":
-            check(f"layers.{section}", was, layer, (*range(was, 4), "dropped"), "; it goes down only in phase PLAN")
+            check(f"layers.{name}", was, layer, (*range(was, 4), "dropped"), "; it goes down only in phase PLAN")
     return refused

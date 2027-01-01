@@ -92,7 +92,7 @@ You author none, because a cheap controller judging findings is a known fake-gre
 
 **Triage seed:** the round number, `REVIEWED_SHA`, `severity_overlay_path` when non-null with `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/severity-overlay.md`, the plan's design invariants, `accepted_deviations`, `standards exceptions`, the standards contract, `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/scope-discipline.md`, and `prior_accepts`: each prior `root_cause_key` with its accepted-round count.
 
-On `SPLIT_REQUIRED`, re-dispatch in the delegate's own partitions. For `VERDICT_FILE:` and `DISPOSITIONS_FILE:` alike, this worker names its path and never reads it; apply the blocks in the return, and leave recovery from a file to a human `Read`.
+On `SPLIT_REQUIRED`, re-dispatch in the delegate's own partitions. For `VERDICT_FILE:` and `DISPOSITIONS_FILE:` alike, this worker names its path and never reads it, and a path it chooses is under `scratch_dir {"repo": true}`, as the guard refuses any other; apply the blocks in the return, and leave recovery from a file to a human `Read`.
 
 **Applying them:**
 
@@ -114,13 +114,13 @@ A round returning `plan_contract` or `breaking_recurrence` applies none of its a
 
 ### Round record
 
-**SHIP-G05.** As soon as `sy:gate`'s verdict and `sy:gate-triage`'s dispositions are in hand, before any fix dispatch or promote, the pass records itself with one `ship_gate_round` call carrying `entry`, every `DISPOSITIONS_FILE:` as `rulings` in place of its `findings`, and `phase_checkpoint`. Under `dispositions: gate`, the verdict's own blocks are those dispositions, plus any thread triage. Findings in no file follow into `gate_round_log` as late `findings`. An answer without `recorded` took no file: send its rows inline. A focused delta records like any other pass, and a `SPLIT_REQUIRED` re-run once, after the last partition.
+**SHIP-G05.** As soon as `sy:gate`'s verdict and `sy:gate-triage`'s dispositions are in hand, before any fix dispatch or promote, the pass records itself with one `ship_gate_round` call carrying `entry`, every `DISPOSITIONS_FILE:` as `rulings` in place of its `findings`, and `phase_checkpoint`. Under `dispositions: gate`, the verdict's own blocks are those dispositions, plus any thread triage. Findings in no file, and a file's when the answer lacks `recorded`, follow into `gate_round_log` as late `findings`. A focused delta records like any other pass, and a `SPLIT_REQUIRED` re-run once, after the last partition.
 
 Pass `standards_reviewed_sha` (this pass's `REVIEWED_SHA`) when `STANDARDS_SCOPE` is `full` or `since …`. A focused delta passes it only on `since …`, because its `full` covers the delta alone; a split, only when every partition qualifies.
 
 This checkpoint is durable before the return; its SHA is pre-fix, so the return's own supersedes it.
 
-`next_round_causes` names every reason another pass follows, and is `[]` only when the round converged, with every human thread settled first. A `ship_gate_round` that refuses returns `blocked` with the pinned SHAs, because the cap cannot see a round that never landed. Only one over `ship_session_started_at`, `rulings` or missing `findings` is put right as it says and retried. Name a non-empty `illegal` in your return.
+`next_round_causes` names every reason another pass follows, and is `[]` only when the round converged, with every human thread settled first. A `ship_gate_round` that refuses returns `blocked` with the pinned SHAs, because the cap cannot see a round that never landed. Only one over `ship_session_started_at`, `rulings`, `deferred` or missing `findings` is put right as it says and retried. Name a non-empty `illegal` in your return.
 
 ### Review threads
 
@@ -177,12 +177,6 @@ A plain focused delta runs `sy:gate` at `REVIEW_DELTA_EFFORT` when non-null, rec
 
 ### Promote
 
-When the first two **Done** items hold, post the PR record: `pr_comment` with the `record` that `record_check {"record": {"kind": "pr"}}` lists. `body`: what was reviewed and what stays open. `agent_detail`: this block, then any substitution a round's `verdict` names. On a public repository, § Review threads' `PUBLIC` rule binds all of it.
-
-```text
-REVIEW_BASE_SHA: <sha>
-REVIEW_MODEL_REQUESTED: <model>
-REVIEW_EFFORT: <effort>
-```
+When the first two **Done** items hold, post the PR record: `pr_comment` with the `record` that `record_check {"record": {"kind": "pr"}}` lists. `body`: what was reviewed and what stays open. `agent_detail`: the review's base SHA, model and effort, then any substitution a round's `verdict` names. On a public repository, § Review threads' `PUBLIC` rule binds all of it. Save its `url` as state's `pr_record`.
 
 Then promote through `/sy:pr`, then `set-status` the Task to `in-review` directly: the parent already ran the `tracker` skill's preamble, and this is your only tracker write. Request no review at promotion and wait for none a ruleset triggers then; `${CLAUDE_PLUGIN_ROOT}/skills/ship/references/merge-accounting.md` § Revalidate step 2 reconciles what that leaves.

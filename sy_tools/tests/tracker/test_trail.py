@@ -329,12 +329,20 @@ async def test_a_task_from_its_plan_to_its_run_record_has_every_record_and_every
 
 @both_flavours
 async def test_an_older_link_that_is_a_comments_id_alone_leads_to_the_same_record(world):
-    """The id that a post gives and the id that a read gives differ on one tracker, and an agent may name either."""
+    """The id that a post gives and the id that a read gives differ on one tracker, and an older record has either.
+
+    A new record takes only a URL, so these ids stand in the stored text alone.
+    """
     held, (_, issue) = world.now("Ana"), await a_task(world)
     first = await post(issue, "spec", spec("AC1"))
     (read,) = (await held.read_comments(issue))["comments"]
-    sources = [{"what": "spec", "ref": ref} for ref in (first["comment_id"], read["id"], "99999", "IC_ffff")]
-    await post(issue, "bail", bail_of(), sources=sources)
+    ids = (first["comment_id"], read["id"], "99999", "IC_ffff")
+    links = [f"https://example.com/link-{n}" for n in range(len(ids))]
+    await post(issue, "bail", bail_of(), sources=[{"what": "spec", "ref": link} for link in links])
+    with held._state() as state:
+        stored = held._find(state, issue)[1]["comments"][1]
+        for link, ref in zip(links, ids, strict=True):
+            stored["body"] = json.loads(json.dumps(stored["body"]).replace(link, ref))
     told = await server.trail(issue)
     assert told["records"][1]["sources"] == [
         {"what": "spec", "result": "found", "record": "spec v1"},
@@ -395,12 +403,13 @@ async def test_each_check_has_its_own_result_also_when_the_pr_record_has_more_or
     _, issue = await a_task(world)
     saved = await post(issue, "spec", spec("AC1", "AC2"))
     bail = await post(issue, "bail", bail_of())
-    results = [("AC2", "passed", "x"), ("AC2", "failed", "e" * 200), ("AC9", "passed", "y")]
+    results = [("AC2", "failed", "e" * 200), ("AC9", "passed", "y")]
+    with pytest.raises(server.ToolError, match="`AC2` stands on an earlier check"):
+        await on_pr([("AC2", "passed", "x"), *results], saved["url"], bail["url"])
     await on_pr(results, saved["url"], bail["url"])
     (group,) = (await server.trail(issue, PR))["joined"]["checks"]
     assert group["checks"] == [
         {"id": "AC1", "result": "no result"},
-        {"id": "AC2", "result": "passed", "evidence": "x"},
         {"id": "AC2", "result": "failed", "evidence": "e" * 149 + "…"},
         {"id": "AC9", "result": "passed", "evidence": "y", "says": "no check of that spec"},
     ]

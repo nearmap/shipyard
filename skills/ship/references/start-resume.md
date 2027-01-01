@@ -55,6 +55,7 @@ head_sha: null
 ci_green_sha: null
 review_base_sha: null
 reviewed_sha: null
+pr_record: null
 target_sha: null
 review_model_requested: null
 review_effort: <the effort `agent_model {"name": "gate"}` reports>
@@ -85,6 +86,8 @@ ship_session_id: <current session id if available>
 ship_session_started_at: <YYYY-MM-DDTHH:MM:SSZ>
 sibling_scan: <step-2 scan result: branches, open PRs, worktrees>
 stacked_on_pr: <§ Stacked run: the blocker PR number, else null>
+repo: <the folder name of the main checkout>
+taken_over_from: <on a takeover, the context's comment id, else null>
 agents_used: []
 ```
 
@@ -92,7 +95,7 @@ agents_used: []
 
 Each phase's `*_model_requested` is written when that phase is dispatched, so `build_model_requested` and `review_model_requested` stay `null` until the parent dispatches those phases. `pregate_checkpoint_channel` is stamped here too, and again only by § Re-entry, from the plan's `pre-gate checkpoint` field in the normalized form the block above shows, alongside `pregate_checkpoint_gate_dispatched` and `pregate_checkpoint_request_text` at their initial values; `${CLAUDE_PLUGIN_ROOT}/skills/ship/SKILL.md` § Pre-gate checkpoint owns how all five are later set and re-checked.
 
-The state file is local resume state, not shared truth. Prune only this run's recorded worktrees; others belong to other runs or the user. Every write to the state file after this seed goes through `ship_state_update` or a state verb (SHIP-S06), which merges the fields named and leaves the rest of the file alone — a hand-edit rewrites the whole file and drops whatever a differently-versioned build wrote into it. `phase_checkpoint` is the active worker's idempotent resume anchor (e.g. a slice manifest with per-slice status), passed to any continuation worker. `phase_active` is the parent's own, never a worker's (SHIP-P04), and `gate_rounds_total`/`gate_rounds_budget_base`/`gate_round_log`/`standards_reviewed_sha` are GATE's live fix-cycle round accounting; `${CLAUDE_PLUGIN_ROOT}/skills/ship/SKILL.md` § Worker contract and `references/immutable-gate.md` § Fix cycle own them. All of them are stamped once here so a resume reads them rather than inferring them, and an older state file carrying none of them reads as `null` for `phase_active`, then `0`/`0`/`[]`/`null`. `gate_round_log` is worker-authored and appended to, one entry per round — round number, `reviewed_sha`, verdict summary, `terminal_pass`, `human_thread_fix`, `next_round_causes`, and per finding a stable `root_cause_key`, its `source` and `kind`, its disposition (accepted, rejected, `deferred`, or `escalated` without a ruling), `severity` and `impact` (`references/immutable-gate.md` § Fix cycle), with `rulings` and `late_calls`, the files and late calls whose rows it holds — never replaced wholesale the way `phase_checkpoint` is, because it is what carries recurrence across a dispatch boundary rather than within one worker. `severity_overlay_path` is stamped once here as well: a resume keeps the stamped value and reads nothing again, and an older state file reads it as `null`.
+The state file is local resume state, not shared truth. Prune only this run's recorded worktrees; others belong to other runs or the user. Every write to the state file after this seed goes through `ship_state_update` or a state verb (SHIP-S06), which merges the fields named and leaves the rest of the file alone — a hand-edit rewrites the whole file and drops whatever a differently-versioned build wrote into it. `phase_checkpoint` is the active worker's idempotent resume anchor (e.g. a slice manifest with per-slice status), passed to any continuation worker. `phase_active` is the parent's own, never a worker's (SHIP-P04), and `gate_rounds_total`/`gate_rounds_budget_base`/`gate_round_log`/`standards_reviewed_sha` are GATE's live fix-cycle round accounting; `${CLAUDE_PLUGIN_ROOT}/skills/ship/SKILL.md` § Worker contract and `references/immutable-gate.md` § Fix cycle own them. All of them are stamped once here so a resume reads them rather than inferring them, and an older state file carrying none of them reads as `null` for `phase_active`, then `0`/`0`/`[]`/`null`. `gate_round_log` is worker-authored and appended to, one entry per round — round number, `reviewed_sha`, verdict summary, `terminal_pass`, `human_thread_fix`, `next_round_causes`, and per finding a stable `root_cause_key`, its `source` and `kind`, its disposition (accepted, rejected, `deferred`, or `escalated` without a ruling), `severity` and `impact` (`references/immutable-gate.md` § Fix cycle) — never replaced wholesale the way `phase_checkpoint` is, because it is what carries recurrence across a dispatch boundary rather than within one worker. `severity_overlay_path` is stamped once here as well: a resume keeps the stamped value and reads nothing again, and an older state file reads it as `null`.
 
 ## Re-entry
 
@@ -103,7 +106,7 @@ When the dispatch prompt carries `RE-ENTRY: <bail id or plan-revised>`, the plan
 3. set the Task `in-progress` via the `tracker` skill, as § Fresh run step 8 does;
 4. stamp, in one `ship_state_update`: `plan_base_sha` and `pregate_checkpoint_channel` from the new plan, `pregate_checkpoint_cleared_sha: null`, `pregate_checkpoint_gate_dispatched: false`, `head_sha` as pushed, `standards_sources` from the standards resolve (the opening list's step 4), and `reentry_pending: null`.
 
-`RE-ENTRY: takeover` does none of that: a colleague's branch and PR, which the prompt's `ship` names, go on here, and no state file exists yet. Run § Fresh run without step 5, with § Stacked run when stacked. Step 2 expects that branch and PR, step 6 makes the worktree from `origin/<branch>`, and step 7 stamps `branch`, `pr` and `head_sha` from them. The review starts from nothing: neither the working context nor an old review comment fills any other field.
+`RE-ENTRY: takeover` does none of that: a colleague's branch and PR, which the prompt's `ship` names, go on here, and no state file exists yet. Run § Fresh run without its step 5, and § Stacked run when `stacked_on_pr` is a number (`base` is that blocker's branch). Step 2 there expects that branch and PR and finds out what is `not known`; step 6 makes the worktree from `origin/<branch>`. When `stacked_on_pr` is null but the PR's `base` is not the target branch, the blocker has landed: retarget as step 2 above does. Step 7 stamps `branch`, `pr` and the pushed `head_sha`. The review starts from nothing: neither the working context nor an old review comment fills any other field.
 
 Return `done` with the state brief.
 

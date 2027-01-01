@@ -798,6 +798,11 @@ class Halves(NamedTuple):
     agent_detail: str
 
 
+OWN_WORDS = "In the agent's own words:"
+"""Stands above the agent's half where that opens with a list, which would join the last list that code printed."""
+_LIST_ITEM = re.compile(r"(?:[-*+]|\d{1,9}[.)])(?:\s|$)")
+
+
 def compose(record: Record, human: str, agent_detail: str) -> Halves:
     """The whole comment's text around the caller's own: the heading and its lines, the printed fields, the data block.
 
@@ -816,7 +821,10 @@ def compose(record: Record, human: str, agent_detail: str) -> Halves:
     top += kind.lines(record.body)
     if record.approved:
         top.append(f"Approved by {record.approved.by}, as the agent reports.")
-    half = [kind.printed(record.body), agent_detail.strip(), *kind.closing(record.body, record.on), block(record)]
+    printed, own = kind.printed(record.body), agent_detail.strip()
+    if printed and _LIST_ITEM.match(own):
+        own = f"{OWN_WORDS}\n\n{own}"
+    half = [printed, own, *kind.closing(record.body, record.on), block(record)]
     return Halves("\n\n".join([*top, text]), "\n\n".join(part for part in half if part))
 
 

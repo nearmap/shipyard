@@ -12,7 +12,7 @@ Help me install and configure Shipyard in this repo. Read https://raw.githubuser
 
 ## What you get
 
-Point Shipyard at a task and it produces a PR that is ready to merge: the change is built to an approved plan, CI is green, and an independent reviewer has signed off on all but the small last fixes it names. Alongside the PR, the ticket carries the full paper trail — the plan it was built against, a retrospective, and token and outcome logs — so the "why" survives long after the diff is gone. Nothing merges without your explicit word.
+Point Shipyard at a task and it produces a PR that is ready to merge: the change is built to an approved plan, CI is green, and an independent reviewer has signed off on all but the last fixes it names. Alongside the PR, the ticket carries the full paper trail — the plan it was built against, a retrospective, and token and outcome logs — so the "why" survives long after the diff is gone. Nothing merges without your explicit word.
 
 ![Plan the roadmap, then repeat spec, ship, and user-authorized merge per task](docs/img/delivery-loop.png)
 
@@ -90,14 +90,14 @@ flowchart TB
   ready["Evidence posted<br/>Stop"]
   merge["Merge only with<br/>your authorization"]
   ship-->start-->|ready|build-->|"draft PR<br/>(optional human checkpoint)"|review
-  review-->|findings|fix-->|"small fix"|ci
+  review-->|findings|fix-->|"other fix"|ci
   fix-->|"serious fix, or<br/>wrong instruction (once)"|review
   review-->|"no findings"|ci-->|green|ready-->merge
 ```
 
 Escalation paths are omitted.
 
-**The review is adversarial, and you know what it did not see.** A separate `sy:gate` agent reviews the pushed commits against the plan's obligations and design invariants, not just the diff, and tries to refute every bug it suspects before reporting it. A serious fix is always reviewed again, and the fix of a wrong instruction gets one last review. Smaller last fixes get CI but no review, and the PR record and merge question name them. CI is green on the exact commit you merge.
+**The review is adversarial, and you know what it did not see.** A separate `sy:gate` agent reviews the pushed commits against the plan's obligations and design invariants, not just the diff, and tries to refute every bug it suspects before reporting it. A serious fix is always reviewed again, and a wrong instruction's fix gets one last review. That review's own fixes, unless serious, and small ones get only CI; the PR record and merge question name them. CI is green on the exact commit you merge.
 
 ```mermaid
 flowchart TB
@@ -114,7 +114,7 @@ flowchart TB
   review-->|"no findings"|ci
   push-->ci
   fix-->|"serious: new review<br/>wrong instruction: one last review"|review
-  fix-->|"small fixes"|ci-->|green|ready-->merge
+  fix-->|"other fixes"|ci-->|green|ready-->merge
 ```
 
 ### Before the loop: whiteboard
@@ -169,7 +169,7 @@ claude plugin install sy@shipyard --scope project   # shared with this repo via 
 - plans record the commit they were written against; building on a materially drifted base is refused;
 - every agent that writes code gets its own isolated worktree, kept beside the repo (or wherever `worktree.root` points) so parallel work never collides;
 - `sy:gate` reviews pinned base/head commits in an isolated, read-only checkout, and every bug candidate must survive an adversarial refutation before it is reported;
-- CI is green on the PR head before handoff or merge, and `sy:gate` reviewed all but the small last fixes the PR record names;
+- CI is green on the PR head before handoff or merge, and `sy:gate` reviewed all but the last fixes the PR record names;
 - nothing merges without direct user authorization.
 
 ## Layout

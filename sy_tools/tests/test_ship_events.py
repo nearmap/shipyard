@@ -117,7 +117,7 @@ def test_only_a_sent_false_takes_the_terminal_stamp_back(state, sent, stamp, aft
     if hooked:
         run = yaml.safe_load(state.read_text())
         state.write_text(yaml.safe_dump(run | (ship_events.open_round(run, f"{2:040x}", "x", "/v/2") or {})))
-        assert server.ship_gate_round(str(state))["next_review"] == "round", "no pass recorded its findings there yet"
+        assert server.ship_gate_round(str(state))["next_review"] == "terminal", "that pass runs again, as it was opened"
     p = str(state)
     server.ship_gate_round(p, entry={**_round(WRONG), "reviewed_sha": f"{2:040x}", **sent})
     [_, held] = yaml.safe_load(state.read_text())["gate_round_log"]
@@ -130,8 +130,10 @@ def test_a_sent_true_makes_no_pass_terminal(state):
     assert _pass(state, WRONG, terminal_pass=True)["next_review"] == "terminal"
 
 
-WAITS = {**_finding("w", impact="non-breaking"), "disposition": None, "escalate": "owner-choice"}
-W_ACCEPTED, W_REJECTED = (_finding("w", word, impact="non-breaking") for word in ("accepted", "rejected"))
+W = {**_finding("w", impact="non-breaking"), "finding": "G1"}
+WAITS = {**W, "disposition": None, "escalate": "owner-choice"}
+W_ACCEPTED, W_REJECTED = ({**W, "disposition": word, "owner_ruling": True} for word in ("accepted", "rejected"))
+BESIDE = {**W, "finding": "C1"}
 CLOSED: dict[str, Any] = {"human_thread_fix": False, "next_round_causes": ["gate-finding"], "fixed_sha": FIXED}
 REVIEWED = "a" * 40
 
@@ -155,6 +157,12 @@ REVIEWED = "a" * 40
         ([W_REJECTED, WAITS], {}, "round", None),
         ([WAITS, W_REJECTED], {"fixed_sha": None}, "none", REVIEWED),
         ([WAITS, W_ACCEPTED], {}, "none", FIXED),
+        ([WAITS, BESIDE], {}, "round", None),
+        ([WAITS, {**BESIDE, "disposition": "rejected"}], {}, "round", None),
+        ([WAITS, {**W_REJECTED, "owner_ruling": None}], {}, "round", None),
+        ([WAITS, {**W_REJECTED, "finding": "C1"}], {}, "round", None),
+        ([WAITS, {**W_REJECTED, "disposition": "escalated"}], {}, "round", None),
+        ([{**WAITS, "impact": "serious"}, BESIDE, W_REJECTED], {}, "none", FIXED),
         ([_finding("odd", "fix-later", impact="non-breaking")], {"fixed_sha": None}, "round", None),
         ([_finding("no", "rejected"), _finding("no")], {}, "round", None),
         ([SMALL], {"human_thread_fix": True}, "round", None),
@@ -165,7 +173,8 @@ REVIEWED = "a" * 40
     ],
 )
 def test_what_a_finished_round_says_of_the_next_review_and_of_the_covered_head(rows, finish, next_review, covered):
-    """The owner's ruling comes as a later row, a fix ordered for a declined finding included."""
+    """The owner's ruling comes as a later row of the same finding with the owner's mark. A fix ordered for a declined
+    finding reads as any accepted one."""
     run = {**SEED, **ship_events.record_round(SEED, {**_round(), "reviewed_sha": REVIEWED}, None, None)}
     for row in rows:
         run |= ship_events.add_findings(run, [row])
@@ -188,6 +197,101 @@ def test_a_stored_deferral_that_is_breaking_keeps_the_review_open():
     assert (derived["next_review"], derived["covered_sha"]) == ("round", None)
 
 
+@pytest.mark.parametrize(
+    ("ruling", "asked", "then", "covered"),
+    [("accepted", "round", "round", None), ("rejected", "none", "none", f"{3:040x}")],
+)
+def test_the_owners_answer_to_a_recurrence_ends_the_question(state, ruling, asked, then, covered):
+    p, row = str(state), {**_finding("k"), "finding": "G1"}
+    for _ in range(2):
+        _pass(state, row)
+    out = server.ship_gate_round(p, entry={**_round(row), "reviewed_sha": f"{3:040x}"})
+    assert out["breaking_recurrences"] == ["k"]
+    answer = {**row, "disposition": ruling}
+    assert server.ship_gate_round(p, findings=[answer])["breaking_recurrences"] == ["k"], (
+        "nobody says whose ruling it is"
+    )
+    out = server.ship_gate_round(p, findings=[{**answer, "owner_ruling": True}])
+    assert (out["breaking_recurrences"], out["next_review"], out["round_open"]) == ([], asked, True)
+    out = server.ship_gate_round(p, **CLOSED)
+    assert (out["breaking_recurrences"], out["next_review"], out["covered_sha"]) == ([], then, covered)
+
+
+def _replanned(state: Path, **fields: Any) -> dict[str, Any]:
+    """`fields` written as the parent writes them on a re-entry, and what the loop reads after that."""
+    state.write_text(yaml.safe_dump(yaml.safe_load(state.read_text()) | fields))
+    return server.ship_gate_round(str(state))
+
+
+@pytest.mark.parametrize(
+    ("row", "before", "covered"), [(WRONG, "terminal", None), (SMALL, "none", FIXED)], ids=["terminal", "covered"]
+)
+@pytest.mark.parametrize("hooked", [False, True], ids=["entry", "gate-stop"])
+def test_a_round_of_an_older_plan_covers_no_head_and_asks_for_an_ordinary_pass(state, row, before, covered, hooked):
+    _replanned(state, plan_version=1)
+    _pass(state, row)
+    out = _replanned(state, gate_rounds_budget_base=1)
+    assert (out["next_review"], out["covered_sha"]) == (before, covered), "a raised budget is no new plan"
+    if hooked:
+        run = yaml.safe_load(state.read_text())
+        state.write_text(yaml.safe_dump(run | (ship_events.open_round(run, f"{2:040x}", "x", "/v/2") or {})))
+    out = _replanned(state, plan_version=2)
+    assert (out["next_review"], out["covered_sha"], out["unreviewed_fixes"]) == ("round", None, None)
+    assert _pass(state, WRONG, reviewed_sha=f"{2:040x}")["next_review"] == "terminal"
+    log = yaml.safe_load(state.read_text())["gate_round_log"]
+    assert [(e["plan_version"], e["terminal_pass"]) for e in log] == [(1, False), (2, False)]
+
+
+def test_a_round_without_a_plan_version_is_one_of_the_current_plan(state):
+    assert _pass(state, SMALL)["covered_sha"] == FIXED
+    assert "plan_version" not in yaml.safe_load(state.read_text())["gate_round_log"][0]
+    assert _replanned(state, plan_version=2)["covered_sha"] == FIXED
+    _pass(state, SMALL)
+    assert _replanned(state, plan_version="2")["covered_sha"] == FIXED, "a version is the same as a number and as text"
+
+
+@pytest.mark.parametrize("way", ["inline", "file"])
+def test_an_open_terminal_pass_sent_again_with_false_becomes_an_ordinary_one(state, ruled, way):
+    p = str(state)
+    _pass(state, WRONG)
+    row = {**RULED, "impact": "wrong-instruction"}
+    files = [ruled(row)] if way == "file" else None
+    entry = _entry() if files else _entry(findings=[row])
+    server.ship_gate_round(p, entry=entry, rulings=files)
+    out = server.ship_gate_round(p, entry={**entry, "terminal_pass": False}, rulings=files)
+    assert out["rounds_total"] == 2
+    _, held = yaml.safe_load(state.read_text())["gate_round_log"]
+    assert (held["terminal_pass"], len(held["findings"])) == (False, 1)
+    assert server.ship_gate_round(p, **CLOSED)["next_review"] == "terminal"
+    if files:
+        before = state.read_text()
+        server.ship_gate_round(p, entry={**entry, "terminal_pass": False}, rulings=files)
+        assert state.read_text() == before
+
+
+def test_a_finished_terminal_pass_keeps_its_stamp(state, ruled):
+    p, files = str(state), [ruled({**RULED, "impact": "wrong-instruction"})]
+    _pass(state, WRONG)
+    server.ship_gate_round(p, entry=_entry(), rulings=files)
+    assert server.ship_gate_round(p, **CLOSED)["covered_sha"] == FIXED
+    before = state.read_text()
+    server.ship_gate_round(p, entry=_entry(terminal_pass=False), rulings=files)
+    assert state.read_text() == before
+
+
+def test_a_terminal_pass_cut_off_before_its_entry_still_reads_terminal_when_the_budget_is_spent(state):
+    for _ in range(2):
+        _pass(state, _finding("a"))
+    assert _pass(state, WRONG)["budget"]["left"] == 0
+    run = yaml.safe_load(state.read_text())
+    state.write_text(yaml.safe_dump(run | (ship_events.open_round(run, "b" * 40, "x", "/v/4") or {})))
+    out = server.ship_gate_round(str(state))
+    assert (out["next_review"], out["budget"]["left"], out["round_open"]) == ("terminal", 0, False)
+    *held, last = yaml.safe_load(state.read_text())["gate_round_log"]
+    out = _replanned(state, gate_round_log=[*held, {**last, **CLOSED, "next_round_causes": ["rebase"]}])
+    assert out["next_review"] == "round", "a rebase makes the pass after it an ordinary one"
+
+
 @pytest.mark.parametrize("sha", ["f" * 39, "f" * 7, "F" * 40, "f" * 40 + "\n", "HEAD"])
 def test_a_fixed_sha_that_is_no_full_commit_is_refused(state, sha):
     server.ship_gate_round(str(state), entry=_round(SMALL))
@@ -206,6 +310,12 @@ def test_the_fixed_sha_of_a_finished_round_stands(state):
     for other in ("e" * 40, ""):
         changed: dict[str, Any] = CLOSED | {"fixed_sha": other}
         with pytest.raises(server.ToolError, match=f"round 1 finished with fixed_sha {FIXED}, which stands"):
+            server.ship_gate_round(p, **changed)
+    for name, value in (("human_thread_fix", True), ("next_round_causes", []), ("next_round_causes", ["ci-fix"])):
+        changed = CLOSED | {name: value}
+        with pytest.raises(
+            server.ToolError, match=rf"round 1 finished with {name} .*, which stands.* Nothing was written"
+        ):
             server.ship_gate_round(p, **changed)
     assert state.read_text() == before
     out = server.ship_gate_round(p, **CLOSED)
@@ -284,8 +394,16 @@ def test_a_run_stopped_anywhere_in_its_closing_round_reads_where_it_stands(state
     assert reads() == ("none", None, True), "no head is covered, whether the fixes are pushed or not"
     server.ship_gate_round(p, entry=entry)
     assert rows() == [SMALL] and reads() == ("none", None, True), "its entry sent again is the same round"
-    server.ship_gate_round(p, **CLOSED)
+    assert server.ship_gate_round(p)["unreviewed_fixes"] is None
+    out = server.ship_gate_round(p, **CLOSED)
     assert rows() == [SMALL] and reads() == ("none", FIXED, False)
+    assert out["unreviewed_fixes"] == f"{'b' * 40}..{'f' * 40}"
+
+
+@pytest.mark.parametrize("finish", [{"fixed_sha": ""}, {"fixed_sha": f"{1:040x}"}, {}])
+def test_a_closing_round_that_fixed_nothing_names_no_unreviewed_commits(state, finish):
+    out = _pass(state, finish={"next_round_causes": [], **finish})
+    assert (out["covered_sha"], out["unreviewed_fixes"]) == (f"{1:040x}", None)
 
 
 def test_an_unfinished_round_still_spends_budget_and_a_raise_moves_the_floor():

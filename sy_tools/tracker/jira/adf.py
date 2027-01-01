@@ -1,6 +1,6 @@
 """Markdown in, Jira rich text out — converted in this process.
 
-Two calls into `marklas`, a declared dependency of this package locked in `pixi.lock`: no staging file
+Through `marklas`, a declared dependency of this package locked in `pixi.lock`: no staging file
 and no converter to provision. Every failure is a `TrackerError`, never a `SystemExit`, and nothing
 here writes to stdout — this runs inside a server process whose stdout carries JSON-RPC frames.
 
@@ -53,8 +53,33 @@ def _collect(nodes: Iterable[ast.Node | None], is_valid: Callable[[ast.Node], bo
     return kept
 
 
-# `marklas` has no setting for this, and the text is gone once its parser returns.
+def _build_list(token: dict[str, Any]) -> ast.BulletList | ast.OrderedList | ast.TaskList:
+    """`token` as its list node. Jira allows only paragraphs in a checklist item, so any other block becomes those."""
+    children = token.get("children", [])
+    if not any(child.get("type") == "task_list_item" for child in children):
+        return _marklas_list(token)
+    items: list[Any] = []
+    for child in children:
+        nodes = list(block.dispatch_blocks(block.normalize_blocks(child.get("children", [])), list_item=True))
+        own = _collect([n for n in nodes if not isinstance(n, ast.TaskList)], _in_task)
+        state = "DONE" if child.get("attrs", {}).get("checked") else "TODO"
+        if len(own) > 1 or not all(isinstance(n, ast.Paragraph) for n in own):
+            items.append(ast.BlockTaskItem(state=state, content=own))
+        else:
+            items.append(ast.TaskItem(state=state, content=own[0].content if own else []))
+        items += [n for n in nodes if isinstance(n, ast.TaskList)]
+    return ast.TaskList(content=items)
+
+
+def _in_task(node: ast.Node) -> bool:
+    return isinstance(node, (ast.Paragraph, ast.Extension))
+
+
+# `marklas` has no setting for this, and the text is gone once its parser returns. Each name is read before it is
+# replaced, so a release that renames one fails here and not in a posted body.
+_, _marklas_list = block.collect, block._build_list
 block.collect = _collect  # ty: ignore[invalid-assignment]
+block._build_list = _build_list  # ty: ignore[invalid-assignment]
 
 
 def markdown_to_adf(text: str) -> dict:

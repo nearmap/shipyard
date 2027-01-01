@@ -2345,8 +2345,8 @@ def ship_gate_round(
             description="Record a pass: `reviewed_sha`, `verdict`, `findings` (each `finding` id, `root_cause_key`, "
             "`source` gate|repo-review|automated-reviewer|human, `kind` spec_gap|build_defect|taste, "
             "`disposition` accepted|rejected|deferred|escalated, `severity`, "
-            f"`impact` {'|'.join(ship_events.IMPACTS)}), and `terminal_pass: false` when a rebase, base change or "
-            "merge-in made a terminal pass an ordinary one. The tool numbers the round and stamps its `terminal_pass`."
+            f"`impact` {'|'.join(ship_events.IMPACTS)}), and `terminal_pass: false` to record a terminal pass as an "
+            "ordinary one. The tool numbers the round and stamps its `terminal_pass`."
         ),
     ] = None,
     phase_checkpoint: Annotated[
@@ -2376,7 +2376,11 @@ def ship_gate_round(
     ] = "",
     findings: Annotated[
         list[dict[str, Any]] | None,
-        Field(description="Add a late triage's findings, shaped as in `entry`, to the last round before it finishes."),
+        Field(
+            description="Add a late triage's findings, shaped as in `entry`, to the last round before it finishes. "
+            "`owner_ruling: true` marks a row as the owner's ruling on the finding whose `finding` id and "
+            "`root_cause_key` it has."
+        ),
     ] = None,
     rulings: Annotated[
         list[str] | None,
@@ -2390,9 +2394,8 @@ def ship_gate_round(
         list[dict[str, str]] | None,
         BeforeValidator(_json_object),
         Field(
-            description="With `rulings`: each accepted finding you defer, as `{path, finding}`; only a "
-            "`non-breaking` one can be. While the round is open, the `entry` call again with every file and the whole "
-            "list changes it."
+            description="With `rulings`: each accepted finding you defer, as `{path, finding}`. While the round is "
+            "open, the `entry` call again with every file and the whole list changes it."
         ),
     ] = None,
 ) -> dict[str, Any]:
@@ -2403,10 +2406,11 @@ def ship_gate_round(
     call of files, or of rows that each have a `finding`. `recorded` lists the findings that an `entry`'s round holds,
     or that a late call added. Every call returns the budget against `ship.escalation.max_gate_rounds`
     (substantive rounds only), each root cause's count of rounds that accepted it, the serious recurrences in the
-    last round (`breaking_recurrences`), and `elapsed_seconds` since the run's `ship_session_started_at`: pace a wait
-    against a deadline by it. `next_review` is the pass the last round asks for: an ordinary `round`, a `terminal`
-    one, or `none`. `covered_sha` is the one head that needs no further review, null until the closing round is
-    finished. `round_open` says that the last round is recorded and not finished. A transition the contract forbids is
+    last round that the owner has not ruled on (`breaking_recurrences`), and `elapsed_seconds` since the run's
+    `ship_session_started_at`: pace a wait against a deadline by it. `next_review` is the pass the last round asks for:
+    an ordinary `round`, a `terminal` one, or `none`. `covered_sha` is the one head that needs no further review, null
+    until the closing round is finished, and `unreviewed_fixes` the range of its commits that no gate reviewed, or
+    null. `round_open` says that the last round is recorded and not finished. A transition the contract forbids is
     logged in `transition_log` and still applied.
     """
     if sum(x is not None for x in (entry, findings, human_thread_fix)) > 1:

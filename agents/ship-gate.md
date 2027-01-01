@@ -28,7 +28,6 @@ No preamble, narration, praise, pasted bodies, or tool recap. End with exactly o
 ```text
 DONE: promoted to `in-review`
 CI_GREEN_SHA: <sha>; REVIEWED_SHA: <sha>; REVIEW_BASE_SHA: <sha>; TARGET_SHA: <sha>
-COVERED_SHA: <sha>; UNREVIEWED_FIXES: none|<REVIEWED_SHA>..<sha>
 REVIEW_MODEL_REQUESTED: <model>; PR: <url>; PR_RECORD: <url>
 FINDINGS: accepted <n>, deferred <n>, rejected <n>; REVIEW_THREADS: addressed <n>
 VERDICT: none|<absolute path(s)>

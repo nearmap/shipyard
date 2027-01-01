@@ -77,7 +77,7 @@ One dispatch is exactly one round: one pass over the current head, in this order
 2. Pin the scope, request the automated reviewer when due (§ Review threads), and get the verdict and dispositions.
 3. **Record** with `entry` (§ Round record).
 4. Apply the accepted fixes and push.
-5. **Finish** with `human_thread_fix`, `next_round_causes` and `fixed_sha`, the PR head once every accepted fix is in place.
+5. **Finish** with `human_thread_fix`, `next_round_causes` and `fixed_sha`.
 
 Return `done` once the round meets the stopping rule and you have promoted, an escalation or `blocked` when it arises, and `handover`, with `needs-decision`'s idempotent checkpoint (`${CLAUDE_PLUGIN_ROOT}/skills/ship/SKILL.md` § Worker contract), when the round ends short of that.
 
@@ -92,13 +92,13 @@ You author none, because a cheap controller judging findings is a known fake-gre
 
 **Triage seed:** the round number, `REVIEWED_SHA`, `severity_overlay_path` when non-null with `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/severity-overlay.md`, the plan's design invariants, `accepted_deviations`, `standards exceptions`, the standards contract, `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/scope-discipline.md`, and `prior_accepts`: each prior `root_cause_key` with its accepted-round count.
 
-On `SPLIT_REQUIRED`, re-dispatch in the delegate's own partitions. For `VERDICT_FILE:` and `DISPOSITIONS_FILE:` alike, this worker names its path and never reads it, and a path it chooses is under `scratch_dir {"repo": true}`, as the guard refuses any other; apply the blocks in the return, and leave recovery from a file to a human `Read`.
+On `SPLIT_REQUIRED`, re-dispatch in the delegate's own partitions. For `VERDICT_FILE:` and `DISPOSITIONS_FILE:` alike, this worker names its path and never reads it, except a resumed open round's dispositions files, for the fix specs, and a path it chooses is under `scratch_dir {"repo": true}`, as the guard refuses any other; apply the blocks in the return.
 
 **Applying them:**
 
 - Run each accepted fix's `ENUMERATE` before and after, and give both counts for its `root_cause_key` in the commit message, in any form. Finish a non-zero after-count before the push, or explain it there per hit. Pass `ENUMERATE` to any `sy:slice`.
 - Fold a small, adjacent, low-risk out-of-scope finding into this round and record the scope extension in `accepted_deviations`; only a fix that earns its own ticket waits.
-- A finding that sets a lasting convention gets the standards edit in the same round (`${CLAUDE_PLUGIN_ROOT}/skills/ship/references/implementation.md`), so it is reviewed.
+- A finding that sets a lasting convention gets the standards edit in the same round (`${CLAUDE_PLUGIN_ROOT}/skills/ship/references/implementation.md`).
 - A finding or observation that contradicts a seeded memory anchor becomes a `MEMORY_REFUTE` candidate in the return and in state's `memory_refutations`, never carried forward or left to HANDOFF; the parent writes it.
 
 **Escalations.** Return one `needs-decision` per round, carrying every reason that applies, all its findings, and a checkpoint of dispositioned vs pending findings and the pushed SHA:
@@ -109,7 +109,7 @@ On `SPLIT_REQUIRED`, re-dispatch in the delegate's own partitions. For `VERDICT_
 - Every `repo-review` finding the round declined, whoever dispositioned it, returns at the end of the round tagged `reason: reviewer_findings`, because waiving a team's own review rules is the ticket owner's call. A rejection the owner accepts counts as dispositioned.
 - A genuinely ambiguous finding returns untagged.
 
-A round returning `plan_contract` or `breaking_recurrence` applies none of its accepted fixes and names its dispositions file as `PENDING_FIXES`, so either ruling can carry them. A round that returns `needs-decision` stays open. The continuation first logs each ruling as a late finding with the same `root_cause_key`: `accepted` with its impact when the owner orders a fix, a declined `repo-review` finding included, or `rejected`. Then it applies the fixes and finishes the round. A closed blocker returns `bail-to-spec` (§ Stack rebase).
+A round returning `plan_contract` or `breaking_recurrence` applies none of its accepted fixes and names its dispositions file as `PENDING_FIXES`, so either ruling can carry them. A round that returns `needs-decision` stays open. The continuation first logs each ruling as a late finding with the same `finding` id and `root_cause_key`, and `owner_ruling: true`: `accepted` with its impact when the owner orders a fix, a declined `repo-review` finding included, or `rejected`. Then it applies the fixes and finishes the round. A closed blocker returns `bail-to-spec` (§ Stack rebase).
 
 ### Round record
 
@@ -146,10 +146,10 @@ When false, request nothing; human threads are still reconciled.
 Every accepted finding is fixed in this round's commit, each within its fix spec, except an `own ticket:` one: record it `deferred` and list it, with `file:line` and fix spec, in one `pr_comment` per `REVIEWED_SHA` before the push. Never promote or return `done` with an undispositioned actionable finding. Then act on `next_review`:
 
 - `round`: another ordinary pass.
-- `terminal`: one last focused delta (§ Later rounds), which runs at budget `0`. A rebase, base change, merge-in or parent reconcile mismatch makes it ordinary: record it with `terminal_pass: false`.
-- `none`, with no human-thread fix: this round closes the loop. Push, then wait for CI on that head and for any review (§ Review threads), fix what lands here too, and only then finish. A CI repair is cause `ci-fix`.
+- `terminal`: one last focused delta (§ Later rounds). A rebase, base change, merge-in or parent reconcile mismatch makes it ordinary: record it with `terminal_pass: false`.
+- `none`, with no human-thread fix: this round closes the loop. Push, then wait for CI on that head and for any review (§ Review threads), fix what lands here too, and only then finish. A CI repair is cause `ci-fix`; a commit that is no accepted fix, `drift`.
 
-`covered_sha` is the one head that may be promoted: the reviewed SHA, or the closing round's fixes on top of it. A head that is not it needs a pass.
+`covered_sha` is the one head that may be promoted: the reviewed SHA, or the closing round's fixes on top of it.
 
 ### Later rounds
 

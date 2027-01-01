@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import base64
 from functools import partial
+import importlib.util
 import json
 from pathlib import Path
 import random
@@ -2486,6 +2487,47 @@ def test_a_block_the_tracker_allows_no_place_for_keeps_its_text(first, rest, blo
         found = re.findall(r"before|KEPT|after", read_back)
         assert found == ["before", *["KEPT"] * block.count("KEPT"), "after"], read_back
         assert adf.adf_to_markdown(adf.markdown_to_adf(read_back)) == read_back, "a second save must change nothing"
+
+
+TASK_BLOCKS = {
+    "bullets": "- KEPT1\n- KEPT2",
+    "numbers": "1. KEPT1\n2. KEPT2",
+    "nested-bullet": "- KEPT1\n  - KEPT2",
+    "quote": "\n> KEPT",
+    "heading": "\n### KEPT",
+    "code": "\n```\nKEPT1\nKEPT2\n```",
+    "table": "\n| KEPT1 | KEPT2 |\n|---|---|\n| KEPT3 | KEPT4 |",
+    "mixed-list": "- KEPT1\n- [ ] KEPT2",
+    "task-with-a-bullet": "- [ ] KEPT1\n  - KEPT2",
+}
+
+
+@pytest.mark.parametrize("rest", TASK_BLOCKS, ids=list(TASK_BLOCKS))
+def test_a_checklist_item_keeps_the_text_of_every_block_in_it(rest):
+    """Such an item takes only paragraphs in Jira, and the converter leaves any other block out without a word."""
+    body = (
+        "- [x] before\n"
+        + "".join(f"  {line}".rstrip() + "\n" for line in TASK_BLOCKS[rest].split("\n"))
+        + "- [ ] after\n"
+    )
+    read_back = adf.adf_to_markdown(adf.markdown_to_adf(body))
+    found = re.findall(r"before|KEPT\d?|after", read_back)
+    assert found == ["before", *re.findall(r"KEPT\d?", TASK_BLOCKS[rest]), "after"], read_back
+    assert "- [x] before" in read_back and "- [ ] after" in read_back
+
+
+def test_a_plain_and_a_nested_checklist_keep_their_shape():
+    body = "- [ ] one\n  - [x] two\n    - [ ] three\n- [x] four **bold**\n"
+    assert adf.adf_to_markdown(adf.markdown_to_adf(body)) == body
+
+
+@pytest.mark.parametrize("name", ["collect", "_build_list"])
+def test_a_converter_without_a_part_that_is_replaced_is_refused_at_import(monkeypatch, name):
+    spec = importlib.util.spec_from_file_location(f"{adf.__package__}.again", adf.__file__)
+    assert spec and spec.loader
+    monkeypatch.delattr(adf.block, name)
+    with pytest.raises(AttributeError, match=name):
+        spec.loader.exec_module(importlib.util.module_from_spec(spec))
 
 
 @pytest.mark.parametrize(

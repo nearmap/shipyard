@@ -95,8 +95,9 @@ class EventOwnedWrite(ValueError):
 class MalformedField(ValueError):
     """Input a resume or the round count could not use, refused whole: a `ship_state_update` write whose
     `pending_question` a resume could not re-ask, a GATE round entry missing one of `ROUND_KEYS` or with
-    non-list `findings` or a malformed finding, a deferral of a breaking finding, or a `fixed_sha` that is no full
-    commit SHA or differs from the one a finished round holds."""
+    non-list `findings` or a malformed finding, a deferral of a breaking finding, a `fixed_sha` that is no full
+    commit SHA, or a second finish whose `human_thread_fix`, `next_round_causes` or `fixed_sha` is not the one that
+    the round holds."""
 
 
 EVENT_OWNED = {
@@ -148,9 +149,10 @@ def record_round(
     the entry fills that round in instead, so the worker's record and the hook's never count one pass twice. Findings
     that came late to that round stay, after the entry's.
     `terminal_pass` is stamped from the log as it stands when the round is opened. An `entry` can only take it back,
-    with `terminal_pass: false`, for a pass that something from outside the loop made an ordinary one.
+    with `terminal_pass: false`, for a pass that something from outside the loop made an ordinary one. The round keeps
+    the run's `plan_version`, and one that was opened under another version is an ordinary pass.
     Findings are recorded `as_logged`. A re-send of the last recorded, unfinished round, equal in that form on
-    every `ROUND_KEYS` value, returns no fields.
+    every `ROUND_KEYS` value, returns no fields, unless it takes the terminal stamp back.
     With `files`, the entry has no findings of its own. A file belongs to one round. So the last round is known again by
     its SHA and its files, whatever the verdict says: while it is open, a file it lacks joins it; once it is finished,
     nothing changes. `deferring` says that the rows of `files` carry the caller's deferrals, which replace those in the
@@ -179,13 +181,20 @@ def record_round(
     given = {"phase_checkpoint": phase_checkpoint, "standards_reviewed_sha": standards_reviewed_sha}
     kept = {k: v for k, v in given.items() if v is not None}
     entry = {**entry, "findings": _for_log(entry["findings"])}
+    ordinary = entry.get("terminal_pass") is False
+
+    def stamped(last: dict[str, Any]) -> dict[str, Any]:
+        taken_back = ordinary and last.get("terminal_pass") and "human_thread_fix" not in last
+        return {**last, "terminal_pass": False} if taken_back else last
+
     if files is None and _resent(log, entry):
-        return {}
+        again = stamped(log[-1])
+        return {} if again == log[-1] else {"gate_round_log": [*log[:-1], again], **kept}
     if files is not None:
         resent = _files_resent(log, entry, files)
         _in_no_other(log[:-1] if resent or _opened_for(log, entry["reviewed_sha"]) else log, files)
         if resent:
-            again = _with_files(log[-1], files, deferring=deferring)
+            again = stamped(_with_files(log[-1], files, deferring=deferring))
             if again == log[-1]:
                 return {}
             if "human_thread_fix" in log[-1]:
@@ -194,7 +203,8 @@ def record_round(
             return _with_log(state, {"gate_round_log": [*log[:-1], again], **kept}, "gate_round", illegal)
     total = int(state.get("gate_rounds_total") or 0)
     illegal: list[str] = []
-    ordinary = entry.get("terminal_pass") is False
+    plan = state.get("plan_version")
+    planned = {} if plan is None else {"plan_version": plan}
     if _opened_for(log, entry.get("reviewed_sha")):
         opened = log[-1]
         if files is not None:
@@ -203,8 +213,9 @@ def record_round(
             entry = _with_files(entry, [f for f in files if f.write not in here])
         illegal += _finding_labels(entry["findings"])
         kept_as_opened = {
-            "terminal_pass": bool(opened.get("terminal_pass")) and not ordinary,
+            "terminal_pass": bool(opened.get("terminal_pass")) and not ordinary and _of_plan(opened, plan),
             "round": opened.get("round"),
+            **planned,
         }
         log[-1] = {**opened, **entry, **_followed(entry, opened), **kept_as_opened, "recorded": True}
         return _with_log(state, {"gate_round_log": log, **kept}, "gate_round", illegal)
@@ -218,9 +229,9 @@ def record_round(
         entry = _with_files(entry, files)
     illegal += _finding_labels(entry["findings"])
     round_no = max(total, len(log)) + 1
-    terminal = _next_review(log) == "terminal" and not ordinary
+    terminal = _next_review(log, plan) == "terminal" and not ordinary
     fields = {
-        "gate_round_log": [*log, {**entry, "terminal_pass": terminal, "round": round_no}],
+        "gate_round_log": [*log, {**entry, "terminal_pass": terminal, "round": round_no, **planned}],
         "gate_rounds_total": round_no,
     }
     return _with_log(state, {**fields, **kept}, "gate_round", illegal)
@@ -254,7 +265,8 @@ def finish_round(
     PR head with every accepted fix in place.
 
     `fixed_sha` is stored also when it is None, which says that an accepted fix is not in place. Raises
-    `MalformedField` when it is no full SHA, or is not the one that the finished round holds.
+    `MalformedField` when it is no full SHA, or when the round is finished already and holds another value of any of
+    the three.
     """
     if fixed_sha is not None and not re.fullmatch(r"[0-9a-f]{40}", fixed_sha):
         raise MalformedField(
@@ -264,14 +276,14 @@ def finish_round(
     illegal = [f"SHIP-S05 unknown next_round_cause {c!r}" for c in next_round_causes if c not in NEXT_ROUND_CAUSES]
     if not log or not isinstance(log[-1], dict):
         return _with_log(state, {}, "gate_round_finish", ["SHIP-S05 finish with no round logged", *illegal])
+    closed = {"human_thread_fix": human_thread_fix, "next_round_causes": next_round_causes, "fixed_sha": fixed_sha}
     if "human_thread_fix" in log[-1]:
-        if log[-1].get("fixed_sha") != fixed_sha:
+        if stands := [f"{name} {log[-1].get(name)}" for name, value in closed.items() if log[-1].get(name) != value]:
             raise MalformedField(
-                f"round {log[-1].get('round')} finished with fixed_sha {log[-1].get('fixed_sha')}, which "
-                "stands. Commits after it need a pass of their own. Nothing was written."
+                f"round {log[-1].get('round')} finished with {', '.join(stands)}, which stands. Commits after it need "
+                "a pass of their own. Nothing was written."
             )
         illegal.append(f"SHIP-S05 round {log[-1].get('round')} finished twice")
-    closed = {"human_thread_fix": human_thread_fix, "next_round_causes": next_round_causes, "fixed_sha": fixed_sha}
     log[-1] = {**log[-1], **closed}
     return _with_log(state, {"gate_round_log": log}, "gate_round_finish", illegal)
 
@@ -458,9 +470,10 @@ def derive(state: dict[str, Any], cap: int) -> dict[str, Any]:
     `round`, else its log position. A round not yet finished counts, so an interrupted round never frees budget. A
     breaking finding still `escalated` counts as accepted there, since its review stays open until the owner rules.
 
-    `next_review` is `_next_review`'s answer. `covered_sha` is the one head that needs no further review, and null
-    until the round that closes the loop is finished. `round_open` says that the last round has its findings and
-    waits for its finish.
+    `next_review` is the pass the last round asks for: `round`, `terminal` or `none`. `covered_sha` is the one head
+    that needs no further review, and null until the round that closes the loop is finished. `unreviewed_fixes` is the
+    range of the commits in it that no pass reviewed, or null. `round_open` says that the last round has its findings
+    and waits for its finish. `breaking_recurrences` leaves out a key that the owner has ruled on in that round.
     """
     raw = _log(state)
     log = [e for e in raw if isinstance(e, dict)]
@@ -470,12 +483,13 @@ def derive(state: dict[str, Any], cap: int) -> dict[str, Any]:
     earlier = _accept_rounds(log[:-1])
     breaking_recurrences = sorted(
         {f["root_cause_key"] for f in _findings(last) if _impact(f) == "serious" and earlier[f["root_cause_key"]] >= 2}
+        - {f["root_cause_key"] for f in _findings(last) if _is_owners(f)}
     )
-    next_review = _next_review(log)
+    next_review = _next_review(log, state.get("plan_version"))
     finished = "human_thread_fix" in last
-    covered = None
+    covered, reviewed = None, last.get("reviewed_sha")
     if finished and next_review == "none":
-        covered = last.get("fixed_sha") if _accepted(last) else last.get("reviewed_sha")
+        covered = last.get("fixed_sha") if _accepted(last) else reviewed
     return {
         "rounds_total": int(state.get("gate_rounds_total") or 0),
         "budget": {"used": used, "cap": cap, "left": max(cap - used, 0), "base": base},
@@ -483,23 +497,28 @@ def derive(state: dict[str, Any], cap: int) -> dict[str, Any]:
         "breaking_recurrences": breaking_recurrences,
         "next_review": next_review,
         "covered_sha": covered,
+        "unreviewed_fixes": f"{reviewed}..{covered}" if covered and covered != reviewed else None,
         "round_open": bool(last) and _has_entry(last) and not finished,
     }
 
 
-def _next_review(log: list[Any]) -> str:
+def _next_review(log: list[Any], plan: Any) -> str:
     """Which pass the last round of `log` asks for: an ordinary `round`, a `terminal` one, or `none`.
 
-    Until the round is finished, only its rows speak. A terminal pass is never followed by another one.
+    A round of another version than `plan` reviewed another build, so it asks for an ordinary one. A round without its
+    findings asks for the pass it was opened as. Until the round is finished, only its rows speak. A terminal pass is
+    never followed by another one.
     """
     rounds = [e for e in log if isinstance(e, dict)]
     last = rounds[-1] if rounds else {}
-    if not last or not _has_entry(last) or last.get("human_thread_fix") is True:
+    if not last or not _of_plan(last, plan) or last.get("human_thread_fix") is True:
         return "round"
     given = last.get("next_round_causes") or []
     causes = given if isinstance(given, list) else [given]
     if any(c not in ("gate-finding", "automated-reviewer") for c in causes):
         return "round"
+    if not _has_entry(last):
+        return "terminal" if last.get("terminal_pass") else "round"
     accepted = _accepted(last)
     deferred = [f for f in _findings(last, keyed=False) if f.get("disposition") == "deferred"]
     if any(_impact(f) == "serious" for f in accepted) or any(_breaking(f) for f in deferred):
@@ -516,21 +535,36 @@ def _has_entry(entry: dict[str, Any]) -> bool:
     return entry.get("opened_by") != "gate_stop" or "recorded" in entry
 
 
+def _of_plan(entry: dict[str, Any], plan: Any) -> bool:
+    """Whether a round ran under `plan`, the run's plan version. One that does not say so counts as one that did."""
+    return None in (entry.get("plan_version"), plan) or str(entry["plan_version"]) == str(plan)
+
+
+def _is_owners(finding: dict[str, Any]) -> bool:
+    """Whether a row is the owner's ruling on the finding whose id and key it has."""
+    ruling = finding.get("disposition")
+    return finding.get("owner_ruling") is True and ruling in ("accepted", "rejected") and bool(finding.get("finding"))
+
+
+def _standing(entry: dict[str, Any]) -> list[dict[str, Any]]:
+    """A round's findings without each one that a later ruling of the owner replaces."""
+    ruled: set[tuple[str | None, str | None]] = set()
+    kept = []
+    for f in reversed(_findings(entry, keyed=False)):
+        if _id_and_key(f) not in ruled:
+            kept.append(f)
+        if _is_owners(f):
+            ruled.add(_id_and_key(f))
+    return kept[::-1]
+
+
 def _accepted(entry: dict[str, Any]) -> list[dict[str, Any]]:
-    return [f for f in _findings(entry, keyed=False) if f.get("disposition") == "accepted"]
+    return [f for f in _standing(entry) if f.get("disposition") == "accepted"]
 
 
 def _unruled(entry: dict[str, Any]) -> bool:
-    """Whether a finding of a round still waits for a ruling: none given, or `escalated` with no later row that
-    accepts or rejects its `root_cause_key`."""
-    ruled: set[str] = set()
-    for f in reversed(_findings(entry, keyed=False)):
-        ruling, key = f.get("disposition"), f.get("root_cause_key")
-        if ruling in ("accepted", "rejected"):
-            ruled |= {key} if key else set()
-        elif ruling != "deferred" and key not in ruled:
-            return True
-    return False
+    """Whether a finding of a round still waits for a ruling: none given, or `escalated` and the owner gave none."""
+    return any(f.get("disposition") not in ("accepted", "rejected", "deferred") for f in _standing(entry))
 
 
 def _unfixed(entry: dict[str, Any], late: list[Any]) -> dict[str, Any]:

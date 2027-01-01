@@ -2344,8 +2344,9 @@ def ship_gate_round(
         Field(
             description="Record a pass: `reviewed_sha`, `verdict`, `findings` (each `finding` id, `root_cause_key`, "
             "`source` gate|repo-review|automated-reviewer|human, `kind` spec_gap|build_defect|taste, "
-            "`disposition` accepted|rejected|deferred|escalated, `severity`, `impact` breaking|non-breaking), and "
-            "`terminal_pass` when it is one. The tool numbers the round."
+            "`disposition` accepted|rejected|deferred|escalated, `severity`, "
+            f"`impact` {'|'.join(ship_events.IMPACTS)}), and `terminal_pass: false` when a rebase, base change or "
+            "merge-in made a terminal pass an ordinary one. The tool numbers the round and stamps its `terminal_pass`."
         ),
     ] = None,
     phase_checkpoint: Annotated[
@@ -2366,6 +2367,13 @@ def ship_gate_round(
             f"{', '.join(sorted(ship_events.NEXT_ROUND_CAUSES))}; `[]` only when the round converged."
         ),
     ] = None,
+    fixed_sha: Annotated[
+        str,
+        Field(
+            description="With `human_thread_fix`: the PR head once every accepted fix is in place, also when none "
+            "needed a commit; omit it when one is not applied."
+        ),
+    ] = "",
     findings: Annotated[
         list[dict[str, Any]] | None,
         Field(description="Add a late triage's findings, shaped as in `entry`, to the last round before it finishes."),
@@ -2382,8 +2390,9 @@ def ship_gate_round(
         list[dict[str, str]] | None,
         BeforeValidator(_json_object),
         Field(
-            description="With `rulings`: each accepted finding you defer, as `{path, finding}`. While the round is "
-            "open, the `entry` call again with every file and the whole list changes it."
+            description="With `rulings`: each accepted finding you defer, as `{path, finding}`; only a "
+            "`non-breaking` one can be. While the round is open, the `entry` call again with every file and the whole "
+            "list changes it."
         ),
     ] = None,
 ) -> dict[str, Any]:
@@ -2393,11 +2402,12 @@ def ship_gate_round(
     Recording appends the round to `gate_round_log`; the same `entry` again changes nothing, nor does the same late
     call of files, or of rows that each have a `finding`. `recorded` lists the findings that an `entry`'s round holds,
     or that a late call added. Every call returns the budget against `ship.escalation.max_gate_rounds`
-    (substantive rounds only), each root cause's count of rounds that accepted it, the breaking recurrences in the
-    last round, the `recurrence_deferred` keys (accepted non-breaking after two rounds accepted it, so recorded
-    `deferred` with `reason: recurrence`), whether the next pass is terminal, and `elapsed_seconds` since the run's
-    `ship_session_started_at`: pace a wait against a deadline by it. A transition the contract forbids is logged in
-    `transition_log` and still applied.
+    (substantive rounds only), each root cause's count of rounds that accepted it, the serious recurrences in the
+    last round (`breaking_recurrences`), and `elapsed_seconds` since the run's `ship_session_started_at`: pace a wait
+    against a deadline by it. `next_review` is the pass the last round asks for: an ordinary `round`, a `terminal`
+    one, or `none`. `covered_sha` is the one head that needs no further review, null until the closing round is
+    finished. `round_open` says that the last round is recorded and not finished. A transition the contract forbids is
+    logged in `transition_log` and still applied.
     """
     if sum(x is not None for x in (entry, findings, human_thread_fix)) > 1:
         raise ToolError(
@@ -2410,6 +2420,8 @@ def ship_gate_round(
         raise ToolError("'deferred' needs 'rulings'; nothing was written")
     if next_round_causes is not None and human_thread_fix is None:
         raise ToolError("'next_round_causes' needs 'human_thread_fix'; nothing was written")
+    if fixed_sha and human_thread_fix is None:
+        raise ToolError("'fixed_sha' needs 'human_thread_fix'; nothing was written")
     if entry is None and phase_checkpoint is not None:
         raise ToolError("'phase_checkpoint' needs 'entry'; nothing was written")
     if entry is None and standards_reviewed_sha:
@@ -2442,7 +2454,7 @@ def ship_gate_round(
             elif findings is not None:
                 fields = ship_events.add_findings(loaded, findings)
             elif human_thread_fix is not None:
-                fields = ship_events.finish_round(loaded, human_thread_fix, next_round_causes or [])
+                fields = ship_events.finish_round(loaded, human_thread_fix, next_round_causes or [], fixed_sha or None)
             else:
                 fields = {}
         except (ship_events.MalformedField, rulings_module.Unusable) as exc:

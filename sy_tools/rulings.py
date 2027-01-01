@@ -29,7 +29,7 @@ WORDS = {
     "source": ship_events.SOURCES,
     "kind": ship_events.KINDS,
     "severity": ("HIGH", "MED", "LOW", "NIT"),
-    "impact": ("breaking", "non-breaking"),
+    "impact": ship_events.IMPACTS,
     "escalate": ("none", "owner-choice", "plan-contract"),
 }
 """The words each label has. Another one is kept, with a warning."""
@@ -264,7 +264,7 @@ def opened(path: str) -> Record | str:
 
 
 def _labels(row: Row) -> dict[str, Any]:
-    """What the round log takes of a row. A label nobody gave is left out: there a missing `impact` is breaking."""
+    """What the round log takes of a row. A label nobody gave is left out: there a missing `impact` is serious."""
     kept = row.model_dump(exclude={"fix", "enumerate", "why", "options", "notes"}, exclude_none=True)
     if row.escalate == "none":
         del kept["escalate"]
@@ -400,7 +400,7 @@ def _missing(row: Mapping[str, Any]) -> list[str]:
         says.append("no `root_cause_key`, so no later round knows the cause again")
     for name, words in WORDS.items():
         if row.get(name) is None:
-            says.append(f"no `{name}`" + (", which counts as breaking" if name == "impact" else ""))
+            says.append(f"no `{name}`" + (", which counts as serious" if name == "impact" else ""))
         elif isinstance(row[name], str) and row[name] not in words:
             says.append(f"`{name}` is not one of {', '.join(sorted(words))}")
     return says + [f"{shown(name)} is no field, and went into `notes`" for name in row.get("unknown", [])]

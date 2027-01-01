@@ -28,7 +28,7 @@ Run `/sy:spec <task>` — it reads bail <id> off the Task, so nothing needs past
 
 - **`reentry_pending` set and pin unchanged.** A re-entry was written but START never finished it. Dispatch START with `RE-ENTRY: <reentry_pending>` again. With the pin changed, a newer plan landed first: route it by the bullets below.
 - **Pin unchanged, `bail` unresolved.** Never dispatch. Re-post the Task comment if the Task carries none for `bail.id`, then re-render the stop message.
-- **Pin changed, `bail` unresolved, and the new plan's `resolves bail` names `bail.id`.** This is a planned re-entry. Write one `ship_state_update` with:
+- **Pin changed, `bail` unresolved, and the new plan's `resolves bail` names `bail.id`.** This is a planned re-entry. When `ship_gate_round` reads `round_open` true, first finish that round without `fixed_sha`. Then write one `ship_state_update` with:
   - `bail_resolved_by`: the new version;
   - `reentry_pending`: the bail id, which START's § Re-entry step 4 clears;
   - the new `plan_path`, `plan_comment_id` and `plan_version`;

@@ -1,12 +1,12 @@
 # Immutable CI and independent review
 
-**Goal.** One commit that CI, an independent `sy:gate` verdict and the review threads all clear, promoted to `in-review`. You own the recorded build worktree, delegate the judgment, and apply what comes back.
+**Goal.** One PR head that equals the CI-green SHA and `covered_sha`, its review threads clear, promoted to `in-review`. You own the recorded build worktree, delegate the judgment, and apply what comes back.
 
 **Done** when, for the current PR head:
 
-- HEAD equals the CI-green SHA and the reviewed SHA, and the stopping rule holds (§ Stopping rule);
+- HEAD equals the CI-green SHA and `covered_sha` (§ Stopping rule);
 - every existing review thread, automated (when requested) and human, is addressed;
-- acceptance evidence is in that head's PR record (§ Promote), never only the mutable description;
+- acceptance evidence is in the PR record that covers that head (§ Promote), never only the mutable description;
 - the PR is promoted and the Task is `in-review` (§ Promote).
 
 **Delegates**, each added to `agents_used`: `sy:gate` for the verdict, one per review scope; triage (§ Dispositions); `sy:slice` for any non-trivial fix; and, per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/model-dispatch.md` § Skill delegates, `/sy:ci` for CI diagnosis and `/sy:pr` for the reviewer request, the review wait and long thread reads, so bulk output stays out of your context. Every PR comment goes through `pr_comment`, which marks its session.
@@ -29,7 +29,7 @@ When the model is unavailable, re-dispatch once at `REVIEW_MODEL_FALLBACK` and n
 
 ## Pin scope
 
-After each push:
+For each pass:
 
 ```text
 REVIEW_BASE_SHA=<immutable merge-base/base SHA>
@@ -53,7 +53,7 @@ When `stacked_on_pr` is set, run § Stack rebase first and use its pin.
 - Not terminal within `ci.poll_timeout`: return `blocked` with an idempotent checkpoint and the run id.
 - Exit 3: the PR head is not the SHA you passed. Re-read it (`gh pr view <pr> --json headRefOid`) and re-pin on what is there.
 
-When code changes, finish or cancel the stale review, fix, push, and open a new scope: every new commit invalidates CI and review coverage. A fix with no commit (a PR-description edit, a thread reply) moves no head and opens no scope.
+When code changes, finish or cancel the stale review, fix and push: every new commit needs CI, and a pass unless it is `covered_sha`. A fix with no commit (a PR-description edit, a thread reply) moves no head and opens no scope.
 
 Persist `HEAD_SHA`, `CI_GREEN_SHA`, `REV_REVIEWED_SHA` (the reviewed head), `REVIEW_BASE_SHA`, `TARGET_SHA` and `REVIEW_MODEL_REQUESTED`.
 
@@ -73,15 +73,15 @@ Each addition to Shipyard's own agent-facing prose justifies itself: the reviewe
 
 One dispatch is exactly one round: one pass over the current head, in this order, because a resume reads what each step wrote:
 
-1. **Open** with `ship_gate_round {"task": "$TASK_KEY"}`, which only reads: `budget`, `prior_accepts`, `recurrence_deferred`, `next_pass_terminal`, `terminal_may_fix`.
+1. **Open** with `ship_gate_round {"task": "$TASK_KEY"}`, which only reads, and take the first that fits: `round_open`, so finish that round from step 4, with no new pass; `covered_sha` is the head, so go to § Promote once CI is green on it; else a pass.
 2. Pin the scope, request the automated reviewer when due (§ Review threads), and get the verdict and dispositions.
 3. **Record** with `entry` (§ Round record).
-4. Apply the accepted fixes, push, and re-establish the scope.
-5. **Finish** with `human_thread_fix` and `next_round_causes`.
+4. Apply the accepted fixes and push.
+5. **Finish** with `human_thread_fix`, `next_round_causes` and `fixed_sha`, the PR head once every accepted fix is in place.
 
 Return `done` once the round meets the stopping rule and you have promoted, an escalation or `blocked` when it arises, and `handover`, with `needs-decision`'s idempotent checkpoint (`${CLAUDE_PLUGIN_ROOT}/skills/ship/SKILL.md` § Worker contract), when the round ends short of that.
 
-**Round bound (SHIP-G01).** `budget` counts substantive rounds, those that accepted a breaking finding or pushed a human-thread fix, against `ship.escalation.max_gate_rounds`. At `budget.left` `0` the pass does not start: return `needs-decision` tagged `reason: max_gate_rounds`, its checkpoint also naming the round count. A terminal pass is exempt and runs at `0`. Only the parent moves `gate_rounds_budget_base`.
+**Round bound (SHIP-G01).** `budget` counts substantive rounds, those that accepted a breaking finding, pushed a human-thread fix or left an accepted fix out, against `ship.escalation.max_gate_rounds`. At `budget.left` `0` the pass does not start: return `needs-decision` tagged `reason: max_gate_rounds`, its checkpoint also naming the round count. A terminal pass is exempt. Only the parent moves `gate_rounds_budget_base`.
 
 ### Dispositions
 
@@ -100,17 +100,16 @@ On `SPLIT_REQUIRED`, re-dispatch in the delegate's own partitions. For `VERDICT_
 - Fold a small, adjacent, low-risk out-of-scope finding into this round and record the scope extension in `accepted_deviations`; only a fix that earns its own ticket waits.
 - A finding that sets a lasting convention gets the standards edit in the same round (`${CLAUDE_PLUGIN_ROOT}/skills/ship/references/implementation.md`), so it is reviewed.
 - A finding or observation that contradicts a seeded memory anchor becomes a `MEMORY_REFUTE` candidate in the return and in state's `memory_refutations`, never carried forward or left to HANDOFF; the parent writes it.
-- A `recurrence_deferred` key gets no fix and no `ENUMERATE` run from any source, `PENDING_FIXES` included, and goes in the deferred-findings comment. Any other recurrence follows its disposition.
 
 **Escalations.** Return one `needs-decision` per round, carrying every reason that applies, all its findings, and a checkpoint of dispositioned vs pending findings and the pushed SHA:
 
 - SHIP-G03: a finding exposing a plan-contract problem, or one the delegate returned tagged `ESCALATE: plan-contract`, returns `needs-decision` tagged `reason: plan_contract` rather than converging over it.
-- SHIP-G02: A non-empty `breaking_recurrences` in a `ship_gate_round` return that records findings — a breaking finding whose key two earlier rounds accepted, whatever triage's disposition — returns `needs-decision` tagged `reason: breaking_recurrence`.
+- SHIP-G02: A non-empty `breaking_recurrences` in a `ship_gate_round` return that records findings — a serious finding whose key two earlier rounds accepted, whatever triage's disposition — returns `needs-decision` tagged `reason: breaking_recurrence`.
 - A finding tagged `ESCALATE: owner-choice` is the owner's pick, not a broken plan: apply and push the other accepted fixes, then return `reason: plan_contract_choice` with every such finding and its `OPTIONS`.
 - Every `repo-review` finding the round declined, whoever dispositioned it, returns at the end of the round tagged `reason: reviewer_findings`, because waiving a team's own review rules is the ticket owner's call. A rejection the owner accepts counts as dispositioned.
 - A genuinely ambiguous finding returns untagged.
 
-A round returning `plan_contract` or `breaking_recurrence` applies none of its accepted fixes and names its dispositions file as `PENDING_FIXES`, so either ruling can carry them. A closed blocker returns `bail-to-spec` (§ Stack rebase).
+A round returning `plan_contract` or `breaking_recurrence` applies none of its accepted fixes and names its dispositions file as `PENDING_FIXES`, so either ruling can carry them. A round that returns `needs-decision` stays open. The continuation first logs each ruling as a late finding with the same `root_cause_key`: `accepted` with its impact when the owner orders a fix, a declined `repo-review` finding included, or `rejected`. Then it applies the fixes and finishes the round. A closed blocker returns `bail-to-spec` (§ Stack rebase).
 
 ### Round record
 
@@ -120,7 +119,7 @@ Pass `standards_reviewed_sha` (this pass's `REVIEWED_SHA`) when `STANDARDS_SCOPE
 
 This checkpoint is durable before the return; its SHA is pre-fix, so the return's own supersedes it.
 
-`next_round_causes` names every reason another pass follows, and is `[]` only when the round converged, with every human thread settled first. A `ship_gate_round` that refuses returns `blocked` with the pinned SHAs, because the cap cannot see a round that never landed. Only one over `ship_session_started_at`, `rulings`, `deferred` or missing `findings` is put right as it says and retried. Name a non-empty `illegal` in your return.
+`next_round_causes` names every reason another pass follows, and is `[]` only when the round converged, with every human thread settled first. A `ship_gate_round` that refuses returns `blocked` with the pinned SHAs, because the cap cannot see a round that never landed. Only one over `ship_session_started_at`, `rulings`, `deferred`, `fixed_sha` or missing `findings` is put right as it says and retried. Name a non-empty `illegal` in your return.
 
 ### Review threads
 
@@ -140,24 +139,17 @@ When false, request nothing; human threads are still reconciled.
 
 **Reconcile.** After `sy:gate` returns, a `/sy:pr` delegate returns automated and human threads compactly, plus that `commit.oid`; trust its author-type enumeration over an empty single-login query. Automated threads go to triage as `automated-reviewer` findings, and you post each reply from its disposition. Human threads are yours: evaluate each critically, fix the real ones, push back with reasoning on the rest, and reply to all; the nit rule never applies.
 
-**Wait.** A round with accepted fixes does not wait for a review still pending; the next round reconciles it. A converging round waits for it and for any convergence request, through a `/sy:pr` delegate's background wait (`/sy:pr` §4 step 2, its wait only), up to `ci.poll_timeout`. Threads that land in that wait get a second `sy:gate-triage` call in the same round; add its dispositions with a `ship_gate_round` call carrying `rulings` before any fix or promote, push accepted fixes, and the next round is a focused delta. When the request is removed, unanswered at the bound, or answered with a could-not-review body, note it in the PR record and go on: `sy:gate` is the reviewer of record.
+**Wait.** A round that another pass follows does not wait for a review still pending; that pass reconciles it. A closing round waits for it and for any convergence request, through a `/sy:pr` delegate's background wait (`/sy:pr` §4 step 2, its wait only), up to `ci.poll_timeout`. Threads that land in that wait get a second `sy:gate-triage` call in the same round; add its dispositions with a `ship_gate_round` call carrying `rulings` before any fix or promote, and act on its `next_review`: a small finding is fixed in this round, with no second request. When the request is removed, unanswered at the bound, or answered with a could-not-review body, note it in the PR record and go on: `sy:gate` is the reviewer of record.
 
 ### Stopping rule
 
-Converge only when a pass over the current head surfaces no undispositioned actionable finding: each is accepted and fixed, `deferred`, or rejected with recorded reasoning, and at most rejected nits remain. Never promote or return `done` while one stands; `blocked` and `max_gate_rounds` only park the loop.
+Every accepted finding is fixed in this round's commit, each within its fix spec, except an `own ticket:` one: record it `deferred` and list it, with `file:line` and fix spec, in one `pr_comment` per `REVIEWED_SHA` before the push. Never promote or return `done` with an undispositioned actionable finding. Then act on `next_review`:
 
-**Deferrable** is an accepted finding with `severity` LOW and `impact` `non-breaking`. It never opens a round by itself:
+- `round`: another ordinary pass.
+- `terminal`: one last focused delta (§ Later rounds), which runs at budget `0`. A rebase, base change, merge-in or parent reconcile mismatch makes it ordinary: record it with `terminal_pass: false`.
+- `none`, with no human-thread fix: this round closes the loop. Push, then wait for CI on that head and for any review (§ Review threads), fix what lands here too, and only then finish. A CI repair is cause `ci-fix`.
 
-- in a round that also accepts a non-deferrable finding or pushes a human-thread fix, fix it in that commit; one that pushes a substantive fix also applies every open deferred finding except `recurrence_deferred` keys;
-- in a round whose accepts are all deferrable, push no fix, record each as `deferred`, and name no `gate-finding` cause, so the round converges when nothing else stands.
-
-**Terminal pass.** Only a breaking finding or a human-thread fix opens another ordinary round, and a pass that fixed findings converges only after the terminal pass over its commit. When the opening read reports `next_pass_terminal`, this pass is a focused delta (§ Later rounds):
-
-- With `terminal_may_fix`, fix each cheap, in-scope non-breaking finding in one final commit, which the next terminal pass checks; otherwise fix none. The rest are `deferred`, a second triage's included.
-- It converges when it accepts no breaking finding and pushes no human-thread fix; otherwise fix everything it accepted in one commit.
-- A rebase, a base change, any merge-in or a parent reconcile mismatch voids it: the pass is then an ordinary round with full coverage.
-
-**Deferred findings** go in one `pr_comment` per `REVIEWED_SHA`, each with `file:line` and its fix spec, in the round that defers them, after any second triage and before it pushes, returns or promotes. Retry a failed post once, then return `blocked`.
+`covered_sha` is the one head that may be promoted: the reviewed SHA, or the closing round's fixes on top of it. A head that is not it needs a pass.
 
 ### Later rounds
 
@@ -165,7 +157,7 @@ The first pass over a scope is a full review. Each later pass is a focused delta
 
 Review in full instead after a rebase or base change (a disjoint one aside, § Drift re-check), when the fixes touch a file an activated risk lens covers, or after a non-empty `breaking_recurrences`. `repo-review` runs only on a full review.
 
-A plain focused delta runs `sy:gate` at `REVIEW_DELTA_EFFORT` when non-null, recorded as `review_effort`. A *trivial* delta is docs-only, comment-only, or `__all__`-only. Cost comes out of the loop, never the reviewer: only that key lowers its effort, and coverage of the final head is never waived.
+A plain focused delta runs `sy:gate` at `REVIEW_DELTA_EFFORT` when non-null, recorded as `review_effort`. A *trivial* delta is docs-only, comment-only, or `__all__`-only. Cost comes out of the loop, never the reviewer: only that key lowers its effort, and only the closing round's fixes go unreviewed.
 
 ### Drift re-check
 
@@ -177,6 +169,6 @@ A plain focused delta runs `sy:gate` at `REVIEW_DELTA_EFFORT` when non-null, rec
 
 ### Promote
 
-When the first two **Done** items hold, post the PR record: `pr_comment` with the `record` that `record_check {"record": {"kind": "pr"}}` lists. `body`: what was reviewed and what stays open. `agent_detail`: the review's base SHA, model and effort, then any substitution a round's `verdict` names. On a public repository, § Review threads' `PUBLIC` rule binds all of it. Save its `url` as state's `pr_record`.
+When the first two **Done** items hold, post the PR record: `pr_comment` with the `record` that `record_check {"record": {"kind": "pr"}}` lists. `body`: what was reviewed, what stays open, and the final head, with each commit after `REVIEWED_SHA` that had no gate review and what it fixed; the data's `reviewed_sha` stays `REVIEWED_SHA`. `agent_detail`: the review's base SHA, model and effort, then any substitution a round's `verdict` names. On a public repository, § Review threads' `PUBLIC` rule binds all of it. Save its `url` as state's `pr_record`.
 
 Then promote through `/sy:pr`, then `set-status` the Task to `in-review` directly: the parent already ran the `tracker` skill's preamble, and this is your only tracker write. Request no review at promotion and wait for none a ruleset triggers then; `${CLAUDE_PLUGIN_ROOT}/skills/ship/references/merge-accounting.md` § Revalidate step 2 reconciles what that leaves.

@@ -3,13 +3,14 @@
 Each verb takes the loaded state mapping, returns the fields to write, and logs any transition the
 contract forbids into `transition_log` rather than refusing it, so a state file stays readable by a
 build that predates these verbs. The derived facts a GATE worker used to work out from prose (budget,
-recurrences, terminal pass) come back from `derive`.
+recurrences, whether another review is due, the head it covers) come back from `derive`.
 """
 
 from __future__ import annotations
 
 from collections import Counter
 from datetime import UTC, datetime
+import re
 from typing import Any, NamedTuple
 
 from . import run_state
@@ -33,6 +34,11 @@ FINISHED = "the round is finished, so leave them as they are"
 ISSUE_LIMIT = 300
 LOST_SHOWN = 10
 RECURRENCE = "recurrence"
+"""The `reason` on a row that an older build deferred by itself, when two earlier rounds had accepted its key."""
+IMPACTS = ("serious", "wrong-instruction", "non-breaking")
+"""What a finding's harm is, which decides how its fix is reviewed. `_impact` reads any other word."""
+BREAKING = frozenset({"breaking", "serious", "wrong-instruction"})
+"""The words of a finding that is not `non-breaking`, with the one that older builds stored."""
 NEXT_ROUND_CAUSES = frozenset({"gate-finding", "ci-fix", "automated-reviewer", "human-thread", "drift", "rebase"})
 ROUND_KEYS = ("reviewed_sha", "verdict", "findings")
 SOURCES = frozenset({"gate", "repo-review", "automated-reviewer", "human"})
@@ -55,7 +61,7 @@ RULES = {
     "SHIP-P04": "`phase_active` is the parent's own, never a worker's",
     "SHIP-G01": "At `budget.left` `0` the pass does not start: return `needs-decision` tagged "
     "`reason: max_gate_rounds`",
-    "SHIP-G02": "A non-empty `breaking_recurrences` in a `ship_gate_round` return that records findings — a breaking "
+    "SHIP-G02": "A non-empty `breaking_recurrences` in a `ship_gate_round` return that records findings — a serious "
     "finding whose key two earlier rounds accepted, whatever triage's disposition — returns `needs-decision` "
     "tagged `reason: breaking_recurrence`",
     "SHIP-G03": "a finding exposing a plan-contract problem, or one the delegate returned tagged "
@@ -88,8 +94,9 @@ class EventOwnedWrite(ValueError):
 
 class MalformedField(ValueError):
     """Input a resume or the round count could not use, refused whole: a `ship_state_update` write whose
-    `pending_question` a resume could not re-ask, or a GATE round entry missing one of `ROUND_KEYS` or with
-    non-list `findings` or a malformed finding."""
+    `pending_question` a resume could not re-ask, a GATE round entry missing one of `ROUND_KEYS` or with
+    non-list `findings` or a malformed finding, a deferral of a breaking finding, or a `fixed_sha` that is no full
+    commit SHA or differs from the one a finished round holds."""
 
 
 EVENT_OWNED = {
@@ -140,14 +147,16 @@ def record_round(
     When the last round is one `open_round` opened for the same `reviewed_sha` and nothing has finished it,
     the entry fills that round in instead, so the worker's record and the hook's never count one pass twice. Findings
     that came late to that round stay, after the entry's.
-    Findings are recorded `as_logged`, and an accepted non-breaking one whose key two earlier rounds accepted as
-    `deferred` with `reason: recurrence`. A re-send of the last recorded, unfinished round, equal in that form on
+    `terminal_pass` is stamped from the log as it stands when the round is opened. An `entry` can only take it back,
+    with `terminal_pass: false`, for a pass that something from outside the loop made an ordinary one.
+    Findings are recorded `as_logged`. A re-send of the last recorded, unfinished round, equal in that form on
     every `ROUND_KEYS` value, returns no fields.
     With `files`, the entry has no findings of its own. A file belongs to one round. So the last round is known again by
     its SHA and its files, whatever the verdict says: while it is open, a file it lacks joins it; once it is finished,
     nothing changes. `deferring` says that the rows of `files` carry the caller's deferrals, which replace those in the
     round. A file that another round has raises `MalformedField`.
-    An entry missing one of `ROUND_KEYS`, or whose `findings` is not a list, raises `MalformedField`.
+    An entry missing one of `ROUND_KEYS`, whose `findings` is not a list, or that defers a breaking finding raises
+    `MalformedField`.
     A None `phase_checkpoint` or `standards_reviewed_sha` leaves the saved value as it is.
     """
     if misplaced := [k for k in ("rulings", "deferred") if k in entry]:
@@ -165,18 +174,18 @@ def record_round(
     if not isinstance(entry["findings"], list):
         raise MalformedField("SHIP-S01 round entry findings must be a list. Nothing was written.")
     _check_findings(entry["findings"])
+    _check_deferrals([*entry["findings"], *(row for f in files or [] for row in f.rows)])
     log = _log(state)
-    earlier = _accept_rounds(log[:-1])
     given = {"phase_checkpoint": phase_checkpoint, "standards_reviewed_sha": standards_reviewed_sha}
     kept = {k: v for k, v in given.items() if v is not None}
-    entry = {**entry, "findings": _for_log(entry["findings"], earlier)}
-    if files is None and _resent(log, entry, earlier):
+    entry = {**entry, "findings": _for_log(entry["findings"])}
+    if files is None and _resent(log, entry):
         return {}
     if files is not None:
         resent = _files_resent(log, entry, files)
         _in_no_other(log[:-1] if resent or _opened_for(log, entry["reviewed_sha"]) else log, files)
         if resent:
-            again = _with_files(log[-1], files, earlier, deferring=deferring)
+            again = _with_files(log[-1], files, deferring=deferring)
             if again == log[-1]:
                 return {}
             if "human_thread_fix" in log[-1]:
@@ -185,14 +194,19 @@ def record_round(
             return _with_log(state, {"gate_round_log": [*log[:-1], again], **kept}, "gate_round", illegal)
     total = int(state.get("gate_rounds_total") or 0)
     illegal: list[str] = []
+    ordinary = entry.get("terminal_pass") is False
     if _opened_for(log, entry.get("reviewed_sha")):
         opened = log[-1]
         if files is not None:
             here = _files_of(opened)
-            opened = _with_files(opened, [f for f in files if f.write in here], earlier, deferring=deferring)
-            entry = _with_files(entry, [f for f in files if f.write not in here], earlier)
+            opened = _with_files(opened, [f for f in files if f.write in here], deferring=deferring)
+            entry = _with_files(entry, [f for f in files if f.write not in here])
         illegal += _finding_labels(entry["findings"])
-        log[-1] = {**opened, **entry, **_followed(entry, opened), "round": opened.get("round"), "recorded": True}
+        kept_as_opened = {
+            "terminal_pass": bool(opened.get("terminal_pass")) and not ordinary,
+            "round": opened.get("round"),
+        }
+        log[-1] = {**opened, **entry, **_followed(entry, opened), **kept_as_opened, "recorded": True}
         return _with_log(state, {"gate_round_log": log, **kept}, "gate_round", illegal)
     if not isinstance(state.get("gate_round_log") or [], list):
         illegal.append("SHIP-S04 gate_round_log was not a list and is restarted")
@@ -201,12 +215,12 @@ def record_round(
     if total != len(log):
         illegal.append(f"SHIP-S03 gate_rounds_total {total} disagreed with {len(log)} logged rounds before this one")
     if files is not None:
-        entry = _with_files(entry, files, _accept_rounds(log))
+        entry = _with_files(entry, files)
     illegal += _finding_labels(entry["findings"])
-    _cap_recurrences(entry["findings"], _accept_rounds(log))
     round_no = max(total, len(log)) + 1
+    terminal = _next_review(log) == "terminal" and not ordinary
     fields = {
-        "gate_round_log": [*log, {"terminal_pass": False, **entry, "round": round_no}],
+        "gate_round_log": [*log, {**entry, "terminal_pass": terminal, "round": round_no}],
         "gate_rounds_total": round_no,
     }
     return _with_log(state, {**fields, **kept}, "gate_round", illegal)
@@ -233,15 +247,32 @@ def open_round(state: dict[str, Any], reviewed_sha: str, verdict: str, verdict_f
     return record_round(state, {**entry, "opened_by": "gate_stop"}, None, None)
 
 
-def finish_round(state: dict[str, Any], human_thread_fix: bool, next_round_causes: list[str]) -> dict[str, Any]:
-    """Fields closing the last logged round: whether it pushed a human-thread fix and why another pass follows."""
+def finish_round(
+    state: dict[str, Any], human_thread_fix: bool, next_round_causes: list[str], fixed_sha: str | None = None
+) -> dict[str, Any]:
+    """Fields closing the last logged round: whether it pushed a human-thread fix, why another pass follows, and the
+    PR head with every accepted fix in place.
+
+    `fixed_sha` is stored also when it is None, which says that an accepted fix is not in place. Raises
+    `MalformedField` when it is no full SHA, or is not the one that the finished round holds.
+    """
+    if fixed_sha is not None and not re.fullmatch(r"[0-9a-f]{40}", fixed_sha):
+        raise MalformedField(
+            f"fixed_sha {fixed_sha!r} must be the full commit SHA, 40 lower-case hex digits. Nothing was written."
+        )
     log = _log(state)
     illegal = [f"SHIP-S05 unknown next_round_cause {c!r}" for c in next_round_causes if c not in NEXT_ROUND_CAUSES]
     if not log or not isinstance(log[-1], dict):
         return _with_log(state, {}, "gate_round_finish", ["SHIP-S05 finish with no round logged", *illegal])
     if "human_thread_fix" in log[-1]:
+        if log[-1].get("fixed_sha") != fixed_sha:
+            raise MalformedField(
+                f"round {log[-1].get('round')} finished with fixed_sha {log[-1].get('fixed_sha')}, which "
+                "stands. Commits after it need a pass of their own. Nothing was written."
+            )
         illegal.append(f"SHIP-S05 round {log[-1].get('round')} finished twice")
-    log[-1] = {**log[-1], "human_thread_fix": human_thread_fix, "next_round_causes": next_round_causes}
+    closed = {"human_thread_fix": human_thread_fix, "next_round_causes": next_round_causes, "fixed_sha": fixed_sha}
+    log[-1] = {**log[-1], **closed}
     return _with_log(state, {"gate_round_log": log}, "gate_round_finish", illegal)
 
 
@@ -271,22 +302,25 @@ def add_findings(state: dict[str, Any], findings: list[dict[str, Any]]) -> dict[
 
     They are recorded in the form `record_round` gives them. A whole call sent again returns no fields when each of
     its rows carries a `finding` or an `issue`; without one, equal rows may be two threads, so they are appended.
+    An accepted row that comes after the finish takes the round's `fixed_sha` away, since that head lacks its fix.
+    Raises `MalformedField` for a deferral of a breaking finding.
     """
     _check_findings(findings)
+    _check_deferrals(findings)
     log = _log(state)
     if not log or not isinstance(log[-1], dict):
         return _with_log(state, {}, "gate_round_findings", ["SHIP-S08 findings added with no round logged"])
-    last, held, earlier = log[-1], list(log[-1].get("findings") or []), _accept_rounds(log[:-1])
-    findings = _for_log(findings, earlier)
+    last, held = log[-1], list(log[-1].get("findings") or [])
+    findings = _for_log(findings)
     calls = last.get("late_calls") or []
     named = bool(findings) and all(f.get("finding") or f.get("issue") for f in findings)
     finished = "human_thread_fix" in last
-    if named and any(held[start:end] == findings for start, end in calls):
+    if named and any(_as_sent(held[start:end]) == findings for start, end in calls):
         return {}
     illegal = _finding_labels(findings)
     if finished:
         illegal.append(f"SHIP-S08 findings added to round {last.get('round')} after it finished")
-    log[-1] = {**last, "findings": [*held, *findings]}
+    log[-1] = {**last, "findings": [*held, *findings], **_unfixed(last, findings)}
     if named:
         # Where each such call's rows stand: an equal row of the entry, or a part of a call, is no repeat.
         log[-1]["late_calls"] = [*calls, [len(held), len(held) + len(findings)]]
@@ -298,17 +332,19 @@ def add_rulings(state: dict[str, Any], files: list[RulingsFile], deferring: bool
 
     A file that the round has is skipped. Raises `MalformedField` when no round is logged, since the rows would be lost,
     when another round has a file, and when `deferring` changes a row that the round has: only a call that answers with
-    the whole round may, so that its readers see the change.
+    the whole round may, so that its readers see the change. It raises the same for a deferral of a breaking finding,
+    and an accepted row after the finish does what it does in `add_findings`.
     """
+    _check_deferrals([row for f in files for row in f.rows])
     log = _log(state)
     if not log or not isinstance(log[-1], dict):
         raise MalformedField(
             "SHIP-S08 no round is logged for `rulings` to join: send `entry` too. Nothing was written."
         )
-    last, earlier = log[-1], _accept_rounds(log[:-1])
+    last = log[-1]
     finished = "human_thread_fix" in last
     _in_no_other(log[:-1], files)
-    after = _with_files(last, files, earlier, deferring=deferring)
+    after = _with_files(last, files, deferring=deferring)
     held = len(last.get("findings") or [])
     fresh = after["findings"][held:]
     if after["findings"][:held] != (last.get("findings") or []):
@@ -322,7 +358,9 @@ def add_rulings(state: dict[str, Any], files: list[RulingsFile], deferring: bool
     illegal = _finding_labels(fresh)
     if finished:
         illegal.append(f"SHIP-S08 findings added to round {last.get('round')} after it finished")
-    return _with_log(state, {"gate_round_log": [*log[:-1], after]}, "gate_round_findings", illegal)
+    return _with_log(
+        state, {"gate_round_log": [*log[:-1], after | _unfixed(last, fresh)]}, "gate_round_findings", illegal
+    )
 
 
 def recorded_files(state: dict[str, Any]) -> dict[str, RulingsFile]:
@@ -385,7 +423,7 @@ def recorded(state: dict[str, Any]) -> list[dict[str, Any]]:
             "finding": f.get("finding"),
             "key": f.get("root_cause_key"),
             **{name: f.get(name) for name in ("source", "kind", "severity")},
-            "impact": "breaking" if _breaking(f) else "non-breaking",
+            "impact": _impact(f),
             "disposition": f.get("disposition"),
         }
         for f in _findings(last, keyed=False)
@@ -412,35 +450,93 @@ def phase(state: dict[str, Any], action: str, name: str, outcome: str | None = N
 
 
 def derive(state: dict[str, Any], cap: int) -> dict[str, Any]:
-    """What the next GATE decision reads: budget, recurring root causes, and whether the next pass is terminal.
+    """What the next GATE decision reads: budget, recurring root causes, whether another pass is due, and which head
+    the review covers.
 
-    Only substantive rounds count against the cap: one that accepted a breaking finding or pushed a
-    human-thread fix, numbered past `gate_rounds_budget_base` by its own integer `round`, else its log position. A
-    round not yet finished counts, so an interrupted round never frees budget. The pass after a round that accepted
-    only non-breaking findings is terminal; a terminal pass that fixed some is followed by one more, which fixes
-    none (`terminal_may_fix`). A breaking finding still `escalated` counts as accepted in all of these, since its
-    review stays open until the owner rules. `recurrence_deferred` lists the keys whose accepting findings, in the
-    latest round that accepted them, are all recurrence deferrals.
+    Only substantive rounds count against the cap: one that accepted a breaking finding, pushed a human-thread fix,
+    or finished with an accepted fix that is not in place, numbered past `gate_rounds_budget_base` by its own integer
+    `round`, else its log position. A round not yet finished counts, so an interrupted round never frees budget. A
+    breaking finding still `escalated` counts as accepted there, since its review stays open until the owner rules.
+
+    `next_review` is `_next_review`'s answer. `covered_sha` is the one head that needs no further review, and null
+    until the round that closes the loop is finished. `round_open` says that the last round has its findings and
+    waits for its finish.
     """
     raw = _log(state)
     log = [e for e in raw if isinstance(e, dict)]
     base = int(state.get("gate_rounds_budget_base") or 0)
     used = sum(1 for n, e in enumerate(raw, 1) if isinstance(e, dict) and _round_no(e, n) > base and _substantive(e))
     last = log[-1] if log else {}
-    prev = log[-2] if len(log) > 1 else {}
     earlier = _accept_rounds(log[:-1])
     breaking_recurrences = sorted(
-        {f["root_cause_key"] for f in _findings(last) if _breaking(f) and earlier[f["root_cause_key"]] >= 2}
+        {f["root_cause_key"] for f in _findings(last) if _impact(f) == "serious" and earlier[f["root_cause_key"]] >= 2}
     )
+    next_review = _next_review(log)
+    finished = "human_thread_fix" in last
+    covered = None
+    if finished and next_review == "none":
+        covered = last.get("fixed_sha") if _accepted(last) else last.get("reviewed_sha")
     return {
         "rounds_total": int(state.get("gate_rounds_total") or 0),
         "budget": {"used": used, "cap": cap, "left": max(cap - used, 0), "base": base},
         "prior_accepts": dict(_accept_rounds(log).most_common()),
         "breaking_recurrences": breaking_recurrences,
-        "recurrence_deferred": _recurrence_deferred(log),
-        "next_pass_terminal": _all_low(last) and not (last.get("terminal_pass") and prev.get("terminal_pass")),
-        "terminal_may_fix": not last.get("terminal_pass"),
+        "next_review": next_review,
+        "covered_sha": covered,
+        "round_open": bool(last) and _has_entry(last) and not finished,
     }
+
+
+def _next_review(log: list[Any]) -> str:
+    """Which pass the last round of `log` asks for: an ordinary `round`, a `terminal` one, or `none`.
+
+    Until the round is finished, only its rows speak. A terminal pass is never followed by another one.
+    """
+    rounds = [e for e in log if isinstance(e, dict)]
+    last = rounds[-1] if rounds else {}
+    if not last or not _has_entry(last) or last.get("human_thread_fix") is True:
+        return "round"
+    given = last.get("next_round_causes") or []
+    causes = given if isinstance(given, list) else [given]
+    if any(c not in ("gate-finding", "automated-reviewer") for c in causes):
+        return "round"
+    accepted = _accepted(last)
+    deferred = [f for f in _findings(last, keyed=False) if f.get("disposition") == "deferred"]
+    if any(_impact(f) == "serious" for f in accepted) or any(_breaking(f) for f in deferred):
+        return "round"
+    if "human_thread_fix" in last and (_unruled(last) or (accepted and not last.get("fixed_sha"))):
+        return "round"
+    if not last.get("terminal_pass") and any(_impact(f) == "wrong-instruction" for f in accepted):
+        return "terminal"
+    return "round" if "automated-reviewer" in causes else "none"
+
+
+def _has_entry(entry: dict[str, Any]) -> bool:
+    """Whether a pass recorded its findings in a round: one that only the hook opened has none yet."""
+    return entry.get("opened_by") != "gate_stop" or "recorded" in entry
+
+
+def _accepted(entry: dict[str, Any]) -> list[dict[str, Any]]:
+    return [f for f in _findings(entry, keyed=False) if f.get("disposition") == "accepted"]
+
+
+def _unruled(entry: dict[str, Any]) -> bool:
+    """Whether a finding of a round still waits for a ruling: none given, or `escalated` with no later row that
+    accepts or rejects its `root_cause_key`."""
+    ruled: set[str] = set()
+    for f in reversed(_findings(entry, keyed=False)):
+        ruling, key = f.get("disposition"), f.get("root_cause_key")
+        if ruling in ("accepted", "rejected"):
+            ruled |= {key} if key else set()
+        elif ruling != "deferred" and key not in ruled:
+            return True
+    return False
+
+
+def _unfixed(entry: dict[str, Any], late: list[Any]) -> dict[str, Any]:
+    """The `fixed_sha` that a finished round loses when one of its `late` rows is accepted."""
+    accepted = any(isinstance(f, dict) and f.get("disposition") == "accepted" for f in late)
+    return {"fixed_sha": None} if accepted and "human_thread_fix" in entry else {}
 
 
 def _cleared_question(state: dict[str, Any]) -> dict[str, Any]:
@@ -459,18 +555,21 @@ def _returned_run(state: dict[str, Any], name: str) -> dict[str, Any]:
 def _substantive(entry: dict[str, Any]) -> bool:
     if entry.get("human_thread_fix", True):
         return True
+    if entry.get("fixed_sha", "") is None and _accepted(entry):
+        return True
     findings = _findings(entry, keyed=False)
     return any(_accepting(f) and _breaking(f) and f["disposition"] != "deferred" for f in findings)
 
 
-def _all_low(entry: dict[str, Any]) -> bool:
-    accepted = [f for f in _findings(entry, keyed=False) if _accepting(f)]
-    return bool(accepted and not entry.get("human_thread_fix", True) and not any(_breaking(f) for f in accepted))
+def _impact(finding: dict[str, Any]) -> str:
+    """A finding's impact as one of `IMPACTS`: a missing one and an unknown word are `serious`, so that none goes
+    unseen."""
+    impact = finding.get("impact")
+    return impact if impact in IMPACTS else "serious"
 
 
 def _breaking(finding: dict[str, Any]) -> bool:
-    """Whether a finding counts as breaking: a missing `impact` or an unknown word does, so that none goes unseen."""
-    return finding.get("impact") != "non-breaking"
+    return _impact(finding) in BREAKING
 
 
 def _accepting(finding: dict[str, Any]) -> bool:
@@ -488,32 +587,19 @@ def _accept_rounds(log: list[Any]) -> Counter[str]:
     return counts
 
 
-def _recurrence_deferred(log: list[dict[str, Any]]) -> list[str]:
-    capped: dict[str, bool] = {}
-    for e in log:
-        accepting: dict[str, list[dict[str, Any]]] = {}
-        for f in _findings(e):
-            if _accepting(f):
-                accepting.setdefault(f["root_cause_key"], []).append(f)
-        for key, found in accepting.items():
-            capped[key] = all(f["disposition"] == "deferred" and f.get("reason") == RECURRENCE for f in found)
-    return sorted(k for k, deferred in capped.items() if deferred)
+def _for_log(findings: list[Any]) -> list[Any]:
+    """`findings` as a round holds them; what is no mapping stays as it is."""
+    return [as_logged(f) if isinstance(f, dict) else f for f in findings]
 
 
-def _for_log(findings: list[Any], earlier: Counter[str]) -> list[Any]:
-    """`findings` as a round after the ones `earlier` counts holds them; what is no mapping stays as it is."""
-    logged = [as_logged(f) if isinstance(f, dict) else f for f in findings]
-    _cap_recurrences(logged, earlier)
-    return logged
-
-
-def _cap_recurrences(findings: list[Any], earlier: Counter[str]) -> None:
-    """Rewrite, in place, each accepted non-breaking finding whose key `earlier` counts twice to a recurrence
-    deferral. A finding with no `impact` counts as breaking and is never capped."""
-    for i, f in enumerate(findings):
-        key = f.get("root_cause_key") if isinstance(f, dict) else None
-        if key and f.get("disposition") in ACCEPTS and f.get("impact") == "non-breaking" and earlier[key] >= 2:
-            findings[i] = {**f, "disposition": "deferred", "reason": RECURRENCE}
+def _as_sent(rows: list[Any]) -> list[Any]:
+    """A round's rows as their caller sent them: one that an older build deferred for recurrence was accepted."""
+    return [
+        {k: v for k, v in f.items() if k != "reason"} | {"disposition": "accepted"}
+        if isinstance(f, dict) and f.get("disposition") == "deferred" and f.get("reason") == RECURRENCE
+        else f
+        for f in _for_log(rows)
+    ]
 
 
 def _check_findings(findings: list[Any]) -> None:
@@ -521,6 +607,16 @@ def _check_findings(findings: list[Any]) -> None:
     for f in findings:
         if not isinstance(f, dict) or any(f.get(k) is not None and not isinstance(f[k], str) for k in keys):
             raise MalformedField("SHIP-S01 each finding must be a dict with string key fields. Nothing was written.")
+
+
+def _check_deferrals(findings: list[dict[str, Any]]) -> None:
+    held = [f for f in map(as_logged, findings) if f.get("disposition") == "deferred" and _breaking(f)]
+    if held:
+        named = ", ".join(str(f.get("finding") or f.get("root_cause_key")) for f in held)
+        raise MalformedField(
+            f"{named}: only a `non-breaking` finding can be deferred. Fix it, or send it `escalated` for the "
+            "owner. Nothing was written."
+        )
 
 
 def _log(state: dict[str, Any]) -> list[Any]:
@@ -537,17 +633,16 @@ def _opened_for(log: list[Any], reviewed_sha: Any) -> bool:
     )
 
 
-def _resent(log: list[Any], entry: dict[str, Any], earlier: Counter[str]) -> bool:
+def _resent(log: list[Any], entry: dict[str, Any]) -> bool:
     """Whether `entry`, its findings already `_for_log`, repeats the last round, recorded and not finished: the same
     `reviewed_sha` and `verdict`, and its findings the head of the round's, which late `add_findings` only extend."""
     last = log[-1] if log and isinstance(log[-1], dict) else {}
-    recorded = last.get("recorded") or last.get("opened_by") != "gate_stop"
     sent, held = entry["findings"], last.get("findings")
     if isinstance(held, list):
-        held = _for_log(held[: len(sent)], earlier)
+        held = _as_sent(held[: len(sent)])
     return (
         bool(last)
-        and recorded
+        and _has_entry(last)
         and "human_thread_fix" not in last
         and all(last.get(k) == entry[k] for k in ("reviewed_sha", "verdict"))
         and held == sent
@@ -594,19 +689,17 @@ def _rows_stand(then: str) -> MalformedField:
 def _with_files(
     entry: dict[str, Any],
     files: list[RulingsFile],
-    earlier: Counter[str],
     *,
     deferring: bool = False,
 ) -> dict[str, Any]:
     """`entry` with the rows of each file it lacks at its end, and with `deferring` those of the others as given now.
 
-    `rulings` names each file once, with the `rows` it stands on and what those hold, for `lost_rows`. What code
-    deferred for recurrence it defers again.
+    `rulings` names each file once, with the `rows` it stands on and what those hold, for `lost_rows`.
     """
     rows, named = list(entry.get("findings") or []), list(entry.get("rulings") or [])
     here = _files_of(entry)
     for file in files:
-        given = _for_log(file.rows, earlier)
+        given = _for_log(file.rows)
         if file.write not in here:
             at = [len(rows), len(rows) + len(given)]
             ids = [list(_id_and_key(row)) for row in given]
@@ -628,7 +721,7 @@ def _followed(entry: dict[str, Any], opened: dict[str, Any]) -> dict[str, Any]:
     calls = opened.get("late_calls") or []
     again: dict[int, int] = {}  # where each such call's rows start in the round, and where in the entry
     for start, end in calls:
-        rows = late[start:end]
+        rows = _as_sent(late[start:end])
         at = next((n for n in range(len(own)) if own[n : n + len(rows)] == rows), None)
         if at is not None and all(row.get("finding") for row in rows):
             again[start] = at

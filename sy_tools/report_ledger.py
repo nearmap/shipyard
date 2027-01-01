@@ -304,7 +304,13 @@ class _Thread:
             return below in one.built_on or (below < above and one.unsure)
 
         has = [at for at, one in enumerate(self.read) if one.decisions.knows(decision)]
-        edited = [at for at, one in enumerate(self.read) if one.edited is not False and at not in has]
+        # One that only may be `decision` does not show that the entry still has it.
+        edited = [
+            at
+            for at, one in enumerate(self.read)
+            if one.edited is not False
+            and not (one.decisions.has(decision) or one.decisions.plain_form_of(decision) is not None)
+        ]
         return any(on(max(at, near), min(at, near)) for at in edited for near in has)
 
     def compared_again(self, *, unread: bool) -> list[int]:

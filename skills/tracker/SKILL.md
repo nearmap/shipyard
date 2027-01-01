@@ -64,6 +64,8 @@ Core speaks only the contract's canonical verbs, statuses and types. Issue IDs a
 
 ## Durable comment types
 
+`trail` reads them all, from a ticket to its PR.
+
 - `# Execution Plan vN` — the plan, at its highest `N`.
 - `# SEAMS` — oversized-leaf evidence for `/sy:plan`.
 - `# Working context vN` — what a run knew (`share_context`, never `post-comment`); evidence, read with `context_file`.

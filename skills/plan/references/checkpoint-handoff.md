@@ -6,22 +6,19 @@ The body starts with the `Plan page:` line, then the `Room:` line, each in its o
 
 ## Checkpoint = the whole current plan
 
-With a `Room:` line, do steps 8 and 9 of `room.md` first. Re-entry reads only the newest: carry forward everything still true, never point at an earlier one, and shorten the plan file rather than split the comment when that is over the size limit. `human` is `checkpoint.md`, unchanged. Written by hand it is short plain lines under `# Current plan (checkpoint <n>, <date>)` and the `Plan page:` line, which then says that the page shows an earlier plan. It holds:
+With a `Room:` line, do steps 8 and 9 of `room.md` first. Re-entry reads only the newest: carry forward everything still true, never point at an earlier one. `post-comment` it with `human` empty, conceptual parent branches in `agent_detail`, and the `record` that `record_check {"record": {"kind": "plan"}}` lists.
 
-- what changed and why: what shipped, and what retrospectives, usage and verdicts taught you;
+Without `plan-page`, do § Newest checkpoint of `page.md`, post without `record`, and read it back. `human` is then short plain lines under `# Current plan (checkpoint <n>, <date>)` and the `Plan page:` line, which says that the page is older. `agent_detail` also has the record's other fields, `Plan checkpoint: <n>` and `Done and read: <every done child so far>`.
+
+The plan holds:
+
+- what changed and why, and what retrospectives, usage and verdicts taught you;
 - the active set, in order (at most `plan.max_active_tasks`, per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/config-values.md`): key, outcome, kickoff line;
-- the queue, in order: what each item waits for, a held item's trigger, and which are not yet decomposed;
-- for each spike, the question it answers and the queued work that waits for it, which stays conceptual until the verdict;
-- critical path, blockers, each stack as a chain (`TASK-1 → TASK-2`), parallel-safe set, and each phase with its state.
+- the queue, in order: each item's blockers, a held item's trigger, and which are not yet decomposed;
+- each spike's question, and the work that stays conceptual until its verdict;
+- critical path, each stack as a chain, parallel-safe set, and each phase with its state.
 
 A leaf's kickoff line is the command `${CLAUDE_PLUGIN_ROOT}/skills/doit/SKILL.md` § 2 routes it to, `/sy:doit <task>` when no route there holds, and `/sy:spec <task>` when unsure. A step only a person can do gets no command: name who does it.
-
-`agent_detail` holds the decisions still in force with their reasons, conceptual parent branches, and:
-
-```text
-Plan checkpoint: <n>
-Done and read: <every done child so far>
-```
 
 When a checkpoint changes a phase status, a decision or a planned path and the repository keeps a roadmap doc, add that doc's update to the first active or queued leaf that ends in a PR.
 

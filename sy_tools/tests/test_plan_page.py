@@ -624,6 +624,8 @@ def test_a_command_is_a_code_span_with_a_fence_of_its_own(command: Command, comm
         "```why``` &lt; ~~a~~",
         "<why> https://tracker.example.com/a_b?c=1&d=2",
         "<!-- a </details> b ```c",
+        '"two  spaces", "a\ttab" and a no-break\u00a0space',
+        "`two  spaces`",
     ],
 )
 def test_a_command_can_be_copied_whole_from_a_tracker_with_rich_text(command: Command, end: str) -> None:

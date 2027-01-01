@@ -691,7 +691,7 @@ def test_on_a_phone_the_road_the_map_and_the_answers_are_lists_of_everything() -
 
 def test_on_a_phone_the_reasons_of_a_question_give_the_focus_to_its_first_answer() -> None:
     button = ("panel", "reasons", "Q1")
-    pressed = run(street(), ("go", "Q1"), ("focus", *button, 0), ("click", *button))[-1]
+    pressed = run(street(), ("go", "Q1"), ("focus", *button, 0), ("click", *button), size=[400, 900])[-1]
     assert (pressed["panel"], pressed["on"]) == ("", "Q1a")
 
 

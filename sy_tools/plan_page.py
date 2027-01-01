@@ -504,10 +504,9 @@ def _elsewhere(work: Work) -> str:
 
 
 def _command(text: str) -> str:
-    """A command that a person can copy whole from the tracker."""
-    line = one_line(text)
-    fence = "`" * (1 + max(map(len, re.findall("`+", line)), default=0))
-    return f"{fence} {line} {fence}" if "`" in line else f"`{line}`"
+    """A command that a person can copy whole from the tracker, with each space and tab inside it."""
+    fence = "`" * (1 + max(map(len, re.findall("`+", text)), default=0))
+    return f"{fence} {text} {fence}" if "`" in text else f"`{text}`"
 
 
 def _lines(plan: Plan, task: Work) -> str:

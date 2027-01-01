@@ -1863,7 +1863,8 @@ def can_decide(store: Store, person: str, items: Json) -> list[str]:
             continue
         owner = owner_of(store, ref) if kind_of(ref) == "question" else None
         names = [store.name(key) + (", who looks after it" if key == owner else "") for key in away]
-        found.append(f"{ref} ({'; '.join([f'without {", ".join(names)}', *_no_from(store, person, ref)])})")
+        notes = [f"without {', '.join(names)}", *_no_from(store, person, ref), *spoke_before(store, ref, [person])]
+        found.append(f"{ref} ({'; '.join(notes)})")
     says = f"{store.name(person)}, who drives, can decide these now without people who never joined"
     return [f"{says}, if they have the link: {', '.join(found)}"] if found else []
 
@@ -2117,9 +2118,15 @@ def _plain_line(store: Store, ref: str) -> str:
 
 def _steps_told(store: Store, epic: str) -> Iterator[str]:
     """Each step of an epic by its order, with what it waits for and the answers it rests on that are not agreed."""
+    item, following = store.items[epic], named_next(store, epic)[0]
+
+    def is_past(step: str) -> bool:
+        before = following is not None and _place(store, step) < _place(store, following)
+        return item["status"] == "building" and before
+
     for step in _by_order(store, epic):
-        held = holding(store, step) if store.items[epic]["status"] != "done" else []
-        says = ["the next one"] if step == store.items[epic]["next"] else []
+        held = [] if item["status"] == "done" or is_past(step) else holding(store, step)
+        says = ["the next one"] if step == item["next"] else ["before the next one"] if is_past(step) else []
         says += [f"waits for {_titles(store, held)}"] if held else []
         loose = [
             ref for ref in store.items[step]["rests_on"] if ref in store.refs("answer") and not _is_agreed(store, ref)

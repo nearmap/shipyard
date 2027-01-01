@@ -3088,6 +3088,15 @@ def test_no_decision_is_offered_that_settles_nothing_or_comes_too_early(empty: R
     assert WITHOUT not in checked(empty)
 
 
+def test_the_offer_names_who_spoke_before_an_answer_came(shed: Room) -> None:
+    shed.turn("P1", {"room": {"invite": ["Cal"]}})
+    shed.turn("P1", change("Q1", affects=["P2", "P3"]))
+    shed.turn("P2", yes("Q1a"))
+    shed.turn("P1", {"add": [an_answer("late", "Q1")]})
+    line = next(one for one in checked(shed).splitlines() if "without people who never joined" in one)
+    assert line.endswith('Q1 (without "Cal"; "Ben" spoke before Q1c read as now)')
+
+
 def test_the_offer_ends_when_the_person_joins_and_is_for_whoever_drives_now(empty: Room) -> None:
     invited(empty)
     empty.turn("P1", decide("G1"))
@@ -3218,6 +3227,19 @@ def test_a_decision_that_settles_nothing_yet_is_not_read_as_decided(empty: Room)
     empty.turn("P1", decide("Q1a"))
     assert empty.says("Q1a").startswith("proposed")
     assert "Decided without" not in told(empty, "P2")
+
+
+def test_a_step_that_an_epic_is_past_waits_for_nothing_in_the_whole_room(shed: Room) -> None:
+    an_epic(shed)
+    other = {"as": "o", "kind": "epic", "title": "The list is clean", "serves": ["G1"]}
+    first = {"as": "o1", "kind": "step", "epic": "o", "title": "Sort it", "order": 1}
+    second = {"as": "s", "kind": "step", "epic": "E1", "title": "Write to the list", "order": 2, "needs": ["o1"]}
+    shed.turn("P1", {"add": [other, first, second], **change("E1a", needs=["o1"])})
+    shed.turn("P2", yes("E1"))
+    shed.turn("P2", change("E1", status="building", next="E1b"))
+    printed = told(shed)
+    assert '  E1a "Read the list": before the next one\n' in printed
+    assert '  E1b "Write to the list": the next one; waits for E2a "Sort it"\n' in printed
 
 
 def test_the_whole_room_needs_no_log_and_an_unknown_key_is_sent_to_it(shed: Room) -> None:

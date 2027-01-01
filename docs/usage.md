@@ -80,7 +80,7 @@ When review finds a real conflict between the code and what the plan mandated, a
 
 Every shipped task leaves three comments on its ticket: a `# Ship retrospective` to read, and two JSON logs, `# Claude Code usage` and `# Claude Code ship metrics`.
 
-A plan, and most comments that Shipyard posts after it, end with a small block of data that Shipyard writes and checks, so the next session need not guess. You can ignore it, and it approves nothing. If you edit such a comment, stay above that block: your text counts and the data no longer does. An MVP ledger's rules stand only there: add an entry instead. If two people save the same version at once, both comments stay: agree on one, then save the next version.
+A plan, and most comments that Shipyard posts after it, end with a small block of data that Shipyard writes and checks, so the next session need not guess. You can ignore it; it approves nothing. If you edit such a comment, stay above that block: your text counts and the data no longer does. An MVP ledger's rules stand only there: add an entry instead. If two people save the same version at once, both comments stay: agree on one, then save the next version.
 
 ## Hand a run to a colleague
 

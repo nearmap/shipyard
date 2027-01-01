@@ -40,7 +40,7 @@ One `AskUserQuestion` naming every mutation: create N Tasks under the epic, each
 
 Post the `harvest` ledger entry first (`references/loop.md` § The ledger entry): it is what a harvest interrupted from here resumes from. Create the Tasks (`create-issue` with `parent`), record the blockers, and post each `# MVP reference` comment via `post-comment`:
 
-- `record`: `{"kind": "mvp-reference", "fields": {"branch": "<branch>", "sha": "<reference SHA>", "shortcuts": [{"commits": ["<sha>"], "what": "<one this Task owns>"}], "mvp": "<MVP ticket>"}, "sources": [{"what": "mvp brief", "ref": "<url>"}]}`; code writes `Approach: mvp`.
+- `record`: `{"kind": "mvp-reference", "fields": {"branch": "<branch>", "sha": "<reference SHA>", "shortcuts": [{"commits": ["<sha>"], "what": "<one this Task owns>"}], "mvp": "<MVP ticket>"}, "sources": [{"what": "mvp brief", "ref": "<url>"}]}`; code writes `Approach: mvp`. A list with nothing in it is `[]`, here and in the manifest.
 - `human`: port by hand from the reference — never cherry-pick or check out reference files; no MVP names (the ticket key, the MVP branch, `mvp`/`demo`/`spike`, demo prefixes) in shipped code; and this Task's scope in plain words.
 - `agent_detail`: the owned paths and the `do not port` rows touching this Task.
 

@@ -164,6 +164,21 @@ def test_the_data_stands_below_the_text_of_today_and_reads_back(saved: Path, run
     }
 
 
+def test_a_ground_rule_that_no_answer_names_and_what_a_fact_waits_for_change_nothing_in_the_file(
+    shed: Room, run: Command
+) -> None:
+    an_epic(shed)
+    shed.turn("P1", change("Q1a", against=["F2"]))
+    before = save(shed, run)
+    fact = change("F2", waits_for="The count of May")
+    shed.turn("P1", fact | {"add": [{"as": "rule", "kind": "axiom", "title": "Tools come back"}]})
+    after = save(shed, run)
+    old, new = data_of(before)["body"], data_of(after)["body"]
+    assert new["checked_to"] == old["checked_to"] + 1 and new["items"] == old["items"]
+    old_text, new_text = (room_answers.parse(file.read_text(encoding="utf-8")).text for file in (before, after))
+    assert new_text == old_text.replace(f"Checked to: rev {old['checked_to']}", f"Checked to: rev {new['checked_to']}")
+
+
 def test_references_choose_items_and_those_that_are_not_there_are_named(saved: Path, run: Command) -> None:
     told = run.read(saved, "F2", "Q9z", "Q1a", "F2", "E2")
     assert ([item["ref"] for item in told["items"]], told["not_in_file"]) == (["F2", "Q1a"], ["Q9z", "E2"])

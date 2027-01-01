@@ -17,14 +17,21 @@ starts at the folder the command is run from):
       What an item says is not compared: a hand edit that leaves its `at` alone is not seen. --missing goes on without
       the words of a person whose document stays away.
   room check <read>
-      Problems, states, what waits on whom, what the driver can settle now, marks and gaps.
+      Problems, states, what waits on whom, what the driver can settle now, marks and gaps. Where there is any, also:
+      what the driver can decide at once without people who were invited and never joined, which is an offer and right
+      only when they have the link; the steps that wait for no step or fact, with what their epic lacks; and the facts
+      to find that wait, with their `waits_for`. The work that needs nobody stands last: questions without an answer
+      and the other facts to find. An epic of one step there is a hint, and no work that is left.
   room since <read> --for P2
-      What others changed since this person's last batch, and what waits on them. Needs a read with --log.
+      What others changed since this person's last batch, and what waits on them. Needs a read with --log. Who has sent
+      nothing yet but a join gets the whole room as it reads now, each item that is not removed by its title, and what
+      was decided without them. `--for new` gives that text to somebody who is not in the room. Any read will do for it.
   room batch <read> <changes.json> --whoami FILE --out <dir>
       The documents of one batch and `manifest.json`, whose `files` and `idempotencyKey` go into one write.
   room records <read> REF ... [--since N] [--builds ID...] [--save FILE --link URL]
       The items, what they rest on and what each person said there, as JSON. `counts` is false on words that no longer
       count, and `rev` is the read that the person was shown. An answer that nothing speaks against has no `doubts`.
+      `waits_for` stands only on a fact that has it. With an epic, `ground_rules` beside `items` has every axiom.
       `changed_under` has the old and new fields behind a mark. --since: which of the items a plan written at rev N
       has to read again. --builds: the facts whose `source` has that id. With one epic, --save also writes its answers
       as markdown.
@@ -231,6 +238,8 @@ FIELDS: dict[str, Form] = {
     "word": {},
     "later": {"serves": refs_to("aim"), "rests_on": refs_to("answer")},
 }
+# Each stands on an item only while it says something.
+MAY_HAVE: dict[str, Form] = {"fact": {"waits_for": TEXT}}
 COMMON: Form = {"title": TEXT, "text": TEXT, "agent": LINES}
 BY_CODE = ("at", "words", "agreed", "decided", "look")
 UNDER_WAY = ("building", "done")
@@ -280,6 +289,11 @@ LOG["room_was"] = entry_of({}, may=FACE)
 
 def _some(form: Form, data: Json) -> Form:
     return {name: one for name, one in form.items() if name in data}
+
+
+def fields_of(kind: str) -> Form:
+    """Every field that a person can give an item of this kind, beside notes and its removal."""
+    return COMMON | FIELDS[kind] | MAY_HAVE.get(kind, {})
 
 
 @dataclass
@@ -611,8 +625,52 @@ def rests_on(store: Store, epic: str) -> list[str]:
     return list(dict.fromkeys(found))
 
 
+def _place(store: Store, step: str) -> tuple[int, str]:
+    """Where a step stands in its epic: by its `order`, and by letter where that is the same or missing."""
+    return store.items[step]["order"] or 0, step
+
+
+def _by_order(store: Store, epic: str) -> list[str]:
+    return sorted(store.parts(epic), key=lambda step: _place(store, step))
+
+
+def free_steps(store: Store, epic: str) -> list[str]:
+    """The steps of an epic that wait for no step or fact, by order; a step that is built already is one too."""
+    return [step for step in _by_order(store, epic) if not holding(store, step)]
+
+
+def holding(store: Store, step: str) -> list[str]:
+    """What keeps a step from being free: each fact and step that it needs and that is not there yet."""
+    epic = store.items[home(step)]
+    following = named_next(store, home(step))[0] if epic["status"] == "building" else None
+
+    def is_there(need: str) -> bool:
+        if kind_of(need) == "fact":
+            return store.items[need]["status"] == "checked"
+        if home(need) != home(step):
+            return store.items[home(need)]["status"] == "done"
+        return following is not None and _place(store, need) < _place(store, following)
+
+    needs = [need for need in store.items[step]["needs"] if need in store.refs("step", "fact")]
+    return [need for need in needs if not is_there(need)]
+
+
 def not_ready(store: Store, ref: str) -> list[str]:
     """Rule 9: what an epic still lacks before work on it can start."""
+    lacks = [] if next_of(store, ref) else [held_next(store, ref) or "it has no next step"]
+    return [*_unsettled(store, ref), *lacks, *_owner_lacks(store, ref)]
+
+
+def _owner_lacks(store: Store, ref: str) -> list[str]:
+    """What is missing of the owner's word on their epic."""
+    owner = store.items[ref]["owner"]
+    if owner in said(store, ref, "no"):
+        return [f"{owner} says no to owning it"]
+    return [] if owner in said(store, ref, "yes") else [f"{owner} has not said yes to it as it reads now"]
+
+
+def _unsettled(store: Store, ref: str) -> list[str]:
+    """What an epic lacks beside its next step and its owner's word."""
     epic, lacks = store.items[ref], []
     for answer in rests_on(store, ref):
         now = state(store, answer) if answer in store.refs("answer") else "removed"
@@ -624,13 +682,7 @@ def not_ready(store: Store, ref: str) -> list[str]:
         if causes := [cause for cause in causes_of(marks(store, answer)) if cause not in other]:
             lacks.append(f"{answer} is marked look again because of {', '.join(causes)}")
     lacks += [] if rests_on(store, ref) else ["it rests on no answer"]
-    lacks += [] if epic.get("result") else ["it has no result"]
-    lacks += [] if next_of(store, ref) else [held_next(store, ref) or "it has no next step"]
-    if epic["owner"] in said(store, ref, "no"):
-        lacks.append(f"{epic['owner']} says no to owning it")
-    elif epic["owner"] not in said(store, ref, "yes"):
-        lacks.append(f"{epic['owner']} has not said yes to it as it reads now")
-    return lacks
+    return lacks + ([] if epic.get("result") else ["it has no result"])
 
 
 def gaps(store: Store) -> list[str]:
@@ -896,21 +948,29 @@ def _malformed(store: Store) -> Iterator[str]:
         if kind is None or item.get("kind") != kind or home(ref) not in store.items:
             yield f"items: {quoted(ref)} is not a reference of its kind, or its question or epic is missing"
             continue
-        _fill(item, FIELDS[kind])
+        _fill(item, kind)
         own = {name: maybe(one) if one.empty is None else one for name, one in FIELDS[kind].items()}
-        yield from wrong(f"items/{ref}", item, ITEM | _some(MAY_BE_ABSENT, item) | own, main)
+        may = MAY_BE_ABSENT | MAY_HAVE.get(kind, {})
+        yield from wrong(f"items/{ref}", item, ITEM | _some(may, item) | own, main)
     for key, entry in (store.log or {}).items():
         if not LOG_ID.fullmatch(key) or entry.get("rev") != int(key):
             yield f"log: {quoted(key)} is not the id of its rev"
         yield from wrong(f"log/{quoted(key)}", entry, LOG, main)
 
 
-def _fill(item: Json, fields: Form) -> None:
+def _says_nothing(value: object) -> bool:
+    return value is None or (isinstance(value, str) and not value.strip())
+
+
+def _fill(item: Json, kind: str) -> None:
     """In an item, null and a key that is not there are one thing: the empty value, or no key where that may be."""
     for name in MAY_BE_ABSENT:
         if item.get(name) in (None, False):
             item.pop(name, None)
-    for name, one in fields.items():
+    for name in MAY_HAVE.get(kind, {}):
+        if _says_nothing(item.get(name)):
+            item.pop(name, None)
+    for name, one in FIELDS[kind].items():
         if item.get(name) is None:
             item[name] = deepcopy(one.empty)
 
@@ -1239,7 +1299,7 @@ class Batch:
 
     def _set_fields(self, name: str, ref: str, given: Json) -> None:
         item, is_new = self.new.items[ref], ref not in self.old.items
-        fields = COMMON | FIELDS[item["kind"]]
+        fields = fields_of(item["kind"])
         if given.get("next") is not None:
             self.next_given[ref] = name
         for key, value in given.items():
@@ -1321,6 +1381,8 @@ class Batch:
             elif kind.refs and one not in self.new.refs(*kind.refs):
                 self._fault(f"{name}: `{key}` names {one}, which is not in the room")
         item[key] = value
+        if key in MAY_HAVE.get(item["kind"], {}) and _says_nothing(value):
+            del item[key]
 
     def _add_notes(self, name: str, item: Json, notes: object) -> None:
         """Add the notes that are new, each with who wrote it when that is not who said it."""
@@ -1660,6 +1722,9 @@ def write_files(out: Path, found: Mapping[str, Json | None], versions: dict[str,
 
 # ---- what the commands print ----
 
+CAN_START = "Steps that wait for no step or fact:"
+SIDES = {"for": "under", "against": "against"}
+
 
 def today() -> str:
     """The UTC date, which is the date of every write."""
@@ -1752,25 +1817,138 @@ def _yes_settles(store: Store, person: str, ref: str) -> bool:
     return any(all(key in yeses(store, part) | covered(store, part) for key in others) for part in parts)
 
 
+def _is_stuck(store: Store, ref: str) -> bool:
+    """Whether nobody's word settles it: it waits for the goal, nobody is asked, or it has no answer."""
+    waits = kind_of(ref) == "question" and bool(goal_holds_back(store, ref))
+    return waits or not needed(store, ref) or not asked_on(store, ref)
+
+
+def _no_from(store: Store, person: str, ref: str) -> list[str]:
+    """Who else is here and says no to an aim, or to some answer of a question, as one phrase."""
+    against = {key for part in asked_on(store, ref) for key in said(store, part, "no")} - {person}
+    here = [key for key, one in store.people.items() if one["left"] is None and key in against]
+    return [f"no from {store.names(here)}"] if here else []
+
+
 def can_settle(store: Store, person: str, items: Json) -> list[str]:
     """What one yes or decision of somebody who drives settles now, on one line, with who gave no view on it."""
     found = []
     for ref in store.refs("aim", "question"):
         waits, open_still = items[ref]["waits_on"], items[ref]["state"] in ("proposed", "open")
-        # Nothing settles an answer that waits for the goal, or a question that nobody is asked or that has no answer.
-        stuck = not needed(store, ref) or not asked_on(store, ref)
-        stuck = stuck or (kind_of(ref) == "question" and bool(goal_holds_back(store, ref)))
-        if open_still and waits in ([person], ["driver"]) and not stuck:
+        if open_still and waits in ([person], ["driver"]) and not _is_stuck(store, ref):
             here = [key for key, one in store.people.items() if one["left"] is None and key != person]
             silent = store.names(key for key in here if key not in heard(store, ref))
-            against = {key for part in asked_on(store, ref) for key in said(store, part, "no")}
             notes = [] if _yes_settles(store, person, ref) else ["only a decision"]
-            notes += [f"no from {store.names(key for key in here if key in against)}"] if against & {*here} else []
+            notes += _no_from(store, person, ref)
             notes += [f"no view from {silent}"] if silent else []
             notes += spoke_before(store, ref, [person])
             found.append(f"{ref} ({'; '.join(notes)})" if notes else ref)
     says = f"{store.name(person)}, who drives, can settle these now, each with one yes or decision: "
     return [says + ", ".join(found)] if found else []
+
+
+def can_decide(store: Store, person: str, items: Json) -> list[str]:
+    """What somebody who drives can decide without people who never joined, on one line, with their names."""
+    found = []
+    for ref in store.refs("aim", "question"):
+        away = [key for key in items[ref]["waits_on"] if key != person]
+        never = all(key != "driver" and store.people[key]["joined"] is None for key in away)
+        if items[ref]["state"] not in ("proposed", "open") or not away or not never or _is_stuck(store, ref):
+            continue
+        if kind_of(ref) == "question" and all(_facts_to_find(store, part) for part in store.parts(ref)):
+            continue
+        owner = owner_of(store, ref) if kind_of(ref) == "question" else None
+        names = [store.name(key) + (", who looks after it" if key == owner else "") for key in away]
+        found.append(f"{ref} ({'; '.join([f'without {", ".join(names)}', *_no_from(store, person, ref)])})")
+    says = f"{store.name(person)}, who drives, can decide these now without people who never joined"
+    return [f"{says}, if they have the link: {', '.join(found)}"] if found else []
+
+
+def _facts_to_find(store: Store, answer: str) -> list[str]:
+    named = {*store.items[answer]["for"], *store.items[answer]["against"]}
+    return [ref for ref in store.refs("fact") if ref in named and store.items[ref]["status"] == "to find"]
+
+
+def _part(title: str, lines: Iterable[str]) -> list[str]:
+    """A part of a report: its title and a line each, or nothing when it is empty."""
+    return [title, *found] if (found := [*lines]) else []
+
+
+def _can_start(store: Store) -> Iterator[str]:
+    """For each epic that serves the goal and is not done: its free steps, and what the epic itself lacks."""
+    alive = {aim for aim in store.refs("aim") if state(store, aim) != "left out"}
+    for epic in store.refs("epic"):
+        item, now, free = store.items[epic], state(store, epic), free_steps(store, epic)
+        if item["status"] == "building":
+            # The steps before the next one are free by the rule, and built.
+            free = [step for step in free if step == item["next"]]
+        if now == "done" or not free or not alive & {*item["serves"]}:
+            continue
+        says = "; ".join(_in_turn(store, epic, free)) if now in ("ready", "building") else _titles(store, free)
+        if now in ("pencilled", "not ready"):
+            owner = _owner_lacks(store, epic) if owner_of(store, epic) else ["an owner"]
+            lacks = "; ".join([*_unsettled(store, epic), *owner])
+            says += f". The epic lacks: {lacks}" if lacks else ""
+        yield f"- {_titles(store, [epic])}, {now}: {store.told(says)}"
+
+
+def _in_turn(store: Store, epic: str, free: list[str]) -> Iterator[str]:
+    """The free steps of an epic that can start, by where they stand from its next one."""
+    step = store.items[epic]["next"]
+    if step in free:
+        yield f"{_titles(store, [step])} can start"
+    after = [one for one in free if _place(store, one) > _place(store, step)]
+    before = [one for one in free if _place(store, one) < _place(store, step)]
+    for some, when in ((after, f"after {step} by order"), (before, f"before {step} by order")):
+        if some:
+            yield f"{_titles(store, some)} {when}"
+
+
+def _awaited(item: Json) -> str:
+    """What a fact still to find waits for; empty for any other item."""
+    return item.get("waits_for", "") if item.get("status") == "to find" else ""
+
+
+def _waits_for(store: Store) -> Iterator[str]:
+    for ref in store.refs("fact"):
+        if awaited := _awaited(store.items[ref]):
+            yield f"- {_titles(store, [ref])}: {quoted(awaited)}"
+
+
+def _needs_nobody(store: Store) -> Iterator[str]:
+    """Work that an agent can do before anybody is asked, and last a hint on each pencilled epic of one step."""
+    for ref in store.refs("question"):
+        if not store.parts(ref):
+            yield f"- {_titles(store, [ref])}: no answer yet"
+    answers = {ref: store.items[ref] for ref in store.refs("answer") if state(store, ref) == "proposed"}
+    for ref in store.refs("fact"):
+        item = store.items[ref]
+        if item["status"] == "to find" and not _awaited(item):
+            named = {word: [one for one in answers if ref in answers[one][key]] for key, word in SIDES.items()}
+            under = " and ".join(f"{word} {', '.join(found)}" for word, found in named.items() if found)
+            yield f"- {_titles(store, [ref])}: still to find{under and f', {under}'}"
+    for ref in store.refs("epic"):
+        steps = store.parts(ref)
+        if state(store, ref) == "pencilled" and len(steps) == 1 and not _joined_to_others(store, steps[0]):
+            yield f"- {_titles(store, [ref])}: one step: is it a step of another epic?"
+
+
+def _joined_to_others(store: Store, step: str) -> bool:
+    """Whether the step needs one of another epic, or one of another epic needs it."""
+    others = [one for one in store.refs("step") if home(one) != home(step)]
+    needs = store.items[step]["needs"]
+    return any(one in needs or step in store.items[one]["needs"] for one in others)
+
+
+def _room_line(store: Store, on: str) -> str:
+    drivers = store.names(drive_now(store, on)) or "nobody"
+    return f"{quoted(store.main['title'])}, rev {store.rev}. Drives now: {drivers}."
+
+
+def _goal_line(store: Store) -> str:
+    goal = store.main["goal_agreed"]
+    agreed = "not agreed yet" if goal is None else f"first agreed at rev {goal}"
+    return f"Goal: {quoted(store.main['goal'])}, {agreed}."
 
 
 def _meta_epic(link: str | None) -> str:
@@ -1788,8 +1966,8 @@ def check(store: Store, on: str) -> tuple[list[str], bool]:
         meta += ", and the driver has not been offered one"
     notes, wrong = [*store.ignored.values(), *(found if lost else [])], [] if lost else found
     lines = [
-        f"{quoted(store.main['title'])}, rev {store.rev}. Drives now: {store.names(drive_now(store, on)) or 'nobody'}.",
-        f"Goal: {quoted(store.main['goal'])}, {'not agreed yet' if goal is None else f'first agreed at rev {goal}'}.",
+        _room_line(store, on),
+        _goal_line(store),
         f"Meta epic: {meta}.",
         *(["Problems:", *(f"- {problem}" for problem in wrong)] if wrong else []),
         *(["Notes:", *(f"- {note}" for note in notes)] if notes else []),
@@ -1800,8 +1978,10 @@ def check(store: Store, on: str) -> tuple[list[str], bool]:
         waiting = [ref for ref, entry in items.items() if key in entry["waits_on"]]
         lines.append(f"Waits on {store.name(key)}: {', '.join(waiting)}")
     for person in drive_now(store, on):
-        lines += can_settle(store, person, items)
-    return [*lines, *show_gaps(store)], bool(wrong)
+        lines += can_settle(store, person, items) + can_decide(store, person, items)
+    lines += show_gaps(store) + _part(CAN_START, _can_start(store))
+    lines += _part("Still to find, and waits:", _waits_for(store))
+    return [*lines, *_part("Work that needs nobody:", _needs_nobody(store))], bool(wrong)
 
 
 def _room_changes(store: Store, was: Json) -> Iterator[str]:
@@ -1827,9 +2007,14 @@ def _room_changes(store: Store, was: Json) -> Iterator[str]:
 
 
 def since(store: Store, person: str, on: str) -> list[str]:
-    """What others changed since this person's last batch, old words beside new, and what waits on them."""
-    if person not in store.people:
-        raise Refused(f"{quoted(person)} is not in the room, so all of it is new to them: use `room check`")
+    """What others changed since this person's last batch, old words beside new, and what waits on them.
+
+    Somebody who has seen nothing yet, or is not in the room as `new`, gets the whole room instead.
+    """
+    if person != "new" and person not in store.people:
+        raise Refused(f"{quoted(person)} is not in the room, so all of it is new to them: use `--for new`")
+    if person == "new" or not store.people[person]["seen"]:
+        return catch_up(store, None if person == "new" else person, on)
     if store.log is None:
         raise Refused("this read has no log: list `log` too, every page, and read again with --log")
     seen, items = store.people[person]["seen"], derive(store)["items"]
@@ -1849,7 +2034,7 @@ def since(store: Store, person: str, on: str) -> list[str]:
         now = "removed" if item.get("removed") else items[ref]["state"] if ref in items else item.get("status", "")
         now = ", ".join(filter(None, ["new" if ref in added else "", now]))
         lines.append(f"{ref} {quoted(item['title'])}{now and ': '}{now}")
-        for key in (*COMMON, *FIELDS[item["kind"]]) if was else ():
+        for key in fields_of(item["kind"]) if was else ():
             if was.get(key) != item.get(key):
                 lines.append(f"  {key}: was {quoted(was.get(key))}, now {quoted(item.get(key))}")
         # Notes are only ever added, so those after the ones that were there are new.
@@ -1857,11 +2042,80 @@ def since(store: Store, person: str, on: str) -> list[str]:
         fresh = item.get("notes", [])[there:] if was or ref in added else []
         if news := store.names(dict.fromkeys(note["who"] for note in fresh if note.get("by", note["who"]) != person)):
             lines.append(f"  notes: new from {news}")
+    return lines + _waits_on_them(store, person, items, on)
+
+
+def _waits_on_them(store: Store, person: str, items: Json, on: str) -> list[str]:
     drives_now = person in drive_now(store, on)
     keys = {person, "driver"} if drives_now else {person}
     mine = [line(store, ref, entry, on) for ref, entry in items.items() if keys & {*entry["waits_on"]}]
-    lines += [f"Waits on {store.name(person)}:" if mine else f"Nothing waits on {store.name(person)}.", *mine]
+    lines = [f"Waits on {store.name(person)}:" if mine else f"Nothing waits on {store.name(person)}.", *mine]
     return lines + (can_settle(store, person, items) if drives_now else [])
+
+
+def catch_up(store: Store, person: str | None, on: str) -> list[str]:
+    """The whole room for somebody who has seen none of it, in the order in which it is understood.
+
+    With a person of the room, also what was decided without them and what waits on them.
+    """
+    items = derive(store)["items"]
+
+    def told(refs: Iterable[str], *fields: str) -> Iterator[str]:
+        for ref in refs:
+            item = store.items[ref]
+            yield line(store, ref, items[ref], on) if ref in items else _plain_line(store, ref)
+            yield from (f"  {key}: {quoted(item[key])}" for key in fields if item.get(key))
+
+    def asked(questions: str, answers: str) -> Iterator[str]:
+        for ref in [one for one in store.refs("question") if items[one]["state"] == questions]:
+            yield from told([ref], "text")
+            yield from told([one for one in store.parts(ref) if items[one]["state"] == answers], "text", "cost")
+
+    road = [one for ref in store.refs("epic") for one in [*told([ref], "result"), *_steps_told(store, ref)]]
+    decided = told(_decided_without(store, person)) if person else ()
+    aside = [ref for ref in store.refs("answer") if items[ref]["state"] == "set aside"]
+    return [
+        _room_line(store, on),
+        *_who_is_who(store),
+        *(_part(f"Decided without {store.name(person)}:", decided) if person else []),
+        _goal_line(store),
+        *_part("Aims:", told(store.refs("aim"), "text")),
+        *_part("Ground rules:", told(store.refs("axiom"), "text")),
+        *_part("Words:", told(store.refs("word"), "text")),
+        *_part("Agreed:", asked("agreed", "agreed")),
+        *_part("Open questions:", asked("open", "proposed")),
+        *_part("The road:", road),
+        *_part(CAN_START, _can_start(store)),
+        *_part("Facts:", told(store.refs("fact"))),
+        *_part("Set aside:", told(aside)),
+        *_part("Later:", told(store.refs("later"), "text")),
+        *(_waits_on_them(store, person, items, on) if person else []),
+    ]
+
+
+def _plain_line(store: Store, ref: str) -> str:
+    """An item that no rule gives a state: its title, and its status when it has one."""
+    item, awaited = store.items[ref], _awaited(store.items[ref])
+    says = [item.get("status"), awaited and f"waits for {quoted(awaited)}"]
+    return ": ".join(filter(None, [_titles(store, [ref]), "; ".join(filter(None, says))]))
+
+
+def _steps_told(store: Store, epic: str) -> Iterator[str]:
+    """Each step of an epic by its order, with what it waits for."""
+    for step in _by_order(store, epic):
+        held = holding(store, step) if store.items[epic]["status"] != "done" else []
+        says = ["the next one"] if step == store.items[epic]["next"] else []
+        says += [f"waits for {_titles(store, held)}"] if held else []
+        yield f"  {_titles(store, [step])}{': ' if says else ''}{'; '.join(says)}"
+
+
+def _decided_without(store: Store, person: str) -> Iterator[str]:
+    """The aims and answers that a decision settled or left out for this person, who has not agreed since."""
+    for ref in store.refs("aim", "question"):
+        if made := decision(store, ref):
+            _, on, entry = made
+            if person in (without(store, on) if entry["to"] == "agreed" else entry["for"]):
+                yield on
 
 
 def ended(old: Store, new: Store, me: str) -> list[str]:
@@ -1958,6 +2212,8 @@ def records(store: Store, asked: list[str], since_rev: int | None = None, builds
         found["changed"] = changed or f"nothing: none of {', '.join(asked)} changed after rev {since_rev}"
     if ids := [*builds]:
         found["builds"] = {one: _facts_of(store, one) or "not in the room" for one in ids}
+    if any(ref in store.refs("epic") for ref in asked):
+        found["ground_rules"] = [_record(store, ref, None) for ref in store.refs("axiom")]
     return found | {"items": items}
 
 
@@ -2024,7 +2280,7 @@ def _changed_under(store: Store, ref: str, marked: Collection[str]) -> Json | st
 
     def shown(cause: str, items: Mapping[str, Json]) -> Json:
         item, answer = items.get(cause, {}), items[ref]
-        fields = {key: item.get(key) or None for key in (*COMMON, *FIELDS[kind_of(cause) or "word"], "removed")}
+        fields = {key: item.get(key) or None for key in (*fields_of(kind_of(cause) or "word"), "removed")}
         lists = {key: answer[key] for key in ("for", "against") if isinstance(answer.get(key), list)}
         where = next((key for key, refs in lists.items() if cause in refs), "neither list")
         return _with_names(store, fields) | {f"{ref} names it in": where}
@@ -2086,7 +2342,7 @@ def _record(store: Store, ref: str, found: Json | None) -> Json:
     if item is None:
         return {"ref": ref, "kind": kind_of(ref), "doubts": doubts(store, ref)}
     names = _names(store)
-    own = {"kind", *COMMON, *MAY_BE_ABSENT, *FIELDS[item["kind"]]}
+    own = {"kind", *MAY_BE_ABSENT, *fields_of(item["kind"])}
     record: Json = {"ref": ref} | {key: value for key, value in item.items() if key in own}
     record["state"] = "removed" if item.get("removed") else item.get("status")
     if found:
@@ -2245,7 +2501,7 @@ def _read(args: argparse.Namespace) -> int:
     for name in reversed(COLLECTIONS):
         if (text := texts[name]) is not None:
             atomic_write(args.out / f"{name}.txt", text)
-    no_log = " It has no log, which `room since` needs." if store.log is None else ""
+    no_log = " It has no log, which `room since` needs for who was here before." if store.log is None else ""
     print(f"{args.out} is whole: rev {store.rev}, {len(store.items)} items, {len(store.people)} people.{no_log}")
     print("".join(f"Note: {note}\n" for note in store.ignored.values()), end="")
     return 0
@@ -2340,7 +2596,7 @@ def _parser() -> argparse.ArgumentParser:
     read.add_argument("--missing", nargs="*", default=[], metavar="P2", help="whose words the room has lost")
     command("check", _check, "states, turns, problems and gaps")
     news = command("since", _since, "what changed since a person's last batch")
-    news.add_argument("--for", dest="person", required=True, metavar="P2")
+    news.add_argument("--for", dest="person", required=True, metavar="P2", help="a person's key, or `new`")
     batch = command("batch", _batch, "make the documents of one write")
     batch.add_argument("changes", type=given_path)
     batch.add_argument("--whoami", type=given_path, required=True, metavar="FILE")

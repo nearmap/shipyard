@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from copy import deepcopy
+from itertools import takewhile
 import json
 from pathlib import Path
 import re
@@ -14,6 +15,7 @@ import pytest
 
 from sy_tools import room
 from sy_tools.tests import room_stand_in
+from sy_tools.tests.free_steps_cases import CASES
 
 FIXTURES = Path(__file__).parent / "fixtures" / "room"
 SKILL = Path(__file__).resolve().parents[2] / "skills" / "colab"
@@ -2192,7 +2194,7 @@ def test_a_read_without_the_log_serves_a_plan_but_not_a_catch_up(shed: Room) -> 
     saved = room_stand_in.read(shed.store, shed.work / "lists")
     del saved["log"]
     code, printed = shed.run("read", "--out", shed.work / "r90", *room_stand_in.arguments(saved))
-    assert (code, "It has no log, which `room since` needs." in printed) == (0, True)
+    assert (code, "It has no log, which `room since` needs for who was here before." in printed) == (0, True)
     assert shed.run("records", shed.work / "r90", "Q1a")[0] == 0
     assert "read again with --log" in shed.run("since", shed.work / "r90", "--for", "P1")[1]
 
@@ -2839,3 +2841,369 @@ def test_only_who_is_here_and_spoke_too_early_is_named(shed: Room) -> None:
     assert '"Cal" spoke before Q1e read as now' in report()
     shed.turn("P1", {"room": {"left": "P3"}})
     assert '"Cal" spoke before' not in report()
+
+
+# ---- what can go on, and the whole room for somebody new ----
+
+NOBODY = "Work that needs nobody:\n"
+STEPS = "Steps that wait for no step or fact:\n"
+STILL = "Still to find, and waits:\n"
+
+
+def part(printed: str, title: str) -> list[str]:
+    """The lines of one part of a report, or none when it has no such part."""
+    return list(takewhile(lambda one: one.startswith("- "), printed.partition(f"\n{title}")[2].splitlines()))
+
+
+def checked(shed: Room) -> str:
+    code, printed = shed.run("check", shed.work / shed.read())
+    assert code == 0, printed
+    return printed
+
+
+def told(shed: Room, person: str = "new") -> str:
+    code, printed = shed.run("since", shed.work / shed.read(), "--for", person)
+    assert code == 0, printed
+    return printed
+
+
+def a_question(name: str = "q", **fields: Any) -> Json:
+    return {"as": name, "kind": "question", "title": "Who repairs a tool", "owner": "P1", **fields}
+
+
+def an_answer(name: str, question: str, **fields: Any) -> Json:
+    return {"as": name, "kind": "answer", "question": question, "title": f"Answer {name}", **fields}
+
+
+def test_check_ends_with_the_work_that_needs_nobody(shed: Room) -> None:
+    shed.turn("P1", {"add": [a_question()]})
+    shed.turn("P1", change("Q1a", against=["F2"]))
+    shed.turn("P2", change("Q1b", **{"for": ["F2"]}))
+    assert checked(shed).endswith(
+        f"- G1: no epic or Later item serves this aim\n{NOBODY}"
+        '- Q2 "Who repairs a tool": no answer yet\n'
+        '- F2 "One branch changes its tools every week": still to find, under Q1b and against Q1a\n'
+    )
+    shed.turn("P1", decide("Q1a"))
+    # Neither an agreed answer nor one that is set aside is open.
+    assert part(checked(shed), NOBODY)[1:] == ['- F2 "One branch changes its tools every week": still to find']
+
+
+def test_a_report_without_such_work_has_no_part_for_it(shed: Room) -> None:
+    shed.turn("P1", change("F2", status="checked", source="a call"))
+    printed = checked(shed)
+    assert printed.endswith("Gaps:\n- G1: no epic or Later item serves this aim\n")
+    assert NOBODY not in printed and STEPS not in printed and STILL not in printed
+
+
+def test_a_pencilled_epic_of_one_step_that_stands_alone_is_asked_about(shed: Room) -> None:
+    def hints() -> list[str]:
+        return [one for one in part(checked(shed), NOBODY) if "one step" in one]
+
+    def epic(name: str, **fields: Any) -> list[Json]:
+        whole = {"as": name, "kind": "epic", "title": f"Epic {name}", "serves": ["G1"], **fields}
+        return [whole, {"as": f"{name}-1", "kind": "step", "epic": name, "title": f"Step {name}", "order": 1}]
+
+    shed.turn("P1", {"add": [*epic("one"), *epic("two"), *epic("three", owner="P2")]})
+    asks = "one step: is it a step of another epic?"
+    assert hints() == [f'- E1 "Epic one": {asks}', f'- E2 "Epic two": {asks}']
+    shed.turn("P1", change("E3a", needs=["E1a"]))
+    assert hints() == [f'- E2 "Epic two": {asks}']
+    shed.turn("P1", change("E3a", needs=[]))
+    shed.turn("P1", change("E1a", needs=["E3a"]))
+    assert hints() == [f'- E2 "Epic two": {asks}']
+    shed.turn("P1", {"add": [{"as": "s", "kind": "step", "epic": "E2", "title": "More", "order": 2}]})
+    assert hints() == []
+
+
+def test_a_fact_that_waits_for_something_is_no_work_and_moves_nothing_else(shed: Room) -> None:
+    for person in ("P1", "P2"):
+        shed.turn(person, yes("Q1a"))
+    shed.turn("P1", change("Q1a", against=["F2"]))
+    for person in ("P1", "P2"):
+        shed.turn(person, yes("Q1a"))
+    before, marks = shed.doc("room/derived"), shed.doc("room/marks")
+    printed = shed.turn("P1", change("F2", waits_for='The count of "May"'))
+    now = shed.doc("room/derived")
+    assert (now["items"], now["gaps"], shed.says("Q1a")) == (before["items"], before["gaps"], "agreed")
+    assert {**shed.doc("room/marks"), "rev": 0} == {**marks, "rev": 0}
+    assert "No state changed.\n" in printed and "New gaps" not in printed
+    report = checked(shed)
+    assert report.endswith(f'{STILL}- F2 "One branch changes its tools every week": "The count of \\"May\\""\n')
+    shed.turn("P1", change("F2", status="checked", source="the count"))
+    assert STILL not in checked(shed) and NOBODY not in checked(shed)
+
+
+def test_what_a_fact_waits_for_is_stored_only_while_it_says_something(shed: Room) -> None:
+    def fact() -> Json:
+        printed = json.loads(shed.run("records", shed.work / shed.read(), "F2")[1])
+        assert ("waits_for" in printed["items"][0]) == ("waits_for" in shed.doc("items/F2"))
+        return printed["items"][0]
+
+    assert "waits_for" not in fact()
+    for nothing in (None, "", " "):
+        shed.turn("P1", change("F2", waits_for="Ben's holiday"))
+        assert fact()["waits_for"] == "Ben's holiday"
+        assert 'waits_for: was null, now "Ben\'s holiday"' in told(shed, "P2")
+        shed.turn("P1", change("F2", waits_for=nothing))
+        assert "waits_for" not in fact()
+    new = {"as": "f", "kind": "fact", "title": "Tools are marked", "waits_for": "a walk round"}
+    shed.turn("P1", {"add": [new]})
+    assert shed.doc("items/F3")["waits_for"] == "a walk round"
+    assert "`waits_for` is text, and not 5" in shed.refused("P1", change("F2", waits_for=5))
+    assert 'question does not take "waits_for"' in shed.refused("P1", change("Q1", waits_for="a day"))
+
+
+@pytest.mark.parametrize(("items", "expected"), [case[1:] for case in CASES], ids=[case[0] for case in CASES])
+def test_which_steps_wait_for_no_step_or_fact(items: list[Json], expected: dict[str, list[str]]) -> None:
+    store = room.Store({"rev": 0, "people": {}}, items={item["ref"]: item for item in items})
+    assert {epic: room.free_steps(store, epic) for epic in expected} == expected
+
+
+def a_road(shed: Room) -> None:
+    """Ben's epic has three steps, of which the last needs the first, and lacks nothing but his yes."""
+    an_epic(shed)
+    steps = [{"as": "s", "kind": "step", "epic": "E1", "title": "Show a loan", "order": 3, "needs": ["E1a"]}]
+    steps += [{"as": "t", "kind": "step", "epic": "E1", "title": "Write to the list", "order": 2}]
+    shed.turn("P1", {"add": steps})
+
+
+def test_check_says_which_steps_of_an_epic_can_start(shed: Room) -> None:
+    def steps() -> list[str]:
+        return part(checked(shed), STEPS)
+
+    a_road(shed)
+    first, second, last = 'E1a "Read the list"', 'E1c "Write to the list"', 'E1b "Show a loan"'
+    epic = '- E1 "The site lends"'
+    lacks = '. The epic lacks: "Ben" has not said yes to it as it reads now'
+    assert steps() == [f"{epic}, not ready: {first}, {second}{lacks}"]
+    shed.turn("P2", yes("E1"))
+    assert steps() == [f"{epic}, ready: {first} can start; {second} after E1a by order"]
+    shed.turn("P1", change("E1", next="E1c"))
+    assert steps() == [f"{epic}, ready: {second} can start; {first} before E1c by order"]
+    shed.turn("P1", change("E1", next="E1b"))
+    assert steps() == [f"{epic}, ready: {first}, {second} before E1b by order"]
+    shed.turn("P2", change("E1", status="building"))
+    assert steps() == [f"{epic}, building: {last} can start"]
+    shed.turn("P1", change("E1b", needs=["E1a", "F2"]))
+    assert steps() == []
+    shed.turn("P1", change("E1b", needs=["E1a"]))
+    shed.turn("P2", change("E1", status="done"))
+    assert STEPS not in checked(shed)
+
+
+def test_an_epic_without_an_owner_says_once_what_it_lacks_beside_its_next_step(shed: Room) -> None:
+    a_road(shed)
+    shed.turn("P1", change("E1", owner=None, result=None, rests_on=["Q1b"], next=None))
+    found = '- E1 "The site lends", pencilled: E1a "Read the list", E1c "Write to the list". The epic lacks: '
+    assert part(checked(shed), STEPS) == [f"{found}Q1b is set aside; it has no result; an owner"]
+    shed.turn("P1", change("E1", owner="P2", result="A loan shows", rests_on=["Q1a"]))
+    shed.turn("P2", yes("E1"))
+    assert shed.doc("room/derived")["items"]["E1"]["why"] == "it has no next step"
+    assert part(checked(shed), STEPS) == [found.replace("pencilled", "not ready").removesuffix(". The epic lacks: ")]
+
+
+def test_an_epic_under_way_whose_owner_left_names_no_step_that_is_built(shed: Room) -> None:
+    a_road(shed)
+    shed.turn("P1", change("E1", next="E1c"))
+    shed.turn("P2", change("E1", status="building"))
+    shed.turn("P1", {"room": {"left": "P2"}})
+    line = '- E1 "The site lends", pencilled: E1c "Write to the list". The epic lacks: an owner'
+    assert part(checked(shed), STEPS) == [line]
+
+
+def test_an_epic_that_serves_no_aim_of_the_goal_has_no_step_to_start(shed: Room) -> None:
+    a_road(shed)
+    assert STEPS in checked(shed)
+    shed.turn("P1", decide("G1", "left out"))
+    assert STEPS not in checked(shed)
+
+
+WITHOUT = '"Ana", who drives, can decide these now without people who never joined, if they have the link: '
+
+
+def invited(empty: Room) -> None:
+    """Ana drives, Ben was invited and never joined, and her question waits on him alone."""
+    add = [LATE_AIM["add"][0], a_question(affects=["P2"], serves=["new-aim"])]
+    add += [an_answer("one", "q", **{"for": ["far"]}), an_answer("two", "q")]
+    add += [{"as": "far", "kind": "fact", "title": "How far the branches are"}]
+    empty.turn("P1", {"room": {"invite": ["Ben"]}, "add": add})
+
+
+def test_the_driver_can_decide_without_somebody_who_never_joined(empty: Room) -> None:
+    invited(empty)
+    # Before the goal is agreed nothing settles a question.
+    assert f'{WITHOUT}G1 (without "Ben")\n' in checked(empty)
+    empty.turn("P1", decide("G1"))
+    assert f'{WITHOUT}Q1 (without "Ben")\n' in checked(empty)
+    empty.turn("P1", change("Q1", owner="P2", affects=["P1"]))
+    assert f'{WITHOUT}Q1 (without "Ben", who looks after it)\n' in checked(empty)
+    empty.turn("P1", yes("Q1b"))
+    assert f'{WITHOUT}Q1 (without "Ben", who looks after it)\n' in checked(empty)
+    empty.turn("P1", decide("Q1b"))
+    assert WITHOUT not in checked(empty)
+
+
+def test_the_offer_names_who_is_here_and_says_no(empty: Room) -> None:
+    invited(empty)
+    empty.turn("P1", decide("G1"))
+    empty.turn("P3", {"join": {"as": "new", "name": "Cal"}})
+    empty.turn("P1", change("Q1", affects=["P2", "P3"]))
+    assert WITHOUT not in checked(empty)
+    empty.turn("P3", no("Q1b"))
+    assert f'{WITHOUT}Q1 (without "Ben"; no from "Cal")\n' in checked(empty)
+
+
+@pytest.mark.parametrize(
+    "turns",
+    [
+        [change("Q1b", against=["F1"])],
+        [change("Q1a", removed=True), change("Q1b", removed=True)],
+        [{"room": {"left": "P2"}}],
+    ],
+    ids=["each open answer has a fact to find", "it has no answer", "nobody who was invited is left"],
+)
+def test_no_decision_is_offered_that_settles_nothing_or_comes_too_early(empty: Room, turns: list[Json]) -> None:
+    invited(empty)
+    empty.turn("P1", decide("G1"))
+    assert WITHOUT in checked(empty)
+    for changes in turns:
+        empty.turn("P1", changes)
+    assert WITHOUT not in checked(empty)
+
+
+def test_the_offer_ends_when_the_person_joins_and_is_for_whoever_drives_now(empty: Room) -> None:
+    invited(empty)
+    empty.turn("P1", decide("G1"))
+    empty.turn("P3", {"join": {"as": "new", "name": "Cal"}})
+    empty.turn("P1", {"room": {"driver": "P3"}})
+    empty.turn("P1", yes("Q1b"))
+    assert f'{WITHOUT.replace("Ana", "Cal")}Q1 (without "Ben")\n' in checked(empty)
+    empty.turn("P2", {"join": {"as": "P2"}})
+    assert "never joined" not in checked(empty)
+
+
+def a_full_room(shed: Room) -> None:
+    """Every kind of item, a question settled by a decision, one open, a removed fact, and Cal, invited later."""
+    a_road(shed)
+    shed.turn("P1", {"room": {"invite": ["Cal"], "goal": "Anyone borrows any tool."}, **LATE_AIM})
+    shed.turn("P1", decide("G2", "left out"))
+    add = [
+        {"as": "rule", "kind": "axiom", "title": "Tools come back", "text": "Within a week."},
+        {"as": "word", "kind": "word", "title": "Loan", "text": "A tool that is out."},
+        {"as": "later", "kind": "later", "title": "Lend books too"},
+        {"as": "gone", "kind": "fact", "title": "It rained"},
+        a_question(text="A tool breaks often.", affects=["P3"], serves=["G1"]),
+        an_answer("desk", "q", text="The desk does.", cost="An hour a day."),
+        a_question("r", title="Who pays", affects=["P3"], serves=["G1"]),
+        an_answer("all", "r", text="Each branch.", cost="A fee."),
+        an_answer("none", "r"),
+        {"as": "lone", "kind": "epic", "title": "Repairs", "serves": ["G1"], "result": "A tool works again"},
+        {"as": "fix", "kind": "step", "epic": "lone", "title": "Mend one", "needs": ["E1a", "F2"]},
+    ]
+    shed.turn("P1", {"add": add})
+    shed.turn("P1", change("F2", waits_for="The count of May"))
+    shed.turn("P1", change("F3", removed=True))
+    shed.turn("P1", decide("Q3a"))
+
+
+NEW_READER = """\
+"Borrow a tool", rev 14. Drives now: "Ana".
+P1: "Ana" is here since rev 0, last wrote on 2026-03-10
+P2: "Ben" is here since rev 1, last wrote on 2026-03-10
+P3: "Cal" is invited
+Goal: "Anyone borrows any tool.", first agreed at rev 4.
+Aims:
+G1 "Anyone borrows a tool at any branch": agreed
+G2 "Nobody waits for a tool": left out; "Ana" decided: left out
+Ground rules:
+A1 "Tools come back": held
+  text: "Within a week."
+Words:
+W1 "Loan"
+  text: "A tool that is out."
+Agreed:
+Q1 "Where the list lives": agreed
+Q1a "One shared list": agreed
+Q3 "Who pays": agreed
+Q3a "Answer all": agreed; without a yes from "Cal"; "Ana" decided: agreed
+  text: "Each branch."
+  cost: "A fee."
+Open questions:
+Q2 "Who repairs a tool": open; waits on "Ana", "Cal"
+  text: "A tool breaks often."
+Q2a "Answer desk": proposed
+  text: "The desk does."
+  cost: "An hour a day."
+The road:
+E1 "The site lends": not ready; owner "Ben"; waits on "Ben"; "Ben" has not said yes to it as it reads now
+  result: "A loan shows"
+  E1a "Read the list": the next one
+  E1c "Write to the list"
+  E1b "Show a loan": waits for E1a "Read the list"
+E2 "Repairs": pencilled; no owner yet
+  result: "A tool works again"
+  E2a "Mend one": waits for E1a "Read the list", F2 "One branch changes its tools every week"
+Steps that wait for no step or fact:
+- E1 "The site lends", not ready: E1a "Read the list", E1c "Write to the list". The epic lacks: \
+"Ben" has not said yes to it as it reads now
+Facts:
+F1 "Each branch has a screen": checked
+F2 "One branch changes its tools every week": to find; waits for "The count of May"
+Set aside:
+Q1b "A list for each branch": set aside
+Q3b "Answer none": set aside
+Later:
+L1 "Lend books too"
+"""
+
+
+def test_somebody_new_reads_the_whole_room_in_one_order(shed: Room) -> None:
+    a_full_room(shed)
+    printed = told(shed)
+    assert printed == NEW_READER
+    items = {path.stem: shed.doc(f"items/{path.stem}") for path in (shed.store / "items").iterdir()}
+    missing = [ref for ref, one in items.items() if f"{ref} {json.dumps(one['title'])}" not in printed]
+    assert missing == ["F3"]
+
+
+def test_who_was_invited_reads_also_what_was_decided_without_them_and_what_waits_on_them(shed: Room) -> None:
+    a_full_room(shed)
+    head, goal, rest = NEW_READER.partition("Goal: ")
+    decided = 'Q3a "Answer all": agreed; without a yes from "Cal"; "Ana" decided: agreed\n'
+    aim = 'G2 "Nobody waits for a tool": left out; "Ana" decided: left out\n'
+    waits = 'Waits on "Cal":\nQ2 "Who repairs a tool": open; waits on "Ana", "Cal"\n'
+    assert told(shed, "P3") == f'{head}Decided without "Cal":\n{aim}{decided}{goal}{rest}{waits}'
+    # A join alone shows them nothing, and their first batch after it does.
+    shed.turn("P3", {"join": {"as": "P3"}})
+    assert 'Decided without "Cal":\n' in told(shed, "P3")
+    shed.turn("P3", yes("Q2a"))
+    assert told(shed, "P3").startswith("Since rev 16, others sent 0 batches. The room is at rev 16.\n")
+
+
+def test_the_whole_room_needs_no_log_and_an_unknown_key_is_sent_to_it(shed: Room) -> None:
+    saved = room_stand_in.read(shed.store, shed.work / "lists")
+    del saved["log"]
+    shed.run("read", "--out", shed.work / "r90", *room_stand_in.arguments(saved))
+    code, printed = shed.run("since", shed.work / "r90", "--for", "new")
+    assert (code, 'G1 "Anyone borrows a tool at any branch": agreed\n' in printed) == (0, True)
+    for key in ("P9", "New", "driver"):
+        code, printed = shed.run("since", shed.work / "r90", "--for", key)
+        assert (code, "use `--for new`" in printed) == (1, True)
+
+
+def test_records_of_an_epic_bring_every_ground_rule(shed: Room) -> None:
+    an_epic(shed)
+    rules = [{"as": name, "kind": "axiom", "title": f"Rule {name}"} for name in ("one", "two", "three")]
+    shed.turn("P1", {"add": rules})
+    shed.turn("P1", change("Q1a", **{"for": ["F1", "A1"]}))
+    shed.turn("P1", change("A3", removed=True))
+
+    def records(*refs: str) -> Json:
+        return json.loads(shed.run("records", shed.work / shed.read(), *refs)[1])
+
+    rule = {"ref": "A2", "kind": "axiom", "title": "Rule two", "text": "", "status": "held", "state": "held"}
+    found = records("E1")
+    assert [one["ref"] for one in found["ground_rules"]] == ["A1", "A2"] and found["ground_rules"][1] == rule
+    assert "A2" not in [one["ref"] for one in found["items"]]
+    assert "ground_rules" not in records("Q1a")

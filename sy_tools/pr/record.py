@@ -7,7 +7,7 @@ is a public one. Where that is so, or is not known, a save leaves out who the re
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -123,13 +123,13 @@ def faults(request: record_save.Request) -> list[str]:
         return cleaning.clean(text, places)[0]
 
     said = []
-    for name, text in _texts(request):
-        if at := _marked(name, text, cleaning.LOCAL_PATH, without_paths):
+    for name, text in record_save.texts(request):
+        if at := record_save.marked(name, text, cleaning.LOCAL_PATH, without_paths):
             said.append(
                 f"{at[0]}: names a path of this machine, `{at[1]}`: give it relative to the repository or as a URL, "
                 "or in words"
             )
-        if at := _marked(name, text, cleaning.CREDENTIAL, cleaning.without_known_credentials):
+        if at := record_save.marked(name, text, cleaning.CREDENTIAL, cleaning.without_known_credentials):
             said.append(
                 f"{at[0]}: holds what looks like a credential, `{at[1]}`: say it in words, and if it is a real one, "
                 "tell the person where it stood"
@@ -142,7 +142,8 @@ def faults(request: record_save.Request) -> list[str]:
 def warnings(request: record_save.Request, clean: Callable[[str], str]) -> list[str]:
     """What in `request`, its texts through `clean`, may be a credential and may be meant so."""
     found = (
-        _marked(name, clean(text), cleaning.CREDENTIAL, cleaning.without_named_values) for name, text in _texts(request)
+        record_save.marked(name, clean(text), cleaning.CREDENTIAL, cleaning.without_named_values)
+        for name, text in record_save.texts(request)
     )
     return [
         f"{at[0]}: `{at[1]}` may stand for a credential. If it is one, tell the person: it has to be replaced, "
@@ -150,34 +151,6 @@ def warnings(request: record_save.Request, clean: Callable[[str], str]) -> list[
         for at in found
         if at
     ]
-
-
-def _marked(name: str, text: str, marker: str, without: Callable[[str], str]) -> tuple[str, str] | None:
-    """Where in the field `name` `without` puts the first new `marker` into `text`, and the words around that."""
-    if without(text).count(marker) <= text.count(marker):
-        return None
-    # A key's block runs over lines, so where no line has it alone, the field is all there is to name.
-    for number, line in enumerate(text.splitlines(), 1):
-        cut = without(line)
-        if cut.count(marker) > line.count(marker):
-            before, _, after = cut.replace("`", " ").partition(marker)
-            words = " ".join([*before.split()[-1:], marker, *after.split()[:1]])
-            return f"{name}, line {number}" if "\n" in text else name, records.shown(words)
-    return name, marker
-
-
-def _texts(request: record_save.Request) -> Iterator[tuple[str, str]]:
-    yield "human", request.human
-    yield "agent_detail", request.agent_detail
-    yield from _within(request.record, "")
-
-
-def _within(value: Any, name: str) -> Iterator[tuple[str, str]]:
-    if isinstance(value, str):
-        yield name, value
-    elif isinstance(value, Mapping | list):
-        for key, inner in value.items() if isinstance(value, Mapping) else enumerate(value):
-            yield from _within(inner, f"{name}.{records.shown(key)}" if name else records.shown(key))
 
 
 def _this_machine() -> cleaning.Places:

@@ -18,7 +18,7 @@ from .command_input import Refused, read_json, read_text
 
 KIND = "plan"
 HEADING = "# Current plan"
-"""What a plan's comment opens with, in every form it ever had: a re-plan starts from the newest such comment."""
+"""What a plan's comment opens with: a re-plan starts from the newest such comment."""
 
 LONG = 300
 """How much a message keeps of a path, a link or a fault, which are of no use when cut as short as a name."""
@@ -187,8 +187,9 @@ async def write_newest(adapter: tracker.TrackerAdapter, issue: str) -> dict[str,
         "checkpoint": number,
         "comment": records.shown(found[0].comment),
         "by": records.shown(found[0].author or "an unknown author"),
-        "do": f"Make `plan-{number + 1}.json` from it, and save that on `base_version: {number}`. The decisions, what "
-        "is not in the room and the state of its answers stand in the comment.",
+        "do": f"Make `plan-{number + 1}.json` from it, with `date`, `by`, `changed` and `page` of this run, and save "
+        f"that on `base_version: {number}`. The decisions, what is not in the room and the state of its answers stand "
+        "in the comment.",
     }
 
 

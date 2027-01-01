@@ -1,8 +1,9 @@
 """The `shipyard.record.v1` record at the end of a handover comment: its shape, how it is written, how it is read.
 
-A handover is one tracker comment. Its first line is a heading that code writes, then comes text for a person, then
+A handover is one comment. Its first line is a heading that code writes, then comes text for a person, then
 the collapsed half for the next step, and last one fenced JSON block that holds the same facts as data. This module
-owns the record's shape and nothing around it: no tracker, no configuration and no file.
+owns the record's shape and nothing around it: no tracker, no configuration and no file. `rulings` and
+`room_answers` keep a record in a file: there `on` can name something else, and an answers file's `write` is a sum.
 
 Writing is strict: `draft` and `new_record` raise one `ValueError` that names every fault. Reading never raises on
 what a comment holds: `parse` and `index` answer with a state, and a reader that cannot use the data has the text.

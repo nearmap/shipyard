@@ -887,7 +887,7 @@ async def test_every_heading_that_opens_like_a_record_is_an_entry_and_changes_no
     first = await post(issue, "spec", spec("AC1"))
     await on_pr([("AC1", "passed", "x")], first["url"])
     await post(issue, "run", run_of())
-    await post(issue, "bail", bail_of())
+    await post(issue, "bail", bail_of(pr=42))
     world.host.add("# Review and acceptance, the second look\n\nWords.")
     headings = ["## Execution Plan v1 (continued)", "# Bail to spec: no id", "# Ship retrospective: a queue"]
     for heading in headings:
@@ -1352,6 +1352,28 @@ async def test_the_newest_record_that_names_a_pull_request_says_which_one_is_rea
     assert "; a later context v2 does not count " in pull["named_by"]
 
 
+@both_flavours
+async def test_a_bail_names_the_pull_request_too_and_an_older_run_record_has_its_link(world, monkeypatch):
+    _, (_, issue) = world.now("Ana"), await a_task(world)
+    made = await post(issue, "spec", spec("AC1"))
+    await on_pr([("AC1", "failed", "x")], made["url"])
+    await post(issue, "bail", bail_of(pr=42))
+    names = "a bail names PR 42, and which one that is is not known: give its link as `pr`"
+    assert part(await server.trail(issue), "pr") == {"part": "pr", "says": names}
+
+    monkeypatch.setattr(branches, "address", lambda number, branch: PR if number == 42 else None)
+    told = await server.trail(issue)
+    assert (part(told, "pr")["ref"], part(told, "pr")["named_by"]) == (PR, "a bail")
+    assert told["joined"]["checks"][0]["checks"] == [{"id": "AC1", "result": "failed", "evidence": "x"}]
+
+    monkeypatch.setattr(branches, "address", lambda number, branch: None)
+    for link, says in ((f"{PR}3", {"part": "pr", "says": names}), (PR, None)):
+        await post(issue, "run", run_of(pr=link))
+        await post(issue, "bail", bail_of(pr=42, id=f"T-1-v1-GATE-r{len(link)}"))
+        pull = part(await server.trail(issue), "pr")
+        assert pull == says if says else pull["ref"] == PR, pull
+
+
 @rich
 @pytest.mark.parametrize(
     ("link", "host", "followed"),
@@ -1381,7 +1403,7 @@ async def test_a_pull_request_that_a_record_names_is_asked_only_on_a_host_of_thi
     assert world.host.calls == []
     assert part(told, "pr") == {
         "part": "pr",
-        "says": f"the run record names {link}, on a host that this session does not use: ask the person about it",
+        "says": f"the run record names {link}, which this session does not open from a record: ask the person about it",
     }
     assert part(await server.trail(issue, PR), "pr")["whole"] is True, "a person's own link is asked"
 
@@ -1394,7 +1416,7 @@ async def test_an_mvp_ticket_that_a_record_names_is_asked_only_on_a_host_of_this
     for link in (away, mvp):
         await post(issue, "mvp-reference", {**AFTER["mvp-reference"][1], "mvp": link})
     asked, read = [], held.read_comments
-    refused = f"the MVP reference names {away}, on a host that this session does not use: ask the person about it"
+    refused = f"the MVP reference names {away}, which this session does not open from a record: ask the person about it"
 
     async def seen(name: str) -> Json:
         asked.append(name)

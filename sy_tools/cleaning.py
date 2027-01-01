@@ -121,7 +121,8 @@ _USER = re.compile(rf"(\bhttps?:{_SLASHES})(?:(?:[\w~%!$&+=:-]|\.(?!\.)){{1,500}
 _SAID = r"(?:pass(?:word|wd)?|pwd?|secret|token)"
 """The word for a password where a manual shows no real one."""
 _STANDS_IN = re.compile(
-    rf"\$(?:[A-Z][A-Z0-9_]+|[a-z]+(?:_[a-z]+)+|{_SAID}|\(.*)|\$?\{{+\w+\}}+|<[\w -]+>|%(?:\(\w+\))?s|\.{{3}}|\*+|x+"
+    rf"\$(?:[A-Z][A-Z0-9_]+|[a-z]+(?:_[a-z]+)+|{_SAID}|\(.*)|\$?\{{+\w+\}}+|<(?:REDACTED:\w+|[\w -]+)>"
+    r"|%(?:\(\w+\))?s|\.{3}|\*+|x+"
 )
 """What a text puts where a password would stand."""
 

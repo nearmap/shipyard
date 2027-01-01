@@ -772,7 +772,8 @@ async def test_the_newest_plan_is_written_back_to_a_file_of_its_own_name(held):
     text = path.read_text(encoding="utf-8")
     assert json.loads(text) == plan and "Größe — ok" in text and text.startswith("{\n")
     assert (read["checkpoint"], read["comment"]) == (1, (await ids(held, epic))[0])
-    assert read["do"].startswith("Make `plan-2.json` from it, and save that on `base_version: 1`."), read
+    says = "Make `plan-2.json` from it, with `date`, `by`, `changed` and `page` of this run, and save that on"
+    assert read["do"].startswith(f"{says} `base_version: 1`."), read
     assert Path(mine).read_text(encoding="utf-8") == "my own, and not saved yet"
 
 

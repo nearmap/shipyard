@@ -642,7 +642,7 @@ async def record_check(
         finished = _finished(adapter, scrub.clean, made, ready.human, ready.agent_detail)
     except records.Faults as exc:
         return {"valid": False, "errors": exc.each + _spared_later(scrub, issue), "scrub": scrub.report()}
-    told = records.advice(ready.draft)
+    told = [*records.advice(ready.draft), *record_save.credentials(ready)]
     if on_pr:
         told += [*pr_records.warnings(request, scrub.clean), pr_records.MAY_LEAVE_OUT]
     way_out = record_save.without_data(request) if finished.too_long else ""

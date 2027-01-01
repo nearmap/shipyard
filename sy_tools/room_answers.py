@@ -44,7 +44,6 @@ from .records import SCHEMA_ID, Record, Strict, Url, block, shown
 KIND = "room-answers"
 FORM = 1
 SAVED = re.compile(r"^Saved: (\S+)$", re.MULTILINE)
-CHECKED_TO = re.compile(r"^Checked to: rev ([0-9]{1,9})$", re.MULTILINE)
 
 
 class Sparse(Strict):
@@ -98,6 +97,10 @@ class Item(Sparse):
 class AnswersBody(Strict):
     room: Url
     driver: str | None
+    saved: str
+    """The day, as the text has it."""
+    checked_to: StrictInt
+    """The rev of the room that the items were read at."""
     items: list[Item]
 
 
@@ -151,13 +154,15 @@ def save(read: Path, epic: str, file: Path, link: str) -> str:
         raise Refused(f"{epic} is no epic of this room that rests on an answer, so it has no answers to save")
     content = _content(file)
     text, data = _split(content)
-    if re.sub(r"^```json\n.*?(?:^```$|\Z)", "", data or "", flags=re.MULTILINE | re.DOTALL).strip():
+    if re.sub(r"^```json\n.*?(?:^ {0,3}`{3,}[ \t]*$|\Z)", "", data or "", flags=re.MULTILINE | re.DOTALL).strip():
         raise Refused(
             f"{shown(file, 300)} has text below its data that is not ours: move it out of the file first, then run"
             " `save` again"
         )
     day = SAVED.search(text)
-    due = room.settled(store, epic, link, day[1] if day and is_date(day[1]) else "a day")
+    # Without a day, today's: the text then differs from `due` in that line, which the refusal names.
+    saved = day[1] if day and is_date(day[1]) else room.today()
+    due = room.settled(store, epic, link, saved)
     if text.rstrip("\n") != due.rstrip("\n"):
         ours, theirs = text.split("\n"), due.split("\n")
         at = next((n for n, pair in enumerate(zip(ours, theirs, strict=False), 1) if pair[0] != pair[1]), None)
@@ -170,7 +175,11 @@ def save(read: Path, epic: str, file: Path, link: str) -> str:
     driver = found["driver"]
     try:
         body = AnswersBody(
-            room=link, driver=driver and _line(driver["name"]), items=[_item(one) for one in found["items"]]
+            room=link,
+            driver=driver and _line(driver["name"]),
+            saved=saved,
+            checked_to=found["checked_to"],
+            items=[_item(one) for one in found["items"]],
         )
     except ValidationError as error:
         raise Refused(*_faults(error)) from None
@@ -215,7 +224,14 @@ def same(old: Path, new: Path) -> str:
     text = [] if _below(before.text) == _below(now.text) else ["its text"]
     if before.body is None:
         what = "its text differs too" if text else "its text is the same"
-        return f"different: {shown(old, 300)} {before.warning}; {what}"
+        # What a person changed in the file leaves it in one of these two states, and the new one takes its place.
+        edited = before.state in ("edited", "broken")
+        ask = (
+            ". A person may have changed it: show them what it has that the new one lacks before you replace it"
+            if edited
+            else ""
+        )
+        return f"different: {shown(old, 300)} {before.warning}; {what}{ask}"
     were, are = _compared(before.body), _compared(now.body)
     changed = [
         *text,
@@ -231,14 +247,13 @@ def read(file: Path, refs: list[str]) -> dict[str, Any]:
     if found.body is None:
         return {"state": found.state, "warning": f"the file {found.warning}: read its text"}
     items = {item.ref: item.model_dump(by_alias=True) for item in found.body.items}
-    day, rev = SAVED.search(found.text), CHECKED_TO.search(found.text)
     told = {
         "state": found.state,
         "epic": found.on,
         "room": found.body.room,
         "driver": found.body.driver,
-        "saved": day and day[1],
-        "checked_to": rev and int(rev[1]),
+        "saved": found.body.saved,
+        "checked_to": found.body.checked_to,
         "items": [items[ref] for ref in dict.fromkeys(refs or items) if ref in items],
     }
     missing = [ref for ref in dict.fromkeys(refs) if ref not in items]

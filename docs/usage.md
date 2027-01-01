@@ -82,7 +82,7 @@ Every shipped task leaves three comments on its ticket: a `# Ship retrospective`
 
 A plan, a room's saved answers, and most later comments end with a small block of data that Shipyard writes and checks, so the next session need not guess. You can ignore it; it approves nothing. If you edit such a text, stay above that block: your words count and the data no longer does. An MVP ledger's rules stand only there: add an entry instead. If two people save the same version at once, both comments stay: agree on one, then save the next version.
 
-To see how a task or Epic went, ask Claude to run `trail` on it. It lists the records from the plan to the PR: who wrote each, who approved it as the agent reports, its sources, each check's result, and what is missing. It approves nothing. While the ticket has no `# Ship retrospective`, give the PR's link too, also for a public PR. It does not read the room, its saved answers, or review rulings on another machine.
+To see how a task went, ask Claude to run `trail` on it; for an Epic it gives the plan's tasks. It lists the records from the plan to the PR: who wrote each, who approved it as the agent reports, its sources, each check's result, and what is missing. It approves nothing. While the ticket has no `# Ship retrospective`, give the PR's link too. It does not read the room, its saved answers, or review rulings on another machine.
 
 ## Hand a run to a colleague
 

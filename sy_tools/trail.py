@@ -58,7 +58,7 @@ ON_ONE_MACHINE = (
     "only those on this machine: any other is recorded on the machine that ran the review, not here, and a review that "
     "found nothing has no file"
 )
-OTHER_HOST = "on a host that this session does not use: ask the person about it"
+OTHER_HOST = "which this session does not open from a record: ask the person about it"
 """Why a link in a record was not followed. It does not say to give it as `pr`: that would send the token there."""
 
 
@@ -238,7 +238,7 @@ def _host(url: str) -> str:
 
 def _names_a_pr(found: records.Found) -> bool:
     match found.record.body if found.record and records.usable(found) else None:
-        case records.RunBody(pr=pr) | records.ContextBody(ship=records.ShipRun(pr=pr)):
+        case records.RunBody(pr=pr) | records.BailBody(pr=pr) | records.ContextBody(ship=records.ShipRun(pr=pr)):
             return bool(pr)
     return False
 
@@ -250,16 +250,23 @@ async def _pull(own: _Thread, given: str) -> tuple[_Thread | None, str]:
         newest = next((found for found in reversed(own.found) if _names_a_pr(found)), None)
         if newest is None:
             return None, "no record that was read names one: when there is one, give its link as `pr`"
-        late = own.not_counted_after(newest, "run", "context")
+        late = own.not_counted_after(newest, "run", "context", "bail")
         also = f"; a later {_label(late[-1])} does not count and may name another PR: read its text" if late else ""
         if newest.kind == "run":
             url, named_by = str(_body(newest, records.RunBody).pr), "the run record"
             if not _on_a_host_of_ours(url, own):
                 return None, f"{named_by} names {_cut(url, LONG)}, {OTHER_HOST}{also}"
         else:
-            ship = cast(records.ShipRun, _body(newest, records.ContextBody).ship)
-            number, named_by = cast(int, ship.pr), "a shared ship run"
+            if newest.kind == "bail":
+                ship, named_by = _body(newest, records.BailBody), "a bail"
+            else:
+                ship, named_by = cast(records.ShipRun, _body(newest, records.ContextBody).ship), "a shared ship run"
+            number = cast(int, ship.pr)
             url = (await to_thread.run_sync(branches.address, number, ship.branch) if ship.branch else None) or ""
+            if not url:  # an older run record can have the whole link of that PR
+                links = [_body(run, records.RunBody).pr or "" for run in reversed(own.usable("run"))]
+                known = (link for link in links if plain_link(link).endswith(f"/pull/{number}"))
+                url = next((link for link in known if _on_a_host_of_ours(link, own)), "")
             if not url:
                 why = "which one that is is not known: give its link as `pr`"
                 return None, f"{named_by} names PR {number}, and {why}{also}"

@@ -64,5 +64,5 @@ Request changes revises the draft and returns to this step, re-running `sy:spec-
 ## Recycle
 
 - Boundary: §5 step 3, after the plan is posted, or a pending question.
-- Checkpoint: the run-state (`run_state`: `workflow: doit`, the Resume line as `resume_command`, and `next` on every write), with the posted plan's comment id as `tracker_record`.
+- Checkpoint: the run-state (`run_state`: `workflow: doit`, the Resume line as `resume_command`, and `next` on every write), with the posted plan's comment `url` as `tracker_record`.
 - Resume: `/sy:ship <task>`; before the plan is posted, `/sy:doit <task>`.

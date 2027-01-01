@@ -9,7 +9,7 @@ halves become one checked body.
 
 from __future__ import annotations
 
-from collections.abc import AsyncGenerator, Callable, Iterable, Mapping, Sequence
+from collections.abc import AsyncGenerator, Callable, Iterable, Iterator, Mapping, Sequence
 import contextlib
 from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime
@@ -24,7 +24,7 @@ import uuid
 
 from anyio import to_thread
 
-from . import config, plan_record, records, session_versions
+from . import cleaning, config, plan_record, records, session_versions
 from .atomic import atomic_write
 from .state_lock import StillHeld, waiting
 from .tracker import TrackerError
@@ -183,7 +183,8 @@ async def save(
     record, as that made it too long. `warnings` says what to do about it.
     `FOR_CODE` is for the caller itself: `read_id`, the comment's id as a read gives it, once one shows the comment (a
     post can answer with another id); `causes`, for each warning `exposed`, `above`, `edited`, `passed_over`, `cut`,
-    `advice` or the `state` that it is about; and `others`, a sentence on each other save of the version in a clash.
+    `advice`, `credential` or the `state` that it is about; and `others`, a sentence on each other save of the version
+    in a clash.
     Raises `NotSaved` when nothing was posted, and when that is not known.
 
     `write` is the save's id, from a caller that notes it before the call. An earlier try under it is then this save,
@@ -210,6 +211,7 @@ async def save(
         except records.Faults as exc:
             raise NotSaved(_corrections(exc.each), _old_form(request, thread["comments"], own)) from None
         ready = _follows_as_read(ready, thread["comments"])
+        looks = [("credential", text) for text in credentials(ready)]
         if before.saved and (found := before.found):
             # By its `write` too: `_records` leaves out a second comment of the same save.
             writes = [write for write in (found.write, *before.saved.tries) if write]
@@ -219,7 +221,7 @@ async def save(
                 if str(comment["id"]) == before.saved.comment or any(one in str(comment["body"]) for one in writes)
             ]
             answer = _standing(before.saved.at, found, thread, folder)
-            return {**exposed(answer, stands, thread["issue"], clean), "already_saved": True}
+            return {**exposed(warned(answer, last=looks), stands, thread["issue"], clean), "already_saved": True}
         kept = before.kept
         if onto and not before.stands:
             fits = (copy for copy in before.tries if _still_right(copy, ready, thread, clean))
@@ -230,7 +232,7 @@ async def save(
             stands = _of_any(before.tries, thread["comments"], adapter)
             stands = stands or [{**(kept.posted or {}), "body": kept.body}]
             answer = _judged(kept, thread, adapter, folder)
-            return {**exposed(answer, stands, thread["issue"], clean), "already_saved": True}
+            return {**exposed(warned(answer, last=looks), stands, thread["issue"], clean), "already_saved": True}
         if (kept or before.saved) and thread["comments_truncated"]:
             raise NotKnown(
                 "Nothing was posted now, but this save was sent before, and the read of the ticket's comments was cut, "
@@ -259,7 +261,7 @@ async def save(
         stands = _of_any([kept, *before.tries], after["comments"], adapter)
         answer = _judged(kept, after, adapter, folder)
         told = [("advice", text) for text in records.advice(ready.draft)]
-        told += [("lacks", text) for text in _lacks(ready.draft, thread)]
+        told += [("lacks", text) for text in _lacks(ready.draft, thread)] + looks
         # A read that shows the entry says itself what that left out.
         if passed_over and answer["state"] == "unconfirmed":
             told.append(("passed_over", passed_over))
@@ -386,6 +388,50 @@ def prepare(request: Request, on: str, clean: Clean, refuse: Refuse = nothing) -
     if faults:
         raise records.Faults(faults)
     return Ready(draft, human, agent_detail)
+
+
+def credentials(ready: Ready) -> list[str]:
+    """What to say of each text that looks like a credential by its form, and that this process does not hold.
+
+    It only tells: a sample, or the login of a local test database, has such a form too.
+    """
+    given = Request(ready.draft.model_dump(by_alias=True), ready.human, ready.agent_detail)
+    found = (marked(*one, cleaning.CREDENTIAL, cleaning.without_known_credentials) for one in texts(given))
+    return [
+        f"{at[0]}: holds what looks like a credential, `{at[1]}`. If it is a real one, tell the person now: it has to "
+        "be replaced, and taken out here. A sample, or the login of a local test service, can stay."
+        for at in found
+        if at
+    ]
+
+
+def marked(name: str, text: str, marker: str, without: Callable[[str], str]) -> tuple[str, str] | None:
+    """Where in the field `name` `without` puts the first new `marker` into `text`, and the words around that."""
+    if without(text).count(marker) <= text.count(marker):
+        return None
+    # A key's block runs over lines, so where no line has it alone, the field is all there is to name.
+    for number, line in enumerate(text.splitlines(), 1):
+        cut = without(line)
+        if cut.count(marker) > line.count(marker):
+            before, _, after = cut.replace("`", " ").partition(marker)
+            words = " ".join([*before.split()[-1:], marker, *after.split()[:1]])
+            return f"{name}, line {number}" if "\n" in text else name, records.shown(words)
+    return name, marker
+
+
+def texts(request: Request) -> Iterator[tuple[str, str]]:
+    """Each text of `request`, by its field."""
+    yield "human", request.human
+    yield "agent_detail", request.agent_detail
+    yield from _within(request.record, "")
+
+
+def _within(value: Any, name: str) -> Iterator[tuple[str, str]]:
+    if isinstance(value, str):
+        yield name, value
+    elif isinstance(value, Mapping | list):
+        for key, inner in value.items() if isinstance(value, Mapping) else enumerate(value):
+            yield from _within(inner, f"{name}.{records.shown(key)}" if name else records.shown(key))
 
 
 async def record_for(

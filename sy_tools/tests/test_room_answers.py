@@ -104,6 +104,7 @@ def test_the_data_stands_below_the_text_of_today_and_reads_back(saved: Path, run
         "on": "E1",
     }
     assert [held[key] for key in ("name", "version", "for", "approved", "replaces", "sources")] == [None] * 4 + [[], []]
+    assert (held["body"]["saved"], held["body"]["checked_to"]) == ("2026-03-14", 46)
     assert run.read(saved) == {
         "state": "checked",
         "epic": "E1",
@@ -371,6 +372,17 @@ def test_save_refuses_a_file_that_this_read_does_not_give(
     assert f"line {line} is the first that differs. Make it again with `room records {kept} E1 --save" in printed
 
 
+@pytest.mark.parametrize("end", ["```", "``` ", "```\t", "````", "  ```"])
+def test_a_note_below_the_data_is_kept_however_the_fence_above_it_ends(
+    saved: Path, kept: Path, run: Command, end: str
+) -> None:
+    whole = saved.read_text(encoding="utf-8")
+    assert whole.endswith("\n```\n")
+    saved.write_text(f"{whole[:-4]}{end}\n\nBen's own note.\n", encoding="utf-8")
+    code, printed = run("save", kept, "E1", saved, "--link", LINK)
+    assert (code, "Ben's own note." in saved.read_text(encoding="utf-8")) == (1, True), printed
+
+
 @pytest.mark.parametrize("below", ["\nBen's own note: call the shed first.\n", "`shed` key: Ben has it.\n"])
 def test_save_refuses_to_drop_what_a_person_wrote_below_the_data_or_in_its_place(
     saved: Path, kept: Path, run: Command, below: str
@@ -558,6 +570,8 @@ def test_data_that_cannot_be_trusted_is_named_and_not_given(
     assert says in told["warning"] and told["warning"].endswith(": read its text")
     code, printed = run("same", file, saved)
     assert (code, printed.startswith("different: "), says in printed) == (0, True, True)
+    told = "show them what it has that the new one lacks before you replace it" in printed
+    assert told == (state in ("edited", "broken"))
     code, printed = run("same", saved, file)
     assert (code, says in printed, "\x1b" in printed) == (1, True, False)
 

@@ -22,6 +22,8 @@ from sy_tools.tests.test_server import (
     BAIL_HUMAN,
     BAIL_ID,
     BAIL_RECORD,
+    KEPT_LINES,
+    LOSSY_LINES,
     SHIP_PLAN_AGENT,
     SHIP_PLAN_HUMAN,
     bail_record,
@@ -2587,13 +2589,40 @@ async def test_add_line_refuses_what_it_cannot_add_before_any_write(monkeypatch,
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize("line", LOSSY_LINES)
+async def test_add_line_refuses_a_line_that_loses_a_part_before_any_write(monkeypatch, board, line):
+    fake = _install(monkeypatch, _described("Purpose"))
+
+    with pytest.raises(TrackerError, match="would not show all of this line"):
+        await adapter.GithubAdapter().add_line("7", line)
+    assert len(fake.calls) == 1, fake.calls
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("line", [line for line, _ in KEPT_LINES])
+async def test_add_line_writes_a_line_that_keeps_every_part(monkeypatch, board, line):
+    after = f"Purpose\n\n{line}"
+    fake = _install(monkeypatch, _described("Purpose"), (0, f"{ISSUE_URL}\n", ""), _described(after))
+
+    assert (await adapter.GithubAdapter().add_line("7", line))["created"] is True
+    assert fake.calls[1][-1] == after, fake.calls[1]
+
+
+@pytest.mark.anyio
 @pytest.mark.parametrize(
-    "read_back",
-    [_described(BY_A_PERSON), _described(f"Another purpose\n\n{ROOM_LINE}"), (1, "", "HTTP 502")],
-    ids=["the-line-is-missing", "earlier-text-differs", "no-answer"],
+    ("body", "read_back"),
+    [
+        (BY_A_PERSON, _described(BY_A_PERSON)),
+        (BY_A_PERSON, _described(f"Another purpose\n\n{ROOM_LINE}")),
+        ("Purpose", _described(f"Purpose was changed\n\n{ROOM_LINE}")),
+        (BY_A_PERSON, (1, "", "HTTP 502")),
+    ],
+    ids=["the-line-is-missing", "earlier-text-differs", "the-last-paragraph-was-added-to", "no-answer"],
 )
-async def test_add_line_says_that_the_line_may_be_there_when_the_read_back_is_wrong(monkeypatch, board, read_back):
-    _install(monkeypatch, _described(BY_A_PERSON), (0, f"{ISSUE_URL}\n", ""), read_back)
+async def test_add_line_says_that_the_line_may_be_there_when_the_read_back_is_wrong(
+    monkeypatch, board, body, read_back
+):
+    _install(monkeypatch, _described(body), (0, f"{ISSUE_URL}\n", ""), read_back)
 
     with pytest.raises(TrackerError, match=r"line may be on 7 now, and the edit history .* former body"):
         await adapter.GithubAdapter().add_line("7", ROOM_LINE)

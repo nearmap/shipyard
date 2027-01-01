@@ -18,7 +18,7 @@ Each kind and the form of its reference, then its own fields:
 
 For every kind:
 
-- Every item also takes `title`, `text`, `agent` (a list of lines for an agent), `notes` (`who` and `words`: what a person said that is not a yes or a no; your own reason goes in `agent`) and `removed: true`. A note is added to those there. Any other list that you give replaces the one there: write what stays too.
+- Also `title`, `text`, `agent` (a list of lines for an agent), `notes` (`who` and `words`: what a person said that is not a yes or a no; your own reason goes in `agent`) and `removed: true`. A note is added to those there. Any other list that you give replaces the one there: write what stays too.
 - People are keys in fields (`P2`), and names in everything a person reads.
 - People say yes to the title, the text, and an answer's `cost`. Everything they must know before they agree stands there; the rest goes in `agent`. A changed word there ends every yes, on a question also each yes to its answers. The owner's yes to an epic ends when its result, its owner, or the set or titles of its steps change. So change an item that has one only when what it says changes, and put news about it in a fact.
 - `affects` names the people whose yes a question needs. Somebody who has no opinion, or says that it is not theirs, is taken out, with their words as a note.
@@ -38,25 +38,25 @@ An epic is an outcome that takes several PRs; when one PR delivers it, it is a s
 
 ## The changes file
 
-One good item of each kind that people judge by. `as` names a new item for use in this file.
+`as` names a new item for use in this file.
 
 ```json
 {
-  "did": "First questions and a road for the opening hours",
+  "did": "First questions and a road",
   "room": {"goal": "Anyone can see in one place when each library branch is open."},
   "add": [
     {"as": "see", "kind": "aim", "by": "P1", "title": "A visitor can see today's hours of every branch in one place",
-     "text": "We see it when a closing time that a branch changes shows on the site within five minutes. The web team looks after it."},
+     "text": "We see it when a changed closing time shows on the site within five minutes. The web team looks after it."},
     {"as": "home", "kind": "question", "title": "Where do the hours live?",
      "serves": ["see"], "owner": "P1", "affects": ["P2"], "branch": "Data"},
     {"as": "home-a", "kind": "answer", "question": "home", "title": "One shared calendar",
-     "text": "Every branch edits the same calendar, and the site reads it.", "cost": "Each branch gives up its own list.", "for": ["F1", "A1"], "against": ["F2"]},
+     "cost": "Each branch gives up its own list.", "for": ["F1", "A1"], "against": ["F2"]},
     {"as": "home-b", "kind": "answer", "question": "home", "title": "A form that each branch fills in",
      "cost": "Hours are typed twice.", "for": ["F2"], "against": ["A1"]},
-    {"as": "live", "kind": "epic", "title": "Visitors see live hours for all six branches",
-     "result": "A change in any branch's calendar shows on the site within five minutes.", "serves": ["see"], "rests_on": ["home-a"], "next": "live-1"},
+    {"as": "live", "kind": "epic", "title": "Visitors see live hours",
+     "result": "Any branch's change shows within five minutes.", "serves": ["see"], "rests_on": ["home-a"], "next": "live-1"},
     {"as": "live-1", "kind": "step", "epic": "live", "order": 1, "title": "Show one branch's hours from its calendar",
-     "goal": "The site reads one calendar.", "done_when": "A change to the main branch's calendar shows on a test page.", "rests_on": ["home-a"]}
+     "goal": "The site reads one calendar.", "done_when": "One changed time shows on a test page.", "rests_on": ["home-a"]}
   ]
 }
 ```

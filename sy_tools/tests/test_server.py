@@ -116,7 +116,13 @@ WIRING = [
     ),
     ("get-issue", {"issue": "PROJ-2", "latest_comment_heading": "  "}, "get_issue", ("PROJ-2",), {}),
     ("update-issue", {"issue": "PROJ-3", "body": "replacement"}, "update_issue", ("PROJ-3", "replacement"), {}),
-    ("add-line", {"issue": "PROJ-3", "line": "Epic: <x>"}, "add_line", ("PROJ-3", "Epic: <x>"), {}),
+    (
+        "add-line",
+        {"issue": "PROJ-3", "line": "Epic: <https://example.com/x>"},
+        "add_line",
+        ("PROJ-3", "Epic: <https://example.com/x>"),
+        {},
+    ),
     (
         "find-issues",
         {"status": "ready", "issue_type": "bug", "parent": "PROJ-4", "text": "seam", "limit": 5, "page_token": "abc"},
@@ -2207,6 +2213,35 @@ def bail_record(body: str) -> dict:
     block = re.search(r"^```yaml\n(.*?)\n```$", body, re.DOTALL | re.MULTILINE)
     assert block is not None, f"no fenced YAML block came back: {body!r}"
     return yaml.safe_load(block.group(1))["bail"]
+
+
+LOSSY_LINES = [
+    "Epic: <PROJ-7>",
+    "Epic: <PROJ-8>",
+    "Use <name> here",
+    "a <!-- c --> b",
+    "<a href='http://x'>t</a>",
+    "see ![i](http://x/1.png)",
+    "see ![http://x/1.png](http://x/1.png)",
+]
+"""Lines that lose a part when Markdown is converted: an HTML tag, a comment or an image address."""
+
+KEPT_LINES = [
+    (
+        "Room: <https://e.x/room/1> meta epic; cut no tasks here",
+        "Room: https://e.x/room/1 meta epic; cut no tasks here",
+    ),
+    ("Epic: <https://e.x/browse/PROJ-7>", "Epic: https://e.x/browse/PROJ-7"),
+    ("Epic: https://e.x/browse/PROJ-7", "Epic: https://e.x/browse/PROJ-7"),
+    ("Epic: [https://e.x/a%20b](https://e.x/a%20b)", "Epic: https://e.x/a%20b"),
+    ("[t](http://x/a%20b?c=1&d=2)", "t"),
+    ("[**a** b](http://u/c)", "a b"),
+    ("<https://e.x/a%20b?c=1&d=2#e>", "https://e.x/a%20b?c=1&d=2#e"),
+    ("`<x>` y", "<x> y"),
+    ("1 < 2 and 3 > 2", "1 < 2 and 3 > 2"),
+    ("a <b@c.d> e", "a b@c.d e"),
+]
+"""Lines that keep every part, each with the text that a person then reads."""
 
 
 async def check_two_uploads_of_one_filename(issue: str, ids: tuple[str, str], folder: Path) -> None:

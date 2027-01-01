@@ -257,7 +257,7 @@ class Smoke:
 
         Split out of `call` rather than adding `plan_file` to `VERB_TOOLS`: that map's values are what
         `REQUIRED_TOOLS` and its pinned count are derived from, so a non-verb tool in it would report as
-        a nineteenth verb-serving tool.
+        another verb-serving tool.
         """
         if tool not in self.available:
             self._fail(label, f"the server exposes no tool named {tool!r}")
@@ -650,7 +650,7 @@ def _self_test() -> None:
         f"{sorted(accounted - registered)}; only the server registers: {sorted(registered - accounted)}"
     )
     # Unique verb-serving tools, so `NON_VERB_SMOKED_TOOLS` is deliberately not folded in: a tool that
-    # serves no verb is not a nineteenth verb-serving one, and unioning it here would corrupt the figure.
+    # serves no verb is not another verb-serving one, and unioning it here would corrupt the figure.
     assert len(REQUIRED_TOOLS) == 19, sorted(REQUIRED_TOOLS)
     assert not (REQUIRED_TOOLS | UNEXERCISED_TOOLS) & NON_VERB_SMOKED_TOOLS, (
         "a non-verb smoked tool is also named as verb-serving or as unexercised; the three sets partition "

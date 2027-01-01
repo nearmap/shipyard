@@ -10,7 +10,7 @@ disable-model-invocation: true
 effort: high
 ---
 
-The output is an agreed goal, agreed answers, the facts they rest on, and a few epics.
+The output is an agreed goal, agreed answers, their facts, and a few epics.
 
 $ARGUMENTS
 

@@ -10,22 +10,22 @@ Before you draft a write, call `preflight` per `${CLAUDE_PLUGIN_ROOT}/skills/sha
 
 When somebody joins, brings a finding, or asks. `find-issues` with the last part of the room's link as `text`, every page, then `get-issue` on each Epic and `find-issues` for its children. An Epic belongs to `E2` when its `Room:` line has this link and exactly that reference. One with `meta epic` in its place is the room's own, never an epic of the room. Say what you read, or in one line that a read failed.
 
-Before you create, search again with no type; when `is_last` is false and there is no next page, use a larger `limit`. When the search fails, or cannot show that it is complete, create nothing. Search again too after a refused or timed-out create. A write the person denied is final.
+Before you create, search again with no type; when `is_last` is false and there is no next page, use a larger `limit`. When the search fails, or cannot show that it is complete, create and adopt nothing. Search again too after a refused or timed-out create. A write the person denied is final.
 
 ## The meta epic
 
-One Epic for the whole room, in the driver's own session. Its body has the line `Room: <link> meta epic; cut no tasks here`, the link in angle brackets, and the room's `tracker` has its link.
+One Epic for the whole room, in the driver's own session, not an acting driver's. Its body has the line `Room: <link> meta epic; cut no tasks here`, the link in angle brackets, and the room's `tracker` has its link.
 
 - **Offer.** `room check` says that the driver has not been offered one: ask once, create or adopt. A no, or a denied write, is `"tracker": "none"`. They can ask later.
-- **Before either**, read the room again and search as in § Read. A meta epic is there: store its link, and create and adopt nothing. No complete search: adopt nothing either.
+- **Before either**, read the room again and search as in § Read. A meta epic is there: store its link, and create and adopt nothing.
 - **Create**, only once the goal is agreed. Title: the room's. Body: the line, then that the goal and the decisions are in the room and the tasks in the linked epics. No other room text. `create-issue`, `get-issue` to read it back, `set-status` to `backlog`, `assign`.
 - **Adopt** an Epic they name. Not one that is `done`, has a `Room:` line, or has a `/sy:plan` roadmap (a `# Current plan` comment or a `Plan checkpoint` footer; `comments_truncated`: ask them): offer to create one and link that Epic instead. `add-line`, then `assign`; its status stays. After an error of `add-line`, read the issue: when the line is there, tell them what the error said, and go on. Name its open child tasks.
-- **Go-ahead**, in a call of its own: the whole line or body, title, project, who is assigned now (`taken_by`) and that this person replaces them, each link of § Links, and that the room gets the Epic's link.
+- **Go-ahead**, in a call of its own: the whole line or body, title, project, status, who is assigned now (`taken_by`), that this person is assigned and whether that replaces them, each link of § Links, and that the room gets the Epic's link. After it, do **Before either** and the checks of **Adopt** again.
 - **Store** that link in the room right after the tracker write.
 
 ## Links
 
-When the meta epic or an epic's `tracker` is set, or somebody names Epics that belong here. Compare them with the `links` of the meta epic's `get-issue`, in both directions, and ask one go-ahead that lists the missing ones. `add-link {issue: <meta epic>, target: <epic>, kind: relates}` for each; name each that failed. The tracker refuses the kind: say that links cannot be made there, and ask one go-ahead for a line `Epic: <link>` each, with `add-line`. The body has such lines already: go straight to them.
+Only with a meta epic: when it or an epic's `tracker` has just been set, or somebody names Epics that belong here. Compare them with the `links` of the meta epic's `get-issue`, in both directions, and with its `Epic:` lines, and ask one go-ahead that lists the missing ones. `add-link {issue: <meta epic>, target: <epic>, kind: relates}` for each; name each that failed. The tracker refuses the kind: say that links cannot be made there, and ask one go-ahead for a line `Epic: <link>` each, with `add-line`. The body has such lines already: go straight to them.
 
 ## Create the Epic
 

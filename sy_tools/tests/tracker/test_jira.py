@@ -31,6 +31,8 @@ from sy_tools.tests.test_server import (
     BAIL_HUMAN,
     BAIL_ID,
     BAIL_RECORD,
+    KEPT_LINES,
+    LOSSY_LINES,
     PLAN_AGENT,
     PLAN_AGENT_READ_BACK,
     PLAN_HUMAN,
@@ -1531,8 +1533,16 @@ async def test_add_line_sends_every_stored_node_as_it_was_read_and_one_paragraph
             {"type": "inlineCard", "attrs": {"url": ROOM}},
             _text(" meta epic; cut no tasks here"),
         ),
+        _paragraph(_text(f"Room: {ROOM} meta epic;"), {"type": "hardBreak"}, _text("cut no tasks here")),
+        _paragraph(*ROOM_NODE["content"], {"type": "hardBreak"}),
     ],
-    ids=["as-it-was-written", "a-bare-address", "the-link-made-a-card-by-the-editor"],
+    ids=[
+        "as-it-was-written",
+        "a-bare-address",
+        "the-link-made-a-card-by-the-editor",
+        "a-line-break-for-a-space",
+        "a-line-break-at-the-end",
+    ],
 )
 async def test_add_line_writes_nothing_when_a_paragraph_reads_the_same(credentials, monkeypatch, there):
     calls = _transport(monkeypatch, _described(there, *BY_A_PERSON))
@@ -1588,6 +1598,27 @@ async def test_add_line_refuses_a_line_that_is_no_paragraph(credentials, monkeyp
     with pytest.raises(TrackerError, match="not one paragraph"):
         await adapter.JiraAdapter().add_line("PROJ-7", line)
     assert [call["method"] for call in calls] == ["GET"]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("line", LOSSY_LINES)
+async def test_add_line_refuses_a_line_that_loses_a_part_before_any_write(credentials, monkeypatch, line):
+    calls = _transport(monkeypatch, _described(*BY_A_PERSON))
+
+    with pytest.raises(TrackerError, match="would not show all of this line"):
+        await adapter.JiraAdapter().add_line("PROJ-7", line)
+    assert [call["method"] for call in calls] == ["GET"]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(("line", "shown"), KEPT_LINES)
+async def test_add_line_writes_a_line_that_keeps_every_part(credentials, monkeypatch, line, shown):
+    added = adf.markdown_to_adf(line)["content"]
+    calls = _transport(monkeypatch, _described(*BY_A_PERSON), (204, None), _described(*BY_A_PERSON, *added))
+
+    assert (await adapter.JiraAdapter().add_line("PROJ-7", line))["created"] is True
+    written = _sent(calls[1])["fields"]["description"]["content"][-1]["content"]
+    assert "".join(part["text"] for part in written) == shown
 
 
 @pytest.mark.anyio

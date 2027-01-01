@@ -327,7 +327,7 @@ class GithubAdapter:
             stored = str(_view(url, "body").get("body") or "")
         except TrackerError as exc:
             raise TrackerError(f"the write to {issue} could not be read back. {unsure}. {exc}") from exc
-        if not stored.startswith(body):
+        if not stored.startswith(after.removesuffix(line)):
             raise TrackerError(f"{issue} reads back with other text changed than the added line. {unsure}")
         if not paragraphs.has(_top_level(stored), _top_level(line)[0]):
             raise TrackerError(f"the line is not on {issue} as it reads back. {unsure}")
@@ -881,7 +881,7 @@ def _top_level(body: str) -> list[dict[str, Any]]:
 
 def _with_line(body: str, line: str, limit: int) -> str | None:
     """`body` with `line` as its last paragraph, or None when a top-level paragraph reads the same already."""
-    added = paragraphs.only_paragraph(_top_level(line))
+    added = paragraphs.only_paragraph(_top_level(line), line)
     if paragraphs.has(_top_level(body), added):
         return None
     after = f"{body}\n\n{line}" if body else line

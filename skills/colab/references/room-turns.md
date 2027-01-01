@@ -2,7 +2,7 @@
 
 ## Open
 
-1. In one call, ask who else is affected, whether they have a plan or a doc of their own and, when a tracker is set up, whether this program has an Epic already; a no to that is not stored. Then do steps 1 and 2 of § Agree the goal. Continue when the person has said yes to the aims.
+1. In one call, ask who else is affected, whether they have a plan or a doc of their own and, when a tracker is set up (`tracker.md`), whether this program has an Epic already; a no to that is not stored. Then do steps 1 and 2 of § Agree the goal. Continue when the person has said yes to the aims.
 2. Look for work already done or under way, in the code, the docs and any room the person names. Send a broad search of code or docs to `sy:sweep`.
 3. Make the page per `page.md` § Make the page. This person is the driver: say so, do not ask. An Epic they named: adopt it now, per `tracker.md` § The meta epic.
 4. Write the goal with its aims, `invite` for the others, the first questions with an `owner` and `affects`, the person's ideas as proposed answers, and the facts found so far, each with its source. Read again, then write the person's yeses to the aims. Ask for no yes to an answer yet.
@@ -65,19 +65,19 @@ Something settled can get a no, or a yes to another answer of its question. From
 - The driver hands over for good, or says that somebody has left the room, in their own typed words: `driver`, `left`.
 - The driver is away and named nobody: what people cannot agree on, an answer that lacks an absent person's yes, and the word to cut epics wait. The rest goes on.
 - The driver is gone for good: each person still here types who should drive, in their own session: `names_driver`. The session that writes the last vote, all for the same person, also writes `driver`.
-- This person became the driver, in `room since` or this batch: offer to assign the meta epic to them. Say so when the tracker keeps the former assignee too.
+- This person became the driver, in `room since` or this batch, and the room has a meta epic: offer to assign it to them. Say so when the tracker keeps the former assignee too.
 
 ## Cut epics
 
 Do this when the aims an epic serves are agreed, the answers it needs are agreed, and the driver says so. The other epics wait.
 
 - One result a person can check, the aims it serves, and one owner.
-- About one epic for each person, never more than two each.
-- Two to seven steps, the first of them as `next`.
+- About one epic for each person, usually at most two each.
+- Usually two to seven steps, the first of them as `next`.
 - A smaller thing for later is a Later item. Give each agreed answer that nothing rests on an epic or a Later item that does, or tell the person why not.
 - Compare each step with the answers its epic rests on, and each epic with the others. When two share something, or one changes what the other uses, say so in both.
 
-Then show the owner the result and the steps, and ask for their yes to owning it: `say` on the epic. An epic under way that gets a new owner: ask them for that yes too. After that they have the Epic created per `tracker.md`, or take it to `/sy:plan <room link> E2`, and on their next turn here you set the epic's `status`, and its `tracker` to the Epic's link. Last, do § Does the road reach the goal.
+Then show the owner the result and the steps, and ask for their yes to owning it: `say` on the epic. An epic under way that gets a new owner: ask them for that yes too. After that they have the Epic created per `tracker.md`, or take it to `/sy:plan <room link> E2`, and on their next turn here you set the epic's `status`, and its `tracker` to the Epic's link, then do `tracker.md` § Links. Last, do § Does the road reach the goal.
 
 ## Coming back from a build
 
@@ -95,4 +95,4 @@ An epic's `status` follows the work, on the owner's word only:
 - The step looks delivered and no task is left in the plan's queue for it: ask the owner whether the next one becomes `next`. Never move it yourself. Work in that queue that is not a task yet needs `/sy:plan <epic>`.
 - The owner says that the `result` is true: set `done`, set `next` to null, name what is still open in the tracker, and offer to close the Epic per `tracker.md`.
 
-All epics are done: ask the driver whether the goal is met, then `tracker.md` § Close the meta epic.
+All epics are done and the meta epic is open: ask the driver, once in a session, whether the goal is met, then `tracker.md` § Close the meta epic.

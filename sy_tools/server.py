@@ -1512,14 +1512,14 @@ def _validate_body_size(
 def _validate_machine_log(body: str) -> None:
     """Reject a malformed `shipyard.ship_metrics.v1` block before the body it sits in is written.
 
-    Every caller that composes or accepts a body runs this — `post-log` on the body it assembles,
-    `post-comment` and `report-ledger` on their two joined halves, `create-issue` and `update-issue` on the
-    body given — so an issue body is gated identically to a comment's. A body *claims* this schema when it
-    names the id in any JSON spelling, or carries a fenced block that parses as this schema however that
-    block spelled the id. A body that claims it must carry exactly one fenced JSON object that validates
-    against the schema and nothing else that claims it; a second block, or a bare mention outside every block, is
-    refused as ambiguous rather than resolved for the caller. A body that claims nothing passes through
-    untouched: prose, a code sample, another schema's id.
+    Every caller that composes or accepts a body runs this — `post-log` on the body it assembles, `post-comment` and
+    `report-ledger` on their two joined halves, `create-issue` and `update-issue` on the body given, `add-line` on
+    its line — so an issue body is gated identically to a comment's. A body *claims* this schema when it names the
+    id in any JSON spelling, or carries a fenced block that parses as this schema however that block spelled the id.
+    A body that claims it must carry exactly one fenced JSON object that validates against the schema and nothing
+    else that claims it; a second block, or a bare mention outside every block, is refused as ambiguous rather than
+    resolved for the caller. A body that claims nothing passes through untouched: prose, a code sample, another
+    schema's id.
     """
     # Every JSON spelling of this id either names it outright or escapes part of it with a backslash, so a
     # body holding neither cannot hold a claim and is answered unscanned. Almost every body is this one.

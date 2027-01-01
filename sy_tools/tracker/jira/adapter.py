@@ -735,7 +735,7 @@ def _description(issue: str, fields: dict) -> dict:
 
 def _with_line(document: dict, line: str) -> dict | None:
     """`document` with `line` as its last paragraph, or None when a top-level paragraph reads the same already."""
-    added = paragraphs.only_paragraph(adf.markdown_to_adf(line)["content"])
+    added = paragraphs.only_paragraph(adf.markdown_to_adf(line)["content"], line)
     if paragraphs.has(document["content"], added):
         return None
     return {**document, "content": [*document["content"], added]}

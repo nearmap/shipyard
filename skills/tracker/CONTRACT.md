@@ -57,7 +57,7 @@ The complete set of tracker operations. An adapter must implement every verb.
 | `create-child` | Create an issue of `type` parented to a given issue. Returns an opaque ID. |
 | `get-issue` | Fetch title, body, canonical status (plus `status_also` for a shared column), type, parent, children, labels, dependencies, links, comments. With `latest_comment_heading`, `comments` holds only the newest comment whose body starts with that heading, plus `comments_total` and `comments_matching`; `with_newer` adds later ones. |
 | `update-issue` | Replace an issue's Markdown body. |
-| `add-line` | Add one line of Markdown as a last paragraph of the body, and leave the rest as stored. A paragraph that reads the same is there: writes nothing, `created: false`. |
+| `add-line` | Add one line of Markdown as a last paragraph of the body, and leave the rest as stored. A paragraph with the same text and link targets is there: writes nothing, `created: false`. |
 | `find-issues` | Query by status / type / parent / free text within the configured project. |
 | `set-status` | Move an issue to a canonical status. |
 | `assign` | Self-assign an issue. With `unless_taken`, another owner blocks it: `taken_by`. |

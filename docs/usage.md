@@ -73,7 +73,7 @@ When review finds a real conflict between the code and what the plan mandated, a
 - `/sy:ci [fix]` — find the run covering the current head, diagnose failures, and (with `fix`) push and re-watch until green. Never merges.
 - `/sy:explain <topic>` — an isolated agent verifies every mechanism claim and writes a layered explainer doc in the repository's scratch directory; you then walk it one layer at a time, with checkpoints and live repros on challenge, ending at a decision. `/sy:explain <doc path>` re-runs a doc someone already authored. Never touches the tracker.
 - `/sy:help <question>` — answers from the plugin's docs, skills and agents and cites the source; never touches the tracker or your code.
-- `/sy:tighten <text>` — cut a piece of writing to what it needs to be and pitch it at the reader `text.reader` names, without dropping a decision or a caveat. The other commands run it on what they write.
+- `/sy:tighten <text>` — cut a piece of writing to what it needs to be and pitch it at the reader `text.reader` names, without dropping a decision or a caveat. The other commands run it on what they write; you can too.
 - `/sy:config` — inspect, validate, change, and reload this repo's configuration; shows every resolved value with the layer it came from.
 
 ## What lands on your tracker

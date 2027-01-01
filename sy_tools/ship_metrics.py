@@ -6,8 +6,8 @@ comment cannot land malformed and then be read as authoritative months later.
 
 Validation happens at the tool boundary, not in a caller: a check a caller performs is a check a
 caller can skip. `sy_tools/server.py`'s `post-log` is the primary path — it assembles the body from a
-native payload and validates that; `post-comment`, `create-issue` and `update-issue` run the same
-check on their own bodies as a backstop. A body carrying no `shipyard.ship_metrics.v1` block is not
+native payload and validates that; `post-comment`, `create-issue`, `update-issue` and `add-line` run the
+same check on their own text as a backstop. A body carrying no `shipyard.ship_metrics.v1` block is not
 this module's business and passes through untouched.
 
 Every field but `schema`, `task`, `human_review_defects`, `gate_rounds_budget_base` and the two

@@ -16,9 +16,11 @@ Only for a new room. Tools are named as in `SKILL.md` § Bounds; here also `publ
 
 The person does this, on the page, under Share: they make each person **Editor**; giving that to a named person takes a Team or Enterprise plan. With less, their Claude cannot write, not even their own yes. Others join with `/sy:colab <link>`. A link to one item is the room's link with `#Q3b` at the end.
 
+Before the link first goes to somebody, and after the goal or the road changed much, save `room since <read> --for new` to a file and ask `sy:sweep`, from that file alone: why is this done, what waits on whom, what can start now? Mend the item behind each answer that is wrong, missing or a guess. No agents: answer from the file yourself.
+
 ## Update the page's files
 
-Do this when the page says that it cannot draw this room, or the person asks for the newest page. Only the owner of the page can: for anybody else, say who owns it.
+Do this when the page cannot draw this room, or the person asks. Only the owner of the page can: for anybody else, say who owns it.
 
 Run `room new <work>/page`, get the live version, and publish the three page files over it, nothing else.
 

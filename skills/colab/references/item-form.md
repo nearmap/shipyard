@@ -9,7 +9,7 @@ Each kind and the form of its reference, then its own fields:
 - `aim` (`G2`): `by`: who brought it
 - `question` (`Q3`): `serves`: aims. `owner`: one person. `affects`: people. `branch`: its group on the map, one or two words
 - `answer` (`Q3b`): `cost`: what it costs, one sentence. `for`, `against`: facts and axioms
-- `fact` (`F12`): `status`: checked, to find. `source`: where it was checked; needed once checked
+- `fact` (`F12`): `status`: checked, to find. `source`: where it was checked; needed once checked. `waits_for`: who or what date alone can settle it, while it is `to find`
 - `axiom` (`A4`): `status`: held, contested
 - `epic` (`E2`): `serves`: aims. `owner`: one person; none while it is pencilled. `result`: the one thing a person can check. `rests_on`: answers. `next`: a step. `status`: none, building, done. `tracker`: its link there
 - `step` (`E2b`): `order`: a number. `goal`. `done_when`. `needs`: steps, of another epic too, and facts `to find` that hold it. `rests_on`: answers
@@ -20,7 +20,7 @@ For every kind:
 
 - Also `title`, `text`, `agent` (a list of lines for an agent), `notes` (`who` and `words`: what a person said that is not a yes or a no; your own reason goes in `agent`) and `removed: true`. A note is added to those there. Any other list that you give replaces the one there: write what stays too.
 - People are keys in fields (`P2`), and names in everything a person reads.
-- People say yes to the title, the text, and an answer's `cost`. Everything they must know before they agree stands there; the rest goes in `agent`. A changed word there ends every yes, on a question also each yes to its answers. The owner's yes to an epic ends when its result, its owner, or the set or titles of its steps change. So change an item that has one only when what it says changes, and put news about it in a fact.
+- People say yes to the title, the text, and an answer's `cost`. Everything they must know before they agree stands there, also an earlier ruling that an answer reverses; the rest goes in `agent`. A changed word there ends every yes, on a question also each yes to its answers. The owner's yes to an epic ends when its result, its owner, or the set or titles of its steps change. So change an item that has one only when what it says changes, and put news about it in a fact.
 - `affects` names the people whose yes a question needs. Somebody who has no opinion, or says that it is not theirs, is taken out, with their words as a note.
 - A fact that narrows or contradicts an answer, or a fact under it, goes in the answer's `against`.
 
@@ -28,9 +28,9 @@ For every kind:
 
 `goal` in `room` is one short sentence, about 20 words, for a person who hears of this for the first time: what is different when it is done. It covers the aims that are not left out and does not list them. Rewrite it in each batch that adds, changes or leaves out one; nobody says yes to it. The room's `title` must still fit it.
 
-- An aim's title says who can do what when this is done. Its text says how we will see that it is true, and names who looks after the result later when somebody knows.
+- An aim's title says who can do what when this is done. Its text says why it matters and how we will see that it is true, and names who looks after the result later when somebody knows.
 - An aim is for a person or a team who gets something. A piece of work, a way to build, and agreeing with each other are not aims. When an aim says how, take the how out and ask it as a question.
-- Two to five aims, not counting those left out. When there are more, the driver says which to join, leave out or move to another room. Until then they stay.
+- Two to five aims, not counting those left out. When there are more, the driver says which to join, leave out or move to another room.
 
 ## Epics and steps
 
@@ -46,7 +46,7 @@ An epic is an outcome that takes several PRs; when one PR delivers it, it is a s
   "room": {"goal": "Anyone can see in one place when each library branch is open."},
   "add": [
     {"as": "see", "kind": "aim", "by": "P1", "title": "A visitor can see today's hours of every branch in one place",
-     "text": "We see it when a changed closing time shows on the site within five minutes. The web team looks after it."},
+     "text": "People stand at closed doors. We see it when a changed closing time shows on the site within five minutes. The web team looks after it."},
     {"as": "home", "kind": "question", "title": "Where do the hours live?",
      "serves": ["see"], "owner": "P1", "affects": ["P2"], "branch": "Data"},
     {"as": "home-a", "kind": "answer", "question": "home", "title": "One shared calendar",
@@ -61,7 +61,7 @@ An epic is an outcome that takes several PRs; when one PR delivers it, it is a s
 }
 ```
 
-The other parts, each only when needed:
+Other parts:
 
 - `"from": "r3"` with `"change": {"F2": {"status": "checked", "source": "..."}}`: changing items, or a goal sentence or title that is there. `from` is the read that you wrote these changes from
 - `"say": [{"ref": "Q3b", "say": "yes", "words": "...", "shown": "r3"}]`: this person's yes or no; `none` takes one back

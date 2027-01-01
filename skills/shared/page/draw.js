@@ -507,7 +507,11 @@ const ACTIONS = {
   tab: tab => goToTab(tab),
   section(id) { $(id).scrollIntoView(); $(id).focus({ preventScroll: true }); },
   zoom: factor => zoom(+factor, viewport().clientWidth / 2, viewport().clientHeight / 2),
-  fit() { fit(undefined, true); keep(); },
+  fit() {
+    Object.assign(viewport(), { scrollLeft: 0, scrollTop: 0 }); // the browser scrolls it to a control that Tab reaches, and the camera knows nothing of that
+    fit(undefined, true);
+    keep();
+  },
   further(side) { further(side); keep(); },
 };
 

@@ -1020,6 +1020,14 @@ def test_an_epic_whose_owner_left_offers_no_step_that_it_is_past() -> None:
     assert shown.endswith("E1b comes next and waits for E2a Write it")
 
 
+def test_a_ready_epic_of_which_no_step_can_start_says_what_holds_it() -> None:
+    room = road_to_take()
+    room["items"]["E1"]["next"] = room["room"]["derived"]["items"]["E1"]["next"] = "E1b"
+    room["items"]["E1a"]["needs"] = room["items"]["E1c"]["needs"] = ["E2a"]
+    shown = words(pick_up(room)).partition(" Epics that need an owner")[0]
+    assert shown.endswith("E1 The shed ✓ Ready Ana. Next: E1b Build E1a comes first and waits for E2a Write it")
+
+
 def test_a_next_step_that_a_fact_holds_through_an_earlier_one_is_not_offered() -> None:
     room = road_to_take()
     room["items"]["E1"] |= {"status": "building", "next": "E1b"}

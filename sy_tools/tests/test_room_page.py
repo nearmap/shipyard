@@ -15,6 +15,7 @@ from typing import Any
 import pytest
 
 from sy_tools.room import main
+from sy_tools.tests.free_steps_cases import CASES
 
 PAGE = Path()  # the folder that `written` fills
 RUN = Path(__file__).with_name("room_page_run.js")
@@ -62,7 +63,9 @@ def store(items: dict[str, Any], derived: dict[str, Any], yes: dict[str, Any] | 
     return {"room": room, "items": items, "yes": yes or {}, "log": {}}
 
 
-def run(room: dict[str, Any], *steps: tuple, cached: bool = False, **more: Any) -> list[dict[str, Any]]:
+def run(
+    room: dict[str, Any], *steps: tuple, cached: bool = False, script: Path | None = None, **more: Any
+) -> list[dict[str, Any]]:
     """What the page holds once it is open, and after each step; room_page_run.js says what a step can be."""
     node = shutil.which("node")
     if node is None:
@@ -72,7 +75,7 @@ def run(room: dict[str, Any], *steps: tuple, cached: bool = False, **more: Any) 
         pytest.skip(missing)
     given = json.dumps({"store": room, "cached": cached, "steps": steps, **more})
     done = subprocess.run(
-        [node, str(RUN), str(PAGE / "app.js")], input=given, capture_output=True, encoding="utf-8", timeout=30
+        [node, str(RUN), str(script or PAGE / "app.js")], input=given, capture_output=True, encoding="utf-8", timeout=30
     )
     assert done.returncode == 0, done.stderr
     return json.loads(done.stdout)
@@ -938,3 +941,105 @@ def test_a_map_of_the_room_that_becomes_a_list_gives_the_focus_to_nothing_else()
 def test_back_to_a_tab_of_the_room_gives_no_card_the_focus() -> None:
     seen = run(street(), ("go", "map"), *CARD, ("go", "map"), size=[700, 900])[-1]
     assert (seen["on"], seen["panel"]) == ("panel", "")  # an empty one, and a browser takes the focus from that
+
+
+@pytest.mark.parametrize(("items", "expected"), [case[1:] for case in CASES], ids=[case[0] for case in CASES])
+def test_the_page_finds_the_free_steps_of_the_table_that_room_check_reads(
+    items: list[dict[str, Any]], expected: dict[str, list[str]], tmp_path: Path
+) -> None:
+    """The start view of this copy shows only what `freeSteps` finds, which the cards can show less of."""
+    whole, opens = text("app.js"), "\nfollow();\n})();"
+    assert whole.count(opens) == 1
+    shown = "JSON.stringify(Object.fromEntries(all('epic').map(e => [e.id, freeSteps(e).map(s => s.id)])))"
+    copy = tmp_path / "app.js"
+    copy.write_text(whole.replace(opens, f"\nVIEWS.start = () => ({{ body: html`${{{shown}}}` }});{opens}"), "utf-8")
+    [seen] = run(store({item["ref"]: item for item in items}, {}), script=copy)
+    found = json.loads(html.unescape(seen["view"]))
+    assert {epic: found[epic] for epic in expected} == expected
+
+
+def pick_up(room: dict[str, Any]) -> str:
+    """The markup below "What can I pick up?"."""
+    return run(room)[0]["view"].partition("What can I pick up?</h3>")[2].partition("</section>")[0]
+
+
+def road_to_take() -> dict[str, Any]:
+    """E1 is ready and waits for nothing, and nobody owns E2."""
+    items = {
+        "G1": {"kind": "aim", "title": "Within a day"},
+        "E1": {"kind": "epic", "title": "The shed", "serves": ["G1"], "next": "E1a"},
+        "E1a": {"kind": "step", "title": "Dig", "order": 1},
+        "E1b": {"kind": "step", "title": "Build", "order": 2, "needs": ["E1a"]},
+        "E1c": {"kind": "step", "title": "Buy a lock", "order": 3},
+        "E2": {"kind": "epic", "title": "The list", "serves": ["G1"]},
+        "E2a": {"kind": "step", "title": "Write it", "order": 1},
+        "E2b": {"kind": "step", "title": "Lend", "order": 2, "needs": ["E1c"]},
+    }
+    ready = {"state": "ready", "owner": "P1", "next": "E1a"}
+    return store(items, {"G1": {"state": "agreed"}, "E1": ready, "E2": {"state": "pencilled"}})
+
+
+def test_an_epic_that_is_ready_names_the_steps_that_can_start_as_links() -> None:
+    shown = pick_up(road_to_take()).partition("Epics that need an owner")[0]
+    assert words(shown).endswith(
+        "E1 The shed ✓ Ready Ana Can start: E1a Dig Also free, but not the next step: E1c Buy a lock"
+    )
+    assert re.findall(r'<a href="#(\w+)" data-go="(\w+)">(\w+)</a>', shown) == [("E1a",) * 3, ("E1c",) * 3]
+
+
+def test_a_next_step_that_waits_stays_named_beside_the_steps_that_are_free() -> None:
+    offered = words(pick_up(road_of_two()))
+    assert offered.endswith("Ana. Next: E2b Lend Also free, but not the next step: E2a Read")
+    assert "Can start" not in offered
+
+
+def test_a_pencilled_epic_says_what_must_come_before_its_free_steps() -> None:
+    shown = pick_up(road_to_take()).partition("Epics that need an owner")[2]
+    assert words(shown) == (
+        "E2 The list ✎ Pencilled Nothing starts before it has an owner and agreed answers. "
+        "Steps that wait for no step or fact: E2a Write it"
+    )
+
+
+def test_an_epic_whose_owner_left_offers_no_step_that_it_is_past() -> None:
+    room = road_to_take()
+    room["items"]["E1"] |= {"status": "building", "next": "E1b"}
+    room["room"]["derived"]["items"]["E1"] = {"state": "pencilled", "owner": None, "next": "E1b"}
+    shown = words(pick_up(room)).partition(" E2 The list")[0]
+    assert shown.endswith("Steps that wait for no step or fact: E1b Build, E1c Buy a lock")
+
+
+def test_the_title_of_a_free_step_and_the_text_of_an_aim_are_escaped() -> None:
+    evil = "<img src=x onerror=run()>"
+    room = road_to_take()
+    room["items"]["E1a"]["title"] = room["items"]["G1"]["text"] = evil
+    view = run(room)[0]["view"]
+    assert view.count("&#60;img src=x onerror=run()&#62;") == 2 and "<img" not in view
+
+
+def test_the_card_of_an_aim_shows_its_text_clipped_by_its_style_only() -> None:
+    why = "Ana waits a week for a saw. " * 40 + "Ben looks after it."
+    room = store({"G1": {"kind": "aim", "title": "Within a day", "text": why}}, {"G1": {"state": "proposed"}})
+    card = run(room)[0]["view"].partition('<article class="aim ')[2].partition("</article>")[0]
+    assert f'<p class="why">{why}</p>' in card
+    assert re.search(r"\.why\{[^}]*-webkit-line-clamp:\d+;overflow:hidden", text("app.css"))
+
+
+def test_the_line_of_codes_names_each_kind_that_stands_alone() -> None:
+    assert (
+        "The codes: G is an aim, Q a question, E an epic, F a fact, A a ground rule that we take as given, "
+        "W a word with one shared meaning, L something for later. Choose one to read it."
+    ) in words(run(street())[0]["view"])
+
+
+def test_the_road_names_what_is_for_later_with_its_title() -> None:
+    wide = run(street(), ("go", "road"), size=[1440, 900])[1]
+    assert words(wide["head"]).endswith("Outside this goal: L1 A bicycle.")
+    assert 'data-go="L1"' in wide["head"]
+
+
+@pytest.mark.parametrize(("status", "shown"), [("to find", "Waits for The shop answers by letter."), ("checked", "")])
+def test_the_panel_of_a_fact_to_find_shows_what_it_waits_for(status: str, shown: str) -> None:
+    fact = {"kind": "fact", "title": "The price", "status": status, "waits_for": "The shop answers by letter."}
+    after_title = panel(store({"F1": fact}, {}), "F1").partition("</h2>")[2]
+    assert words(after_title.partition('<div class="agent">')[0]) == shown

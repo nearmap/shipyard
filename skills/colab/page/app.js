@@ -169,7 +169,7 @@ const PANELS = {
     serves(x), cards('Work that uses it', epicsUsing(x.id))],
   answer: x => [x.cost && html`<div class="callout cost"><b>What it costs</b>${prose(x.cost)}</div>`,
     cards('It answers', linked(parent(x.id))), cards('What speaks for it', linked(x.for)), cards('What speaks against it', linked(x.against), 'against'), usedBy(x)],
-  fact: x => [x.source && html`<h3>Source</h3>${prose(x.source)}`, usedBy(x), cards('Steps that need it', naming('step', 'needs', x.id))],
+  fact: x => [state(x) === 'to find' && x.waits_for && html`<h3>Waits for</h3>${prose(x.waits_for)}`, x.source && html`<h3>Source</h3>${prose(x.source)}`, usedBy(x), cards('Steps that need it', naming('step', 'needs', x.id))],
   axiom: usedBy,
   epic: x => [x.result && html`<h3>Done when</h3>${prose(x.result)}`, html`<h3>Owner</h3><p>${ownerOf(x)}</p>`,
     cards('Next', nextStep(x)), cards('Steps', stepsOf(x.id)), cards('Uses work from', epicsBefore(x).map(item)), serves(x), rests(x),
@@ -217,7 +217,7 @@ function panel() {
 
 function aimCard(x) {
   const yes = from('yes', x), no = from('no', x), decision = decisions(x).at(-1), epics = naming('epic', 'serves', x.id);
-  return html`<article class="aim ${state(x) === 'agreed' && 'done'}"><button data-go="${x.id}">${heading(x)}</button><p>${tag(x)}</p>
+  return html`<article class="aim ${state(x) === 'agreed' && 'done'}"><button data-go="${x.id}">${heading(x)}</button>${x.text && html`<p class="why">${rich(x.text)}</p>`}<p>${tag(x)}</p>
     <p>${yes && `${yes}. `}${no && `${no}. `}${decision ? `${decision.line} ` : !yes && 'Nobody has said yes yet. '}${waits(x) && html`<span class="bad">${waits(x)}</span>`}</p>
     <p class="muted">${epics.length ? html`Reached by ${refLinks(epics.map(e => e.id))}.` : 'No epic reaches it yet.'}</p></article>`;
 }
@@ -239,15 +239,24 @@ const aimed = epic => linked(epic.serves).some(aim => !aim.removed && state(aim)
 const readyEpics = () => all('epic', e => state(e) === 'ready' && aimed(e));
 const freeEpics = () => all('epic', e => state(e) === 'pencilled' && aimed(e));
 
+/* An epic that somebody can take, with the steps that wait for nothing. A card is a button and can hold no link. */
+function offer(epic) {
+  const [next] = nextStep(epic), ready = state(epic) === 'ready', free = freeSteps(epic).filter(s => !stepsPast(epic).includes(s));
+  const steps = (title, found) => found.length > 0 && html`<p>${title} ${found.map((s, i) => [i > 0 && ', ', refLinks([s.id]), ` ${s.title}`])}</p>`;
+  const lines = ready ? [steps('Can start:', free.filter(s => s === next)), steps('Also free, but not the next step:', free.filter(s => s !== next))]
+    : [html`<p>Nothing starts before it has an owner and agreed answers.</p>`, steps('Steps that wait for no step or fact:', free)];
+  return html`<article class="offer">${card(epic, ready && (free.includes(next) ? ownerOf(epic) : ownerAndNext(epic)))}${lines}</article>`;
+}
+
 function pickUp() {
   const groups = [
-    ['Ready to start: ask the owner', readyEpics(), ownerAndNext],
-    ['Epics that need an owner', freeEpics()],
-    ['Questions that need an owner', all('question', q => !derived(q).owner && state(q) !== 'agreed'), q => q.owner ? ownerOf(q) : 'nobody looks after it yet'],
-    ['Facts to find', all('fact', f => state(f) === 'to find')],
+    ['Ready to start: ask the owner', readyEpics(), offer],
+    ['Epics that need an owner', freeEpics(), offer],
+    ['Questions that need an owner', all('question', q => !derived(q).owner && state(q) !== 'agreed'), q => card(q, q.owner ? ownerOf(q) : 'nobody looks after it yet')],
+    ['Facts to find', all('fact', f => state(f) === 'to find'), f => card(f)],
   ].filter(([, found]) => found.length);
   return groups.length ? [html`<p>To take something, give your Claude the link to this page and say which one.</p>`,
-    groups.map(([title, found, note = () => '']) => html`<h4>${title}</h4><div class="cards">${found.map(x => card(x, note(x)))}</div>`)] : html`<p>Nothing is free. Ask the driver who needs help.</p>`;
+    groups.map(([title, found, shown]) => html`<h4>${title}</h4><div class="cards">${found.map(shown)}</div>`)] : html`<p>Nothing is free. Ask the driver who needs help.</p>`;
 }
 
 /* One line for somebody new: what there is to do, each part a link to its section below. */
@@ -285,7 +294,7 @@ function start() {
     <section class="goal"><p>${!state(item('goal')).startsWith('the goal') && 'The goal '}${tag(item('goal'))}</p><h2 style="--size:${Math.max(20, Math.min(38, Math.round(6400 / item('goal').title.length)))}px">${item('goal').title}</h2>
       ${nextLine()}
       ${store.main.tracker && html`<p>In the tracker: ${rich(store.main.tracker)}</p>`}
-      <p class="muted">The codes: G is an aim, Q a question, E an epic, F a fact. Choose one to read it.</p>
+      <p class="muted">The codes: G is an aim, Q a question, E an epic, F a fact, A a ground rule that we take as given, W a word with one shared meaning, L something for later. Choose one to read it.</p>
       ${kept.length ? html`<div class="aims">${kept.map(aimCard)}</div>` : html`<p>${out.length ? 'Every aim is left out. The next' : 'No aims yet. The first'} thing to do is to agree what we want to reach.</p>`}
       ${out.length > 0 && fold('out', `Left out of the goal (${out.length})`, out.map(leftOut))}</section>
     ${last && html`<section class="last"><h3>What changed last</h3>${change(last)}${before.length > 0 && fold('before', `Before that (${before.length})`, before.map(change))}</section>`}
@@ -312,6 +321,14 @@ function face(x) {
 /* What a step still comes after: not a checked fact, and not a step of an epic that is done. */
 const delivered = need => need.kind === 'step' ? state(item(parent(need.id)) || need) === 'done' : need.status === 'checked';
 const before = step => linked(step.needs).filter(need => !need.removed && !delivered(need));
+
+/* The steps before the next one of an epic under way: it is past them. */
+const stepsPast = epic => epic.status === 'building' ? stepsOf(epic.id).slice(0, Math.max(0, stepsOf(epic.id).findIndex(s => s.id === epic.next))) : [];
+/* The steps that wait for no step and no fact, by order: also those that the epic is past. `room check` has the same rule. */
+function freeSteps(epic) {
+  const past = stepsPast(epic);
+  return stepsOf(epic.id).filter(s => before(s).every(need => past.includes(need)));
+}
 
 /* The next step comes after steps of other epics only: its own epic is past the steps before it. */
 function turn(epic, s) {
@@ -341,7 +358,7 @@ const VIEWS = {
 
   road() {
     const epics = all('epic'), later = all('later'), levels = [];
-    const view = { title: `The road to the goal: ${plural(epics.length, 'epic')}`, text: `A pencilled epic has no owner yet: it is a first sketch.${later.length ? ` Outside this goal: ${listed(later.map(x => x.id))}.` : ''}` };
+    const view = { title: `The road to the goal: ${plural(epics.length, 'epic')}`, text: `A pencilled epic has no owner yet: it is a first sketch.${later.length ? ` Outside this goal: ${listed(later.map(x => small() ? x.id : `${x.id} ${x.title}`))}.` : ''}` };
     if (small()) return { ...view, body: html`<div class="sheet">${epics.map(e => nodeHtml(epicNode(e)))}${later.length > 0 && group('Outside this goal', 'var(--edge)', later.map(x => card(x)))}</div>` };
     for (const e of epics) (levels[depth(e.id, comesBefore)] ||= []).push(e);
     const edges = edgesOf(epics.map(e => e.id), comesBefore).map(e => ({ ...e, color: 'var(--epic)' }));

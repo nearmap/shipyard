@@ -50,6 +50,9 @@ holds a connection open, and a transport blocked on a credential prompt never re
 adapter transport passes this to its own timeout and turns the expiry into a `TrackerError`.
 """
 
+CODE_HOST = "github.com"
+"""The host that the code host's command line asks when neither a link nor `GH_HOST` names one."""
+
 
 def latest_comment(newest_first: list[dict], heading: str, with_newer: bool = False) -> dict:
     """The comment keys of a `get-issue` read narrowed to the newest comment whose body starts with `heading`.
@@ -426,6 +429,7 @@ def adapter() -> TrackerAdapter:
 
 
 __all__ = [
+    "CODE_HOST",
     "OPTIONAL_STATUSES",
     "STATUS_CONFIG_KEYS",
     "TIMEOUT_SECONDS",

@@ -81,6 +81,7 @@ class World:
 @pytest.fixture
 def world(tmp_path, monkeypatch, flavour: str) -> World:
     monkeypatch.setenv(jira.TOKEN_ENV, "stand-in-token")
+    monkeypatch.setenv("GH_HOST", "git.example.test")
     monkeypatch.setattr(branches, "standing", lambda branch, key: {"branch": branch or "not known", **NOWHERE})
     made = World(monkeypatch, tmp_path, flavour)
     made.now("Ana")
@@ -1245,20 +1246,60 @@ async def test_a_shared_ship_run_names_the_pull_request_while_there_is_no_run_re
 
 
 @rich
-@pytest.mark.parametrize(("name", "at_home"), [("GH_ENTERPRISE_TOKEN", False), ("GITHUB_ENTERPRISE_TOKEN", True)])
-async def test_a_link_in_a_record_takes_no_token_to_a_host_that_nobody_here_named(world, monkeypatch, name, at_home):
+@pytest.mark.parametrize(
+    ("link", "host", "followed"),
+    [
+        (PR, "git.example.test", True),
+        (PR, "Git.Example.Test", True),
+        (PR, "git.ours.test", False),
+        (PR, "", False),
+        ("https://git.example.test.evil.example/acme/widgets/pull/42", "git.example.test", False),
+        ("https://git.example.test@evil.example/acme/widgets/pull/42", "git.example.test", False),
+        ("https://git.example.test:8443/acme/widgets/pull/42", "git.example.test", False),
+        ("https://[evil/acme/widgets/pull/1", "git.example.test", False),
+        ("https:///acme/widgets/pull/1", "git.example.test", False),
+        ("https://git.cro\u00df.test/acme/widgets/pull/1", "git.cross.test", False),
+    ],
+)
+async def test_a_pull_request_that_a_record_names_is_asked_only_on_a_host_of_this_session(
+    world, monkeypatch, link, host, followed
+):
     _, issue = await a_task(world)
-    await post(issue, "run", run_of())
-    monkeypatch.setenv(name, "a-token-of-ours")
-    monkeypatch.setenv("GH_HOST", "git.example.test" if at_home else "git.ours.test")
+    await post(issue, "run", run_of(pr=link))
+    monkeypatch.setenv("GH_HOST", host)
     told = await server.trail(issue)
-    assert bool(world.host.calls) is at_home
-    if not at_home:
-        assert part(told, "pr")["says"] == (
-            f"the run record names {PR}, and this session's token could go to that host: when you know it, give the "
-            "link as `pr`"
-        )
+    if followed:
+        assert part(told, "pr")["whole"] is True
+        return
+    assert world.host.calls == []
+    assert part(told, "pr") == {
+        "part": "pr",
+        "says": f"the run record names {link}, on a host that this session does not use: ask the person about it",
+    }
     assert part(await server.trail(issue, PR), "pr")["whole"] is True, "a person's own link is asked"
+
+
+@markdown
+async def test_an_mvp_ticket_that_a_record_names_is_asked_only_on_a_host_of_this_session(world, monkeypatch):
+    held, (_, issue) = world.now("Ana"), await a_task(world)
+    mvp = (await held.create_issue("task", "The first try"))["url"]
+    away = "https://evil.example/o/r/issues/1"
+    for link in (away, mvp):
+        await post(issue, "mvp-reference", {**AFTER["mvp-reference"][1], "mvp": link})
+    asked, read = [], held.read_comments
+    refused = f"the MVP reference names {away}, on a host that this session does not use: ask the person about it"
+
+    async def seen(name: str) -> Json:
+        asked.append(name)
+        return await read(name)
+
+    monkeypatch.setattr(held, "read_comments", seen)
+    told = await server.trail(issue)
+    assert asked == [issue, mvp]
+    assert [one for one in told["read"] if one["part"] == "mvp"] == [
+        {"part": "mvp", "ref": mvp, "comments": 0, "whole": True},
+        {"part": "mvp", "says": refused},
+    ]
 
 
 @rich

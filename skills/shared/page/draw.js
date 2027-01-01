@@ -16,10 +16,12 @@
      missing        what is said after an address that names no item
      quiet()        whether a notice stands that no smaller message may replace
    A page can leave these out:
-     label(id)      what people read for an id, when the id itself is not that. An id has no #: an address and the search drop it
+     label(id)      what people read for an id, when the id itself is not that. An id has no #: an address and the search drop it.
+                    With it each id is shown, without it only one that holds a number
      refs.key(text) the id that a match of refs.link means, when the text itself is not the id
      refs.plain(text) how an id is set in running text where it is no link
      home(item)     the tab of one item, in place of HOME, where the kind does not say it
+     keepsPlace     whether the page goes back to where the reader was: `place` in here says how
    A node of a graph is { id, body, width, cls, color, button, expanded }: `cls` is always a text, and `button` the name of
    the action of a click, left out for a node that is no button.
    An edge is { from, to, color, cls }, and has no visible line without `color`.
@@ -79,7 +81,7 @@ const byRef = (a, b) => a.id.localeCompare(b.id, 'en', { numeric: true });
 
 const icon = (kind, hollow) => page.GLYPH[kind] && html`<svg class="icon ${hollow && 'hollow'}" style="--k:var(--${kind})" viewBox="0 0 18 18" aria-hidden="true"><g>${new Html(page.GLYPH[kind][0])}</g><path d="${page.GLYPH[kind][1]}"/></svg>`;
 const chip = ([tone, text]) => text && html`<span class="tag ${tone}">${text}</span>`;
-const ref = id => /\d/.test(id) && html`<span class="ref">${label(id)}</span>`;
+const ref = id => (page.label || /\d/.test(id)) && html`<span class="ref">${label(id)}</span>`;
 const heading = x => html`<span class="kind">${icon(x.kind, page.hollow(x))}<span>${ref(x.id)} <b>${x.title}</b></span></span>`;
 const card = (x, note, cls) => html`<button class="card ${cls}" data-go="${x.id}">${icon(x.kind, page.hollow(x))}<span>${ref(x.id)} ${x.title}<small>${note}</small></span></button>`;
 const fold = (key, title, body, open = false) => html`<details class="fold" data-fold="${key}" ${(S.folds[key] ?? open) && new Html('open')}><summary>${title}</summary><div>${body}</div></details>`;
@@ -196,7 +198,9 @@ const legend = () => html`<b>Drag to ${cut ? 'see more' : 'move'}</b>${page.lege
 function moveCamera(glide, room) {
   world().classList.toggle('glide', !!glide);
   world().style.transform = `translate(${camera.x}px,${camera.y}px) scale(${camera.k})`;
-  if (graph.whole) showSides(room);
+  if (!graph.whole) return;
+  showSides(room);
+  if (!room) keep(); // moved by hand
 }
 
 const SMALLEST = .66, PAD = 16; // below this scale a node cannot be read
@@ -246,6 +250,7 @@ const inColumn = head => Object.keys(positions).filter(id => positions[id].x ===
 /* As `fit` for a graph with `whole`: as many columns as can be read, with as many of the nodes as they can hold and always
    the first one, or for a heading the highest below it. Without nodes it shows what stands round the open one, or else the first columns. */
 function fitWhole(ids = positions[S.open] ? [S.open, ...graph.expanded] : inColumn(heads()[0]), glide = false) {
+  put($('view').querySelector('.legend'), legend()); // before the map is measured, for it takes height from it
   const { clientWidth: width, clientHeight: height } = viewport(), cols = heads(), runs = cols.flatMap((_, i) => cols.slice(i).map((_, j) => cols.slice(i, i + j + 1)));
   const across = run => (width - 2 * PAD) / (positions[run.at(-1)].x + positions[run.at(-1)].w - positions[run[0]].x), has = (run, id) => run.some(head => positions[id]?.x === positions[head].x);
   const holding = runs.filter(run => has(run, ids[0]) && (run.length === 1 || across(run) >= smallest())), worth = run => ids.filter(id => has(run, id)).length * 100 + run.length;
@@ -260,6 +265,22 @@ function fitWhole(ids = positions[S.open] ? [S.open, ...graph.expanded] : inColu
   moveCamera(glide, room);
 }
 
+let seen = [], read = []; // on a graph with `whole`, by ids: what stands there at least in part, the largest part first, and what is whole
+let place = []; // of the reader, on a page with `keepsPlace`: ids, the anchor first
+
+/* The one way to write the place. Only what the reader does may call it, so that all else can show the same place again. */
+function keep(id = [document.activeElement.dataset.id, S.open].find(one => seen.includes(one))) {
+  const stands = !positions ? [] : item(read[0]) ? read : seen; // without a whole task, what is seen
+  if (page.keepsPlace) place = [id, ...stands].filter(Boolean);
+}
+
+/* The one way to show the place again: a map is fitted round it, a list scrolled just so far that the anchor is seen. */
+function settle(ids = place, glide = false) {
+  if (!positions) return page.keepsPlace && reveal(ids.find(mainElement));
+  const there = graph.whole ? ids.filter(id => positions[id]) : [];
+  fit(there.length ? there : undefined, glide);
+}
+
 let fitted; // the room that the last fit left for the signs, until the reader moves the drawing
 /* What is further on at each side, by the names of its columns. After a fit a node that would be cut is not shown, but for one that is too high
    to be seen whole, and for all of them when no task is seen whole. After a drag each one is shown. */
@@ -267,19 +288,28 @@ function showSides(room) {
   fitted = room;
   const { clientWidth: width, clientHeight: height } = viewport(), { x, y, k } = camera, { top, bottom } = room || { top: 0, bottom: 0 }, sides = { left: [], right: [], above: [], below: [] };
   const found = [...world().querySelectorAll('.node')].map(element => {
-    const { id, open } = element.dataset, p = positions[id];
-    const side = p.x * k + x < -1 ? 'left' : (p.x + p.w) * k + x > width + 1 ? 'right' : p.y * k + y < top - 1 ? 'above' : (p.y + p.h) * k + y > height - bottom + 1 ? 'below' : null;
+    const { id, open } = element.dataset, p = positions[id], left = p.x * k + x, right = left + p.w * k, up = p.y * k + y, down = up + p.h * k;
+    const side = left < -1 ? 'left' : right > width + 1 ? 'right' : up < top - 1 ? 'above' : down > height - bottom + 1 ? 'below' : null;
     if (side && !isHead(id)) sides[side].push(id);
-    return { element, side, task: !!open, high: (side === 'above' || side === 'below') && p.h * k > height - top - bottom };
+    const part = Math.max(0, Math.min(right, width) - Math.max(left, 0)) * Math.max(0, Math.min(down, height) - Math.max(up, 0));
+    return { id, element, side, part, task: !!open, high: (side === 'above' || side === 'below') && p.h * k > height - top - bottom };
   }), whole = found.find(one => one.task && !one.side);
-  for (const { element, side, high } of found) element.classList.toggle('cut', !!(room && whole && side && !high));
+  const hidden = found.filter(({ side, high }) => room && whole && side && !high).map(one => one.id);
+  for (const { element, id } of found) element.classList.toggle('cut', hidden.includes(id));
+  for (const { dataset, classList } of world().querySelectorAll('.edges path')) {
+    const gone = ['from', 'to'].filter(end => hidden.includes(dataset[end]));
+    classList.toggle('cut', dataset.end ? gone.length !== 1 || gone[0] === dataset.end : gone.length > 0);
+  }
+  const ids = some => some.sort((a, b) => b.task - a.task).map(one => one.id); // tasks first: a heading can stand over hidden ones
+  seen = ids(found.filter(one => one.part && !hidden.includes(one.id)).sort((a, b) => b.part - a.part));
+  read = ids(found.filter(one => !one.side));
   const names = side => heads().filter(head => sides[side].some(id => positions[id].x === positions[head].x)).map(head => graph.nodes.find(n => n.id === head).body);
   const named = found => found.length > 2 ? `${found[0]} to ${found.at(-1)}` : listed(found);
   const sign = (side, text) => sides[side].length > 0 && html`<button class="button ${side}" data-further="${side}">${text}</button>`;
   const box = viewport().querySelector('.signs') || viewport().appendChild(Object.assign(document.createElement('div'), { className: 'signs' }));
   const pressed = box.contains(document.activeElement) && document.activeElement.dataset.further;
   put(box, html`${sign('left', `← More: ${named(names('left'))}`)}${sign('above', '↑ More above')}${sign('right', `More: ${named(names('right'))} →`)}${sign('below', '↓ More below')}`);
-  if (pressed) (box.querySelector(`[data-further="${pressed}"]`) || whole?.element || world().querySelector('[data-open]'))?.focus({ preventScroll: true }); // that sign can be gone
+  if (pressed) (box.querySelector(`[data-further="${pressed}"]`) || whole?.element || box.querySelector('button'))?.focus({ preventScroll: true }); // that sign can be gone, but without a whole task there is another
   cut = Object.values(sides).some(found => found.length);
   put($('view').querySelector('.legend'), legend());
 }
@@ -298,6 +328,11 @@ function zoom(factor, x, y) {
   camera = { k, x: x - (x - camera.x) * grow, y: y - (y - camera.y) * grow };
   moveCamera();
 }
+
+const lineOf = (e, d, more) => html`<path data-from="${e.from}" data-to="${e.to}" ${more}class="${e.cls}" style="--c:${e.color}" d="${d}"/>`;
+/* A short piece of the line at each end, in three steps so that it fades. A task whose blocker is off the map would else seem to wait for nothing. */
+const piecesOf = (e, { [e.from]: a, [e.to]: b }) => [['from', a.x + a.w, a, 1], ['to', b.x, b, -1]].flatMap(([end, x, p, way]) =>
+  [[20, .25], [15, .5], [10, 1]].map(([long, strength]) => lineOf(e, `M${x},${p.y + p.h / 2}h${way * long}`, html`data-end="${end}" stroke-opacity="${strength}" `)));
 
 /* Keeps the node elements that are still there, so they glide and keep the keyboard focus. */
 function drawGraph(view, same) {
@@ -323,10 +358,10 @@ function drawGraph(view, same) {
   old.forEach(element => element.remove());
   const at = view.graph.place(size);
   for (const element of box.querySelectorAll('.node')) element.style.transform = `translate(${at[element.dataset.id].x}px,${at[element.dataset.id].y}px)`;
-  put(box.querySelector('.edges'), view.graph.edges.map(e => html`<path data-from="${e.from}" data-to="${e.to}" class="${e.cls}" style="--c:${e.color}" d="${view.graph.path(e, at)}"/>`));
+  put(box.querySelector('.edges'), [view.graph.edges.map(e => lineOf(e, view.graph.path(e, at))), view.graph.whole && view.graph.edges.map(e => piecesOf(e, at))]);
   positions = at;
   graph = view.graph;
-  if (!same) fit(); else if (graph.whole) showSides(fitted); else put($('view').querySelector('.legend'), legend());
+  if (shown === 'resized') settle(); else if (!same) fit(); else if (graph.whole) showSides(fitted); else put($('view').querySelector('.legend'), legend());
 }
 
 let alight; // the id that `light` was last given
@@ -357,8 +392,10 @@ function placeOf(element, without) {
 }
 const controlAt = ({ selector, nth }) => { const found = document.querySelectorAll(selector); return found[nth] || found[0]; };
 
+const keyOf = view => [S.tab, view.part, small()].join();
+
 function draw(focus) {
-  const view = page.VIEWS[S.tab](), key = [S.tab, view.part, small()].join();
+  const view = page.VIEWS[S.tab](), key = keyOf(view);
   const same = key === shown, active = document.activeElement;
   const again = [focus || placeOf(active, 'id')].flat().filter(Boolean); // on the next tab the control can be inside the node
   const scrolled = same ? [...$('view').children].map(e => [e.scrollLeft, e.scrollTop]) : [];
@@ -388,6 +425,7 @@ const address = () => S.missing || S.open || S.tab;
 const mainElement = id => $('view').querySelector(`[data-id="${id}"],[data-open="${id}"]`);
 
 function reveal(id) {
+  if (positions?.[id] && graph.whole) { if (!read.includes(id)) settle([id, ...place], true); return; } // not by the screen, where the map can still glide
   const element = mainElement(id), box = viewport()?.getBoundingClientRect();
   if (!element) return;
   if (!box) return element.scrollIntoView({ block: 'nearest', inline: 'nearest' });
@@ -400,13 +438,16 @@ function reveal(id) {
 
 function open(id) {
   const active = document.activeElement;
-  if (!$('panel').contains(active)) S.opener = $('search').contains(active) ? '#find' : placeOf(active);
+  if ($('search').contains(active)) S.opener = '#find';
+  else if (page.keepsPlace) S.opener = null; // it goes along to each one, so closing gives the focus to the last
+  else if (!$('panel').contains(active)) S.opener = placeOf(active);
   S.open = id;
   S.missing = null;
   page.opening(id);
   draw('#panel');
   $('panel').scrollTop = 0;
   if (positions?.[id] && graph.expanded) fitAround(id); else reveal(id);
+  keep(id);
 }
 
 /* The one way to any item: a link, the go-to box, or a page address that ends in its id. */
@@ -424,15 +465,19 @@ function goTo(id) {
 function goToTab(tab, more) {
   Object.assign(S, { tab, open: null, missing: null, expanded: null }, more);
   draw();
-  if (positions) fit();
+  const { open: at, id = at } = document.activeElement.dataset; // it can have come along from the last tab
+  if (positions) fit(graph.whole && positions[id] ? [id] : undefined);
   scrollTo(0, 0);
+  keep(id);
+  if (!positions) settle();
 }
 
 function close() {
   const id = S.open;
   S.open = S.expanded = null;
   draw([S.opener, `#view [data-open="${id}"],#view [data-go="${id}"]`, `#view [data-open="${page.parent(id)}"]`, '#tabs [aria-current=true]']);
-  if (positions) fit(graph.whole && positions[id] ? [id] : undefined, true);
+  settle([id, ...place], true);
+  keep(id);
 }
 
 const named = text => [...page.items().keys()].find(key => key.toLowerCase() === text?.toLowerCase());
@@ -441,7 +486,11 @@ function followAddress() {
   const wanted = location.hash.slice(1);
   if (wanted === address()) return;
   if (named(wanted)) goTo(named(wanted));
-  else if (Object.hasOwn(page.VIEWS, wanted)) goToTab(wanted);
+  else if (S.open && Object.hasOwn(page.VIEWS, wanted) && page.keepsPlace) { // the way back from an open one, which can stand in another tab
+    S.tab = wanted;
+    close();
+    if (!positions && !mainElement(place[0])) document.activeElement.scrollIntoView({ block: 'nearest' }); // the start holds no node for `settle` to show
+  } else if (Object.hasOwn(page.VIEWS, wanted)) goToTab(wanted);
   else if (page.refs.address.test(wanted)) goToTab('start', { missing: wanted });
 }
 
@@ -459,8 +508,12 @@ const ACTIONS = {
   tab: tab => goToTab(tab),
   section(id) { $(id).scrollIntoView(); $(id).focus({ preventScroll: true }); },
   zoom: factor => zoom(+factor, viewport().clientWidth / 2, viewport().clientHeight / 2),
-  fit: () => fit(undefined, true),
-  further,
+  fit() {
+    Object.assign(viewport(), { scrollLeft: 0, scrollTop: 0 }); // the browser scrolls it to a control that Tab reaches, and the camera knows nothing of that
+    fit(undefined, true);
+    keep();
+  },
+  further(side) { further(side); keep(); },
 };
 
 let drag = null, dragged = false;
@@ -496,7 +549,9 @@ $('view').addEventListener('pointerover', event => { if (positions && !drag) lig
 $('view').addEventListener('pointerleave', () => { if (positions) light(); });
 $('view').addEventListener('focusin', event => {
   const node = event.target.closest('.node');
-  if (positions && node && event.target.matches(':focus-visible')) { light(node.dataset.id); reveal(node.dataset.id); }
+  if (!node) return;
+  if (positions && event.target.matches(':focus-visible')) { light(node.dataset.id); reveal(node.dataset.id); }
+  keep(node.dataset.id ?? node.dataset.open);
 });
 
 $('find').addEventListener('input', () => {
@@ -518,12 +573,27 @@ document.addEventListener('keydown', event => {
 });
 
 addEventListener('hashchange', () => { if (shown) followAddress(); });
+/* A change of the window can take the control with the focus away, or lay the panel over it: beside a list the open panel has it then, or else a card of the place, or the tab. */
+function holdFocus() {
+  const at = document.activeElement;
+  if (at === document.body || at.closest('[inert]')) (S.open && !positions ? $('panel') : mainElement(place.find(mainElement)) || document.querySelector('#tabs [aria-current=true]'))?.focus({ preventScroll: true });
+}
+
 let resizing, width = innerWidth;
 addEventListener('resize', () => {
   clearTimeout(resizing);
   const refits = () => positions && graph.whole; // it shows the open one by itself
-  if (!shown || width === innerWidth && !refits()) return; // a phone's address bar changes only the height
-  resizing = setTimeout(() => { width = innerWidth; shown = 'resized'; draw(); if (S.open && !refits()) reveal(S.open); }, 120);
+  const turns = () => page.keepsPlace && keyOf(page.VIEWS[S.tab]()) !== shown; // the height alone can make a list of a map
+  if (!shown || width === innerWidth && !refits() && !turns()) return; // a phone's address bar changes only the height
+  resizing = setTimeout(() => {
+    const before = shown, kept = place, held = document.activeElement;
+    width = innerWidth;
+    shown = 'resized';
+    draw();
+    if (page.keepsPlace && held !== document.body) holdFocus();
+    place = kept; // the focus that comes along is not the reader's doing
+    if (S.open && !refits()) reveal(S.open); else if (shown !== before && !positions) settle(); // from a map, or across the width of a phone
+  }, 120);
 });
 
 /* ---- notices ---- */

@@ -4,7 +4,7 @@
 'use strict';
 
 const page = {}, drawing = Drawing(page);
-const { $, small, html, plural, day, rich, refLinks, prose, bullets, S, item, icon, chip, fold, nodeHtml, group, columns, goToTab, refresh, message, tell } = drawing;
+const { $, small, html, plural, day, rich, refLinks, prose, bullets, S, item, icon, chip, heading, fold, nodeHtml, group, columns, goToTab, refresh, message, tell } = drawing;
 
 const KINDS = { task: 'Task', bug: 'Bug', spike: 'Spike', report: 'Report', outside: 'Other epic' };
 const RING = '<circle cx="9" cy="9" r="8"/>', PAPER = '<path d="M2 1h11l4 4v12H2z"/>', DIAMOND = '<path d="M9 .6 17.4 9 9 17.4.6 9z"/>', SQUARE = '<rect x="1" y="1" width="16" height="16" rx="3"/>';
@@ -18,6 +18,7 @@ const GLYPH = {
 const BEGUN = ['in-progress', 'ready or in progress', 'in-review'], ACTIVE = ['ready-to-spec', 'ready', ...BEGUN];
 const UNCUT = 'Not cut yet: there is no ticket yet';
 const READABLE = .8; // below this scale the small text of a node is under 12 px
+const asList = () => small() || innerHeight < 560; // a lower map, as on a phone held sideways, holds too few whole tasks
 
 /* ---- the plan ---- */
 
@@ -86,7 +87,6 @@ const color = t => `var(--${done(t) ? 'ok' : t.held ? 'held' : t.kind === 'outsi
 const whole = name => html`<span class="ref">${name}</span>`; // it goes to the next line as one piece
 const names = found => found.map((t, i) => [i > 0 && (i === found.length - 1 ? ' and ' : ', '), whole(t.name)]);
 const code = t => whole(t.name);
-const heading = t => html`<span class="kind">${icon(t.kind, pencilled(t))}<span>${code(t)} <b>${t.title}</b></span></span>`;
 const link = (url, label) => /^https:\/\//.test(url) && html`<a href="${url}" target="_blank" rel="noopener noreferrer">${label}</a>`;
 const command = (text, look) => html`<code>${text.split(new RegExp(`(${idPattern.source})`)).map((piece, i) => i % 2 ? html`<span class="whole">${piece}</span>` : piece)}</code><button class="${look}" data-copy="${text}" aria-label="Copy ${text}">Copy</button>`;
 /* The command of a task that can start stands out. Any other may be running already, so it is only the way to go on. */
@@ -179,12 +179,12 @@ const VIEWS = {
   start: () => ({ body: start() }),
   map() {
     const title = 'What comes before what', finished = tasks.filter(done).length;
-    if (small()) return { title, text: `A task in step 1 needs no other open task. A later one needs a task of the step before it.${undone(pencilled).length ? ` ${UNCUT}.` : ''}`, body: html`<div class="sheet">${finished > 0 && html`<p><button class="link" data-list="list-done">${finished} done</button></p>`}${steps().map(({ title: step, list }) => group(step, 'var(--edge)', nodes(list)))}</div>` };
+    if (asList()) return { title, part: 'list', text: `A task in step 1 needs no other open task. A later one needs a task of the step before it.${undone(pencilled).length ? ` ${UNCUT}.` : ''}`, body: html`<div class="sheet">${finished > 0 && html`<p><button class="link" data-list="list-done">${finished} done</button></p>`}${steps().map(({ title: step, list }) => group(step, 'var(--edge)', nodes(list)))}</div>` };
     const cols = steps().map(({ title: step, list }) => ({ title: step, width: 180, nodes: list.map(t => nodeOf(t, 180)) })), lines = edges(), t = S.open && item(S.open);
     if (finished) cols.unshift({ title: 'Before', width: 100, nodes: [{ id: 'list-done', button: 'list', width: 100, body: html`<b>${finished} done</b>`, cls: 'done', color: 'var(--ok)' }] });
     const near = t ? [...[...blockers(t), ...blocks(t)].map(other => other.id), ...lines.filter(e => [e.from, e.to].includes(t.id)).map(e => e.from === t.id ? e.to : e.from)] : [];
     const most = Math.max(...cols.map(col => col.nodes.length)), rows = Math.min(56, Math.max(12, (innerHeight - 200 - most * 150) / most)); // few tasks stand apart, many close together
-    return { title, text: 'A line goes from a task to what waits for it. Choose a task to read it.', graph: { ...columns(cols, lines, 42, rows), smallest: READABLE, expanded: near, whole: true } };
+    return { title, text: 'A line goes from a task to what waits. It fades if one is not shown.', graph: { ...columns(cols, lines, 42, rows), smallest: READABLE, expanded: near, whole: true } };
   },
   tasks() {
     const list = found => html`<div class="list">${nodes(found)}</div>`, part = (id, title, found) => found.length > 0 && section(html`${title} <span class="muted">${found.length}</span>`, list(found), id);
@@ -272,6 +272,7 @@ const title = ({ id, title: name }) => `${id} ${name}: plan`;
 Object.assign(page, {
   VIEWS, ACTIONS, GLYPH, items: () => items, label: nameOf, missing: 'is not in this plan.',
   refs: { get link() { return idPattern; }, address: /./, key, plain: text => html`<span class="whole">${text}</span>` },
+  keepsPlace: true,
   home: t => done(t) || t.kind === 'outside' && !drawnOutside().includes(t) ? 'tasks' : 'map',
   tabs: () => [['start', 'Start here'], ['map', 'Map'], ['tasks', 'Tasks', tasks.length]],
   hollow: pencilled, parent: id => id, legend, panel, rail: () => '', quiet: () => false,
@@ -291,7 +292,8 @@ try {
     take(from);
     refresh();
   }
-} catch {
+} catch (error) {
+  console.error(error);
   message('This plan cannot be shown', html`The file with the plan is missing or broken. The plan itself is in the tracker${epic?.url && html`: ${link(epic.url, epic.id)}`}.`);
 }
 })();

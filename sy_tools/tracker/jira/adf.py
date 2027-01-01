@@ -11,9 +11,11 @@ so tracker-native markup must not ride out on it.
 
 from __future__ import annotations
 
-from typing import Any, cast
+from collections.abc import Callable, Iterable
+from typing import Any, cast, get_args
 
-from marklas import to_adf, to_md
+from marklas import ast, to_adf, to_md
+from marklas.md.parser import block
 
 from .. import TrackerError
 
@@ -28,6 +30,31 @@ _ADF_EXPAND_OPEN = (
     '<details adf="expand">\n\n<summary>Below this line: for a future agent session, not for your judgment.</summary>'
 )
 """The same opening in the attributed form the converter turns into a native Expand node."""
+
+_INLINE = get_args(ast.Inline)
+
+
+def _collect(nodes: Iterable[ast.Node | None], is_valid: Callable[[ast.Node], bool]) -> list[Any]:
+    """The nodes a container may hold, and in place of each one it may not, the text inside that one.
+
+    Jira allows no quote or heading in a list item or a quote, and `marklas` leaves such a block out, text
+    and all, without a word. Here it loses only its own formatting.
+    """
+    kept: list[Any] = []
+    for node in nodes:
+        if node is None or is_valid(node):
+            kept += [] if node is None else [node]
+            continue
+        content = list(getattr(node, "content", None) or [])
+        if content and all(isinstance(child, _INLINE) for child in content):
+            kept.append(ast.Paragraph(content=content))
+        else:
+            kept += _collect(content, is_valid)
+    return kept
+
+
+# `marklas` has no setting for this, and the text is gone once its parser returns.
+block.collect = _collect  # ty: ignore[invalid-assignment]
 
 
 def markdown_to_adf(text: str) -> dict:

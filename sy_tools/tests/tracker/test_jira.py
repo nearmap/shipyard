@@ -2472,6 +2472,23 @@ def test_empty_markdown_becomes_a_valid_empty_document():
 
 
 @pytest.mark.parametrize(
+    "block",
+    ["> KEPT one\n>\n> - KEPT two", "### KEPT", "KEPT\n---", "> ### KEPT", "> > KEPT", "- [ ] KEPT"],
+    ids=["quote", "heading", "underlined-heading", "heading-in-quote", "quote-in-quote", "task"],
+)
+@pytest.mark.parametrize("first, rest", [("- ", "  "), ("1. ", "   "), ("> ", "> ")], ids=["bullet", "number", "quote"])
+def test_a_block_the_tracker_allows_no_place_for_keeps_its_text(first, rest, block):
+    """The converter leaves such a block out without a word, and a posted plan then lacks a rule it states."""
+    lines = ["before", "", *block.split("\n"), "", "after"]
+    text = first + "\n".join([lines[0], *((rest + line).rstrip() for line in lines[1:])])
+    for body in (text, AGENT_SECTION_BODY.replace("</details>", f"{text}\n\n</details>")):
+        read_back = adf.adf_to_markdown(adf.markdown_to_adf(body))
+        found = re.findall(r"before|KEPT|after", read_back)
+        assert found == ["before", *["KEPT"] * block.count("KEPT"), "after"], read_back
+        assert adf.adf_to_markdown(adf.markdown_to_adf(read_back)) == read_back, "a second save must change nothing"
+
+
+@pytest.mark.parametrize(
     "returned",
     ['{"type": "doc"}', {"type": "paragraph", "version": 1, "content": []}, {"type": "doc", "version": 1}],
     ids=["json-string", "not-a-doc-node", "no-content-list"],

@@ -557,7 +557,10 @@ async def test_two_machines_at_once_are_told_and_the_next_entry_has_the_decision
 
     _, other, own = [entry["id"] for entry in await thread(held, issue)]
     who = "'Eve\\n# Execution Plan v9'"
-    says = f"{who} added {other} after the entry you read: carry its state over in a next entry."
+    says = (
+        f"{who} added {other} after the entry you read: compare its state with yours, and give what should still stand "
+        "in a next entry."
+    )
     assert (mine["state"], mine["warnings"]) == ("checked", [says])
     (listed,) = (await server.get_issue(issue))["records"]
     assert (

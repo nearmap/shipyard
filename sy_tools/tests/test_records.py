@@ -948,11 +948,28 @@ def test_hostile_text_in_any_field_of_a_later_kind_reads_back_as_the_same_record
             return [with_text(inner, key) for inner in value]
         free = ("what", "decision", "why", "artifact", "rules", "target", "since", "side_effect", "symptom")
         free += ("read_on_resume", "groups", "evidence", "follows")
-        return text if key in free else value
+        # The writer of an MVP ledger names a comment there, and no other word may stand beside it.
+        return text if key in free and (kind, key) != ("mvp-ledger", "follows") else value
 
     record = _after(kind, **with_text(AFTER[kind][1]))
     found = _read(_body(record, detail=""))
     assert (found.state, found.record) == ("checked", record)
+
+
+@pytest.mark.parametrize("field", ["follows", "also_seen"])
+@pytest.mark.parametrize(
+    "text",
+    ["12, not 11", "12 replaces 11", "nothing from 11", "10 and 11", "comment 10 11", "#", "##4", "`4`", "4\x00"],
+)
+def test_an_entry_names_another_by_one_reference_and_nothing_else(field, text):
+    given = {
+        "kind": "mvp-ledger",
+        "fields": {**AFTER["mvp-ledger"][1], field: text if field == "follows" else ["4", text]},
+    }
+    with pytest.raises(records.Faults) as raised:
+        records.draft(given, str)
+    (fault,) = raised.value.each
+    assert fault.startswith(f"fields.{field}") and "must be one comment, by its id or link and no other word" in fault
 
 
 # --- Reading one comment --------------------------------------------------------------------------------------------
@@ -1462,7 +1479,7 @@ def test_a_ledger_that_was_not_built_on_the_entry_before_it_says_so_until_a_late
         return read.warning
 
     first, theirs = entry("1", None, 1), entry("2", "1", 2, "Ben")
-    says = "comment 2 by Ben stands before it, and it was not built on that: read both"
+    says = "comment 2 by Ben stands before it, and nothing shows that it had that: read both"
     assert warning(first) is warning(first, theirs) is None
     assert warning(first, theirs, entry("3", "1", 3)) == says
     assert warning(first, theirs, entry("3", None, 3)) == says
@@ -1495,7 +1512,7 @@ def test_an_entry_whose_data_was_cut_out_does_not_count_as_built_on_the_one_befo
     second |= {"body": second["body"].split("```json")[0], "edited": True}
     third = _comment("3", _body(_after("mvp-ledger", write="w-3", follows="2", also_seen=[])), 3)
     (read,) = records.current([first, second, third], "PROJ-1")
-    assert read.warning == "comment 1 by Ana stands before it, and it was not built on that: read both"
+    assert read.warning == "comment 1 by Ana stands before it, and nothing shows that it had that: read both"
 
 
 def test_an_entry_of_a_ledger_that_was_posted_twice_is_no_entry_that_was_left_out():

@@ -276,7 +276,7 @@ def _follows_as_read(ready: Ready, comments: list[dict[str, Any]]) -> Ready:
     """
 
     def as_read(given: str) -> str:
-        name = (given.split() or [""])[-1].lstrip("#")
+        name = given.strip().removeprefix("comment ").lstrip("#")
         for comment in comments if name else []:
             if name == comment["id"] or re.search(rf"(?:^|\W){re.escape(name)}$", str(comment.get("url") or "")):
                 return str(comment["id"])
@@ -321,11 +321,15 @@ def _came_after(draft: records.Draft, thread: Mapping[str, Any]) -> bool:
 
 
 def _lacks(draft: records.Draft, thread: Mapping[str, Any]) -> list[str]:
-    """What to say of each entry that `draft` names in `also_seen` while its data has what `draft` has not."""
-    return [
+    """What to say of each entry that `draft` names in `also_seen` and that is not there, or has what `draft` lacks."""
+    named, (_, place) = getattr(draft.fields, "also_seen", ()), records.entries(thread["comments"], draft.kind)
+    whole = draft.kind == "mvp-ledger" and not thread["comments_truncated"]
+    nowhere = [f"`{records.shown(one)}`" for one in named if whole and one not in place]
+    gone = f"`also_seen` names {', '.join(nowhere)}, and no entry of this ledger on the ticket has that id."
+    return [gone] * bool(nowhere) + [
         f"This entry names {records.shown(entry['id'])} by {_author(entry)} in `also_seen`, but lacks some of its "
         f"{', '.join(f'`{name}`' for name in fields)}. If that was not on purpose, give them in a next entry."
-        for entry, fields in records.lacks(thread["comments"], draft.fields, getattr(draft.fields, "also_seen", ()))
+        for entry, fields in records.lacks(thread["comments"], draft.fields, named)
     ]
 
 
@@ -340,12 +344,17 @@ def _take_over(
     added = ", ".join(f"{_author(entry)} added {records.shown(entry['id'])}" for entry in entries[-5:])
     added = f"{added}, with {len(entries) - 5} more before them," if len(entries) > 5 else added
     its = "its" if len(entries) == 1 else "their"
-    them = "it" if len(entries) == 1 else "each"
+    them, each = ("it", "it") if len(entries) == 1 else ("them", "each")
     later = records.passed_over(thread["comments"], kind, follows) or []
-    when = "after the entry you read" if entries[0] in later else f"and the entry you built on was made without {them}"
+    # A way back that is lost looks like a fork here, and an older entry can hold what was released or dropped since.
+    shows = f"and nothing shows that the entry you built on had {them}"
+    when = "after the entry you read" if entries[0] in later else shows
     # The tool of another ledger names them itself.
-    name = f" and name {them} there in `also_seen`" if kind == "mvp-ledger" else ""
-    return f"{added} {when}: carry {its} {records.KINDS[kind].carries} over in a next entry{name}."
+    name = f", and name {each} there in `also_seen`" if kind == "mvp-ledger" else ""
+    return (
+        f"{added} {when}: compare {its} {records.KINDS[kind].carries} with yours, and give what should still stand "
+        f"in a next entry{name}."
+    )
 
 
 def _author(entry: records.Comment) -> str:

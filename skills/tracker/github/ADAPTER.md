@@ -53,7 +53,7 @@ Markdown passthrough — GitHub renders Markdown natively. No conversion step.
 
 ## Verb behaviour on GitHub
 
-Everything below is GitHub-specific behaviour a caller can rely on. Where a verb is unremarkable — `update-issue` replaces the body, `assign` self-assigns beside anybody already assigned and reports the resolved login — it is not listed.
+Everything below is GitHub-specific behaviour a caller can rely on. Where a verb is unremarkable — `update-issue` replaces the body, the title or both, `assign` self-assigns beside anybody already assigned and reports the resolved login — it is not listed.
 
 An issue's opaque id is its **URL** in everything this adapter returns. `gh` accepts a URL wherever it accepts a number, and adding a card to the board accepts nothing else, so the URL is the one reference every call works with; a number or `#number` is accepted from a caller and resolved. The GraphQL node id is deliberately never used as an id — no issue command accepts one. Writes are scoped to `tracker_config.repo` when set, otherwise to the repository resolved from the working directory, in either case resolved by `gh` itself so any spelling it accepts names the same repository.
 
@@ -63,6 +63,7 @@ An issue's opaque id is its **URL** in everything this adapter returns. `gh` acc
 - **`add-line`** appends the line to the Markdown body after a blank line and reads it back. `gh` has no conditional write, so an edit that somebody makes between the read and the write is lost.
 - **`find-issues`** has no cursor, so `next_page_token` is always null rather than one that cannot be resumed. With no status or type filter it is one repository page. **With a status or type filter the board is the candidate set**, enumerated board-first, and `text` is matched here — case-insensitively, as a substring of title or body — rather than through GitHub's search. That is a deliberate divergence from server-side search ranking and syntax, in exchange for a result set complete for the board instead of silently capped at the Search API's thousandth row. Three properties are the caller's to rely on: only issues come back, never a pull request or draft card sharing the column; the page is scoped to one concrete repository, never the board at large; and the per-candidate reads are bounded, past which the call fails saying what to narrow rather than returning a page it cannot honestly call complete.
 - **`add-dependency`** uses GitHub's native blocked-by relation and re-reads it to prove it took.
+- **`remove-dependency`** compares blockers by URL, as an issue of another repository can have the same number. `gh` reads one page of 50 blockers: on a longer list a blocker not seen there fails the call rather than reading as absent.
 - **`add-link`** refuses every kind before any `gh` call: this adapter does not support writing one. `get-issue` reads GitHub's native `relatesTo` and `duplicateOf` in one `gh api graphql` call into `links` as `relates` and `duplicates` (direction `to`); a GraphQL error or a `relatesTo` page cut short of its `totalCount` fails the read rather than reporting `links` whole.
 - **`add-label`** returns every label the re-read reports, so nothing looks dropped. A label that does not exist on the repository is rejected rather than created.
 - **`link-parent`** re-parents through the native sub-issue relation.

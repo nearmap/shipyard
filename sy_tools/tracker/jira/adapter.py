@@ -229,11 +229,13 @@ class JiraAdapter:
         """False: a Jira issue is in no repository. It says nothing of a project open to anonymous readers."""
         return False
 
-    async def update_issue(self, issue: str, body: str) -> dict:
-        """Replace `issue`'s description with `body`, converted to Jira rich text."""
+    async def update_issue(self, issue: str, body: str | None = None, title: str | None = None) -> dict:
+        """Replace `issue`'s description with `body`, converted to Jira rich text, its summary with `title`, or both."""
         base, auth = _credentials()
-        payload = {"fields": {"description": adf.markdown_to_adf(body)}}
-        await _send_json("PUT", f"{base}{API}/issue/{issue}", auth, payload)
+        fields: dict[str, object] = {} if title is None else {"summary": title}
+        if body is not None:
+            fields["description"] = adf.markdown_to_adf(body)
+        await _send_json("PUT", f"{base}{API}/issue/{issue}", auth, {"fields": fields})
         return {"id": issue, "updated": True, "url": _browse(base, issue)}
 
     async def add_line(self, issue: str, line: str) -> dict:
@@ -435,6 +437,24 @@ class JiraAdapter:
                 "dependency; check and fix by hand"
             )
         return {"id": issue, "blocked_by": blocked_by, "verified": True}
+
+    async def remove_dependency(self, issue: str, blocked_by: str) -> dict:
+        """Delete each `Blocks` link in which `blocked_by` blocks `issue`, then re-read to prove that none is left.
+
+        Read on `issue`, where the blocker is the counterpart under `BLOCKER_SIDE`, so the reverse link never matches.
+        """
+        base, auth = _credentials()
+        links = (await _read_fields(base, auth, issue, ("issuelinks",))).get("issuelinks")
+        found = _blocking_link_ids(links, blocked_by, "issuelinks")
+        for link_id in found:
+            status, _ = await request("DELETE", f"{base}{API}/issueLink/{link_id}", auth)
+            if status not in (200, 204):
+                raise TrackerError(f"expected HTTP 200/204 deleting link {link_id} from {issue}, got {status}")
+        if found:
+            links = (await _read_fields(base, auth, issue, ("issuelinks",))).get("issuelinks")
+            if _blocking_link_ids(links, blocked_by, "issuelinks"):
+                raise TrackerError(f"{blocked_by} still blocks {issue} after the delete; check and fix by hand")
+        return {"id": issue, "blocked_by": blocked_by, "verified": True, "removed": bool(found)}
 
     async def add_link(self, issue: str, target: str, kind: str) -> dict:
         """Record `issue` `kind` `target` as a link of the configured type, then re-read to prove it arrived.
@@ -986,6 +1006,28 @@ def _linked(links: object, side: str, field: str, *, strict: bool = True, link_t
         for type_name, entry_side, key in _link_entries(links, field, strict=strict)
         if type_name.lower() == link_type.lower() and entry_side == side
     ]
+
+
+def _blocking_link_ids(links: object, blocker: str, field: str) -> list[str]:
+    """The id of each `Blocks` link in which `blocker` blocks the issue that `links` were read on.
+
+    Any entry that cannot be read raises, also one that names its blocker by id alone: it could be the link, and a
+    caller deletes what this returns or reports that there is nothing to delete.
+    """
+    _link_entries(links, field, strict=True)
+    found = []
+    for index, link in enumerate(links if isinstance(links, list) else []):
+        if str(_str_field(link.get("type"), "name")).lower() != BLOCKS.lower() or link.get(BLOCKER_SIDE) is None:
+            continue
+        key, link_id = _str_field(link[BLOCKER_SIDE], "key"), _str_field(link, "id")
+        if not key or not link_id:
+            raise TrackerError(
+                f"entry {index} of the {field} field is a {BLOCKS} link without its own id or its blocker's key, so "
+                "whether it is the one to remove is unknown; check and fix by hand"
+            )
+        if key.upper() == blocker.strip().upper():
+            found.append(link_id)
+    return found
 
 
 def _links(links: object, field: str) -> dict[str, list[dict]]:

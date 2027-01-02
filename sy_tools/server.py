@@ -267,23 +267,33 @@ async def get_issue(
 async def update_issue(
     issue: IssueId,
     body: Annotated[
-        str,
-        Field(description="The issue's complete new body as Markdown. Replaces the old one outright."),
-    ],
+        str | None,
+        Field(description="The issue's complete new body as Markdown. Replaces the old one outright. Omit to keep it."),
+    ] = None,
+    title: Annotated[
+        str | None, Field(description="The issue's new one-line title, as plain text. Omit to keep it.")
+    ] = None,
 ) -> dict[str, Any]:
-    """Replace an issue's body with new Markdown.
+    """Replace an issue's body, its title or both.
 
     Canonical verb `update-issue`. Never an append: to keep any of the existing body, read it with
-    `get-issue` first and send it back inside `body`. `body` is credential-scrubbed before the write
+    `get-issue` first and send it back inside `body`. Both are credential-scrubbed before the write
     and `scrub` names what it redacted, so a caller needing the durable text verbatim must read it
     back.
     """
     _required(issue=issue)
-    (body,), scrub = _scrub_texts(body)
-    _validate_machine_log(body)
+    given = {name: text for name, text in {"title": title, "body": body}.items() if text is not None}
+    if not given:
+        raise ToolError("give `body`, `title` or both")
+    if title is not None:
+        _required(title=title)
+    texts, scrub = _scrub_texts(*given.values())
+    given = dict(zip(given, texts, strict=True))
+    body, title = given.get("body"), given.get("title")
+    _validate_machine_log(body or "")
     adapter = tracker.adapter()
-    _validate_body_size(body, adapter.body_limit)
-    updated = await adapter.update_issue(issue, body)
+    _validate_body_size(body or "", adapter.body_limit)
+    updated = await adapter.update_issue(issue, body, title=title)
     return {**updated, "scrub": scrub}
 
 
@@ -415,6 +425,20 @@ async def add_dependency(
     """
     _required(issue=issue, blocked_by=blocked_by)
     return await tracker.adapter().add_dependency(issue, blocked_by)
+
+
+@tool("remove-dependency", writes=True)
+async def remove_dependency(
+    issue: IssueId,
+    blocked_by: Annotated[str, Field(description="Opaque id of the issue that no longer blocks `issue`.")],
+) -> dict[str, Any]:
+    """Remove the record that one issue is blocked by another, and read the relation back.
+
+    Canonical verb `remove-dependency`. The reverse relation and other kinds of link stay. `removed: false` means
+    that there was no such relation, and nothing was written.
+    """
+    _required(issue=issue, blocked_by=blocked_by)
+    return await tracker.adapter().remove_dependency(issue, blocked_by)
 
 
 @tool("add-link", writes=True)

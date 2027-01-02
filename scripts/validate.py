@@ -74,6 +74,7 @@ CANONICAL_VERBS = {
     "assign",
     "link-parent",
     "add-dependency",
+    "remove-dependency",
     "add-link",
     "add-label",
     "type-convert",

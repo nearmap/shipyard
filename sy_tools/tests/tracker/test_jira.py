@@ -1457,6 +1457,18 @@ async def test_update_issue_writes_a_converted_description(credentials, monkeypa
     assert result == {"id": "PROJ-7", "updated": True, "url": f"https://{FAKE_SITE}/browse/PROJ-7"}
 
 
+@pytest.mark.anyio
+async def test_update_issue_sends_only_the_fields_it_was_given(credentials, monkeypatch):
+    calls = _transport(monkeypatch, (204, None), (204, None))
+
+    result = await adapter.JiraAdapter().update_issue("PROJ-7", title="A new name")
+    await adapter.JiraAdapter().update_issue("PROJ-7", "body", "Both")
+
+    assert _sent(calls[0]) == {"fields": {"summary": "A new name"}}, "the stored description stays"
+    assert result == {"id": "PROJ-7", "updated": True, "url": f"https://{FAKE_SITE}/browse/PROJ-7"}
+    assert _sent(calls[1])["fields"] == {"summary": "Both", "description": adf.markdown_to_adf("body")}
+
+
 def _text(text: str, *marks: dict) -> dict:
     return {"type": "text", "text": text, **({"marks": list(marks)} if marks else {})}
 
@@ -2027,6 +2039,76 @@ async def test_get_issue_still_refuses_the_malformed_link_add_dependency_tolerat
         await adapter.JiraAdapter().get_issue("PROJ-7")
 
 
+def _link(link_id: str | None, side: str, key: str, name: str = "Blocks") -> dict:
+    return {"type": {"name": name}, side: {"key": key}, **({"id": link_id} if link_id else {})}
+
+
+OTHER_LINKS = [
+    _link("1", "outwardIssue", "PROJ-5"),
+    _link("2", "inwardIssue", "PROJ-5", "Relates"),
+    _link("3", "inwardIssue", "PROJ-6"),
+]
+"""The reverse link, a link of another type and another blocker: none of them is PROJ-5 blocking PROJ-7."""
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("blocker", ["PROJ-5", "proj-5"])
+async def test_remove_dependency_deletes_each_link_of_that_blocker_and_no_other(credentials, monkeypatch, blocker):
+    there = [*OTHER_LINKS, _link("4", "inwardIssue", "PROJ-5"), _link("5", "inwardIssue", "PROJ-5")]
+    reads = [{"fields": {"issuelinks": links}} for links in (there, OTHER_LINKS)]
+    calls = _transport(monkeypatch, reads[0], (204, None), (204, None), reads[1])
+
+    result = await adapter.JiraAdapter().remove_dependency("PROJ-7", blocker)
+
+    read = ("GET", f"{BASE}/issue/PROJ-7?fields=issuelinks")
+    deletes = [("DELETE", f"{BASE}/issueLink/{link_id}") for link_id in ("4", "5")]
+    assert [(call["method"], call["url"]) for call in calls] == [read, *deletes, read]
+    assert result == {"id": "PROJ-7", "blocked_by": blocker, "verified": True, "removed": True}
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("links", [None, [], OTHER_LINKS], ids=["no-field", "none", "others"])
+async def test_remove_dependency_writes_nothing_when_the_link_is_not_there(credentials, monkeypatch, links):
+    calls = _transport(monkeypatch, {"fields": {"issuelinks": links}})
+
+    result = await adapter.JiraAdapter().remove_dependency("PROJ-7", "PROJ-5")
+
+    assert result == {"id": "PROJ-7", "blocked_by": "PROJ-5", "verified": True, "removed": False}
+    assert [call["method"] for call in calls] == ["GET"]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "unreadable",
+    [
+        {"type": {}},
+        {"type": {"name": "Blocks"}, "inwardIssue": {}},
+        {"id": "9", "type": {"name": "Blocks"}, "inwardIssue": {"id": "10005"}},
+        _link(None, "inwardIssue", "PROJ-5"),
+        "not a link object",
+    ],
+    ids=["no-type", "no-blocker", "blocker-without-key", "no-link-id", "not-an-object"],
+)
+async def test_remove_dependency_deletes_nothing_while_a_link_cannot_be_read(credentials, monkeypatch, unreadable):
+    """The entry that cannot be read could be the link, so neither a delete nor `removed: false` is safe."""
+    links = [_link("4", "inwardIssue", "PROJ-5"), unreadable]
+    calls = _transport(monkeypatch, {"fields": {"issuelinks": links}})
+
+    with pytest.raises(TrackerError, match="issuelinks"):
+        await adapter.JiraAdapter().remove_dependency("PROJ-7", "PROJ-5")
+
+    assert [call["method"] for call in calls] == ["GET"]
+
+
+@pytest.mark.anyio
+async def test_remove_dependency_fails_when_the_link_is_still_there(credentials, monkeypatch):
+    there = {"fields": {"issuelinks": [_link("4", "inwardIssue", "PROJ-5")]}}
+    _transport(monkeypatch, there, (204, None), there)
+
+    with pytest.raises(TrackerError, match="still blocks PROJ-7"):
+        await adapter.JiraAdapter().remove_dependency("PROJ-7", "PROJ-5")
+
+
 @pytest.mark.anyio
 @pytest.mark.parametrize(
     ("label", "expected"),
@@ -2388,7 +2470,7 @@ VERB_CALLS = [
     ("create_issue", lambda a: a.create_issue("task", "T", "body"), [(201, {"key": "PROJ-7"})]),
     ("get_issue", lambda a: a.get_issue("PROJ-7"), [ISSUE, THREAD]),
     ("read_comments", lambda a: a.read_comments("PROJ-7"), [ISSUE, THREAD]),
-    ("update_issue", lambda a: a.update_issue("PROJ-7", "body"), [(204, None)]),
+    ("update_issue", lambda a: a.update_issue("PROJ-7", "body", "T"), [(204, None)]),
     (
         "add_line",
         lambda a: a.add_line("PROJ-7", "Epic: one"),
@@ -2403,6 +2485,15 @@ VERB_CALLS = [
     ("assign", lambda a: a.assign("PROJ-7"), [MYSELF_BODY, (204, None)]),
     ("link_parent", lambda a: a.link_parent("PROJ-7", "PROJ-1"), [(204, None)]),
     ("add_dependency", lambda a: a.add_dependency("PROJ-7", "PROJ-5"), [(201, None), LINK_CONFIRMED]),
+    (
+        "remove_dependency",
+        lambda a: a.remove_dependency("PROJ-7", "PROJ-5"),
+        [
+            {"fields": {"issuelinks": [_link("4", "inwardIssue", "PROJ-5")]}},
+            (204, None),
+            {"fields": {"issuelinks": []}},
+        ],
+    ),
     ("add_label", lambda a: a.add_label("PROJ-7", "shipyard"), [LABELS_READ, (204, None)]),
     ("post_comment", lambda a: a.post_comment("PROJ-7", "log"), [(201, {"id": "20001"})]),
     ("type_convert", lambda a: a.type_convert("PROJ-7", "epic"), [(204, None), TYPE_READ]),

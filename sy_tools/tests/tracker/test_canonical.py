@@ -146,7 +146,7 @@ def test_every_adapter_implements_the_whole_protocol():
     from sy_tools.tracker.jira.adapter import JiraAdapter
 
     methods = {v for v in vars(tracker.TrackerAdapter) if not v.startswith("_")}
-    # pinned exactly, not counted: a lower bound let four verbs be dropped. Seventeen of the methods serve twenty
+    # pinned exactly, not counted: a lower bound let four verbs be dropped. Eighteen of the methods serve twenty-one
     # canonical verbs — `create-child`, `post-log` and `link-pr` are `create_issue`/`post_comment` renamed.
     # `post-log` has its own *tool*; the split it added is above this seam, so no method comes with it.
     # `read_comments` and `as_read` are no verbs and have no tool: core checks its own comments with them.
@@ -161,6 +161,7 @@ def test_every_adapter_implements_the_whole_protocol():
         "assign",
         "link_parent",
         "add_dependency",
+        "remove_dependency",
         "add_link",
         "add_label",
         "post_comment",

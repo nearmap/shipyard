@@ -61,6 +61,7 @@ TOOL_NAMES = {
     "pr_comment",
     "preflight",
     "record_check",
+    "remove-dependency",
     "report-ledger",
     "retro_analyze",
     "retro_collate",
@@ -116,7 +117,21 @@ WIRING = [
         {"latest_comment_heading": "# Current plan", "with_newer": True},
     ),
     ("get-issue", {"issue": "PROJ-2", "latest_comment_heading": "  "}, "get_issue", ("PROJ-2",), {}),
-    ("update-issue", {"issue": "PROJ-3", "body": "replacement"}, "update_issue", ("PROJ-3", "replacement"), {}),
+    (
+        "update-issue",
+        {"issue": "PROJ-3", "body": "replacement"},
+        "update_issue",
+        ("PROJ-3", "replacement"),
+        {"title": None},
+    ),
+    ("update-issue", {"issue": "PROJ-3", "title": "A name"}, "update_issue", ("PROJ-3", None), {"title": "A name"}),
+    (
+        "remove-dependency",
+        {"issue": "PROJ-9", "blocked_by": "PROJ-10"},
+        "remove_dependency",
+        ("PROJ-9", "PROJ-10"),
+        {},
+    ),
     (
         "add-line",
         {"issue": "PROJ-3", "line": "Epic: <https://example.com/x>"},
@@ -1733,9 +1748,10 @@ async def test_pr_comment_scrubs_the_body_and_forwards_every_argument(monkeypatc
     ("tool", "arguments", "field"),
     [
         ("create-issue", lambda v: {"issue_type": "task", "title": f"TL;DR: {v} leaked", "body": "b"}, "title"),
+        ("update-issue", lambda v: {"issue": "PROJ-1", "title": f"TL;DR: {v} leaked", "body": "b"}, "title"),
         ("add-label", lambda v: {"issue": "PROJ-1", "label": v}, "label"),
     ],
-    ids=["create-issue-title", "add-label-label"],
+    ids=["create-issue-title", "update-issue-title", "add-label-label"],
 )
 async def test_every_caller_supplied_field_is_scrubbed_not_only_the_body(monkeypatch, tool, arguments, field):
     """A write's other caller-supplied strings are the same class of value as its body.
@@ -1752,10 +1768,21 @@ async def test_every_caller_supplied_field_is_scrubbed_not_only_the_body(monkeyp
         result = await client.call_tool(tool, arguments(FAKE_SECRET))
     assert result.is_error is False, result.content
     _verb, args, kwargs = recorder.calls[0]
-    sent = str(kwargs.get(field) or args[0 if tool == "create-issue" else 1])
+    sent = str(kwargs.get(field) or args[1])
     assert FAKE_SECRET not in sent, f"{tool} handed the credential to the tracker through {field}"
     assert f"<REDACTED:{FAKE_SECRET_VAR}>" in sent, f"{tool} did not scrub {field}: {sent}"
     assert FAKE_SECRET not in str(result), "the result disclosed the value it had just redacted"
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("fields", [{}, {"title": " "}, {"title": "", "body": "b"}], ids=["neither", "blank", "empty"])
+async def test_an_update_with_nothing_to_write_or_an_empty_title_is_refused(monkeypatch, fields):
+    recorder = _Recorder()
+    monkeypatch.setattr(server.tracker, "adapter", lambda: recorder)
+    async with mcp.Client(server.mcp) as client:
+        result = await client.call_tool("update-issue", {"issue": "PROJ-1", **fields})
+    assert result.is_error is True and "title" in _text(result), _text(result)
+    assert recorder.calls == []
 
 
 @pytest.mark.anyio

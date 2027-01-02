@@ -2490,6 +2490,67 @@ async def test_add_dependency_fails_when_the_relation_does_not_read_back(monkeyp
         await adapter.GithubAdapter().add_dependency("7", "4")
 
 
+def _blocked(*urls: str, total: int | None = None) -> tuple[int, str, str]:
+    nodes = [{"number": int(url.rsplit("/", 1)[-1]), "url": url} for url in urls]
+    count = len(nodes) if total is None else total
+    return _json({"url": ISSUE_URL, "blockedBy": {"nodes": nodes, "totalCount": count}})
+
+
+OTHER_REPO_BLOCKER = "https://github.com/other/place/issues/4"
+
+
+@pytest.mark.anyio
+async def test_remove_dependency_removes_the_one_relation_and_reads_it_back(monkeypatch, board):
+    fake = _install(
+        monkeypatch,
+        _json({"url": BLOCKER_URL}),
+        _blocked(OTHER_REPO_BLOCKER, BLOCKER_URL),
+        (0, f"{ISSUE_URL}\n", ""),
+        _blocked(OTHER_REPO_BLOCKER),
+    )
+
+    removed = await adapter.GithubAdapter().remove_dependency("7", "4")
+
+    edits = [call[1:] for call in fake.calls if "edit" in call]
+    assert edits == [["issue", "edit", ISSUE_URL, *REPO_ARGS, "--remove-blocked-by", BLOCKER_URL]]
+    assert fake.calls[1][1:] == ["issue", "view", "7", *REPO_ARGS, "--json", "url,blockedBy"], fake.calls[1]
+    assert removed == {"id": ISSUE_URL, "blocked_by": "4", "verified": True, "removed": True}
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("others", [(), (OTHER_REPO_BLOCKER,)], ids=["none", "same-number-elsewhere"])
+async def test_remove_dependency_writes_nothing_when_the_relation_is_not_there(monkeypatch, board, others):
+    fake = _install(monkeypatch, _json({"url": BLOCKER_URL}), _blocked(*others))
+
+    removed = await adapter.GithubAdapter().remove_dependency("7", "4")
+
+    assert removed == {"id": ISSUE_URL, "blocked_by": "4", "verified": True, "removed": False}
+    assert not any("edit" in call for call in fake.calls), fake.calls
+
+
+@pytest.mark.anyio
+async def test_remove_dependency_does_not_call_a_relation_absent_from_a_page_cut_short(monkeypatch, board):
+    fake = _install(monkeypatch, _json({"url": BLOCKER_URL}), _blocked(OTHER_REPO_BLOCKER, total=51))
+
+    with pytest.raises(TrackerError, match="nothing was removed"):
+        await adapter.GithubAdapter().remove_dependency("7", "4")
+
+    assert not any("edit" in call for call in fake.calls), fake.calls
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("after", "says"),
+    [(_blocked(BLOCKER_URL), "still blocks"), (_blocked(OTHER_REPO_BLOCKER, total=51), "cannot be confirmed")],
+    ids=["still-there", "cut-short"],
+)
+async def test_remove_dependency_fails_when_the_relation_is_not_seen_to_be_gone(monkeypatch, board, after, says):
+    _install(monkeypatch, _json({"url": BLOCKER_URL}), _blocked(BLOCKER_URL), (0, f"{ISSUE_URL}\n", ""), after)
+
+    with pytest.raises(TrackerError, match=says):
+        await adapter.GithubAdapter().remove_dependency("7", "4")
+
+
 @pytest.mark.anyio
 async def test_add_label_returns_every_label_the_issue_still_carries(monkeypatch, board):
     fake = _install(monkeypatch, (0, f"{ISSUE_URL}\n", ""), _json({"labels": [{"name": "shipyard"}, {"name": "bug"}]}))
@@ -2521,6 +2582,19 @@ async def test_update_issue_and_post_comment_report_what_the_write_returned(monk
     assert fake.calls[1][1:] == ["issue", "comment", "7", *REPO_ARGS, "--body", "hello"], fake.calls[1]
     assert updated == {"id": ISSUE_URL, "updated": True, "url": ISSUE_URL}, updated
     assert posted == {"id": ISSUE_URL, "comment_id": "1", "url": COMMENT_URL}, posted
+
+
+@pytest.mark.anyio
+async def test_update_issue_sends_only_the_flags_it_was_given(monkeypatch, board):
+    fake = _install(monkeypatch, *[(0, f"{ISSUE_URL}\n", "")] * 2)
+
+    updated = await adapter.GithubAdapter().update_issue("7", title="A new name")
+    await adapter.GithubAdapter().update_issue("7", "new body", "Both")
+
+    assert fake.calls[0][1:] == ["issue", "edit", "7", *REPO_ARGS, "--title", "A new name"], fake.calls[0]
+    assert updated == {"id": ISSUE_URL, "updated": True, "url": ISSUE_URL}, updated
+    # The body comes last: a long one goes to `gh` on its stdin.
+    assert fake.calls[1][1:] == ["issue", "edit", "7", *REPO_ARGS, "--title", "Both", "--body", "new body"]
 
 
 ROOM_LINE = "Room: <https://example.com/room/1> meta epic; cut no tasks here"

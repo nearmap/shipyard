@@ -10,8 +10,8 @@ so that project's board is the one smoked. This file names no tracker and import
 `validate_config` runs first so the transcript reports whichever one the server resolved.
 
 Verbs exercised: preflight, create-issue, create-child, get-issue, update-issue, add-line, find-issues,
-  set-status, assign, link-parent, add-dependency, add-link, add-label, post-comment, post-log, link-pr,
-  attach-artifact, type-convert, attachment-download, attachment-update.
+  set-status, assign, link-parent, add-dependency, remove-dependency, add-link, add-label, post-comment, post-log,
+  link-pr, attach-artifact, type-convert, attachment-download, attachment-update.
 
 Also exercised, serving no canonical verb: `plan_file` — posted a two-part plan comment and recovered
 its agent-facing half off the live tracker, which is the only place that round trip is really proven; and
@@ -118,6 +118,7 @@ VERB_TOOLS: dict[str, str] = {
     "assign": "assign",
     "link-parent": "link-parent",
     "add-dependency": "add-dependency",
+    "remove-dependency": "remove-dependency",
     "add-link": "add-link",
     "add-label": "add-label",
     "post-comment": "post-comment",
@@ -307,6 +308,14 @@ class Smoke:
 
         await self.call("get-issue", {"issue": epic})
         await self.call("update-issue", {"issue": epic, "body": f"# {run_tag}\n\nUpdated roadmap body.\n"})
+        # The title keeps the run tag, which `find-issues` looks for below.
+        await self.call("update-issue", {"issue": epic, "title": f"[{run_tag}] renamed epic"})
+        read = await self.call("get-issue", {"issue": epic}) or {}
+        self.check(
+            "update-issue",
+            "renamed" in str(read.get("title")) and "Updated roadmap body." in str(read.get("body")),
+            f"{epic} does not read back with its new title and its earlier body",
+        )
         line = {"issue": epic, "line": "Epic: <https://example.invalid/epic/1>"}
         for expected in (True, False):
             added = await self.call("add-line", line)
@@ -358,6 +367,11 @@ class Smoke:
                 bool(dependency.get("verified")),
                 f"the tracker did not confirm that {second} is blocked by {first}",
             )
+
+        for expected in (True, False):
+            gone = await self.call("remove-dependency", {"issue": second, "blocked_by": first})
+            removed = (gone or {}).get("removed")
+            self.check("remove-dependency", removed is expected, f"removed is {removed!r}, expected {expected}")
 
         await self._add_link(second, first)
 
@@ -652,7 +666,7 @@ def _self_test() -> None:
     )
     # Unique verb-serving tools, so `NON_VERB_SMOKED_TOOLS` is deliberately not folded in: a tool that
     # serves no verb is not another verb-serving one, and unioning it here would corrupt the figure.
-    assert len(REQUIRED_TOOLS) == 19, sorted(REQUIRED_TOOLS)
+    assert len(REQUIRED_TOOLS) == 20, sorted(REQUIRED_TOOLS)
     assert not (REQUIRED_TOOLS | UNEXERCISED_TOOLS) & NON_VERB_SMOKED_TOOLS, (
         "a non-verb smoked tool is also named as verb-serving or as unexercised; the three sets partition "
         f"the surface: {sorted((REQUIRED_TOOLS | UNEXERCISED_TOOLS) & NON_VERB_SMOKED_TOOLS)}"

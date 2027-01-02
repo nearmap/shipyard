@@ -52,6 +52,7 @@ When `stacked_on_pr` is set, run § Stack rebase first and use its pin.
 - Terminal: only then delegate the diagnosis to `/sy:ci`, which returns a compact result.
 - Not terminal within `ci.poll_timeout`: return `blocked` with an idempotent checkpoint and the run id.
 - Exit 3: the PR head is not the SHA you passed. Re-read it (`gh pr view <pr> --json headRefOid`) and re-pin on what is there.
+- Exit 4: the PR conflicts with its base, so no run starts. Merge the target in (§ Drift re-check).
 
 When code changes, finish or cancel the stale review, fix and push: every new commit needs CI, and a pass unless it is `covered_sha`. A fix with no commit (a PR-description edit, a thread reply) moves no head and opens no scope.
 

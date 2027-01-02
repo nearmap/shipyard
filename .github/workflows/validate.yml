@@ -12,8 +12,8 @@ jobs:
   validate:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
       - run: python scripts/validate.py
@@ -21,11 +21,11 @@ jobs:
   sy-tools:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       # One environment for the interpreter, the SDK, and the dev tooling.
       # `locked: true` fails the job if pixi.lock and pyproject.toml have drifted apart, rather
       # than quietly re-resolving and testing an environment nobody committed.
-      - uses: prefix-dev/setup-pixi@v0.11.2
+      - uses: prefix-dev/setup-pixi@v0.11.4
         with:
           cache: true
           locked: true

@@ -40,7 +40,7 @@ The description ends with a session trailer as its last paragraph, appended by t
 
 What belongs in which of those two, and how hard to cut each, is `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/context-economy.md`; `/sy:tighten` is the pass that applies it, and the description goes through it — destination a PR description — before it is written.
 
-Title: `<TICKET> - <imperative summary>` when branch carries a ticket key.
+Title: `<TICKET> - <imperative summary>` when branch carries a ticket key. On each promotion or refresh, compare the current title with the diff. When it names work the diff does not have, or leaves out the main change, rewrite it before `gh pr ready`; § 1's question for a human's open PR still applies.
 
 ## 3. Review threads
 

@@ -112,7 +112,7 @@ Status: `/sy:retro collate` pools every window per person in code, with forked c
 
 ### Phase 4: Regular retros
 
-Status: started. The hypothesis record and its check have shipped in `/sy:retro collate`. The phase stays open until two team retros in a row have run and the second has checked the first one's hypotheses.
+Status: started. The hypothesis record and its check have shipped in `/sy:retro collate`.
 
 - Goal: a cheap, repeatable retro that shows whether a change worked. Serves P4, T2.
 - `/sy:retro` retro mode runs at a cadence each team sets. Code flags outliers, bail causes, token sinks and fixed-test changes. Each proposal is a hypothesis with a metric. The next retro checks it.

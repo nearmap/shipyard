@@ -4,6 +4,7 @@ from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 import json
 from pathlib import Path
+import random
 from typing import Any
 
 import pytest
@@ -22,15 +23,17 @@ def _hypothesis(**fields: object) -> dict:
 
 
 def _pr(days: float, value: float | None, labels: tuple[str, ...] | None = None, **kw: object) -> Row:
-    """A PR created `days` from the ship point and merged in a day, on the version of its side."""
+    """A PR created `days` from the ship point, merged and last worked on in a day, on the version of its side."""
     measure = str(kw.pop("measure", "review_rounds"))
+    at = SHIP + timedelta(days=days)
     fields: dict[str, Any] = {
         "person": "ada",
-        "at": SHIP + timedelta(days=days),
+        "at": at,
         "read_at": LATE,
         "labels": (OLD if days < 0 else NEW) if labels is None else labels,
         "numbers": {"hours_to_merge": 24.0, measure: value},
         "state": "MERGED",
+        "worked_until": at + timedelta(days=1),
         **kw,
     }
     return Row(**fields)
@@ -52,10 +55,15 @@ WORKED = _both([4.0, 5, 6, 4, 5, 6, 4, 5, 6, 4], [1.0, 2, 1, 2, 1, 2, 1, 2, 1, 2
         ([1.0, 2, 3, 2, 1, 2, 3, 2], [4.0, 5, 6, 4, 5, 6, 4, 5], NOT_MOVED, "got worse"),
         (MIXED * 8, MIXED * 8, NOT_MOVED, "50% of"),
         (MIXED, MIXED, UNCLEAR, "can be chance"),
-        ([5.0], [1.0] * 20, UNCLEAR, "1 rows before"),
+        ([5.0] * 3, [1.0] * 20, UNCLEAR, "3 rows before"),
         ([5.0] * 20, [1.0] * 7, UNCLEAR, "7 after"),
         ([0.0] * 19 + [1], [0.0] * 20, UNCLEAR, "too rare"),
         ([0.0] * 20, [0.0] * 20, UNCLEAR, "too rare"),
+        ([5.0] * 10, [1.0] * 10, MOVED, "100% of"),
+        ([1.0] * 10, [4.0] * 10, NOT_MOVED, "got worse"),
+        ([0.0] * 10, [1.0] * 10, NOT_MOVED, "got worse"),
+        # Halved, yet no fall in so rare a count could reach 60%.
+        ([0.0] * 90 + [1] * 10, [0.0] * 95 + [1] * 5, UNCLEAR, "can be chance"),
     ],
 )
 def test_a_verdict_needs_enough_rows_and_a_range_clear_of_chance(before, after, verdict, says):
@@ -83,28 +91,57 @@ def test_an_unshipped_change_and_one_that_no_number_covers_get_no_verdict(fields
     assert (found["verdict"], found["why"], found["range"]) == (UNCLEAR, why, None), found
 
 
-ODD_ROWS = {
-    "no version": _pr(5, 99, ("unknown",)),
-    "mixed versions": _pr(5, 99, ("1.60.0", "1.68.0")),
-    "a checkout": _pr(5, 99, ("1.68.0+1a2b3c4d",)),
-    "no Shipyard": _pr(5, 99, labels=()),
-    "no date": _pr(5, 99, at=None),
-    "no number": _pr(5, None),
-    "too recent": _pr(5, 99, read_at=SHIP + timedelta(days=7)),
-    "not merged in time": _pr(5, 99, numbers={"hours_to_merge": 73.0, "review_rounds": 99}),
-    "outside the span": _pr(61, 99),
-    "near the ship point": _pr(-2, 99),
-    "no stable name": _pr(5, 99, person=None),
-    rh.ONE_SIDE: _pr(-20, 99, person="bo"),
-}
+OTHER_SIDE = "a version from the other side of the ship point"
+ODD_ROWS = [
+    ("no version", _pr(5, 99, ("unknown",))),
+    ("mixed versions", _pr(5, 99, ("1.60.0", "1.68.0"))),
+    (OTHER_SIDE, _pr(50, 99, OLD)),
+    (OTHER_SIDE, _pr(-45, 99, NEW)),
+    ("a checkout", _pr(5, 99, ("1.68.0+1a2b3c4d",))),
+    ("no Shipyard", _pr(5, 99, labels=())),
+    ("no date", _pr(5, 99, at=None)),
+    ("no number", _pr(5, None)),
+    ("too recent", _pr(5, 99, read_at=SHIP + timedelta(days=7))),
+    ("not merged in time", _pr(5, 99, numbers={"hours_to_merge": 73.0, "review_rounds": 99})),
+    ("outside the span", _pr(61, 99)),
+    ("near the ship point", _pr(-2, 99)),
+    ("no stable name", _pr(5, 99, person=None)),
+    (rh.ONE_SIDE, _pr(-20, 99, person="bo")),
+]
 
 
-@pytest.mark.parametrize("reason", ODD_ROWS)
-def test_a_row_that_cannot_be_compared_changes_no_verdict_and_is_counted_by_its_reason(reason):
+@pytest.mark.parametrize("times", [1, 5])
+@pytest.mark.parametrize(("reason", "row"), ODD_ROWS)
+def test_a_row_that_cannot_be_compared_changes_no_verdict_and_is_counted_by_its_reason(reason, row, times):
     clean = check(_hypothesis(), WORKED)
-    found = check(_hypothesis(), [*WORKED, *[ODD_ROWS[reason]] * 30])
+    found = check(_hypothesis(), [*WORKED, *[row] * times])
     assert clean["verdict"] == MOVED and clean["left_out"] == {}, clean
-    assert found == {**clean, "left_out": {reason: 30}}, found
+    assert found == {**clean, "left_out": {reason: times}}, found
+
+
+PEOPLE = ("ada", "bo", "cy", "di", "eli", "fay", "gus", "hal")
+
+
+@pytest.mark.parametrize("before", [1, 8])
+def test_people_with_one_after_row_each_give_no_verdict_however_many_they_are(before):
+    """Each fell from five rounds to one, which one row a person cannot tell from chance."""
+    found = check(_hypothesis(), [r for p in PEOPLE for r in _both([5.0] * before, [1.0], person=p)])
+    assert (found["verdict"], found["people"]) == (UNCLEAR, 0), found
+    assert found["left_out"] == {"under 3 rows on a side": 8 * (before + 1)}, found
+
+
+def test_a_few_uneven_people_with_no_real_change_rarely_get_a_verdict(monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(rh, "RESAMPLES", 400)
+    wrong = 0
+    for seed in range(100):
+        rng = random.Random(seed)
+        rows = []
+        for person, sides in zip(PEOPLE, [(12, 3), (3, 8), (6, 3), (4, 4)], strict=False):
+            before, after = ([float(rng.randint(1, 6)) for _ in range(n)] for n in sides)
+            rows += _both(before, after, person=person)
+        found = check(_hypothesis(), rows)
+        wrong += found["verdict"] == MOVED or "got worse" in found["why"]
+    assert wrong <= 8, "resampling the rows but not the people gives a wrong verdict about twice as often"
 
 
 def test_a_before_pr_keeps_its_side_when_it_met_the_new_version_later():
@@ -112,6 +149,14 @@ def test_a_before_pr_keeps_its_side_when_it_met_the_new_version_later():
     resumed = _pr(-10, 5, ("1.60.0", "1.68.0"))
     assert check(_hypothesis(), [*WORKED, resumed])["before"]["n"] == 11
     assert check(_hypothesis(), [*WORKED, _pr(-10, 5, ("1.68.0", "1.60.0"))])["left_out"] == {"mixed versions": 1}
+
+
+def test_a_session_resumed_on_the_new_version_is_on_neither_side():
+    """Its totals hold work under both."""
+    rows = [replace(r, state="", numbers={"tool_errors": r.numbers["review_rounds"]}) for r in WORKED]
+    resumed = replace(rows[0], labels=("1.60.0", "1.68.0"))
+    found = check(_hypothesis(measure="tool_errors"), [*rows, resumed])
+    assert (found["before"]["n"], found["left_out"]) == (10, {"mixed versions": 1}), found
 
 
 def test_a_date_hypothesis_needs_no_version_but_leaves_out_work_without_shipyard():
@@ -153,14 +198,48 @@ def test_slow_and_open_prs_on_both_sides_do_not_make_a_change(measure, shipped):
     assert found["before"]["median"] == found["after"]["median"], found
 
 
+def test_work_long_after_a_pr_opened_does_not_make_the_older_side_look_busier():
+    """Nothing changed. Half of the older PRs were picked up again ten days on, which no newer one had time for."""
+    usual = [5.0, 9, 14, 20, 26, 30]
+    before = [
+        _pr(-10 - i, usual[i // 2 % 6] + 20 * (i % 2), measure="human_turns",
+            worked_until=SHIP + timedelta(days=-10 - i + (10 if i % 2 else 1)))
+        for i in range(36)
+    ]  # fmt: skip
+    after = [_pr(i, usual[i % 6], measure="human_turns") for i in range(18)]
+    found = check(_hypothesis(measure="human_turns"), [*before, *after])
+    assert (found["verdict"], found["left_out"]) == (UNCLEAR, {"worked on after 3 days": 18}), found
+    assert found["before"]["median"] == found["after"]["median"] and "50% of" in found["why"], found
+    unseen = [replace(r, worked_until=r.at) for r in before]
+    assert check(_hypothesis(measure="human_turns"), [*unseen, *after])["verdict"] == MOVED, "the bias this removes"
+    unknown = [replace(r, worked_until=None) for r in before]
+    assert check(_hypothesis(measure="human_turns"), [*unknown, *after])["left_out"]["no date"] == 36
+    rounds = [replace(r, worked_until=LATE) for r in WORKED]
+    assert check(_hypothesis(), rounds)["left_out"] == {}, "review rounds end at the merge"
+
+
+@pytest.mark.parametrize(
+    ("shipped_on", "at", "reason"),
+    [
+        ("0001-01-01", datetime(1, 1, 2, tzinfo=UTC), rh.ONE_SIDE),
+        ("9999-12-01", datetime(9999, 12, 31, tzinfo=UTC), "too recent"),
+    ],
+)
+def test_a_date_at_the_edge_of_the_calendar_is_judged_like_any_other(shipped_on, at, reason):
+    found = check(_hypothesis(shipped_version=None, shipped_on=shipped_on), [_pr(0, 1, at=at)])
+    assert found["left_out"] == {reason: 1}, found
+
+
 def test_hours_to_merge_ranks_an_open_pr_slowest_and_leaves_out_one_closed_at_once():
     def pr(state: str, closed_after: float | None) -> Row:
         closed = None if closed_after is None else SHIP + timedelta(days=5 + closed_after)
         return _pr(5, None, numbers={}, state=state, closed_at=closed)
 
     rows = [_pr(-10 - i, 10.0 + i, measure="hours_to_merge") for i in range(8)]
-    found = check(_hypothesis(measure="hours_to_merge"), [*rows, pr("OPEN", None), pr("CLOSED", 9), pr("CLOSED", 1)])
-    assert (found["after"], found["left_out"]) == ({"n": 2, "median": 72}, {"not merged in time": 1}), found
+    found = check(
+        _hypothesis(measure="hours_to_merge"), [*rows, *[pr("OPEN", None)] * 2, pr("CLOSED", 9), pr("CLOSED", 1)]
+    )
+    assert (found["after"], found["left_out"]) == ({"n": 3, "median": 72}, {"not merged in time": 1}), found
 
 
 def test_sessions_are_judged_by_the_same_rule_without_a_pr_follow_up():

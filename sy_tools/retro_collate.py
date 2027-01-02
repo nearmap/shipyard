@@ -20,7 +20,7 @@ import zlib
 
 from compression import zstd
 
-from . import retro, retro_hypotheses
+from . import retro, retro_hypotheses, state_lock
 from .atomic import atomic_write
 from .retro_hypotheses import SIGNAL_COUNTS
 
@@ -38,6 +38,8 @@ UNREADABLE_ZIP = (
 )
 MIN_PAIRS = 8
 OUTCOMES = ("review_rounds", "hours_to_merge", "ci_failed_commits", "reworked")
+UNDERCOUNTS = {"reviews": "review_rounds", "commits": "ci_failed_commits", "commits.contexts": "ci_failed_commits"}
+"""The outcome that each connection in `outcome.truncated` leaves too low."""
 ROUTES = (
     ("ship", frozenset({"sy:ship", "sy:doit"})),
     ("mvp", frozenset({"sy:mvp"})),
@@ -100,18 +102,28 @@ def collate(src: Path, out: Path, hypotheses: Sequence[Mapping[str, Any]] = ()) 
     sessions by id, PRs by ref, the newest window's row winning on overlap; forks fold into their parent's chat. Copies
     of one person's retro, matched by their bytes or by their dates and `generated_at`, are pooled once from the kept
     copy: approved first, then the one with facets, then the latest `approved_at`. Each other copy is reported as
-    `duplicate` drift, a differing one as a differing revision. Raises only when `src` holds no retro, a zip holds two
-    retro files of one name, or a run folder names no one; every other defect is reported as `drift`. Free text is
-    redacted as it is read, and `collation.md` and any `themes.md` in `out` are scanned for `leaks`.
+    `duplicate` drift, a differing one as a differing revision. Apart from `hypotheses`, below, raises only when `src`
+    holds no retro, a zip holds two retro files of one name, or a run folder names no one; every other defect is
+    reported as `drift`. Free text is redacted as it is read, and `collation.md` and any `themes.md` in `out` are
+    scanned for `leaks`.
 
     `hypotheses` are updates to `<out>/hypotheses.json`, as `retro_hypotheses.merge` takes them; `close` in one saves
-    this run's verdict on it. The record changes only when some are given, and a refused one raises before any write.
+    this run's verdict on it. The record changes only when some are given, under a lock from its read to its write; a
+    refused update, or a record that cannot be read, then raises with the record and the collation as they were.
     Each open hypothesis is checked over the pooled windows and over those in folders of `src` named `_archive`, which
     count nowhere else. Without updates, an unreadable record is reported as `drift` and nothing is checked.
 
     Returns `{collation_md, people: [{name, windows: [{since, until, approval, schema, shipyard_version}]}],
     hypotheses, drift, leaks, themes_recipe}`, each of `hypotheses` an entry of the record with its `check`.
     """
+    if not hypotheses:
+        return _collate(src, out, hypotheses)
+    out.mkdir(parents=True, exist_ok=True)
+    with state_lock.locked(out / retro_hypotheses.RECORD):
+        return _collate(src, out, hypotheses)
+
+
+def _collate(src: Path, out: Path, hypotheses: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     schema = retro._read_json(retro.SCHEMA)
     drift: list[dict[str, Any]] = []
     redactions: Counter = Counter()
@@ -203,7 +215,9 @@ def _rows(by_name: Iterable[tuple[str, list[dict[str, Any]]]]) -> dict[str, list
         for p in _dicts(w["disc"].get("prs")):
             outcome = o if isinstance(o := p.get("outcome"), dict) else {}
             measures = m if isinstance(m := p.get("measures"), dict) else {}
-            found = {**measures, **outcome, retro_hypotheses.COST: _dig(p, "tokens", "usd_estimate")}
+            short = {k: None for c, k in UNDERCOUNTS.items() if c in _list(outcome.get("truncated"))}
+            cost = {retro_hypotheses.COST: _dig(p, "tokens", "usd_estimate")}
+            found = measures | outcome | short | cost
             row = retro_hypotheses.Row(
                 person=person,
                 at=_time(p.get("created_at")),
@@ -212,6 +226,7 @@ def _rows(by_name: Iterable[tuple[str, list[dict[str, Any]]]]) -> dict[str, list
                 numbers={k: n if _number(n := found.get(k)) else None for k in retro_hypotheses.PR_MEASURES},
                 state=str(outcome.get("state") or "").upper(),
                 closed_at=_time(p.get("closed_at")),
+                worked_until=_time(p.get("worked_until")),
             )
             if isinstance(p.get("ref"), str):
                 prs.setdefault(p["ref"], row)
@@ -255,7 +270,7 @@ def _read_at(disc: dict[str, Any]) -> datetime | None:
     try:
         day = date.fromisoformat(until)
         end = retro._window(day, day, _dig(disc, "window", "tz") or "UTC")[1]
-    except (TypeError, ValueError, KeyError, OSError):
+    except (TypeError, ValueError, KeyError, OSError, OverflowError):
         return None
     return min(made, end) if made else None
 

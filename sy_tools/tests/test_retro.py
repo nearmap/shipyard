@@ -1181,9 +1181,9 @@ def test_analyze_writes_each_prs_versions_and_measures_and_every_new_key_is_decl
         ran = {"version": "1.60.0", "sha": None, "dirty": None}
         base = {**_row(sid, 4), "skills": {"slash": {skill: 1}, "tool": {}}, "plugin_versions": [ran]}
         where = {"project_dir": "-w", "projects_root": str(tmp_path / "projects"), "cwd": None}
-        return {**base, **where, "started_at": f"2026-11-0{1 + len(rows)}T09:00:00+00:00", "gate_dispatches": gates} | (
-            {"agents": {"spawned": {"sy:hunt": 3}}} | extra
-        )
+        day = f"2026-11-0{1 + len(rows)}"
+        dates = {"started_at": f"{day}T09:00:00+00:00", "ended_at": f"{day}T10:00:00Z"}
+        return {**base, **where, **dates, "gate_dispatches": gates, "agents": {"spawned": {"sy:hunt": 3}}, **extra}
 
     rows: list[dict] = []
     both = [gate(("/s", 1), verdict="c1"), gate(("/s", 1), ("/s", 2), verdict="c2")]
@@ -1232,6 +1232,10 @@ def test_analyze_writes_each_prs_versions_and_measures_and_every_new_key_is_decl
         "o/r#5": ([], 4, 3, None, None, None, None),
         "o/r#6": (["unknown"], None, None, None, None, None, None),
     }, got
+    assert [p["worked_until"] for p in out["prs"]] == [
+        *(f"2026-11-0{day}T10:00:00Z" for day in (1, 2, 3, 4, 5)),
+        None,
+    ], "the later of two sessions, and none for a PR no session is linked to"
     signals = out["shipyard_feedback"]["signals"]["sessions"]
     assert [(s["session"], s["started_at"][:10], s["shipyard_versions"]) for s in signals] == [
         ("both", "2026-11-01", ["1.60.0"]),
@@ -1242,3 +1246,26 @@ def test_analyze_writes_each_prs_versions_and_measures_and_every_new_key_is_decl
     schema = retro._read_json(retro.SCHEMA)
     shared = {"prs": out["prs"], "shipyard_feedback": out["shipyard_feedback"]}
     assert retro_collate._undeclared(shared, schema, schema) == [], "every field the writer emits is declared"
+
+
+def test_a_pr_was_worked_on_until_the_last_session_of_its_linked_chats_ended():
+    """`fork` continued the chat of `a`, and `b` is another chat. The latest instant is not the latest text."""
+    ends = {"a": "2026-11-04T10:00:00Z", "fork": "2026-11-05T01:00:00+00:00", "b": "2026-11-09T10:00:00Z"}
+    by_sid = {s: {**_row(s, 1), "ended_at": at} for s, at in ends.items()}
+    by_sid["fork"]["forked_from"] = "a"
+    by_sid["early"] = {**_row("early", 1), "ended_at": "2026-11-05T02:00:00+05:00", "forked_from": "a"}
+    assert retro._worked_until({"sessions": ["a", "gone"]}, by_sid) == ends["fork"]
+
+
+def test_gate_rounds_ignore_a_dispatch_that_reviewed_nothing_but_not_an_unlogged_verdict():
+    def dispatch(*rounds: int, verdict: str = "") -> dict:
+        logged = [{"state": "/s", "round": n, "findings": []} for n in rounds]
+        return {"rounds": logged, "verdicts": [verdict] if verdict else [], "tokens": {}}
+
+    dispatches = {"logged": [dispatch(1, 2, verdict="c1")], "closing": [dispatch()], "lost": [dispatch(verdict="c2")]}
+    by_sid = {s: {**_row(s, 1), "gate_dispatches": d} for s, d in dispatches.items()}
+
+    def rounds(*sids: str) -> float | None:
+        return retro._pr_numbers([{"ref": "o/r#1", "sessions": list(sids)}], by_sid)["o/r#1"]["gate_rounds"]
+
+    assert [rounds("logged", "closing"), rounds("closing"), rounds("logged", "lost")] == [2, None, None]

@@ -658,16 +658,16 @@ def _gate_entry(entry: Any, result: str) -> dict[str, Any]:
     sent = entry if isinstance(entry, dict) else {}
     findings = _labels(_recorded(result, sent.get("findings")))
     # Such an answer lists the whole round, late findings too.
-    whole = {"whole": True} if (answered := _answered(result)) else {}
-    return {"round": _result_field(result, "rounds_total"), "findings": findings, **answered, **whole}
+    whole = {"whole": True} if isinstance(_result_field(result, "recorded"), list) else {}
+    return {"round": _result_field(result, "rounds_total"), "findings": findings, **_answered(result), **whole}
 
 
 def _answered(result: str) -> dict[str, Any]:
-    """The state file and commit of a round whose answer says what was recorded, to tell one run's rounds from
-    another's."""
-    if not isinstance(_result_field(result, "recorded"), list):
-        return {}
-    return {"state": _result_field(result, "path"), "commit": _result_field(result, "reviewed_sha")}
+    """The state file of a round whose answer names one, and the commit when it says what was recorded, to tell one
+    run's rounds from another's."""
+    state = {"state": path} if (path := _result_field(result, "path")) else {}
+    recorded = isinstance(_result_field(result, "recorded"), list)
+    return {**state, "commit": _result_field(result, "reviewed_sha")} if recorded else state
 
 
 def _recorded(result: str, sent: Any) -> Any:

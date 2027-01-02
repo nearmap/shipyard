@@ -274,6 +274,14 @@
               "type": "string"
             }
           },
+          "worked_until": {
+            "description": "v3: when the last session of its linked chats ended, UTC; null without one.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
           "measures": {
             "description": "v3: this PR's numbers from its linked sessions: a session linked to n PRs gives each 1/n; null where nobody recorded one.",
             "type": "object",

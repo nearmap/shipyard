@@ -658,7 +658,8 @@ def analyze(out: Path) -> dict[str, Any]:
     """Fold `facets-local.jsonl` (from `merge_facets`) into `analysis.json` and discovery.json: one section per goal.
 
     Every metric carries the sessions or PRs it rests on, so the interview can ask why a pattern exists. Each PR in
-    discovery.json gains the `shipyard_versions` its sessions ran and its `measures`, null where nobody recorded one.
+    discovery.json gains the `shipyard_versions` its sessions ran, its `measures`, null where nobody recorded one, and
+    `worked_until`, when its linked chats last did anything.
     `pricing_as_of` is the price table's date, and `pricing_stale` is true when the window ends over 90 days after
     it. A session table built by another `SESSION_TABLE_VERSION` raises ValueError: rerun `retro_gather` into a new
     `out`.
@@ -682,6 +683,7 @@ def analyze(out: Path) -> dict[str, Any]:
     numbers = _pr_numbers(disc["prs"], by_sid)
     for p in disc["prs"]:
         p["shipyard_versions"] = _pr_versions(p, by_sid)
+        p["worked_until"] = _worked_until(p, by_sid)
         p["measures"] = {k: None if (v := numbers[p["ref"]][k]) is None else round(v, 2) for k in SHARED_PR_MEASURES}
     analysis = _goal_metrics(rows, facets, disc)
     as_of = _prices()["as_of"]
@@ -1400,6 +1402,13 @@ def _pr_numbers(prs: list[dict[str, Any]], by_sid: dict[str, dict[str, Any]]) ->
     return numbers
 
 
+def _worked_until(p: dict[str, Any], by_sid: dict[str, dict[str, Any]]) -> str | None:
+    """The latest `ended_at` in the chats linked to a PR, whole chats as `human_turns` takes them; None without one."""
+    chats = {_chat(by_sid[s]) for s in p["sessions"] if s in by_sid}
+    ended = [r["ended_at"] for r in by_sid.values() if _chat(r) in chats and r.get("ended_at")]
+    return max(ended, key=sessions.parse_ts, default=None)
+
+
 def _spawned(r: dict[str, Any]) -> int:
     return sum(((r.get("agents") or {}).get("spawned") or {}).values())
 
@@ -1407,12 +1416,12 @@ def _spawned(r: dict[str, Any]) -> int:
 def _logged_rounds(r: dict[str, Any]) -> set[tuple[str, int]] | None:
     """Session row `r`'s GATE rounds as `(state file, number)`, the session standing in for a file nobody named.
 
-    Empty when the session dispatched no GATE worker, None when a round of one has no number.
+    Empty when no GATE worker it dispatched logged a round or reached a new verdict, None when a round has no number.
     """
     dispatches = r.get("gate_dispatches") or []
     entries = [e for d in dispatches for e in d["rounds"]]
     unlogged = any(new and not d["rounds"] for d, new in zip(dispatches, _new_verdicts(dispatches), strict=True))
-    if unlogged or any(not isinstance(e.get("round"), int) for e in entries) or (dispatches and not entries):
+    if unlogged or any(not isinstance(e.get("round"), int) for e in entries):
         return None
     return {(str(e.get("state") or r["session_id"]), e["round"]) for e in entries}
 

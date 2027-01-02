@@ -1,6 +1,7 @@
 """`/sy:retro collate`: every window pooled per person, drift and leaks reported, team estimates computed in code."""
 
 from datetime import UTC, datetime, timedelta
+import fcntl
 import json
 from pathlib import Path
 import struct
@@ -10,7 +11,7 @@ import zipfile
 from pydantic import ValidationError
 import pytest
 
-from sy_tools import retro, server
+from sy_tools import retro, retro_hypotheses, server
 from sy_tools.retro_collate import collate
 
 WINDOW = "2026-11-01..2026-11-28"
@@ -782,6 +783,7 @@ def _dated(day: int, rounds: int, version: str | None = None, **extra: object) -
     at = (SHIP + timedelta(days=day)).isoformat()
     versions = [version or ("1.60.0" if day < 0 else "1.68.0")]
     row = {**_pr(f"acme/widgets#{1000 + day}", 10, rounds), "created_at": at, "closed_at": at}
+    row["worked_until"] = at
     return {**row, "shipyard_versions": versions, **extra}
 
 
@@ -876,6 +878,57 @@ def test_a_record_it_cannot_read_is_reported_and_never_overwritten(tmp_path: Pat
     with pytest.raises(ValueError, match="nothing was saved"):
         collate(tmp_path, out, [CHANGE])
     assert (out / "hypotheses.json").read_text() == "{torn"
+
+
+def test_the_record_is_locked_from_its_read_to_its_write_and_only_for_an_update(tmp_path, monkeypatch):
+    _run(tmp_path, "w1", "ada", _disc())
+    out = tmp_path / "out"
+    lock = out / "hypotheses.json.lock"
+    held = []
+
+    def watched(name: str) -> None:
+        real = getattr(retro_hypotheses, name)
+
+        def call(*args: Any) -> Any:
+            try:
+                with lock.open("a") as handle:
+                    fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except (BlockingIOError, FileNotFoundError) as e:
+                held.append((name, type(e).__name__))
+            return real(*args)
+
+        monkeypatch.setattr(retro_hypotheses, name, call)
+
+    watched("load")
+    watched("save")
+    collate(tmp_path, out)
+    assert (held, lock.exists()) == ([("load", "FileNotFoundError")], False), "no update, so no lock"
+    collate(tmp_path, out, [CHANGE])
+    assert held[1:] == [("load", "BlockingIOError"), ("save", "BlockingIOError")], held
+
+
+@pytest.mark.parametrize(
+    ("truncated", "measure", "left_out"),
+    [
+        (["reviews"], "review_rounds", {"no number": 10}),
+        (["commits"], "ci_failed_commits", {"no number": 10}),
+        (["files", "commits.contexts"], "ci_failed_commits", {"no number": 10}),
+        (["commits"], "review_rounds", {}),
+        (["files"], "review_rounds", {}),
+        (["files"], "ci_failed_commits", {}),
+    ],
+)
+def test_a_count_github_did_not_give_whole_is_no_number(tmp_path: Path, truncated, measure, left_out):
+    def outcome(rounds: int, **extra: object) -> dict:
+        return {"state": "MERGED", "hours_to_merge": 1.0, "review_rounds": rounds, "ci_failed_commits": rounds, **extra}
+
+    before = [_dated(-13 + i, 0, outcome=outcome(n)) for i, n in enumerate(SLOW)]
+    after = [_dated(i, 0, outcome=outcome(n, truncated=[])) for i, n in enumerate(QUICK)]
+    cut = [_dated(20 + i, 0, outcome=outcome(0, truncated=truncated)) for i in range(10)]
+    _run(tmp_path, "w1", "ada", _disc("2026-10-01", "2026-12-31", prs=[*before, *after, *cut]))
+    (found,) = collate(tmp_path, tmp_path / "out", [{**CHANGE, "measure": measure}])["hypotheses"]
+    assert (found["verdict"], found["left_out"]) == ("moved", left_out), found
+    assert found["after"]["n"] == (10 if left_out else 20), found
 
 
 def test_closing_saves_the_teams_verdict_which_later_retros_do_not_change(tmp_path: Path):
@@ -975,6 +1028,7 @@ def test_unnamed_zips_in_an_archive_are_not_one_person(tmp_path: Path):
         ("2026-11-10", "2026-12-24T01:00:00+00:00", "UTC", 8),
         ("2026-11-10", "2026-12-24T01:00:00+00:00", "Pacific/Auckland", 7),
         ("2026-11-10", "2026-12-24T01:00:00+00:00", "Not/AZone", 0),
+        ("9999-12-31", "2026-12-24T01:00:00+00:00", "UTC", 0),
     ],
 )
 def test_follow_up_ends_when_the_retro_read_the_pr_or_its_window_ended(tmp_path, until, made, tz, counted):
@@ -1021,5 +1075,7 @@ def test_the_tool_saves_a_hypothesis_changes_only_named_fields_and_refuses_an_un
     assert _saved(out) == [{**unshipped, "shipped_version": None, "shipped_on": "2026-11-01", "closed": None}], found
     with pytest.raises(ValidationError, match="ship_date"):
         server.Hypothesis.model_validate({"id": "one-review", "ship_date": "2026-11-01"})
+    with pytest.raises(ValidationError, match="goal"):
+        server.Hypothesis.model_validate({**CHANGE, "goal": "speed"})
     with pytest.raises(server.ToolError, match="'new' is new and needs change"):
         server.retro_collate(str(tmp_path), str(out), [server.Hypothesis(id="new")])

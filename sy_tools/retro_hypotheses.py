@@ -56,12 +56,14 @@ MOVED, NOT_MOVED, UNCLEAR = "moved", "not moved", "not enough evidence"
 FOLLOW_UP = timedelta(days=3)
 SPAN = timedelta(days=60)
 MIN_ROWS = 8
+MIN_PERSON_ROWS = 3
 MIN_EVENTS = 5
 RESAMPLES = 2000
 NAMED = ("change", "goal", "measure", "direction")
 KEYS = ("id", *NAMED, "shipped_version", "shipped_on", "closed")
 CLOSED_KEYS = ("on", "verdict", "why", "before", "after")
 ONE_SIDE = "rows on one side only"
+FEW_ROWS = f"under {MIN_PERSON_ROWS} rows on a side"
 
 
 class Direction(StrEnum):
@@ -76,7 +78,8 @@ class Row:
     """One PR, or one Shipyard session, as the newest retro that holds it read it.
 
     `person` is None for an anonymous retro, which no later one can be matched to. `labels` are the Shipyard versions it
-    ran, oldest first: empty for no Shipyard, None when nobody recorded them.
+    ran, oldest first: empty for no Shipyard, None when nobody recorded them. `worked_until` is when a PR's linked chats
+    last did anything.
     """
 
     person: str | None
@@ -86,6 +89,7 @@ class Row:
     numbers: Mapping[str, float | None]
     state: str = ""
     closed_at: datetime | None = None
+    worked_until: datetime | None = None
 
 
 def load(out: Path) -> list[dict[str, Any]]:
@@ -136,8 +140,9 @@ def check(hypothesis: dict[str, Any], rows: list[Row], others: Iterable[dict[str
     """One hypothesis's verdict over `rows`, the PRs or the sessions its measure is of, and what the verdict rests on.
 
     Returns `{id, verdict, why, before, after, change_percent, people, range, left_out, shared_with}`. `before` and
-    `after` are `{n, median}` over the `people` who have rows on both sides. The effect is the share of (before, after)
-    pairs within one person where after is better, ties half; `range` is its 5th and 95th percentile over resamples.
+    `after` are `{n, median}` over the `people` who have `MIN_PERSON_ROWS` rows on both sides. The effect is the share
+    of (before, after) pairs within one person where after is better, ties half; `range` is its 5th and 95th percentile
+    over resamples. `not moved` needs a range below a cut that falls with the largest effect these before-rows allow.
     For a cost, `change_percent` stands in for both medians, so that no amount is shown. `left_out` counts every other
     row by reason. `shared_with` names each of `others` with the same measure that shipped within `SPAN` of this one.
     """
@@ -152,13 +157,18 @@ def check(hypothesis: dict[str, Any], rows: list[Row], others: Iterable[dict[str
             left_out[str(placed)] += 1
         else:
             sides.setdefault(r.person, ([], []))[placed[0]].append(placed[1])
-    kept = {person: (sorted(b), sorted(a)) for person, (b, a) in sorted(sides.items()) if b and a}
-    if alone := sum(len(b) + len(a) for person, (b, a) in sides.items() if person not in kept):
-        left_out[ONE_SIDE] += alone
+    kept: dict[str, tuple[list[float], list[float]]] = {}
+    for person, (b, a) in sorted(sides.items()):
+        if min(len(b), len(a)) >= MIN_PERSON_ROWS:
+            kept[person] = (sorted(b), sorted(a))
+        else:
+            left_out[FEW_ROWS if b and a else ONE_SIDE] += len(b) + len(a)
     before = [v for b, _ in kept.values() for v in b]
     after = [v for _, a in kept.values() for v in a]
-    best = (max if sign > 0 else min)(before, default=0.0)
-    events = sum(v != best for v in before) / (len(before) or 1) * len(after)
+    # How many rows each side would hold that are not 0, at the other side's rate.
+    events = max(
+        sum(v != 0 for v in one) / (len(one) or 1) * len(other) for one, other in ((before, after), (after, before))
+    )
     spread = None
     if not shipped:
         verdict, why = UNCLEAR, "it has not shipped"
@@ -172,10 +182,12 @@ def check(hypothesis: dict[str, Any], rows: list[Row], others: Iterable[dict[str
         # Negated for `down`, and sorted again, so that larger is always better.
         groups = [(sorted(v * sign for v in b), [v * sign for v in a]) for b, a in kept.values()]
         low, high = spread = _range(groups)
+        # A rare count is mostly 0 already, so even ending it gives an effect near one half.
+        reach = 1.0 if sign > 0 else _effect([(b, [0.0] * len(a)) for b, a in groups])
         why = f"after is better in {_effect(groups):.0%} of each person's before and after pairs"
         if low > 0.5:
             verdict = MOVED
-        elif high < 0.6:
+        elif high < 0.5 + 0.2 * (reach - 0.5):
             verdict = NOT_MOVED
             why += ", so it got worse" if high < 0.5 else ""
         else:
@@ -233,21 +245,35 @@ def _release(label: str) -> tuple[int, ...] | None:
     return tuple(int(x) for x in label.split(".")) if re.fullmatch(VERSION, label) else None
 
 
-def _at_or_above(labels: Iterable[str], version: str) -> bool:
-    """Whether every one of `labels`, and there is one, is a plain release at or above `version`."""
-    shipped, found = _release(version), [_release(x) for x in labels]
-    return shipped is not None and bool(found) and all(x is not None and x >= shipped for x in found)
+def _has_change(labels: Iterable[str], version: str) -> bool | None:
+    """True when every label is a plain release at or above `version`, False when every one is below it, else None."""
+    shipped, found = _release(version), {_release(x) for x in labels}
+    if shipped is None or None in found:
+        return None
+    sides = {x >= shipped for x in found if x is not None}
+    return sides.pop() if len(sides) == 1 else None
 
 
 def _ship_points(hypothesis: dict[str, Any], rows: list[Row]) -> dict[str, datetime]:
-    """Per named person, when the change reached them: its date, or their own first row wholly on its version."""
+    """Per named person, when the change reached them: its date, or one of their own rows wholly on its version.
+
+    That row is the one that leaves the fewest rows on the wrong side of it, the earliest on a tie, so that one late or
+    misdated row does not move it.
+    """
     if day := hypothesis["shipped_on"]:
         at = datetime.combine(date.fromisoformat(day), time.min, UTC)
         return {r.person: at for r in rows if r.person}
-    points: dict[str, datetime] = {}
+    dates: dict[str, tuple[list[datetime], list[datetime]]] = {}
     for r in rows if hypothesis["shipped_version"] else ():
-        if r.person and r.at and _at_or_above(r.labels or (), hypothesis["shipped_version"]):
-            points[r.person] = min(r.at, points.get(r.person, r.at))
+        has = _has_change(r.labels or (), hypothesis["shipped_version"])
+        if r.person and r.at and has is not None:
+            dates.setdefault(r.person, ([], []))[has].append(r.at)
+    points: dict[str, datetime] = {}
+    for person, (older, newer) in dates.items():
+        older.sort()
+        newer.sort()
+        if newer:
+            points[person] = min(newer, key=lambda at: len(older) - bisect_left(older, at) + bisect_left(newer, at))
     return points
 
 
@@ -263,17 +289,19 @@ def _place(row: Row, hypothesis: dict[str, Any], ship: datetime | None) -> tuple
     is_after = ship is not None and row.at >= ship
     if version := hypothesis["shipped_version"]:
         labels = row.labels or ("unknown",)
-        # Only a before-row's first label counts: a slow PR can meet the new version later, and leaving it out would
-        # take slow PRs from that side alone.
-        older = _release(labels[0]) is not None and not _at_or_above(labels[:1], version)
-        if not (_at_or_above(labels, version) if is_after else older):
+        # Only a before-PR's first label counts: a slow PR can meet the new version later, and leaving it out would
+        # take slow PRs from that side alone. A session's numbers would mix both versions, so all its labels count.
+        if _has_change(labels[:1] if is_pr and not is_after else labels, version) is not is_after:
             unclear = [x for x in labels if _release(x) is None]
-            return "no version" if "unknown" in unclear else "a checkout" if unclear else "mixed versions"
+            if unclear:
+                return "no version" if "unknown" in unclear else "a checkout"
+            mixed = _has_change(labels, version) is None
+            return "mixed versions" if mixed else "a version from the other side of the ship point"
     if ship is None:
         return ONE_SIDE
     if abs(row.at - ship) > SPAN:
         return "outside the span"
-    if is_pr and ship - FOLLOW_UP < row.at < ship:
+    if is_pr and timedelta(0) < ship - row.at < FOLLOW_UP:
         return "near the ship point"
     value = _pr_value(row, hypothesis["measure"]) if is_pr else row.numbers.get(hypothesis["measure"])
     if isinstance(value, str):
@@ -285,13 +313,21 @@ def _pr_value(row: Row, measure: str) -> float | str | None:
     """A PR's number `FOLLOW_UP` after it was created, or the reason it has none."""
     assert row.at and row.read_at
     limit, hours = FOLLOW_UP / timedelta(hours=1), row.numbers.get(HOURS)
-    if row.at + FOLLOW_UP > row.read_at:
+    if row.read_at - row.at < FOLLOW_UP:
         return "too recent"
     if not row.state or (row.state == "MERGED" and hours is None):
         return "no number"
     in_time = row.state == "MERGED" and hours is not None and hours <= limit
     if measure != HOURS:
-        return row.numbers.get(measure) if in_time else "not merged in time"
+        if not in_time:
+            return "not merged in time"
+        # These add up whole chats, so an older PR would have had longer to gather later work.
+        if measure in (COST, *SHARED_PR_MEASURES):
+            if row.worked_until is None:
+                return "no date"
+            if row.worked_until - row.at > FOLLOW_UP:
+                return "worked on after 3 days"
+        return row.numbers.get(measure)
     if row.state == "CLOSED":
         if row.closed_at is None:
             return "no date"
@@ -307,10 +343,18 @@ def _effect(groups: list[tuple[list[float], list[float]]]) -> float:
 
 
 def _range(groups: list[tuple[list[float], list[float]]]) -> tuple[float, float]:
-    """The 5th and 95th percentile of `_effect` over resamples within each person and side, the same on every run."""
+    """The 5th and 95th percentile of `_effect` over resamples of the people, then of each one's rows on each side.
+
+    The same on every run.
+    """
     rng = random.Random(0)
     found = sorted(
-        _effect([(sorted(rng.choices(b, k=len(b))), rng.choices(a, k=len(a))) for b, a in groups])
+        _effect(
+            [
+                (sorted(rng.choices(b, k=len(b))), rng.choices(a, k=len(a)))
+                for b, a in rng.choices(groups, k=len(groups))
+            ]
+        )
         for _ in range(RESAMPLES)
     )
     cut = RESAMPLES // 20

@@ -180,6 +180,20 @@ def test_retro_reads_the_words_that_were_sent_as_the_round_log_does(tmp_path):
     assert out["accepted_by_kind"] == {"spec_gap": 1, "taste": 1, "build_defect": 1}
 
 
+def test_the_rounds_of_two_tasks_in_one_session_stay_apart_when_an_older_answer_names_only_the_file(tmp_path):
+    """Release 1.64.0 answered with the state file and not with what it recorded."""
+    workers = [
+        _worked(
+            tmp_path / task,
+            *(({"entry": {"verdict": "CHANGES"}}, {"rounds_total": n, "path": f"/{task}.yaml"}) for n in (1, 2)),
+        )
+        for task in ("a", "b")
+    ]
+    row = {**workers[0], "gate_dispatches": [d for w in workers for d in w["gate_dispatches"]]}
+    prs = [{"ref": f"o/r#{n}", "sessions": ["s"]} for n in (1, 2)]
+    assert [n["gate_rounds"] for n in retro._pr_numbers(prs, {"s": row}).values()] == [2.0, 2.0]
+
+
 def test_retro_counts_a_late_call_sent_twice_once(tmp_path):
     entry = {"entry": {"reviewed_sha": "abc", "verdict": "CHANGES", "findings": []}}
     late = {"findings": [{**THREAD, "finding": "T1"}]}

@@ -233,12 +233,16 @@ async def test_a_review_whose_data_does_not_count_needs_one_answer_of_a_person(h
         "Edit: see F3.\n\n# Spec review — PROJ-1-v1-r1",
         "Ben's notes",
         "",
+        "# Working context v1",
+        "# Ship retrospective",
+        "# Bail to spec — PROJ-1-v1-GATE-r1",
     ],
 )
-async def test_a_review_with_a_changed_heading_stays_open_for_every_reader(held, heading):
+@pytest.mark.parametrize("damaged", [False, True], ids=["whole data", "damaged data"])
+async def test_a_review_with_a_changed_heading_stays_open_for_every_reader(held, heading, damaged):
     issue, comment = await reviewed(held)
-    body = (await bodies(held, issue))[1]
-    held.edit_comment(issue, comment, body.replace("# Spec review — PROJ-1-v1-r1", heading, 1))
+    body = (await bodies(held, issue))[1].replace("# Spec review — PROJ-1-v1-r1", heading, 1)
+    held.edit_comment(issue, comment, body.replace('"findings": [', '"findings": ', 1) if damaged else body)
 
     line = (await server.get_issue(issue))["records"][1]
     assert line.endswith("its data does not count: show the person its text, and answer it with finding null")
@@ -253,6 +257,19 @@ async def test_a_review_with_a_changed_heading_stays_open_for_every_reader(held,
 
     assert (await save(issue, spec(1, answers=[answer(comment, None)])))["state"] == "checked"
     assert "warnings" not in await server.plan_file(issue)
+
+
+@both_flavours
+async def test_a_review_under_the_heading_of_a_retrospective_does_not_hide_the_real_one(held):
+    issue = await new_ticket(held)
+    plan = await save(issue, spec())
+    await save(issue, {"kind": "run", "fields": AFTER["run"][1], "sources": []})
+    await save(issue, review(plan["comment_id"]), "One gap.", "", by=held.as_user("Ben"))
+    (comment,) = await ids(held, issue, "Ben")
+    body = (await bodies(held, issue))[2]
+    held.edit_comment(issue, comment, body.replace("# Spec review — PROJ-1-v1-r1", "# Ship retrospective", 1))
+    lines = (await server.get_issue(issue))["records"]
+    assert [line.partition(",")[0] for line in lines] == ["spec v1: checked", "run: checked", "review: broken"]
 
 
 @both_flavours

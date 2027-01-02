@@ -1283,7 +1283,7 @@ async def test_what_could_not_be_measured_there_is_said(people, monkeypatch):
 
 
 @both_flavours
-@pytest.mark.parametrize("then", ["a plan", "a review"])
+@pytest.mark.parametrize("then", ["a plan", "a review", "a review under another heading"])
 async def test_a_draft_older_than_the_plan_or_review_that_followed_is_called_outdated(people, then):
     held = people.now("Ana")
     issue = await with_plan(held)
@@ -1297,6 +1297,9 @@ async def test_a_draft_older_than_the_plan_or_review_that_followed_is_called_out
         await server.post_comment(issue, "Why.", "## Changes\n\n1. Edit `app.py`.", given)
     else:
         await server.post_comment(issue, "One gap.", "", review("1"))
+    if then == "a review under another heading":
+        last = (await held.read_comments(issue))["comments"][-1]
+        held.edit_comment(issue, last["id"], "Notes\n" + last["body"].partition("\n")[2])
     assert (await server.context_file(issue))["contexts"][0]["draft"]["outdated"] is True
 
 

@@ -17,7 +17,7 @@ Start with two to five questions, each asking one thing. One that depends on ano
    - The server refuses because they cannot edit the page: its owner can make them Editor, per `page.md` § Share it. Until then offer lines that somebody who can write adds as `notes` in their name, once the driver has invited them, never as a yes or a no.
 3. Anybody else: the goal first, then what `room since` prints. For both, per `tracker.md`, what is planned, being built, in review and done for each epic the tracker has. Somebody the driver decided for is asked nothing about those answers, but can still type a yes or a no: say so.
 4. A new person: follow § A plan someone already has. An aim that has no word from them: do § Agree the goal before any question.
-5. Go on with step 3 of `SKILL.md` § Every turn. Add the person to `affects` where they say a question affects them. Their ideas go in as proposed answers, beside the ones there. An offer to own work is a note on the epic, or on the aim until there is one.
+5. Go on with step 3 of `references/room-rules.md` § Every turn. Add the person to `affects` where they say a question affects them. Their ideas go in as proposed answers, beside the ones there. An offer to own work is a note on the epic, or on the aim until there is one.
 
 ## Agree the goal
 

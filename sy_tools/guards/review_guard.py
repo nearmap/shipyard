@@ -219,13 +219,14 @@ _REDIRECT = re.compile(r"(?:^|\s)(?:\d*>>?[&|]?|&>>?)(?:\s*[`)]*[^\s;&|)`]+)?")
 _UNRESOLVED = "the repository scratch root could not be resolved, so no write is allowed; put the output in your report"
 _ADVISED = re.compile(r"\bsleep |\bgh (?:pr|api) ")
 """The commands `advisories.bash_warning` may have something to say about."""
-_STREAM_EDITOR = re.compile(
-    r"""\b(?=(sed(?=\s)|perl(?=\s+-))((?:'[^']*'|"(?:\\.|[^"\\])*"|\\.|[<>]&|&>|[^;&|\n'"\\])*))""", re.S
-)
-"""A `sed` or `perl` call and its words: a separator inside quotes, as in `'s/(a|b)/c/'`, does not end them.
-
-A lookahead, so that a call an earlier one's unpaired quote runs into is still read from its own start.
-"""
+_STREAM_EDITOR = re.compile(r"\b(?:sed(?=\s)|perl(?=\s+-))")
+_QUOTED = r"""'[^']*'|"(?:\\.|[^"\\])*"|\\."""
+"""A quoted string or an escaped character, stepped over whole."""
+_QUOTED_PART = re.compile(_QUOTED, re.S)
+_EDITOR_WORDS = re.compile(rf"""(?:{_QUOTED}|[<>]&|&>|[^;&|\n'"\\])*""", re.S)
+"""The words of a call, from its end: a separator inside quotes, as in `'s/(a|b)/c/'`, does not end them."""
+_SUBSTITUTION = re.compile(rf"({_QUOTED})|`(?:\\.|[^`\\])*`|\$\([^()]*\)", re.S)
+"""A command substitution outside quotes with none inside it, or the quoted part (group 1) to step over."""
 _IN_PLACE = {
     "sed": re.compile(r"-[bEnrsuz]*i.*|--in-place(?:=.*)?", re.S),
     "perl": re.compile(r"-[0-7aCDFglnpsSOEtTuUwWX]*i.*", re.S),
@@ -424,10 +425,34 @@ def _classify_bash(command: str, mode: str, cwd: str, root: Path | None) -> str 
 
 
 def _edits_in_place(command: str) -> bool:
-    """Whether a `sed` or `perl` call carries its in-place flag among its own words, up to the end of its segment."""
-    return any(
-        _IN_PLACE[tool].fullmatch(word) for tool, words in _STREAM_EDITOR.findall(command) for word in _tokens(words)
-    )
+    """Whether a `sed` or `perl` call carries its in-place flag among its own words, up to the end of its segment.
+
+    A separator inside a command substitution does not end the segment, so the command is read again with each
+    one as a plain word, from the innermost out.
+    """
+    while not _names_in_place(command):
+        outer = _SUBSTITUTION.sub(lambda part: part[1] or "_", command)
+        if outer == command:
+            return False
+        command = outer
+    return True
+
+
+def _names_in_place(command: str) -> bool:
+    """Whether a `sed` or `perl` call in `command`, read as it stands, has its in-place flag."""
+    read: set[tuple[str, int]] = set()
+    for call in _STREAM_EDITOR.finditer(command):
+        tool = call[0]
+        # An earlier call's words end with these. One inside its quotes is still read, from its own start.
+        if (tool, call.start()) in read:
+            continue
+        words = _EDITOR_WORDS.match(command, call.end())
+        assert words is not None  # the pattern matches the empty string
+        if any(_IN_PLACE[tool].fullmatch(word) for word in _tokens(words[0])):
+            return True
+        bare = _QUOTED_PART.sub(lambda part: "\0" * len(part[0]), words[0])
+        read |= {(later[0], call.end() + later.start()) for later in _STREAM_EDITOR.finditer(bare)}
+    return False
 
 
 def _segment_reason(segment: str, mode: str, root: Path | None) -> str | None:

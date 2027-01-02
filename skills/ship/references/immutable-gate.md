@@ -73,7 +73,7 @@ Each addition to Shipyard's own agent-facing prose justifies itself: the reviewe
 
 One dispatch is exactly one round: one pass over the current head, in this order, because a resume reads what each step wrote:
 
-1. **Open** with `ship_gate_round {"task": "$TASK_KEY"}`, which only reads, and take the first that fits: `round_open`, so finish that round from step 4, with no new pass; `covered_sha` is the head, so go to § Promote once CI is green on it; else a pass.
+1. **Open** with `ship_gate_round {"task": "$TASK_KEY"}`, which only reads, and take the first that fits: `round_open`, so settle its escalations (§ Escalations), then finish that round from step 4, with no new pass; `covered_sha` is the head, and no merged blocker, interacting target move or requested code change waits, so go to § Promote once CI is green on it; else a pass.
 2. Pin the scope, request the automated reviewer when due (§ Review threads), and get the verdict and dispositions.
 3. **Record** with `entry` (§ Round record).
 4. Apply the accepted fixes and push.
@@ -109,7 +109,7 @@ On `SPLIT_REQUIRED`, re-dispatch in the delegate's own partitions. For `VERDICT_
 - Every `repo-review` finding the round declined, whoever dispositioned it, returns at the end of the round tagged `reason: reviewer_findings`, because waiving a team's own review rules is the ticket owner's call. A rejection the owner accepts counts as dispositioned.
 - A genuinely ambiguous finding returns untagged.
 
-A round returning `plan_contract` or `breaking_recurrence` applies none of its accepted fixes and names its dispositions file as `PENDING_FIXES`, so either ruling can carry them. A round that returns `needs-decision` stays open. The continuation first logs each ruling as a late finding with the same `finding` id and `root_cause_key`, and `owner_ruling: true`: `accepted` with its impact when the owner orders a fix, a declined `repo-review` finding included, or `rejected`. Then it applies the fixes and finishes the round. A closed blocker returns `bail-to-spec` (§ Stack rebase).
+A round returning `plan_contract` or `breaking_recurrence` applies none of its accepted fixes and names its dispositions file as `PENDING_FIXES`, so either ruling can carry them. A round that returns `needs-decision` stays open. The continuation first logs, in one call, the ruling on each finding it settles as a late one with the same `finding` id and `root_cause_key`, and `owner_ruling: true`: `accepted` with its impact when the owner orders a fix, a declined `repo-review` finding included, or `rejected`. Then it applies the fixes and finishes the round. A closed blocker returns `bail-to-spec` (§ Stack rebase).
 
 ### Round record
 
@@ -155,7 +155,7 @@ Every accepted finding is fixed in this round's commit, each within its fix spec
 
 The first pass over a scope is a full review. Each later pass is a focused delta over `<previous REVIEWED_SHA>..<head>`, seeded with the previous round's accepted findings and fix specs, so `sy:gate` checks each fix and reviews only the fix commits. A delta is valid only from the prior reviewed head to the new head.
 
-Review in full instead after a rebase or base change (a disjoint one aside, § Drift re-check), when the fixes touch a file an activated risk lens covers, or after a non-empty `breaking_recurrences`. `repo-review` runs only on a full review.
+Review in full instead when `full_review` is true, an interacting target move reopened the scope, or the fixes touch a file an activated risk lens covers, and after a rebase or base change (a disjoint one aside, § Drift re-check). `repo-review` runs only on a full review.
 
 A plain focused delta runs `sy:gate` at `REVIEW_DELTA_EFFORT` when non-null, recorded as `review_effort`. A *trivial* delta is docs-only, comment-only, or `__all__`-only. Cost comes out of the loop, never the reviewer: only that key lowers its effort, and only the closing round's fixes go unreviewed.
 

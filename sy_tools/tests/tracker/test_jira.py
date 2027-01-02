@@ -2490,15 +2490,18 @@ def test_a_block_the_tracker_allows_no_place_for_keeps_its_text(first, rest, blo
 
 
 TASK_BLOCKS = {
-    "bullets": "- KEPT1\n- KEPT2",
-    "numbers": "1. KEPT1\n2. KEPT2",
-    "nested-bullet": "- KEPT1\n  - KEPT2",
-    "quote": "\n> KEPT",
-    "heading": "\n### KEPT",
-    "code": "\n```\nKEPT1\nKEPT2\n```",
-    "table": "\n| KEPT1 | KEPT2 |\n|---|---|\n| KEPT3 | KEPT4 |",
-    "mixed-list": "- KEPT1\n- [ ] KEPT2",
-    "task-with-a-bullet": "- [ ] KEPT1\n  - KEPT2",
+    "paragraphs": "\nKEPT1 **b** a_b\n\nKEPT2 `c_d` **b**",
+    "bullets": "- KEPT1 a_b\n- KEPT2 **b**",
+    "numbers": "1. KEPT1 a_b\n2. KEPT2 **b**",
+    "nested-bullet": "- KEPT1 a_b\n  - KEPT2 **b**",
+    "quote": "\n> KEPT a_b **b**",
+    "heading": "\n### KEPT a_b **b**",
+    "code": "\n```\nKEPT1 a_b\nKEPT2 **b**\n```",
+    "table": "\n| KEPT1 | a_b |\n|---|---|\n| KEPT2 | **b** |",
+    "mixed-list": "- KEPT1 a_b\n- [ ] KEPT2 **b**",
+    "task-with-a-bullet": "- [ ] KEPT1 a_b\n  - KEPT2 **b**",
+    "image": "\n![KEPT](https://x.y/a.png)",
+    "image-in-quote": "\n> ![KEPT](https://x.y/a.png)",
 }
 
 
@@ -2514,6 +2517,31 @@ def test_a_checklist_item_keeps_the_text_of_every_block_in_it(rest):
     found = re.findall(r"before|KEPT\d?|after", read_back)
     assert found == ["before", *re.findall(r"KEPT\d?", TASK_BLOCKS[rest]), "after"], read_back
     assert "- [x] before" in read_back and "- [ ] after" in read_back
+    again = read_back
+    for save in ("second", "third", "fourth"):
+        again = adf.adf_to_markdown(adf.markdown_to_adf(again))
+        assert again == read_back, f"a {save} save must change nothing"
+
+
+def test_a_checklist_items_second_paragraph_keeps_its_formatting_on_every_save():
+    body = "- [ ] one\n\n  see **bold** and a_b\n"
+    for _ in range(4):
+        doc = adf.markdown_to_adf(body)
+        [item] = doc["content"][0]["content"]
+        assert item["content"][1]["content"] == [
+            {"type": "text", "text": "see "},
+            {"type": "text", "text": "bold", "marks": [{"type": "strong"}]},
+            {"type": "text", "text": " and a_b"},
+        ]
+        body = adf.adf_to_markdown(doc)
+
+
+@pytest.mark.parametrize(("alt", "text"), [("the alt", "the alt"), ("", "https://x.y/a.png")], ids=["alt", "no-alt"])
+def test_an_image_alone_in_a_checklist_item_becomes_a_link(alt, text):
+    doc = adf.markdown_to_adf(f"- [ ] one\n\n  ![{alt}](https://x.y/a.png)\n")
+    [item] = doc["content"][0]["content"]
+    link = {"type": "link", "attrs": {"href": "https://x.y/a.png"}}
+    assert item["content"][1]["content"] == [{"type": "text", "text": text, "marks": [link]}]
 
 
 def test_a_plain_and_a_nested_checklist_keep_their_shape():

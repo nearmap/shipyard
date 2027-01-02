@@ -2405,13 +2405,13 @@ def ship_gate_round(
     Recording appends the round to `gate_round_log`; the same `entry` again changes nothing, nor does the same late
     call of files, or of rows that each have a `finding`. `recorded` lists the findings that an `entry`'s round holds,
     or that a late call added. Every call returns the budget against `ship.escalation.max_gate_rounds`
-    (substantive rounds only), each root cause's count of rounds that accepted it, the serious recurrences in the
-    last round that the owner has not ruled on (`breaking_recurrences`), and `elapsed_seconds` since the run's
-    `ship_session_started_at`: pace a wait against a deadline by it. `next_review` is the pass the last round asks for:
-    an ordinary `round`, a `terminal` one, or `none`. `covered_sha` is the one head that needs no further review, null
-    until the closing round is finished, and `unreviewed_fixes` the range of its commits that no gate reviewed, or
-    null. `round_open` says that the last round is recorded and not finished. A transition the contract forbids is
-    logged in `transition_log` and still applied.
+    (substantive rounds only), each root cause's count of rounds that accepted it, the keys of the serious
+    recurrences in the last round that the owner has not ruled on (`breaking_recurrences`), and `elapsed_seconds` since
+    the run's `ship_session_started_at`: pace a wait against a deadline by it. `next_review` is the pass the last round
+    asks for: an ordinary `round`, a `terminal` one, or `none`. `full_review` says that the next pass is no focused
+    delta. `covered_sha` is the one head that needs no further review, null until the closing round is finished, and
+    `unreviewed_fixes` the range of its commits that no gate reviewed, or null. `round_open` says that the last round
+    is recorded and not finished. A transition the contract forbids is logged in `transition_log` and still applied.
     """
     if sum(x is not None for x in (entry, findings, human_thread_fix)) > 1:
         raise ToolError(

@@ -473,7 +473,9 @@ def derive(state: dict[str, Any], cap: int) -> dict[str, Any]:
     `next_review` is the pass the last round asks for: `round`, `terminal` or `none`. `covered_sha` is the one head
     that needs no further review, and null until the round that closes the loop is finished. `unreviewed_fixes` is the
     range of the commits in it that no pass reviewed, or null. `round_open` says that the last round has its findings
-    and waits for its finish. `breaking_recurrences` leaves out a key that the owner has ruled on in that round.
+    and waits for its finish. `breaking_recurrences` leaves out a finding that the owner has ruled on in that round.
+    `full_review` says that the next pass is no focused delta: no pass of this plan has its findings recorded, or the
+    last one that has them held a serious recurrence, whatever the owner ruled on it.
     """
     raw = _log(state)
     log = [e for e in raw if isinstance(e, dict)]
@@ -481,9 +483,13 @@ def derive(state: dict[str, Any], cap: int) -> dict[str, Any]:
     used = sum(1 for n, e in enumerate(raw, 1) if isinstance(e, dict) and _round_no(e, n) > base and _substantive(e))
     last = log[-1] if log else {}
     earlier = _accept_rounds(log[:-1])
+    ruled = {f.get("root_cause_key") for f in _findings(last) if _is_owners(f)}
     breaking_recurrences = sorted(
-        {f["root_cause_key"] for f in _findings(last) if _impact(f) == "serious" and earlier[f["root_cause_key"]] >= 2}
-        - {f["root_cause_key"] for f in _findings(last) if _is_owners(f)}
+        {
+            f["root_cause_key"]
+            for f in _recurring(_standing(last), earlier)
+            if not _is_owners(f) and (f.get("finding") or f["root_cause_key"] not in ruled)
+        }
     )
     next_review = _next_review(log, state.get("plan_version"))
     finished = "human_thread_fix" in last
@@ -496,6 +502,7 @@ def derive(state: dict[str, Any], cap: int) -> dict[str, Any]:
         "prior_accepts": dict(_accept_rounds(log).most_common()),
         "breaking_recurrences": breaking_recurrences,
         "next_review": next_review,
+        "full_review": _full_review(log, state.get("plan_version")),
         "covered_sha": covered,
         "unreviewed_fixes": f"{reviewed}..{covered}" if covered and covered != reviewed else None,
         "round_open": bool(last) and _has_entry(last) and not finished,
@@ -520,7 +527,7 @@ def _next_review(log: list[Any], plan: Any) -> str:
     if not _has_entry(last):
         return "terminal" if last.get("terminal_pass") else "round"
     accepted = _accepted(last)
-    deferred = [f for f in _findings(last, keyed=False) if f.get("disposition") == "deferred"]
+    deferred = [f for f in _standing(last) if f.get("disposition") == "deferred"]
     if any(_impact(f) == "serious" for f in accepted) or any(_breaking(f) for f in deferred):
         return "round"
     if "human_thread_fix" in last and (_unruled(last) or (accepted and not last.get("fixed_sha"))):
@@ -528,6 +535,19 @@ def _next_review(log: list[Any], plan: Any) -> str:
     if not last.get("terminal_pass") and any(_impact(f) == "wrong-instruction" for f in accepted):
         return "terminal"
     return "round" if "automated-reviewer" in causes else "none"
+
+
+def _full_review(log: list[dict[str, Any]], plan: Any) -> bool:
+    """Whether the next pass reviews the whole change, as `derive` says."""
+    done = [e for e in log if _has_entry(e)]
+    if not done or not _of_plan(done[-1], plan):
+        return True
+    return bool(_recurring(_findings(done[-1]), _accept_rounds(done[:-1])))
+
+
+def _recurring(findings: list[dict[str, Any]], earlier: Counter[str]) -> list[dict[str, Any]]:
+    """Each serious one of `findings` whose key two rounds of `earlier` accepted."""
+    return [f for f in findings if _impact(f) == "serious" and earlier[f.get("root_cause_key") or ""] >= 2]
 
 
 def _has_entry(entry: dict[str, Any]) -> bool:
@@ -591,8 +611,7 @@ def _substantive(entry: dict[str, Any]) -> bool:
         return True
     if entry.get("fixed_sha", "") is None and _accepted(entry):
         return True
-    findings = _findings(entry, keyed=False)
-    return any(_accepting(f) and _breaking(f) and f["disposition"] != "deferred" for f in findings)
+    return any(_accepting(f) and _breaking(f) and f["disposition"] != "deferred" for f in _standing(entry))
 
 
 def _impact(finding: dict[str, Any]) -> str:
@@ -617,7 +636,7 @@ def _accept_rounds(log: list[Any]) -> Counter[str]:
     counts: Counter[str] = Counter()
     for e in log:
         if isinstance(e, dict):
-            counts.update({f["root_cause_key"] for f in _findings(e) if _accepting(f)})
+            counts.update({f["root_cause_key"] for f in _standing(e) if f.get("root_cause_key") and _accepting(f)})
     return counts
 
 

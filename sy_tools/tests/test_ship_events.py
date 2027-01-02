@@ -115,8 +115,7 @@ def test_a_caller_that_never_says_terminal_gets_no_two_terminal_passes_in_a_row(
 def test_only_a_sent_false_takes_the_terminal_stamp_back(state, sent, stamp, after, hooked):
     _pass(state, WRONG)
     if hooked:
-        run = yaml.safe_load(state.read_text())
-        state.write_text(yaml.safe_dump(run | (ship_events.open_round(run, f"{2:040x}", "x", "/v/2") or {})))
+        _hook_opens(state, 2)
         assert server.ship_gate_round(str(state))["next_review"] == "terminal", "that pass runs again, as it was opened"
     p = str(state)
     server.ship_gate_round(p, entry={**_round(WRONG), "reviewed_sha": f"{2:040x}", **sent})
@@ -217,6 +216,80 @@ def test_the_owners_answer_to_a_recurrence_ends_the_question(state, ruling, aske
     assert (out["breaking_recurrences"], out["next_review"], out["covered_sha"]) == ([], then, covered)
 
 
+def _hook_opens(state: Path, n: int) -> None:
+    """Round `n` as the hook leaves it when a pass ends before its entry."""
+    run = yaml.safe_load(state.read_text())
+    state.write_text(yaml.safe_dump(run | (ship_events.open_round(run, f"{n:040x}", "x", f"/v/{n}") or {})))
+
+
+OWNERS = {"owner_ruling": True}
+G1, C1 = ({**_finding("k"), "finding": name} for name in ("G1", "C1"))
+
+
+def test_an_owners_ruling_settles_its_own_finding_and_no_other_of_that_key(state):
+    p = str(state)
+    for _ in range(2):
+        _pass(state, G1)
+    out = server.ship_gate_round(p, entry={**_round(G1, C1), "reviewed_sha": f"{3:040x}"})
+    assert out["breaking_recurrences"] == ["k"]
+    rejected = {"disposition": "rejected", **OWNERS}
+    assert server.ship_gate_round(p, findings=[{**G1, **rejected}])["breaking_recurrences"] == ["k"], "C1 waits"
+    assert server.ship_gate_round(p, findings=[{**C1, **rejected}])["breaking_recurrences"] == []
+    assert server.ship_gate_round(p, findings=[G1])["breaking_recurrences"] == ["k"], "G1 came up again"
+
+
+def test_an_owners_ruling_on_the_key_settles_a_row_that_names_no_finding(state):
+    for _ in range(2):
+        _pass(state, _finding("k"))
+    out = server.ship_gate_round(str(state), entry={**_round(_finding("k")), "reviewed_sha": f"{3:040x}"})
+    assert out["breaking_recurrences"] == ["k"]
+    assert server.ship_gate_round(str(state), findings=[{**G1, **OWNERS}])["breaking_recurrences"] == []
+
+
+@pytest.mark.parametrize(
+    ("ruling", "used", "accepts", "asked"), [("rejected", 0, {}, []), ("accepted", 2, {"k": 2}, ["k"])]
+)
+def test_a_finding_counts_as_the_owner_ruled_on_it(ruling, used, accepts, asked):
+    rows = [{**G1, "disposition": "escalated"}, {**G1, "disposition": ruling, **OWNERS}]
+    run = _finished(_round(*rows), _round(*rows))
+    derived = ship_events.derive(run, 5)
+    assert (derived["budget"]["used"], derived["prior_accepts"]) == (used, accepts)
+    run |= ship_events.record_round(run, _round({**G1, "disposition": "rejected"}), None, None)
+    assert ship_events.derive(run, 5)["breaking_recurrences"] == asked
+
+
+def test_a_stored_breaking_deferral_that_the_owner_rejected_asks_for_no_review():
+    rows = [{**G1, "disposition": "deferred"}, {**G1, "disposition": "rejected", **OWNERS}]
+    log = [{**_round(*rows), **CLOSED, "round": 1}]
+    assert ship_events.derive({"gate_round_log": log}, 3)["next_review"] == "none"
+
+
+@pytest.mark.parametrize("ruling", ["accepted", "rejected"])
+def test_the_pass_after_a_recurrence_is_a_full_review_whatever_the_owner_ruled(state, ruling):
+    p = str(state)
+    assert [_pass(state, G1)["full_review"] for _ in range(2)] == [False, False]
+    server.ship_gate_round(p, entry={**_round(G1), "reviewed_sha": f"{3:040x}"})
+    server.ship_gate_round(p, findings=[{**G1, "disposition": ruling, **OWNERS}])
+    out = server.ship_gate_round(p, **CLOSED)
+    assert (out["breaking_recurrences"], out["full_review"]) == ([], True)
+    _hook_opens(state, 4)
+    assert server.ship_gate_round(p)["full_review"] is True, "that pass has no findings yet, so it runs again"
+    assert _pass(state, reviewed_sha=f"{4:040x}")["full_review"] is False
+
+
+def test_the_first_pass_of_each_plan_is_a_full_review(state):
+    assert _replanned(state, plan_version=1)["full_review"] is True, "nothing is reviewed yet"
+    _hook_opens(state, 1)
+    assert server.ship_gate_round(str(state))["full_review"] is True, "that pass has no findings yet"
+    assert _pass(state, SMALL, reviewed_sha=f"{1:040x}")["full_review"] is False
+    assert _replanned(state, gate_rounds_budget_base=1)["full_review"] is False, "a raised budget is no new plan"
+    assert _replanned(state, plan_version=2)["full_review"] is True
+    _hook_opens(state, 2)
+    assert server.ship_gate_round(str(state))["full_review"] is True
+    out = server.ship_gate_round(str(state), entry={**_round(), "reviewed_sha": f"{2:040x}"})
+    assert out["full_review"] is False
+
+
 def _replanned(state: Path, **fields: Any) -> dict[str, Any]:
     """`fields` written as the parent writes them on a re-entry, and what the loop reads after that."""
     state.write_text(yaml.safe_dump(yaml.safe_load(state.read_text()) | fields))
@@ -233,8 +306,7 @@ def test_a_round_of_an_older_plan_covers_no_head_and_asks_for_an_ordinary_pass(s
     out = _replanned(state, gate_rounds_budget_base=1)
     assert (out["next_review"], out["covered_sha"]) == (before, covered), "a raised budget is no new plan"
     if hooked:
-        run = yaml.safe_load(state.read_text())
-        state.write_text(yaml.safe_dump(run | (ship_events.open_round(run, f"{2:040x}", "x", "/v/2") or {})))
+        _hook_opens(state, 2)
     out = _replanned(state, plan_version=2)
     assert (out["next_review"], out["covered_sha"], out["unreviewed_fixes"]) == ("round", None, None)
     assert _pass(state, WRONG, reviewed_sha=f"{2:040x}")["next_review"] == "terminal"

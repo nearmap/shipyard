@@ -16,6 +16,7 @@ from typing import Any, cast, get_args
 
 from marklas import ast, to_adf, to_md
 from marklas.md.parser import block
+from marklas.md.parser.normalize import tokenize
 
 from .. import TrackerError
 
@@ -38,12 +39,16 @@ def _collect(nodes: Iterable[ast.Node | None], is_valid: Callable[[ast.Node], bo
     """The nodes a container may hold, and in place of each one it may not, the text inside that one.
 
     Jira allows no quote or heading in a list item or a quote, and `marklas` leaves such a block out, text
-    and all, without a word. Here it loses only its own formatting.
+    and all, without a word. Here it loses only its own formatting, and an image becomes a link to it.
     """
     kept: list[Any] = []
     for node in nodes:
         if node is None or is_valid(node):
             kept += [] if node is None else [node]
+            continue
+        if isinstance(node, ast.Media) and (words := node.alt or node.url):
+            marks = [ast.LinkMark(href=node.url)] if node.url else []
+            kept.append(ast.Paragraph(content=[ast.Text(text=words, marks=marks)]))
             continue
         content = list(getattr(node, "content", None) or [])
         if content and all(isinstance(child, _INLINE) for child in content):
@@ -60,7 +65,13 @@ def _build_list(token: dict[str, Any]) -> ast.BulletList | ast.OrderedList | ast
         return _marklas_list(token)
     items: list[Any] = []
     for child in children:
-        nodes = list(block.dispatch_blocks(block.normalize_blocks(child.get("children", [])), list_item=True))
+        # `marklas` writes an item's second paragraph so far in that it reads back as indented code.
+        tokens = [
+            t
+            for c in child.get("children", [])
+            for t in (tokenize(c["raw"]) if c.get("type") == "block_code" and c.get("style") == "indent" else [c])
+        ]
+        nodes = list(block.dispatch_blocks(block.normalize_blocks(tokens), list_item=True))
         own = _collect([n for n in nodes if not isinstance(n, ast.TaskList)], _in_task)
         state = "DONE" if child.get("attrs", {}).get("checked") else "TODO"
         if len(own) > 1 or not all(isinstance(n, ast.Paragraph) for n in own):

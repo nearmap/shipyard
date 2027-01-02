@@ -74,6 +74,7 @@ CANONICAL_VERBS = {
     "assign",
     "link-parent",
     "add-dependency",
+    "remove-dependency",
     "add-link",
     "add-label",
     "type-convert",
@@ -1515,7 +1516,8 @@ def check_invariants(errors: list[str]) -> None:
     pr = read("skills/pr/SKILL.md")
     explain = read("skills/explain/SKILL.md")
     whiteboard = read("skills/whiteboard/SKILL.md")
-    colab = read("skills/colab/SKILL.md")
+    colab_entry = read("skills/colab/SKILL.md")
+    colab = f"{colab_entry}\n{read('skills/colab/references/room-rules.md')}"
     colab_tracker = read("skills/colab/references/tracker.md")
     spec_review = read("skills/colab/references/spec-review.md")
     review_revision = read("skills/spec/references/review-revision.md")
@@ -1765,12 +1767,13 @@ def check_invariants(errors: list[str]) -> None:
     # Its tracker writes are few and each is approved: a room that several agents write must not become a way into it.
     if "No tracker write but those of `references/tracker.md`: never a task, never a comment" not in colab:
         fail("colab may write to the tracker only as its tracker reference allows, and never a task", errors)
-    # Without this line a room's own rules, and its one exception for tracker writes, would govern a spec review.
+    # Without these lines a room's own rules, and its one exception for tracker writes, would govern a spec review.
     if (
         "A tracker id: first `references/tracker.md` § Start from an issue. A spec review follows "
-        "`references/spec-review.md` alone; all below is for a room." not in colab
+        "`references/spec-review.md` alone. A room follows `references/room-rules.md`: read it first, and again after "
+        "each compaction." not in colab_entry
     ):
-        fail("colab must send a tracker id to its tracker reference, and a spec review to its own reference", errors)
+        fail("colab must send a tracker id, a spec review and a room each to its own reference", errors)
     if (
         "No link and no tracker id in the arguments: `references/room-turns.md` § Open." not in colab
         or "A room link, first time in this session: § Join." not in colab

@@ -27,7 +27,9 @@ TELL = (
 )
 """What the first line of each file ends in. It stands beside the text, as an order in a skill came too late."""
 _BUILT = ("in-progress", "in-review")
-_ROOM = re.compile(r"^[ \t>*_+|#-]*(?:\d+[.)][ \t]+)?[*_]*Room[*_]*[ \t]*:(?P<rest>.*)$", re.MULTILINE | re.IGNORECASE)
+_ROOM = re.compile(
+    r"^[ \t>*_+|#\\-]*(?:\d+\\?[.)][ \t]+)?[*_]*Room[*_]*[ \t]*:(?P<rest>.*)$", re.MULTILINE | re.IGNORECASE
+)
 _URL = re.compile(r"https?://[^\s<>()\[\]\"'`]+")
 
 

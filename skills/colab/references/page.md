@@ -4,13 +4,13 @@ Never draw the map, the road or an item by hand, in the room or beside it. What 
 
 ## Make the page
 
-Only for a new room. Tools are named as in `SKILL.md` § Bounds; here also `publish_files`, `read_declaration` and `declare_capabilities`.
+Only for a new room. Tools are named as in `references/room-rules.md` § Bounds; here also `publish_files`, `read_declaration` and `declare_capabilities`.
 
 1. Run `room new <work>/new`.
 2. Read the server's guide on pages, once. Publish the page's files in one `publish_files` call, titled with the goal. Change nothing in them for one room.
 3. Send the saved declaration as it is with `declare_capabilities`.
 4. Save the reply of `db_whoami`, and make the first store with the second command that `room new` printed.
-5. Read the room per `SKILL.md` § Every turn 1. `room check` finds no problem: go on with § Open.
+5. Read the room per `references/room-rules.md` § Every turn 1. `room check` finds no problem: go on with § Open.
 
 ## Share it
 

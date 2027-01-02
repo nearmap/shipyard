@@ -267,23 +267,33 @@ async def get_issue(
 async def update_issue(
     issue: IssueId,
     body: Annotated[
-        str,
-        Field(description="The issue's complete new body as Markdown. Replaces the old one outright."),
-    ],
+        str | None,
+        Field(description="The issue's complete new body as Markdown. Replaces the old one outright. Omit to keep it."),
+    ] = None,
+    title: Annotated[
+        str | None, Field(description="The issue's new one-line title, as plain text. Omit to keep it.")
+    ] = None,
 ) -> dict[str, Any]:
-    """Replace an issue's body with new Markdown.
+    """Replace an issue's body, its title or both.
 
     Canonical verb `update-issue`. Never an append: to keep any of the existing body, read it with
-    `get-issue` first and send it back inside `body`. `body` is credential-scrubbed before the write
+    `get-issue` first and send it back inside `body`. Both are credential-scrubbed before the write
     and `scrub` names what it redacted, so a caller needing the durable text verbatim must read it
     back.
     """
     _required(issue=issue)
-    (body,), scrub = _scrub_texts(body)
-    _validate_machine_log(body)
+    given = {name: text for name, text in {"title": title, "body": body}.items() if text is not None}
+    if not given:
+        raise ToolError("give `body`, `title` or both")
+    if title is not None:
+        _required(title=title)
+    texts, scrub = _scrub_texts(*given.values())
+    given = dict(zip(given, texts, strict=True))
+    body, title = given.get("body"), given.get("title")
+    _validate_machine_log(body or "")
     adapter = tracker.adapter()
-    _validate_body_size(body, adapter.body_limit)
-    updated = await adapter.update_issue(issue, body)
+    _validate_body_size(body or "", adapter.body_limit)
+    updated = await adapter.update_issue(issue, body, title=title)
     return {**updated, "scrub": scrub}
 
 
@@ -415,6 +425,20 @@ async def add_dependency(
     """
     _required(issue=issue, blocked_by=blocked_by)
     return await tracker.adapter().add_dependency(issue, blocked_by)
+
+
+@tool("remove-dependency", writes=True)
+async def remove_dependency(
+    issue: IssueId,
+    blocked_by: Annotated[str, Field(description="Opaque id of the issue that no longer blocks `issue`.")],
+) -> dict[str, Any]:
+    """Remove the record that one issue is blocked by another, and read the relation back.
+
+    Canonical verb `remove-dependency`. The reverse relation and other kinds of link stay. `removed: false` means
+    that there was no such relation, and nothing was written.
+    """
+    _required(issue=issue, blocked_by=blocked_by)
+    return await tracker.adapter().remove_dependency(issue, blocked_by)
 
 
 @tool("add-link", writes=True)
@@ -2314,6 +2338,15 @@ def ship_state_update(
             validation_alias=AliasChoices("fields", "updates", "patch"),
         ),
     ] = None,
+    deviations: Annotated[
+        list[dict[str, Any]] | None,
+        BeforeValidator(_json_object),
+        Field(
+            description="Choices that leave the plan, to append to `accepted_deviations`: [{choice, finding, source}]. "
+            "Only `choice` is required. `source` is `owner_ruling` only when a person ruled. Send the new ones alone: "
+            "one that is there already is not added again, and none is ever removed."
+        ),
+    ] = None,
     task: StateTask = "",
 ) -> dict[str, Any]:
     """Merge named fields into a run's `ship-state.yaml`, leaving every other field in the file untouched.
@@ -2321,20 +2354,23 @@ def ship_state_update(
     Takes the file by `path` or by `task`, not both. The round trip drops YAML comments, so the file has to
     stay comment-free. A path with no file at it is an error and never a new file: the ship START phase seeds
     the state, and creating one at a mistyped path strands the run's real state where nothing will read it.
-    A write that changes a field an event verb owns is refused, naming the verb to call instead, and
-    nothing is written. `pending_question` has the shape `run_state` gives it, and any other is refused. A
-    `ship_phase` dispatch clears it, and so does a write of a non-null `bail` that does not name it.
+    Give `fields`, `deviations` or both. `fields` that change one an event verb or `deviations` owns are refused,
+    naming what writes it, and nothing is written. `pending_question` has the shape `run_state` gives it, and any
+    other is refused. A `ship_phase` dispatch clears it, and so does a write of a non-null `bail` that does not name it.
     """
-    if not fields:
-        raise ToolError("'fields' is required and must name at least one field to write")
+    fields = fields or {}
+    if not fields and not deviations:
+        raise ToolError(
+            "'fields', 'deviations' or both are required, and hold at least one field or deviation to write"
+        )
     state = _state_path("ship_state_update", path, task)
     with locked(state):
         now = _settled(state, fields)
-        if now and fields == {"repo": None}:
+        if now and fields == {"repo": None} and not deviations:
             return {"path": str(state), "set_aside": now.set_aside, **_told(now)}
         loaded = _loaded(state, now)
         try:
-            written = ship_events.generic_write(loaded, fields)
+            written = ship_events.generic_write(loaded, fields, deviations)
         except ValueError as exc:
             raise ToolError(str(exc)) from None
         _write_ship(state, {**loaded, **written}, now)

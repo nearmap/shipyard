@@ -41,3 +41,12 @@ def test_a_row_appended_after_a_torn_line_is_still_read(tmp_path):
     append_jsonl(path, {"n": 3})
     append_jsonl(path, {"n": 4})
     assert read_jsonl(path) == ([{"n": 1}, {"n": 3}, {"n": 4}], 1)
+
+
+def test_a_blank_line_is_neither_a_row_nor_torn(tmp_path):
+    path = tmp_path / "log.jsonl"
+    path.write_text('{"n": 1}\n\n{"n": 2}\n \t\n', encoding="utf-8")
+    assert read_jsonl(path) == ([{"n": 1}, {"n": 2}], 0)
+    with path.open("a", encoding="utf-8") as fh:
+        fh.write('\n{"n": 3')
+    assert read_jsonl(path) == ([{"n": 1}, {"n": 2}], 1), "a half-written line still counts"

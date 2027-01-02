@@ -4,7 +4,7 @@ Load after a drift merge-in (§ Classify only), or while `stacked_on_pr` is set 
 
 ## Classify
 
-A moved head is a new review scope against the new base. When a prior `REV_REVIEWED_SHA` exists, classify on trees, not ancestry, so fix commits pushed after the last verdict count. This ship's own files are `git diff --name-only <old base> <old head>`. When none of them is in `git diff --name-only <old base> <new base>`, the merge had no conflict, and every file in `git diff --name-only <new base> <new head>` is one of them, review a focused delta: `REVIEW_BASE_SHA` = the prior `REV_REVIEWED_SHA`, `REVIEWED_SHA` = the new head. Otherwise open a full scope with `REVIEW_BASE_SHA` = the new base.
+A moved head is a new review scope against the new base. When `full_review` is false and the prior `reviewed_sha` is an ancestor of the old head, classify on trees, so fix commits pushed after the last verdict count. This ship's own files are `git diff --name-only <old base> <old head>`. When none of them is in `git diff --name-only <old base> <new base>`, the merge had no conflict, and every file in `git diff --name-only <new base> <new head>` is one of them, review a focused delta: `REVIEW_BASE_SHA` = the prior `reviewed_sha`, `REVIEWED_SHA` = the new head. Otherwise open a full scope with `REVIEW_BASE_SHA` = the new base.
 
 ## Stack rebase
 

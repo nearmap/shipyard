@@ -117,7 +117,7 @@ GITHUB_CALLS = [
         ],
     ),
     ("get_issue", lambda a, _: a.get_issue("7"), [_json(github_tests._issue_view()), _json(github_tests._items())]),
-    ("update_issue", lambda a, _: a.update_issue("7", "body"), [_EDITED]),
+    ("update_issue", lambda a, _: a.update_issue("7", "body", "T"), [_EDITED]),
     (
         "add_line",
         lambda a, _: a.add_line("7", "Epic: one"),
@@ -144,6 +144,16 @@ GITHUB_CALLS = [
         "add_dependency",
         lambda a, _: a.add_dependency("7", "4"),
         [_EDITED, _json({"blockedBy": {"nodes": [{"number": 4, "url": github_tests.BLOCKER_URL}], "totalCount": 1}})],
+    ),
+    (
+        "remove_dependency",
+        lambda a, _: a.remove_dependency("7", "4"),
+        [
+            _json({"url": github_tests.BLOCKER_URL}),
+            github_tests._blocked(github_tests.BLOCKER_URL),
+            _EDITED,
+            github_tests._blocked(),
+        ],
     ),
     ("add_label", lambda a, _: a.add_label("7", "bug"), [_EDITED, _json({"labels": [{"name": "bug"}]})]),
     ("post_comment", lambda a, _: a.post_comment("7", "hello"), [(0, f"{github_tests.COMMENT_URL}\n", "")]),

@@ -221,13 +221,15 @@ class StandIn(ABC):
     async def is_public(self, issue: str) -> bool | None:
         """Whether the issue's repository is public. Never raises."""
 
-    async def update_issue(self, issue: str, body: str) -> dict:
-        """Replace the issue's body."""
-        stored = self._stored(body)
-        self._check_size(issue, body)
+    async def update_issue(self, issue: str, body: str | None = None, title: str | None = None) -> dict:
+        """Replace the issue's body, its title or both."""
+        given = {} if title is None else {"title": title}
+        if body is not None:
+            given["body"] = self._stored(body)
+            self._check_size(issue, body)
         with self._state() as state:
             number, record = self._find(state, issue)
-            record["body"] = stored
+            record.update(given)
         return {"id": self._echo(issue, number), "updated": True, "url": self._url(number)}
 
     async def add_line(self, issue: str, line: str) -> dict:
@@ -301,6 +303,15 @@ class StandIn(ABC):
             number, _ = self._find(state, issue)
             self._add_relation(state, jira.BLOCKS, self._find(state, blocked_by)[0], number)
         return {"id": self._echo(issue, number), "blocked_by": blocked_by, "verified": True}
+
+    async def remove_dependency(self, issue: str, blocked_by: str) -> dict:
+        """Drop the relation in which `blocked_by` blocks the issue, or write nothing when there is none."""
+        with self._state() as state:
+            number, _ = self._find(state, issue)
+            relation = [jira.BLOCKS, self._find(state, blocked_by)[0], number]
+            if removed := relation in state["relations"]:
+                state["relations"].remove(relation)
+        return {"id": self._echo(issue, number), "blocked_by": blocked_by, "verified": True, "removed": removed}
 
     @abstractmethod
     async def add_link(self, issue: str, target: str, kind: str) -> dict:
@@ -1195,6 +1206,11 @@ async def test_an_issue_reads_back_what_was_written_to_it(held, flavour, tmp_pat
     ]
     assert (await held.get_issue(epic))["children"] == [issue]
     assert (await held.get_issue(blocker))["dependencies"] == []
+    await held.update_issue(issue, title="A renamed widget")
+    assert (await held.remove_dependency(issue, blocker))["removed"] is True
+    assert (await held.remove_dependency(issue, blocker))["removed"] is False
+    read = await held.get_issue(issue)
+    assert (read["title"], read["body"].strip(), read["dependencies"]) == ("A renamed widget", "The body.", [])
     found = await held.find_issues(status="in-review", issue_type="bug", parent=epic, text="WIDGET")
     assert [item["id"] for item in found["issues"]] == [issue]
     assert (await held.find_issues(status="done"))["issues"] == []

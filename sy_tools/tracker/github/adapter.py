@@ -153,9 +153,9 @@ class GithubAdapter:
         """Whether GitHub calls the issue's own repository public; None for any fault or unknown word."""
         return await to_thread.run_sync(self._sync_is_public, issue)
 
-    async def update_issue(self, issue: str, body: str) -> dict:
-        """Replace `issue`'s Markdown description with `body`."""
-        return await to_thread.run_sync(self._sync_update_issue, issue, body)
+    async def update_issue(self, issue: str, body: str | None = None, title: str | None = None) -> dict:
+        """Replace `issue`'s Markdown body, its title or both; None leaves that one as stored."""
+        return await to_thread.run_sync(self._sync_update_issue, issue, body, title)
 
     async def add_line(self, issue: str, line: str) -> dict:
         """Append `line` to `issue`'s Markdown body as one paragraph."""
@@ -210,6 +210,10 @@ class GithubAdapter:
     async def add_dependency(self, issue: str, blocked_by: str) -> dict:
         """Record that `issue` is blocked by `blocked_by`, verified by re-reading the relation."""
         return await to_thread.run_sync(self._sync_add_dependency, issue, blocked_by)
+
+    async def remove_dependency(self, issue: str, blocked_by: str) -> dict:
+        """Remove the relation in which `blocked_by` blocks `issue`, verified by re-reading it."""
+        return await to_thread.run_sync(self._sync_remove_dependency, issue, blocked_by)
 
     async def add_link(self, issue: str, target: str, kind: str) -> dict:
         """Refuse every kind before any `gh` call: this adapter writes none, though `get-issue` reads two."""
@@ -310,9 +314,10 @@ class GithubAdapter:
         except Exception:  # whatever went wrong, the caller has to take it as "not known"
             return None
 
-    def _sync_update_issue(self, issue: str, body: str) -> dict:
-        """Replace the description, taking the URL `gh` prints as the confirmation of the write."""
-        url = _edit(issue, "--body", body)
+    def _sync_update_issue(self, issue: str, body: str | None, title: str | None) -> dict:
+        """Replace the description, the title or both, taking the URL `gh` prints as the confirmation of the write."""
+        given = {"--title": title, "--body": body}
+        url = _edit(issue, *(part for flag, value in given.items() if value is not None for part in (flag, value)))
         return {"id": url, "updated": True, "url": url}
 
     def _sync_add_line(self, issue: str, line: str) -> dict:
@@ -443,6 +448,34 @@ class GithubAdapter:
                 f"(blocked by: {found or 'nothing'})."
             )
         return {"id": url, "blocked_by": blocked_by, "verified": True}
+
+    def _sync_remove_dependency(self, issue: str, blocked_by: str) -> dict:
+        """Remove the one `blocked by` relation and prove it gone by reading the relation back."""
+        blocker = str(_view(blocked_by, "url").get("url") or "")
+        data = _view(issue, "url,blockedBy")
+        url = str(data.get("url") or "")
+        if not blocker or not url:
+            raise TrackerError(f"gh issue view gave no URL for {issue} or {blocked_by}; nothing was removed.")
+        result = {"id": url, "blocked_by": blocked_by, "verified": True}
+        found, unsure = _blockers(data)
+        # By URL, never by number: another repository's issue can have the same one.
+        if blocker not in found:
+            if unsure:
+                raise TrackerError(
+                    f"gh did not name every issue that blocks {issue} by its URL, and {blocked_by} is not among those "
+                    "it named, so whether it blocks it is not known; nothing was removed."
+                )
+            return {**result, "removed": False}
+        _edit(url, "--remove-blocked-by", blocker)
+        left, unsure = _blockers(_view(url, "blockedBy"))
+        if blocker in left:
+            raise TrackerError(f"{blocked_by} still blocks {issue} after the edit; the relation was not removed.")
+        if unsure:
+            raise TrackerError(
+                f"gh did not name every issue that still blocks {issue} by its URL, so the removal of {blocked_by} "
+                "cannot be confirmed; look at the issue."
+            )
+        return {**result, "removed": True}
 
     def _sync_add_label(self, issue: str, label: str) -> dict:
         """Add one label and return every label the re-read reports, so nothing looks dropped."""
@@ -863,12 +896,12 @@ def _checked_artifact(path: Path) -> str:
         ) from None
 
 
-def _edit(issue: str, flag: str, value: str) -> str:
-    """One `gh issue edit` write, returning the issue URL it printed as proof the write landed."""
-    url = _gh(["issue", "edit", _checked_ref(issue), *_repo_args(), flag, value])
+def _edit(issue: str, *flags: str) -> str:
+    """One `gh issue edit` write of each flag and its value, returning the issue URL it printed as proof it landed."""
+    url = _gh(["issue", "edit", _checked_ref(issue), *_repo_args(), *flags])
     if not url.startswith("https://"):
         raise TrackerError(
-            f"gh issue edit {flag} on {issue} printed no issue URL, so the write is unconfirmed: "
+            f"gh issue edit {' '.join(flags[::2])} on {issue} printed no issue URL, so the write is unconfirmed: "
             f"{_safe(url) or 'no output'}"
         )
     return url
@@ -1364,6 +1397,12 @@ def _relation(payload: object) -> tuple[list[str], bool]:
     if total is None:
         return found, False
     return found, bool(dropped) or not isinstance(total, int) or isinstance(total, bool) or total > len(found)
+
+
+def _blockers(data: dict) -> tuple[list[str], bool]:
+    """The issues that block the one in `data`, plus whether `gh` left any of them out or gave one without its URL."""
+    found, short = _relation(data.get("blockedBy"))
+    return found, short or any("/" not in ref for ref in found)
 
 
 def _links(url: str) -> dict[str, list[dict[str, str]]]:

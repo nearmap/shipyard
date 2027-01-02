@@ -30,10 +30,15 @@ def append_jsonl(path: Path, row: dict[str, Any]) -> None:
 
 
 def read_jsonl(path: Path) -> tuple[list[dict[str, Any]], int]:
-    """The JSON objects in `path`, one a line, and how many lines are not one, such as a write cut short."""
+    """The JSON objects in `path`, one a line, and how many lines are not one, such as a write cut short.
+
+    A blank line is neither.
+    """
     rows: list[dict[str, Any]] = []
     torn = 0
     for line in path.read_text(encoding="utf-8", errors="replace").splitlines() if path.is_file() else []:
+        if not line.strip():
+            continue
         try:
             row = json.loads(line)
         except json.JSONDecodeError:

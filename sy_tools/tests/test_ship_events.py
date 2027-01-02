@@ -685,6 +685,155 @@ def test_the_tool_owns_the_round_number_and_logs_a_generic_write_to_an_event_fie
     assert "bail" in yaml.safe_load(state.read_text()), "restamping an event field unchanged is accepted"
 
 
+@pytest.mark.parametrize(
+    ("field", "value", "owner"),
+    [
+        ("reviewed_sha", "b" * 40, "ship_gate_round"),
+        ("reviewed_sha", None, "ship_gate_round"),
+        ("accepted_deviations", [], "the `deviations` parameter"),
+        ("accepted_deviations", ["Kept.", "More."], "the `deviations` parameter"),
+    ],
+)
+def test_the_reviewed_head_and_the_deviations_are_never_changed_through_fields(state, field, value, owner):
+    held = {**SEED, "reviewed_sha": "a" * 40, "accepted_deviations": ["Kept."]}
+    state.write_text(yaml.safe_dump(held))
+    with pytest.raises(server.ToolError, match=f"SHIP-S09 {field} is written only by {owner}"):
+        server.ship_state_update(str(state), fields={"head_sha": "c", field: value})
+    assert yaml.safe_load(state.read_text()) == held, "a refused write writes nothing, not even its other fields"
+    server.ship_state_update(str(state), fields={field: held[field]})
+    assert yaml.safe_load(state.read_text()) == held, "a restamp of what is there is accepted"
+
+
+BY_A_PERSON = {"choice": "Keep the cap.", "finding": "G1", "source": "owner_ruling"}
+
+
+@pytest.mark.parametrize("held", ["absent", None, [], ["Built inline."]], ids=["absent", "null", "empty", "text"])
+def test_a_deviation_is_appended_once_and_nothing_is_taken_away(state, held):
+    state.write_text(yaml.safe_dump(SEED if held == "absent" else {**SEED, "accepted_deviations": held}))
+    own = {"choice": "Read it back."}
+    out = server.ship_state_update(str(state), fields={"head_sha": "c"}, deviations=[BY_A_PERSON, own, BY_A_PERSON])
+    saved = yaml.safe_load(state.read_text())
+    before = held if isinstance(held, list) else []
+    assert saved["accepted_deviations"] == [*before, BY_A_PERSON, own] and saved["head_sha"] == "c"
+    assert out["fields"] == ["head_sha", "accepted_deviations"]
+    again = state.read_text()
+    server.ship_state_update(str(state), deviations=[own])
+    assert state.read_text() == again, "the same one again adds nothing"
+    other = {**BY_A_PERSON, "choice": "Raise the cap."}
+    server.ship_state_update(str(state), deviations=[other])
+    assert yaml.safe_load(state.read_text())["accepted_deviations"] == [*before, BY_A_PERSON, own, other]
+
+
+@pytest.mark.parametrize(
+    ("held", "given"),
+    [
+        ([], [{"finding": "G1"}]),
+        ([], [{"choice": " "}]),
+        ([], [{"choice": ["a"]}]),
+        ([], [BY_A_PERSON, {"choice": "x", "source": 1}]),
+        ("Built inline.", [BY_A_PERSON]),
+        ({"choice": "x"}, [BY_A_PERSON]),
+    ],
+    ids=["no-choice", "blank", "list", "source-number", "stored-text", "stored-mapping"],
+)
+def test_a_deviation_that_no_reader_could_use_is_refused_whole(state, held, given):
+    state.write_text(yaml.safe_dump({**SEED, "accepted_deviations": held}))
+    before = state.read_text()
+    with pytest.raises(server.ToolError, match=r"\{choice, finding, source\}"):
+        server.ship_state_update(str(state), fields={"head_sha": "c"}, deviations=given)
+    assert state.read_text() == before
+
+
+def test_a_saved_deviation_with_a_null_key_is_the_same_one_without_it(state):
+    held = [{"choice": "x", "finding": None}, "Built inline."]
+    state.write_text(yaml.safe_dump({**SEED, "accepted_deviations": held}))
+    server.ship_state_update(str(state), deviations=[{"choice": "x"}])
+    assert yaml.safe_load(state.read_text())["accepted_deviations"] == held, "one entry, as it was saved"
+
+
+@pytest.mark.parametrize("value", [[BY_A_PERSON], [], None], ids=["rows", "empty", "null"])
+def test_deviations_inside_fields_are_refused_whole(state, value):
+    before = state.read_text()
+    with pytest.raises(server.ToolError, match=r"`deviations` is a parameter beside `fields`.*Nothing was written"):
+        server.ship_state_update(str(state), fields={"head_sha": "c", "deviations": value})
+    assert state.read_text() == before
+
+
+def test_a_recorded_pass_writes_the_reviewed_head_and_a_round_the_hook_opened_does_not(state):
+    p = str(state)
+    server.ship_gate_round(p, entry=_round())
+    assert yaml.safe_load(state.read_text())["reviewed_sha"] == "abc"
+    server.ship_gate_round(p, human_thread_fix=False, next_round_causes=["drift"])
+    opened = ship_events.open_round(yaml.safe_load(state.read_text()), "def", "safe to ship", "/v/2")
+    assert opened and "reviewed_sha" not in opened
+    state.write_text(yaml.safe_dump({**yaml.safe_load(state.read_text()), **opened}))
+    server.ship_gate_round(p, entry={**_round(), "reviewed_sha": "def"})
+    saved = yaml.safe_load(state.read_text())
+    assert (saved["reviewed_sha"], saved["gate_rounds_total"]) == ("def", 2), "the pass's own entry fills that round in"
+
+
+def test_the_finish_gives_an_older_builds_open_round_its_reviewed_head(state):
+    """Older builds logged a round without the top-level field, which the next delta scope starts from."""
+    row = {**_round(), "round": 1, "terminal_pass": False}
+
+    def finished(**stored: Any) -> Any:
+        state.write_text(yaml.safe_dump({**SEED, "gate_round_log": [row], "gate_rounds_total": 1, **stored}))
+        server.ship_gate_round(str(state), human_thread_fix=False, next_round_causes=[])
+        return yaml.safe_load(state.read_text()).get("reviewed_sha")
+
+    assert finished() == finished(reviewed_sha=None) == "abc"
+    assert finished(reviewed_sha="def") == "def", "one that is there stays"
+    assert finished(reviewed_sha=None, gate_round_log=[{**row, "opened_by": "gate_stop"}]) is None
+
+
+def _bounded_fix(state: Path, phase: str | None = None) -> dict[str, Any]:
+    """A converged run whose GATE returned, then one pass over the head `FIXED`; what the tool says after it."""
+    p = str(state)
+    server.ship_gate_round(p, entry={**_round(), "reviewed_sha": "a" * 40})
+    server.ship_gate_round(p, human_thread_fix=False, next_round_causes=[])
+    state.write_text(yaml.safe_dump({**yaml.safe_load(state.read_text()), "phase_active": phase}))
+    return server.ship_gate_round(p, entry={**_round(), "reviewed_sha": FIXED})
+
+
+def test_the_pass_of_a_bounded_fix_moves_the_covered_head_and_breaks_no_rule(state):
+    """A fix that a human thread asked for is finished the same way: `human_thread_fix: true` would ask for a pass."""
+    out = _bounded_fix(state)
+    assert out["illegal"] == [] and out["covered_sha"] is None, (
+        "not covered until CI is green and the round is finished"
+    )
+    out = server.ship_gate_round(str(state), human_thread_fix=False, next_round_causes=[], fixed_sha=FIXED)
+    saved = yaml.safe_load(state.read_text())
+    assert out["covered_sha"] == saved["reviewed_sha"] == FIXED and out["unreviewed_fixes"] is None
+    assert out["budget"]["used"] == 0 and "transition_log" not in saved
+
+
+def test_a_bounded_fix_finished_as_a_human_thread_fix_would_wait_for_another_pass(state):
+    _bounded_fix(state)
+    out = server.ship_gate_round(str(state), human_thread_fix=True, next_round_causes=["human-thread"], fixed_sha=FIXED)
+    assert (out["covered_sha"], out["next_review"]) == (None, "round")
+
+
+def test_a_pass_of_another_phase_or_with_no_covered_head_is_still_out_of_turn(state):
+    assert _bounded_fix(state, phase="BUILD")["illegal"] == [
+        "SHIP-S02 GATE round recorded while phase_active is 'BUILD'"
+    ]
+    state.write_text(yaml.safe_dump(SEED))
+    p = str(state)
+    server.ship_gate_round(p, entry=_round())
+    server.ship_gate_round(p, human_thread_fix=False, next_round_causes=["drift"])
+    server.ship_phase("return", "GATE", p)
+    out = server.ship_gate_round(p, entry={**_round(), "reviewed_sha": "def"})
+    assert out["illegal"] == ["SHIP-S02 GATE round recorded while phase_active is None"]
+
+
+def test_the_finished_pass_of_the_covered_head_sent_again_is_out_of_turn(state):
+    _bounded_fix(state)
+    out = server.ship_gate_round(str(state), human_thread_fix=False, next_round_causes=[], fixed_sha=FIXED)
+    assert out["covered_sha"] == FIXED and out["illegal"] == []
+    out = server.ship_gate_round(str(state), entry={**_round(), "reviewed_sha": FIXED})
+    assert out["illegal"] == ["SHIP-S02 GATE round recorded while phase_active is None"]
+
+
 QUESTION = {"question": "Raise the round budget?", "options": ["Raise", "Re-spec"], "context": "findings.md"}
 
 
@@ -747,8 +896,13 @@ LEGACY_STACKED = {**LEGACY, "stacked_on_pr": 12, "stacked_on_synced_sha": "5" * 
 
 @pytest.mark.parametrize(
     "seed",
-    [LEGACY, LEGACY_STACKED, {**LEGACY, "transition_log": OBSERVED_LOG}],
-    ids=["d98b090", "d98b090-stacked", "831495b"],
+    [
+        LEGACY,
+        LEGACY_STACKED,
+        {**LEGACY, "transition_log": OBSERVED_LOG},
+        {k: v for k, v in LEGACY.items() if k not in ("reviewed_sha", "accepted_deviations")},
+    ],
+    ids=["d98b090", "d98b090-stacked", "831495b", "without-the-owned-keys"],
 )
 def test_a_state_file_from_an_older_build_loads_and_keeps_every_field(seed, tmp_path, monkeypatch):
     monkeypatch.setattr(server.config, "get", lambda key: 3)
@@ -759,6 +913,9 @@ def test_a_state_file_from_an_older_build_loads_and_keeps_every_field(seed, tmp_
     assert server.ship_gate_round(p)["rounds_total"] == 2 and path.read_text() == before, "a read writes nothing"
     server.ship_state_update(p, fields={"head_sha": "4" * 40})
     assert yaml.safe_load(path.read_text()) == {**seed, "head_sha": "4" * 40}, "a merge touches only its field"
+    server.ship_state_update(p, deviations=[{"choice": "One more."}])
+    deviations = [*seed.get("accepted_deviations", []), {"choice": "One more."}]
+    assert yaml.safe_load(path.read_text())["accepted_deviations"] == deviations, "its own entries stay as they were"
     server.ship_gate_round(p, human_thread_fix=False, next_round_causes=["gate-finding"])
     out = server.ship_gate_round(p, entry=_round(_finding("late")), phase_checkpoint={"pushed": "c3"})
     saved = yaml.safe_load(path.read_text())

@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 import subprocess
+import time
 
 import mcp
 from mcp.types import TextContent
@@ -341,3 +342,57 @@ def test_every_review_mode_keeps_its_remote_reads(mode, command):
     which were absent from the skip set and so denied this read outright.
     """
     assert review_guard.decision(mode, "Bash", {"command": command}, cwd="/repo") is None
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "sed -e `echo a | tr a b` -i f",
+        "sed `cat x | head -1` -i f",
+        "sed $(cat x | head -1) -i f",
+        "sed $(echo $(a|b)|c) -i f",
+        "sed `echo \\`a | b\\`` -i f",
+        "echo `sed -i s/a/b/ f`",
+        "perl -n $(a | b) -pi -e 's/a/b/' f",
+    ],
+)
+def test_an_in_place_edit_behind_a_piped_substitution_is_refused(command):
+    assert review_guard.decision("gate", "Bash", {"command": command}, cwd="/repo") is not None
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "find . -name '*.md' -exec sed -n 1p {} \\; -exec perl -pi -e 's/a/b/' {} \\;",
+        "sed $(perl -pi -e 's/a/b/' f) g",
+        "sed `perl -pi -e 's/a/b/' f` g",
+        "perl -ne print $(sed --in-place s/a/b/ f)",
+    ],
+)
+def test_an_in_place_edit_among_the_words_of_the_other_editor_is_refused(command):
+    """Each editor has its own flags, so the words of one call do not clear a call of the other."""
+    assert review_guard.decision("gate", "Bash", {"command": command}, cwd="/repo") is not None
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "sed -n '/`/p' README.md | grep '`' -i",
+        "sed -n '/^```bash/p' README.md; grep -n '```' -i docs/a.md",
+        'sed -n "/\\`/p" a.md | grep -n "\\`" -i',
+        "sed -n '/$(/p' Makefile | grep ')' -i",
+        'echo "sed $(a | b) -i"',
+        "x=`sed -n 1p f`; y=`grep -i z f`",
+        "sed -n $(a | b)p f | grep -i x",
+    ],
+)
+def test_a_quoted_or_escaped_backtick_opens_no_substitution(command):
+    assert review_guard.decision("gate", "Bash", {"command": command}, cwd="/repo") is None
+
+
+def test_a_long_quoted_text_that_names_the_editor_often_is_read_quickly():
+    command = "echo '" + ("sed " + "x y " * 122) * 400 + "'"
+    assert len(command) > 190_000
+    start = time.perf_counter()
+    assert not review_guard._edits_in_place(command)
+    assert time.perf_counter() - start < 2

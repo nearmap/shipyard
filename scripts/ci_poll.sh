@@ -7,13 +7,15 @@
 # Exit codes for poll: 0 = checks green, or no checks reported when --head was omitted or --allow-no-checks
 # was declared and the expected head matched; 1 = checks terminal with failures; 2 = timed out, including an
 # expected head that never registered checks; 3 = the PR head differed from --head on every one of
-# MISMATCH_POLLS consecutive polls; 64 = usage error.
+# MISMATCH_POLLS consecutive polls; 4 = no checks on the --head commit and a PR that conflicts with its base, on
+# two consecutive polls; 64 = usage error.
 set -euo pipefail
 
 # Long enough to ride out the post-push window before the code host reports the new head; any longer and
 # a superseded or mistyped head burns the whole timeout.
 MISMATCH_POLLS=3
 UNREAD_POLLS=3
+CONFLICT_POLLS=2
 
 # Single reader for every setting; never re-derive a default here. In-process rather than a `python -m`
 # entry point on that module: a bash script cannot make an MCP call, and an argv-shaped second path would
@@ -56,6 +58,8 @@ Exit codes for poll:
   1   checks terminal with failures
   2   timed out, including an expected head that never registered checks
   3   the PR head differed from --head on every one of 3 consecutive polls: superseded or mistyped
+  4   no checks on the --head commit and the PR conflicts with its base, on 2 consecutive polls: no run starts
+      until the target is merged in; never with --allow-no-checks
   64  usage error
 USAGE
 }
@@ -102,10 +106,10 @@ poll() {
     local repo_flag=()
     if [[ -n "$repo" ]]; then repo_flag=(--repo "$repo"); fi
 
-    local start="$SECONDS" failed_once=0 none_once=0 mismatches=0
+    local start="$SECONDS" failed_once=0 none_once=0 mismatches=0 conflicts=0
     while true; do
         # the head is read before classification exists, so this read can never be conditional on it
-        local rc=0 out state downgrade="" head_rc=0 head_first head_second
+        local rc=0 out state downgrade="" head_rc=0 head_first head_second mergeable=""
         head_first="$(_head "$pr" ${repo_flag[@]+"${repo_flag[@]}"} 2>&1)" || head_rc=$?
         out="$(gh pr checks "$pr" ${repo_flag[@]+"${repo_flag[@]}"} 2>&1)" || rc=$?
         state="$(_classify "$rc" "$out")"
@@ -137,6 +141,18 @@ poll() {
         if [[ -n "$downgrade" ]]; then
             echo "ci_poll: $downgrade; treating as pending" >&2
             state=pending
+        fi
+        # the code host starts no run on a PR that conflicts; it reports UNKNOWN while it works the state out
+        if [[ "$state" == none && -n "$head" ]] && (( ! allow_no_checks )) \
+            && mergeable="$(_field "$pr" mergeable ${repo_flag[@]+"${repo_flag[@]}"} 2>&1)" \
+            && [[ "$mergeable" == CONFLICTING ]]; then
+            conflicts=$(( conflicts + 1 ))
+        else
+            conflicts=0
+        fi
+        if (( conflicts >= CONFLICT_POLLS )); then
+            echo "ci_poll: no checks on head $head, and $pr conflicts with its base, so no run starts; merge the target in" >&2
+            return 4
         fi
 
         case "$state" in
@@ -221,7 +237,12 @@ run() {
 
 _head() {
     local pr="$1"; shift
-    gh pr view "$pr" "$@" --json headRefOid --jq .headRefOid
+    _field "$pr" headRefOid "$@"
+}
+
+_field() {
+    local pr="$1" field="$2"; shift 2
+    gh pr view "$pr" "$@" --json "$field" --jq ".$field"
 }
 
 # Writes a fake `gh` that dispatches on argv before it reads or increments the counter, so a head read
@@ -388,9 +409,42 @@ if (( n > 1 )); then echo "some checks are still pending"; exit 8; fi
 '"$empty"
     _assert "(q) a fail then an empty set is not green" "$(_poll_rc "$tmp" 99 1 2 --head aaa1110000000000000000000000000000000000 --allow-no-checks)" 2
 
+    # $1: the `mergeable` read, where n counts the polls so far from 1; $2: the head read that moved; $3: the poll
+    # that is pending. Checks stay empty for four polls and then go green, so a wait that goes on ends in 0.
+    _fake_conflict() {
+        _fake_gh "$tmp/gh" 'if [[ "$*" == *mergeable* ]]; then n="$(cat "$CI_POLL_FAKE_STATE")"; '"$1"'; exit 0; fi
+v="$(cat "$CI_POLL_FAKE_STATE.view")"; echo $((v + 1)) > "$CI_POLL_FAKE_STATE.view"
+if (( v == '"${2:--1}"' )); then echo bbb2220000000000000000000000000000000000; exit 0; fi
+'"$head_a" 'if (( n == '"${3:--1}"' )); then echo "some checks are still pending"; exit 8; fi
+if (( n > 3 )); then '"$green"'; exit 0; fi
+'"$empty"
+        echo 0 > "$tmp/state.view"
+    }
+    local a=aaa1110000000000000000000000000000000000
+    _fake_conflict 'echo CONFLICTING'
+    _assert "(x) a conflict with the base on two polls in a row" "$(_poll_rc "$tmp" 99 0 60 --head "$a")" 4
+    _assert "(x) on the second poll" "$(cat "$tmp/state")" 2
+    _assert_has "(x) names the conflict" "$(cat "$tmp/err")" "99 conflicts with its base, so no run starts"
+    _assert "(x) --allow-no-checks never reads the conflict" "$(_poll_rc "$tmp" 99 0 60 --head "$a" --allow-no-checks)" 0
+    _assert "(x) nor does a poll without --head" "$(_poll_rc "$tmp" 99 0 60)" 0
+    _fake_conflict 'echo UNKNOWN'
+    _assert "(x) UNKNOWN waits" "$(_poll_rc "$tmp" 99 0 60 --head "$a")" 0
+    _fake_conflict 'if (( n == 1 )); then echo CONFLICTING; else echo MERGEABLE; fi'
+    _assert "(x) one CONFLICTING waits" "$(_poll_rc "$tmp" 99 0 60 --head "$a")" 0
+    _fake_conflict 'echo CONFLICTING; if (( n % 2 == 0 )); then exit 1; fi'
+    _assert "(x) a failed read resets the count" "$(_poll_rc "$tmp" 99 0 60 --head "$a")" 0
+    # poll 1 reads the head twice, so read 2 opens poll 2 and read 3 closes it; poll 4 stays UNKNOWN
+    local moved
+    for moved in 2 3; do
+        _fake_conflict 'if (( n < 4 )); then echo CONFLICTING; else echo UNKNOWN; fi' "$moved"
+        _assert "(x) a head moved at read $moved resets the count" "$(_poll_rc "$tmp" 99 0 60 --head "$a")" 0
+    done
+    _fake_conflict 'if (( n < 4 )); then echo CONFLICTING; else echo UNKNOWN; fi' -1 1
+    _assert "(x) a pending poll resets the count" "$(_poll_rc "$tmp" 99 0 60 --head "$a")" 0
+
     local usage_text; usage_text="$(usage)"
     local token
-    for token in '--repo' '--head' '--allow-no-checks' '0   checks green' '1   checks terminal with failures' '2   timed out' '3   the PR head differed' '64  usage error'; do
+    for token in '--repo' '--head' '--allow-no-checks' '0   checks green' '1   checks terminal with failures' '2   timed out' '3   the PR head differed' '4   no checks' '64  usage error'; do
         _assert_has "(k) usage covers $token" "$usage_text" "$token"
     done
 

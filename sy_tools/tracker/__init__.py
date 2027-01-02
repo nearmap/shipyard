@@ -159,8 +159,8 @@ class TrackerAdapter(Protocol):
         """
         ...
 
-    async def update_issue(self, issue: str, body: str) -> dict:
-        """Replace `issue`'s whole Markdown body with `body`; never appends."""
+    async def update_issue(self, issue: str, body: str | None = None, title: str | None = None) -> dict:
+        """Replace `issue`'s whole Markdown body, its title or both; never appends. None leaves that one as stored."""
         ...
 
     async def add_line(self, issue: str, line: str) -> dict:
@@ -209,6 +209,14 @@ class TrackerAdapter(Protocol):
 
     async def add_dependency(self, issue: str, blocked_by: str) -> dict:
         """Record that `issue` is blocked by `blocked_by`, and verify the link arrived."""
+        ...
+
+    async def remove_dependency(self, issue: str, blocked_by: str) -> dict:
+        """Remove the relation in which `blocked_by` blocks `issue`, and verify that it is gone.
+
+        The reverse relation and every other kind stay. No such relation is a success that writes nothing, with
+        `removed: False`; one that cannot be told from what was read is a `TrackerError`.
+        """
         ...
 
     async def add_link(self, issue: str, target: str, kind: str) -> dict:

@@ -92,10 +92,8 @@ _LINE_START = re.compile(r"^(?:(\d+)(?=[.)](?:\s|$))|(?=#{1,6}(?:\s|$)|>|[-+](?:
 
 
 def _render_paragraph_block(node: ast.Paragraph) -> str:
-    """`node` with a back-slash before a line start that would read back as a heading, a quote, a rule or a list.
-
-    `marklas` escapes only a list marker with text behind it, which no longer matches here.
-    """
+    """`node` with a back-slash before a line start that would read back as a heading, a quote, a rule or a list."""
+    # `marklas` escapes only a list marker with text behind it, which then no longer matches here.
     return _LINE_START.sub(lambda start: f"{start[1] or ''}\\", _marklas_paragraph(node))
 
 

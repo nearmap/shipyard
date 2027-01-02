@@ -2541,14 +2541,32 @@ async def test_remove_dependency_does_not_call_a_relation_absent_from_a_page_cut
 @pytest.mark.anyio
 @pytest.mark.parametrize(
     ("after", "says"),
-    [(_blocked(BLOCKER_URL), "still blocks"), (_blocked(OTHER_REPO_BLOCKER, total=51), "cannot be confirmed")],
-    ids=["still-there", "cut-short"],
+    [
+        (_blocked(BLOCKER_URL), "still blocks"),
+        (_blocked(OTHER_REPO_BLOCKER, total=51), "cannot be confirmed"),
+        (_json({"blockedBy": {"nodes": [{"number": 4}], "totalCount": 1}}), "cannot be confirmed"),
+    ],
+    ids=["still-there", "cut-short", "no-url"],
 )
 async def test_remove_dependency_fails_when_the_relation_is_not_seen_to_be_gone(monkeypatch, board, after, says):
     _install(monkeypatch, _json({"url": BLOCKER_URL}), _blocked(BLOCKER_URL), (0, f"{ISSUE_URL}\n", ""), after)
 
     with pytest.raises(TrackerError, match=says):
         await adapter.GithubAdapter().remove_dependency("7", "4")
+
+
+NAMELESS_BLOCKER = _json({"url": ISSUE_URL, "blockedBy": {"nodes": [{"number": 4}], "totalCount": 1}})
+"""A blocker that `gh` gives by its number alone, which may be another repository's issue 4."""
+
+
+@pytest.mark.anyio
+async def test_remove_dependency_does_not_call_a_relation_absent_beside_a_blocker_without_a_url(monkeypatch, board):
+    fake = _install(monkeypatch, _json({"url": BLOCKER_URL}), NAMELESS_BLOCKER)
+
+    with pytest.raises(TrackerError, match="nothing was removed"):
+        await adapter.GithubAdapter().remove_dependency("7", "4")
+
+    assert not any("edit" in call for call in fake.calls), fake.calls
 
 
 @pytest.mark.anyio

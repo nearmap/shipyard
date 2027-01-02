@@ -43,7 +43,7 @@ When `stacked_on_pr` is set, run § Stack rebase first and use its pin.
 
 - the purpose, the exact SHAs, and the absolute path of the plan file the state brief names, never a paraphrase: the round-recording hook finds the run by that path;
 - acceptance criteria, standards authority, risk lenses, verification obligations and the optional `reviewer orientation` sentence, composed out of that file;
-- the design contract: plan invariants plus `accepted_deviations` from state;
+- the design contract: plan invariants plus `accepted_deviations` less `overridden_deviations` from state;
 - from state, `severity_overlay_path` when non-null, and `standards_reviewed_sha` and `standards_sources` as `STANDARDS_REVIEWED_SHA` and `STANDARDS_SOURCES` when both are non-null;
 - under `ship.gate.dispositions: gate`, the triage seed (§ Dispositions).
 
@@ -91,7 +91,7 @@ You author none, because a cheap controller judging findings is a known fake-gre
 - `triage`: one `sy:gate-triage` delegate for the whole round, automated-reviewer threads included. Its initial prompt holds the triage seed and every finding, each `sy:gate` one under the severity group it arrived in, since it cannot ask for more.
 - `gate`: `sy:gate` dispositions its own and `repo-review`'s findings. Its dispatch carries the seed, with the round number as `DISPOSE_ROUND: <n>`, and its return carries the blocks; run no `sy:gate-triage` for those. `sy:gate-triage` takes only `automated-reviewer` findings, which `sy:gate` never saw, with the keys of this round's blocks added to its seed as this round's own.
 
-**Triage seed:** the round number, `REVIEWED_SHA`, `severity_overlay_path` when non-null with `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/severity-overlay.md`, the plan's design invariants, `accepted_deviations`, `standards exceptions`, the standards contract, `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/scope-discipline.md`, and `prior_accepts`: each prior `root_cause_key` with its accepted-round count.
+**Triage seed:** the round number, `REVIEWED_SHA`, `severity_overlay_path` when non-null with `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/severity-overlay.md`, the plan's design invariants, `accepted_deviations` less `overridden_deviations`, `standards exceptions`, the standards contract, `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/scope-discipline.md`, and `prior_accepts`: each prior `root_cause_key` with its accepted-round count.
 
 On `SPLIT_REQUIRED`, re-dispatch in the delegate's own partitions. For `VERDICT_FILE:` and `DISPOSITIONS_FILE:` alike, this worker names its path and never reads it, except a resumed open round's dispositions files, for the fix specs, and a path it chooses is under `scratch_dir {"repo": true}`, as the guard refuses any other; apply the blocks in the return.
 

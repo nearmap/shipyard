@@ -154,7 +154,7 @@ class GithubAdapter:
         return await to_thread.run_sync(self._sync_is_public, issue)
 
     async def update_issue(self, issue: str, body: str | None = None, title: str | None = None) -> dict:
-        """Replace `issue`'s Markdown description with `body`."""
+        """Replace `issue`'s Markdown body, its title or both; None leaves that one as stored."""
         return await to_thread.run_sync(self._sync_update_issue, issue, body, title)
 
     async def add_line(self, issue: str, line: str) -> dict:
@@ -450,32 +450,30 @@ class GithubAdapter:
         return {"id": url, "blocked_by": blocked_by, "verified": True}
 
     def _sync_remove_dependency(self, issue: str, blocked_by: str) -> dict:
-        """Remove the one `blocked by` relation and prove it gone by reading the relation back.
-
-        The blocker is compared by its URL, never by its number: another repository's issue can have the same one.
-        """
+        """Remove the one `blocked by` relation and prove it gone by reading the relation back."""
         blocker = str(_view(blocked_by, "url").get("url") or "")
         data = _view(issue, "url,blockedBy")
         url = str(data.get("url") or "")
         if not blocker or not url:
             raise TrackerError(f"gh issue view gave no URL for {issue} or {blocked_by}; nothing was removed.")
         result = {"id": url, "blocked_by": blocked_by, "verified": True}
-        found, short = _relation(data.get("blockedBy"))
+        found, unsure = _blockers(data)
+        # By URL, never by number: another repository's issue can have the same one.
         if blocker not in found:
-            if short:
+            if unsure:
                 raise TrackerError(
-                    f"gh gave only some of the issues that block {issue}, and {blocked_by} is not one of them, so "
-                    "whether it blocks it is not known; nothing was removed."
+                    f"gh did not name every issue that blocks {issue} by its URL, and {blocked_by} is not among those "
+                    "it named, so whether it blocks it is not known; nothing was removed."
                 )
             return {**result, "removed": False}
         _edit(url, "--remove-blocked-by", blocker)
-        left, short = _relation(_view(url, "blockedBy").get("blockedBy"))
+        left, unsure = _blockers(_view(url, "blockedBy"))
         if blocker in left:
             raise TrackerError(f"{blocked_by} still blocks {issue} after the edit; the relation was not removed.")
-        if short:
+        if unsure:
             raise TrackerError(
-                f"gh gave only some of the issues that still block {issue}, so the removal of {blocked_by} cannot be "
-                "confirmed; look at the issue."
+                f"gh did not name every issue that still blocks {issue} by its URL, so the removal of {blocked_by} "
+                "cannot be confirmed; look at the issue."
             )
         return {**result, "removed": True}
 
@@ -1399,6 +1397,12 @@ def _relation(payload: object) -> tuple[list[str], bool]:
     if total is None:
         return found, False
     return found, bool(dropped) or not isinstance(total, int) or isinstance(total, bool) or total > len(found)
+
+
+def _blockers(data: dict) -> tuple[list[str], bool]:
+    """The issues that block the one in `data`, plus whether `gh` left any of them out or gave one without its URL."""
+    found, short = _relation(data.get("blockedBy"))
+    return found, short or any("/" not in ref for ref in found)
 
 
 def _links(url: str) -> dict[str, list[dict[str, str]]]:

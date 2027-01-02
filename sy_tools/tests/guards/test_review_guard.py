@@ -363,6 +363,20 @@ def test_an_in_place_edit_behind_a_piped_substitution_is_refused(command):
 @pytest.mark.parametrize(
     "command",
     [
+        "find . -name '*.md' -exec sed -n 1p {} \\; -exec perl -pi -e 's/a/b/' {} \\;",
+        "sed $(perl -pi -e 's/a/b/' f) g",
+        "sed `perl -pi -e 's/a/b/' f` g",
+        "perl -ne print $(sed --in-place s/a/b/ f)",
+    ],
+)
+def test_an_in_place_edit_among_the_words_of_the_other_editor_is_refused(command):
+    """Each editor has its own flags, so the words of one call do not clear a call of the other."""
+    assert review_guard.decision("gate", "Bash", {"command": command}, cwd="/repo") is not None
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
         "sed -n '/`/p' README.md | grep '`' -i",
         "sed -n '/^```bash/p' README.md; grep -n '```' -i docs/a.md",
         'sed -n "/\\`/p" a.md | grep -n "\\`" -i',

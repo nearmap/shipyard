@@ -744,6 +744,21 @@ def test_a_deviation_that_no_reader_could_use_is_refused_whole(state, held, give
     assert state.read_text() == before
 
 
+def test_a_saved_deviation_with_a_null_key_is_the_same_one_without_it(state):
+    held = [{"choice": "x", "finding": None}, "Built inline."]
+    state.write_text(yaml.safe_dump({**SEED, "accepted_deviations": held}))
+    server.ship_state_update(str(state), deviations=[{"choice": "x"}])
+    assert yaml.safe_load(state.read_text())["accepted_deviations"] == held, "one entry, as it was saved"
+
+
+@pytest.mark.parametrize("value", [[BY_A_PERSON], [], None], ids=["rows", "empty", "null"])
+def test_deviations_inside_fields_are_refused_whole(state, value):
+    before = state.read_text()
+    with pytest.raises(server.ToolError, match=r"`deviations` is a parameter beside `fields`.*Nothing was written"):
+        server.ship_state_update(str(state), fields={"head_sha": "c", "deviations": value})
+    assert state.read_text() == before
+
+
 def test_a_recorded_pass_writes_the_reviewed_head_and_a_round_the_hook_opened_does_not(state):
     p = str(state)
     server.ship_gate_round(p, entry=_round())
@@ -755,6 +770,20 @@ def test_a_recorded_pass_writes_the_reviewed_head_and_a_round_the_hook_opened_do
     server.ship_gate_round(p, entry={**_round(), "reviewed_sha": "def"})
     saved = yaml.safe_load(state.read_text())
     assert (saved["reviewed_sha"], saved["gate_rounds_total"]) == ("def", 2), "the pass's own entry fills that round in"
+
+
+def test_the_finish_gives_an_older_builds_open_round_its_reviewed_head(state):
+    """Older builds logged a round without the top-level field, which the next delta scope starts from."""
+    row = {**_round(), "round": 1, "terminal_pass": False}
+
+    def finished(**stored: Any) -> Any:
+        state.write_text(yaml.safe_dump({**SEED, "gate_round_log": [row], "gate_rounds_total": 1, **stored}))
+        server.ship_gate_round(str(state), human_thread_fix=False, next_round_causes=[])
+        return yaml.safe_load(state.read_text()).get("reviewed_sha")
+
+    assert finished() == finished(reviewed_sha=None) == "abc"
+    assert finished(reviewed_sha="def") == "def", "one that is there stays"
+    assert finished(reviewed_sha=None, gate_round_log=[{**row, "opened_by": "gate_stop"}]) is None
 
 
 def _bounded_fix(state: Path, phase: str | None = None) -> dict[str, Any]:
@@ -794,6 +823,14 @@ def test_a_pass_of_another_phase_or_with_no_covered_head_is_still_out_of_turn(st
     server.ship_gate_round(p, human_thread_fix=False, next_round_causes=["drift"])
     server.ship_phase("return", "GATE", p)
     out = server.ship_gate_round(p, entry={**_round(), "reviewed_sha": "def"})
+    assert out["illegal"] == ["SHIP-S02 GATE round recorded while phase_active is None"]
+
+
+def test_the_finished_pass_of_the_covered_head_sent_again_is_out_of_turn(state):
+    _bounded_fix(state)
+    out = server.ship_gate_round(str(state), human_thread_fix=False, next_round_causes=[], fixed_sha=FIXED)
+    assert out["covered_sha"] == FIXED and out["illegal"] == []
+    out = server.ship_gate_round(str(state), entry={**_round(), "reviewed_sha": FIXED})
     assert out["illegal"] == ["SHIP-S02 GATE round recorded while phase_active is None"]
 
 

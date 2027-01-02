@@ -20,6 +20,7 @@ so each offloads a synchronous `_sync_*` body to a worker thread.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 import errno
 import functools
 import json
@@ -30,7 +31,9 @@ import time
 from typing import Any
 
 from anyio import to_thread
-from marklas import to_adf
+from marklas import ast, render_adf
+from marklas.md.parser import collect, dispatch_blocks, is_doc, normalize_blocks, tokenize
+from marklas.md.parser.normalize import parse_tag
 
 from ... import config
 from ...secrets import DEFAULT_MIN_LENGTH, redactable_vars, scrub_text
@@ -874,9 +877,28 @@ def _edit(issue: str, flag: str, value: str) -> str:
 def _top_level(body: str) -> list[dict[str, Any]]:
     """The top-level nodes of a Markdown body, to tell a paragraph from the same words in code or a comment."""
     try:
-        return to_adf(body)["content"]
+        tokens = normalize_blocks(_without_html(tokenize(body)))
+        return render_adf(ast.Doc(content=collect(dispatch_blocks(tokens), is_doc)))["content"]
     except Exception as exc:
         raise TrackerError(f"the body could not be read as Markdown ({type(exc).__name__}: {_safe(str(exc))})") from exc
+
+
+def _without_html(tokens: Iterable[Any]) -> list[Any]:
+    """`tokens` without the tags and comments that GitHub hides and the converter keeps as text."""
+    shown = []
+    for token in tokens:
+        if "children" in token:
+            token = {**token, "children": _without_html(token["children"])}
+        elif token["type"] in ("inline_html", "block_html"):
+            tag, _, closing = parse_tag(token["raw"])
+            if token["type"] == "block_html":
+                if closing or tag != "p" or "</p>" not in token["raw"]:
+                    continue
+            elif closing or tag != "br":
+                # An image left alone in its paragraph would be read as no paragraph, so the token stays, empty.
+                token = {"type": "text", "raw": ""}
+        shown.append(token)
+    return shown
 
 
 def _with_line(body: str, line: str, limit: int) -> str | None:

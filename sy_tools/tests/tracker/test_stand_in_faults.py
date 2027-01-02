@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
-import json
 from pathlib import Path
 import subprocess
 import sys
@@ -18,7 +17,7 @@ from sy_tools import server
 from sy_tools.tests.test_server import PLAN_AGENT, PLAN_AGENT_READ_BACK, PLAN_HUMAN, PLAN_HUMAN_READ_BACK, TOOL_NAMES
 from sy_tools.tests.tracker import test_github as github_tests
 from sy_tools.tests.tracker import test_jira as jira_tests
-from sy_tools.tests.tracker.test_stand_in import StandIn, bodies, new_ticket, stand_in, use_config
+from sy_tools.tests.tracker.test_stand_in import StandIn, answer_of, bodies, new_ticket, stand_in, use_config
 from sy_tools.tracker import TrackerError
 from sy_tools.tracker.github import adapter as github
 from sy_tools.tracker.jira import adapter as jira
@@ -434,9 +433,7 @@ async def test_two_processes_can_post_to_one_issue_at_once(held, flavour):
 
 
 async def _call(client: mcp.Client, tool: str, **arguments: str) -> dict[str, Any]:
-    result = await client.call_tool(tool, arguments)
-    assert result.is_error is False, result.content
-    return json.loads(result.content[0].text)  # ty: ignore[unresolved-attribute]
+    return answer_of(await client.call_tool(tool, arguments))
 
 
 @pytest.mark.anyio

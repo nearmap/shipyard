@@ -22,6 +22,7 @@ from sy_tools.tests.test_server import (
     BAIL_HUMAN,
     BAIL_ID,
     BAIL_RECORD,
+    HTML_LINES,
     KEPT_LINES,
     LOSSY_LINES,
     SHIP_PLAN_AGENT,
@@ -2570,6 +2571,29 @@ async def test_add_line_writes_nothing_when_a_paragraph_reads_the_same(monkeypat
 
 @pytest.mark.anyio
 @pytest.mark.parametrize(
+    ("there", "line", "created"),
+    [
+        ("Blocked by #5 <!-- m -->", "Blocked by #5", False),
+        ("<b>Blocked by #5</b>", "Blocked by #5", False),
+        ('<a id="x"></a>Blocked by #5', "Blocked by #5", False),
+        ("<p>Blocked by #5</p>", "Blocked by #5", False),
+        ("Blocked<br>by #5", "Blocked by #5", False),
+        ('Blocked by #5<br clear="all">and #6', "Blocked by #5 and #6", False),
+        ('Blocked by #5<br clear="all">and #6', "Blocked by #5and #6", True),
+        ("<b>![Blocked by #5](u)</b>", "Blocked by #5", False),
+        ("Use <name> here", "Use `<name>` here", True),
+    ],
+)
+async def test_add_line_reads_html_in_a_stored_body_as_the_page_shows_it(monkeypatch, board, there, line, created):
+    """A tag or a comment is not shown, so the words around it are the line, and a tag is not its name in code."""
+    fake = _install(monkeypatch, _described(there), (0, f"{ISSUE_URL}\n", ""), _described(f"{there}\n\n{line}"))
+
+    assert (await adapter.GithubAdapter().add_line("7", line))["created"] is created
+    assert len(fake.calls) == (3 if created else 1), fake.calls
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
     ("body", "line", "says"),
     [
         ("```\ncode", ROOM_LINE, "open code block or HTML comment"),
@@ -2577,8 +2601,18 @@ async def test_add_line_writes_nothing_when_a_paragraph_reads_the_same(monkeypat
         ("text\n\n<!-- hidden", ROOM_LINE, "open code block or HTML comment"),
         ("x" * (adapter.GithubAdapter.body_limit - 20), ROOM_LINE, "this tracker takes"),
         ("text", "- item", "not one paragraph"),
+        ("text", "<!-- hidden -->", "not one paragraph"),
+        ("text", "<p align=center>Blocked by #5</p>", "not one paragraph"),
     ],
-    ids=["open-fence", "fence-closed-by-the-wrong-mark", "open-comment", "too-long", "not-a-paragraph"],
+    ids=[
+        "open-fence",
+        "fence-closed-by-the-wrong-mark",
+        "open-comment",
+        "too-long",
+        "not-a-paragraph",
+        "a-comment",
+        "a-tag-that-the-converter-cannot-read",
+    ],
 )
 async def test_add_line_refuses_what_it_cannot_add_before_any_write(monkeypatch, board, body, line, says):
     fake = _install(monkeypatch, _described(body))
@@ -2589,7 +2623,7 @@ async def test_add_line_refuses_what_it_cannot_add_before_any_write(monkeypatch,
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize("line", LOSSY_LINES)
+@pytest.mark.parametrize("line", LOSSY_LINES + HTML_LINES)
 async def test_add_line_refuses_a_line_that_loses_a_part_before_any_write(monkeypatch, board, line):
     fake = _install(monkeypatch, _described("Purpose"))
 
@@ -2813,6 +2847,8 @@ def own_gh(monkeypatch, board, tmp_path) -> Path:
         f'#!/bin/sh\nprintf "%s\\n" "$@" > "$0.args"\n/bin/cat > "$0.stdin"\necho {COMMENT_URL}\n', encoding="utf-8"
     )
     script.chmod(0o755)
+    # The first resolve runs `git`, which the new PATH does not have.
+    adapter.config.resolve()
     monkeypatch.setenv("PATH", str(tmp_path))
     monkeypatch.setattr(adapter.config, "resolved_root", lambda: tmp_path)
     return script

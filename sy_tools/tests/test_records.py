@@ -1645,7 +1645,7 @@ def test_answers_are_printed_last_and_leave_no_trace_where_there_are_none():
         half = records.compose(record, "Why.", "").agent_detail
         assert "answers" not in half, "neither in the text nor in the data"
         read = _read(_body(record)).record
-        assert read and read.body.answers == []  # ty: ignore[unresolved-attribute]
+        assert read and isinstance(read.body, records.SpecBody | records.RunBody) and read.body.answers == []
 
 
 @pytest.mark.parametrize("fields", [{**SPEC}, {**AFTER["run"][1]}])

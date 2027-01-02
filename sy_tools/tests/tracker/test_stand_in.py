@@ -39,6 +39,7 @@ import subprocess
 import tempfile
 from typing import Any
 
+from mcp.types import CallToolResult, TextContent
 import pytest
 
 from sy_tools import config, tracker
@@ -954,6 +955,14 @@ async def bodies(held: StandIn, issue: str) -> list[str]:
     return [comment["body"].rstrip("\n") for comment in (await held.read_comments(issue))["comments"]]
 
 
+def answer_of(result: CallToolResult) -> dict[str, Any]:
+    """The JSON object that a tool call answered with."""
+    assert result.is_error is False, result.content
+    content = result.content[0]
+    assert isinstance(content, TextContent), content
+    return json.loads(content.text)
+
+
 # ---- tests: what each flavour does with an issue and its thread ----------------------------------
 
 BODY = "Uses some_name.\nSecond line."
@@ -1067,6 +1076,19 @@ async def test_as_read_is_what_a_later_read_gives(held, expected):
     assert held.as_read(BODY) == expected
     assert (await held.read_comments(issue))["comments"][0]["body"] == expected
     assert (await held.get_issue(issue))["body"] == expected
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("flavour", ["rich"])
+async def test_words_in_angle_brackets_stay_in_a_rich_body_and_comment(held):
+    text = "Use <name> for <PROJ-7>.\n\n<tenant-id>\n"
+    issue = (await held.create_issue("task", "A task", text))["id"]
+    await held.post_comment(issue, text)
+
+    read = await held.get_issue(issue)
+
+    for body in (read["body"], read["comments"][0]["body"]):
+        assert body.replace("\\<", "<") == text
 
 
 @pytest.mark.anyio

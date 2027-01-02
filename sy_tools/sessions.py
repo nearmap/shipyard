@@ -110,6 +110,8 @@ def session_row(main: Path, registry: Registry | None = None) -> dict[str, Any]:
     `None` reads the session on its own.
     `worker_returns` counts the outcomes `ship_phase` recorded; `not_recorded` counts the `/sy:ship` worker runs that
     have none, such as every run on a version that did not record it.
+    `illegal_transitions` counts the distinct forbidden transitions, by state file and text, that `ship_phase` and
+    `ship_gate_round` reported; `None` when neither answered in this session.
     `plugin_versions` lists each Shipyard version the session ran, in order, as `{at, version, sha, dirty, derived}`:
     `derived` ones were read off the installed plugin's path in the transcript, for the time before the session's
     first `session_versions` record. An empty list means unknown.
@@ -183,6 +185,7 @@ def session_row(main: Path, registry: Registry | None = None) -> dict[str, Any]:
         "compactions": scan.compactions,
         "gate_dispatches": gate_rounds,
         "worker_returns": scan.worker_returns(),
+        "illegal_transitions": None if scan.illegal is None else len(scan.illegal),
         "dispatch_bindings": [
             {"agent": a, "model": m or None, "effort": e or None, "count": n}
             for (a, m, e), n in sorted(scan.bindings.items())
@@ -267,6 +270,7 @@ class _Scan:
     copied_from: list[str] = field(default_factory=list)
     bindings: Counter[tuple[str, str, str]] = field(default_factory=Counter)
     phase_returns: dict[str, Counter[str]] = field(default_factory=dict)
+    illegal: set[tuple[str, str]] | None = None
     derived_versions: list[dict[str, Any]] = field(default_factory=list)
     started: dict[str, str] = field(default_factory=dict)
     _path: str = ""
@@ -421,6 +425,8 @@ class _Scan:
         self.tool_calls[name] += 1
         by_agent = self.agent_calls.setdefault(self._agent, Counter())
         by_agent["calls"] += 1
+        if name.endswith(("ship_phase", "ship_gate_round")) and not block.get("is_error"):
+            self._put_illegal(text)
         if block.get("is_error"):
             by_agent["errors"] += 1
             by_agent["hook_blocked"] += HOOK_BLOCK in text
@@ -457,6 +463,11 @@ class _Scan:
             # `git commit -q && git log --oneline -1` prints no bracket; its first line-leading SHA is the commit.
             leading = LEADING_SHA.search(text)
             self.commits.update(shas or ([leading.group(1)] if leading else []))
+
+    def _put_illegal(self, text: str) -> None:
+        # A set, because `ship_gate_round` repeats the lost rows of every earlier round on each call.
+        if isinstance(labels := _result_field(text, "illegal"), list):
+            self.illegal = (self.illegal or set()) | {(str(_result_field(text, "path")), str(x)) for x in labels}
 
     def _put_round(self, entry: dict[str, Any]) -> None:
         # A resent entry or a repeated legacy snapshot carries the same number, so it replaces rather than adds.

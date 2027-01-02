@@ -696,3 +696,33 @@ def test_a_fork_continues_under_the_skill_its_copied_history_was_running(tmp_pat
     assert fork["skills"]["slash"] == {}, "copied slash commands are not the fork's own"
     assert parent["skills"]["slash"]["sy:ship"] == 1
     assert (fork["inherited_skill"], parent["inherited_skill"]) == (None if cleared else "sy:ship", None)
+
+
+def test_an_illegal_transition_counts_once_however_often_the_answers_repeat_it(tmp_path):
+    def called(name: str, *answers: tuple[str, list[str], bool]) -> int | None:
+        records = []
+        for n, (path, illegal, failed) in enumerate(answers):
+            tool = {"type": "tool_use", "id": f"{name}{n}", "name": f"mcp__plugin_sy_sy__{name}", "input": {}}
+            text = json.dumps({"path": path, "illegal": illegal})
+            result = {"type": "tool_result", "tool_use_id": f"{name}{n}", "content": text, "is_error": failed}
+            records += [
+                _usage(f"m{n}", 1, tool),
+                {"type": "user", "timestamp": "2026-01-05T10:01:00Z", "message": {"content": [result]}},
+            ]
+        main = tmp_path / f"{name}.jsonl"
+        _jsonl(main, *records)
+        return sessions.session_row(main)["illegal_transitions"]
+
+    lost = "SHIP-S04 round 1 has lost findings"
+    assert (
+        called(
+            "ship_gate_round",
+            ("/a", [lost], False),
+            ("/a", [lost, "SHIP-S02 early"], False),
+            ("/b", [lost], False),
+            ("/a", ["SHIP-S05 never applied"], True),
+        )
+        == 3
+    ), "one repeat, one new label, the same label on another state file, and a refused call"
+    assert called("ship_phase", ("/a", [], False)) == 0, "a clean run is a real zero"
+    assert called("ship_state_update", ("/a", [], False)) is None, "nothing reported transitions"

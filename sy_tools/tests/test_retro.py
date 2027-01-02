@@ -867,6 +867,7 @@ def test_draft_discovery_carries_each_prs_truncated_connections_and_counts_them(
         [], [pr(1, ["commits"]), pr(2, [])], {}, ["o/r"], date(2026, 11, 1), date(2026, 11, 30), "UTC"
     )
     assert [p["outcome"]["truncated"] for p in disc["prs"]] == [["commits"], []], disc["prs"]
+    assert [p["created_at"][:10] for p in disc["prs"]] == ["2026-11-01", "2026-11-02"]
     assert disc["sessions"]["prs_truncated"] == 1
     disc["sessions"]["headless_left_out"] = 0
     schema = retro._read_json(retro.SCHEMA)
@@ -1167,3 +1168,77 @@ def test_merged_prs_split_by_the_version_their_ship_sessions_ran(monkeypatch: py
         "unknown": (["o/r#3", "o/r#6"], 4.5, 45.0),
         "no shipyard": (["o/r#4"], 4, 40.0),
     }, got
+
+
+def test_analyze_writes_each_prs_versions_and_measures_and_every_new_key_is_declared(tmp_path: Path):
+    """Session `both` shipped two PRs; `again` resumed the same state file; `lost` has a round no worker logged."""
+
+    def gate(*rounds: tuple[str | None, int | None], verdict: str = "") -> dict:
+        logged = [{"state": state, "round": n, "findings": []} for state, n in rounds]
+        return {"rounds": logged, "verdicts": [verdict] if verdict else [], "tokens": {}}
+
+    def row(sid: str, skill: str, gates: list[dict], **extra: object) -> dict:
+        ran = {"version": "1.60.0", "sha": None, "dirty": None}
+        base = {**_row(sid, 4), "skills": {"slash": {skill: 1}, "tool": {}}, "plugin_versions": [ran]}
+        where = {"project_dir": "-w", "projects_root": str(tmp_path / "projects"), "cwd": None}
+        return {**base, **where, "started_at": f"2026-11-0{1 + len(rows)}T09:00:00+00:00", "gate_dispatches": gates} | (
+            {"agents": {"spawned": {"sy:hunt": 3}}} | extra
+        )
+
+    rows: list[dict] = []
+    both = [gate(("/s", 1), verdict="c1"), gate(("/s", 1), ("/s", 2), verdict="c2")]
+    returned = {"done": 2, "needs_decision": 1}
+    rows.append(row("both", "sy:ship", both, illegal_transitions=3, worker_returns=returned))
+    checkout = [{"version": "1.61.0", "sha": "1a2b3c4d", "dirty": False}]
+    rows.append(row("again", "sy:ship", [gate(("/s", 2), ("/s", 3))], plugin_versions=checkout, worker_returns={}))
+    rows.append(row("lost", "sy:ship", [gate((None, 1)), gate(verdict="c9")], worker_returns={"not_recorded": 1}))
+    rows.append(row("bare", "sy:doit", [], plugin_versions=[]))
+    rows.append(row("other", "simplify", []))
+    links = {1: ["both"], 2: ["both", "again"], 3: ["lost"], 4: ["bare"], 5: ["other"], 6: []}
+    prs = [
+        {
+            "ref": f"o/r#{n}",
+            "sessions": sids,
+            "size": {},
+            "tokens": None,
+            "outcome": {"state": "MERGED", "review_rounds": 1},
+            "approach": "unknown",
+        }
+        for n, sids in links.items()
+    ]
+    window = {"since": "2026-11-01", "until": "2026-11-30", "tz": "UTC"}
+    disc = {"prs": prs, "sessions": {"shipyard": {"level": "light"}}, "unknown": [], "window": window}
+    (tmp_path / "discovery.json").write_text(json.dumps(disc))
+    (tmp_path / "sessions.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
+    (tmp_path / "sessions.meta.json").write_text(json.dumps({"key": {"version": retro.SESSION_TABLE_VERSION}}))
+    (tmp_path / retro.LOCAL_FACETS).write_text("")
+    (tmp_path / "digests").mkdir()
+    (tmp_path / "projects" / "-w").mkdir(parents=True)
+    for r in rows:
+        (tmp_path / "digests" / f"{r['session_id']}.txt").write_text("d")
+        (tmp_path / "projects" / "-w" / f"{r['session_id']}.jsonl").write_text("")
+
+    retro.analyze(tmp_path)
+
+    out = json.loads((tmp_path / "discovery.json").read_text())
+    got = {
+        p["ref"]: (p["shipyard_versions"], *(p["measures"][k] for k in retro.SHARED_PR_MEASURES)) for p in out["prs"]
+    }
+    assert got == {
+        "o/r#1": (["1.60.0"], 2, 1.5, 1, 1.5, 0.5, 0),
+        "o/r#2": (["1.60.0", "1.61.0+1a2b3c4d"], 6, 4.5, 2.5, 1.5, 0.5, 0),
+        "o/r#3": (["1.60.0"], 4, 3, None, None, None, None),
+        "o/r#4": (["unknown"], 4, 3, None, None, None, None),
+        "o/r#5": ([], 4, 3, None, None, None, None),
+        "o/r#6": (["unknown"], None, None, None, None, None, None),
+    }, got
+    signals = out["shipyard_feedback"]["signals"]["sessions"]
+    assert [(s["session"], s["started_at"][:10], s["shipyard_versions"]) for s in signals] == [
+        ("both", "2026-11-01", ["1.60.0"]),
+        ("again", "2026-11-02", ["1.61.0+1a2b3c4d"]),
+        ("lost", "2026-11-03", ["1.60.0"]),
+        ("bare", "2026-11-04", ["unknown"]),
+    ], signals
+    schema = retro._read_json(retro.SCHEMA)
+    shared = {"prs": out["prs"], "shipyard_feedback": out["shipyard_feedback"]}
+    assert retro_collate._undeclared(shared, schema, schema) == [], "every field the writer emits is declared"

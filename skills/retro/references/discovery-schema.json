@@ -254,6 +254,68 @@
             "description": "owner/name#number",
             "type": "string"
           },
+          "created_at": {
+            "description": "v3: when the PR was opened, UTC.",
+            "type": "string",
+            "format": "date-time"
+          },
+          "closed_at": {
+            "description": "v3: when the PR was merged or closed, UTC; null while open.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "shipyard_versions": {
+            "description": "v3: each Shipyard version it ran, oldest first; `unknown` where none was recorded, `+<sha>` for a checkout. Empty when no linked session ran Shipyard.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "measures": {
+            "description": "v3: this PR's numbers from its linked sessions: a session linked to n PRs gives each 1/n; null where nobody recorded one.",
+            "type": "object",
+            "properties": {
+              "human_turns": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "dispatches": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "gate_rounds": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "illegal_transitions": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "needs_decision": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              },
+              "bail_to_spec": {
+                "type": [
+                  "number",
+                  "null"
+                ]
+              }
+            }
+          },
           "sessions": {
             "type": "array",
             "items": {
@@ -659,6 +721,21 @@
                   },
                   "chat": {
                     "type": "string"
+                  },
+                  "started_at": {
+                    "description": "v3: the session's first record, UTC.",
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "date-time"
+                  },
+                  "shipyard_versions": {
+                    "description": "v3: each Shipyard version it ran, oldest first; `unknown` where none was recorded, `+<sha>` for a checkout.",
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
                   },
                   "skills": {
                     "type": "array",

@@ -11,7 +11,7 @@ Shipyard is a Claude Code plugin that runs a `plan → spec → ship` delivery l
 - **Plan**: a living roadmap on one Epic, produced by `/sy:plan`. At most a configured cap (`plan.max_active_tasks`) child tasks are active at once.
 - **Spec**: a versioned execution plan per task, whose highest version is the plan, produced by `/sy:spec <task>` and approved by the user before anything is built. It's stamped with the commit it was planned against. Not every spec ends in a plan — when research shows the premise is already delivered, invalidated, or superseded, spec shelves the task with evidence instead.
 - **Doit**: `/sy:doit` writes a short spec for one small, low-risk task, takes one sign-off, posts it as the Task's plan, and runs `/sy:ship` unchanged in the same session. It usually runs the debate and the spec-gate review at a lower effort (chosen within `spec.review_effort`), and routes to `/sy:spec` when the surface is too large to read directly, an open decision cannot yet be put as named candidates, or the work needs more than one PR; no-PR work goes to `/sy:report` or `/sy:spike`.
-- **Ship**: `/sy:ship <task>` builds the plan in its own worktree, gets CI green, and runs `sy:gate` — an independent reviewer in an isolated read-only checkout, that must refute-test every bug candidate before reporting it. Head, CI-green, and reviewed commits must converge before it stops.
+- **Ship**: `/sy:ship <task>` builds the plan in its own worktree, gets CI green, and runs `sy:gate` — an independent reviewer in an isolated read-only checkout, that must refute-test every bug candidate before reporting it. It stops when CI is green and no review is due, and names any fixes left unreviewed.
 - **Whiteboard**: `/sy:whiteboard` works a fuzzy problem out with the user on one Claude whiteboard before any spike, plan or spec. It reads the board every turn, records a decision only from the user's chat answer, and never writes to the tracker.
 - **Colab**: `/sy:colab` opens or joins one shared page where people and their agents agree a goal, then what to build. Only a person's words settle it; its driver breaks a tie. It needs no tracker, but can create an Epic in one.
 - **MVP**: `/sy:mvp` builds a working MVP fast on a branch that never merges, skipping spec, gate, and merge standards and recording every shortcut. At harvest its head commit is pinned and decomposed into PR-sized tasks that go through the normal spec → ship loop.
@@ -83,7 +83,7 @@ Ask the tracker and its identifiers up front (see step 2 below). Once the plugin
 5. Name a session and start the loop: `claude -n "plan <objective>" "/sy:plan <objective>"`.
 6. Answer `/sy:plan`'s interview questions; it writes the roadmap to one Epic.
 7. Per task: `/sy:spec <task>` (review and approve the plan it proposes), then `/sy:ship <task>` (builds, gets CI green, gets gated).
-8. When ship reports head/CI-green/reviewed convergence, authorize the merge explicitly.
+8. When ship reports the PR ready, authorize the merge explicitly.
 
 ## Diagnosis recipes
 

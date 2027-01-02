@@ -2,7 +2,7 @@
 
 ## Purpose
 
-An overlay tunes how `/sy:ship` grades findings in one repository. It maps the labels your own review skill or standards doc emits onto Shipyard's four grades, and pins defect classes your team has learned to treat as more or less serious than the generic scale would. It also lets a finding that cites one of your repository's rules take that rule's grade (rule f). `sy:gate`, `sy:hunt` and `repo-review` grade with it, and `sy:gate-triage` uses it when it decides whether a finding is `breaking`. It cannot make fail-soft handling or a check that can silently not run anything but HIGH, and it changes nothing about which reviewers run, at what model, or over what scope. The generic scale it adjusts is [`agents/gate.md` § Severity](../agents/gate.md#severity).
+An overlay tunes how `/sy:ship` grades findings in one repository. It maps the labels your own review skill or standards doc emits onto Shipyard's four grades, and pins defect classes your team has learned to treat as more or less serious than the generic scale would. It also lets a finding that cites one of your repository's rules take that rule's grade (rule f). `sy:gate`, `sy:hunt` and `repo-review` grade with it, and `sy:gate-triage` uses it when it decides whether a finding is `serious`. It cannot make fail-soft handling or a check that can silently not run anything but HIGH, and it changes nothing about which reviewers run, at what model, or over what scope. The generic scale it adjusts is [`agents/gate.md` § Severity](../agents/gate.md#severity).
 
 ## Enabling it
 
@@ -44,7 +44,7 @@ scale_mapping:
     grade: LOW
 
 pinned_patterns:
-  # Unbounded retries have twice turned a downstream outage into a queue backlog; MED keeps them from being deferred.
+  # Unbounded retries have twice turned a downstream outage into a queue backlog; MED has every fix reviewed again.
   - grade: MED
     pattern: Unbounded retry against a network service
     recognise_by: "a `while True:` loop around an HTTP or RPC call with no attempt cap"
@@ -55,7 +55,7 @@ pinned_patterns:
 notes: "Labels are the ones the repository's `code-review` skill emits; revisit the pins after each incident review."
 ```
 
-One finding traced through it: `code-review` labels a missing docstring on `_parse_row` as `must-fix`. The mapping entry alone would grade it MED, but the LOW pin matches too and the pin wins (rule d), so `sy:gate` reports it under LOW. Nothing about it is fail-soft or a silenced check, so rule (a) does not apply and the lowering stands (rule c). Triage sets IMPACT `non-breaking`: it changes no behaviour and misleads no reader. A LOW, `non-breaking` accepted finding is deferrable, so it opens no round of its own: it rides along in a round that fixes something substantive, and on a terminal pass it is posted to the pull request as a deferred finding rather than fixed. Had the same label landed on an unbounded retry loop instead, the MED pin would make it `breaking` (rule b) and it would be fixed. Had `sy:gate` raised the same docstring finding itself, citing a `code-review` rule whose own entry is labelled `must-fix`, rule (f) grades it the same way: MED from the mapping, then LOW because the pin still wins (rule d).
+One finding traced through it: `code-review` labels a missing docstring on `_parse_row` as `must-fix`. The mapping entry alone would grade it MED, but the LOW pin matches too and the pin wins (rule d), so `sy:gate` reports it under LOW. Nothing about it is fail-soft or a silenced check, so rule (a) does not apply and the lowering stands (rule c). Triage sets IMPACT `non-breaking`: it changes no behaviour and misleads no reader. An accepted `non-breaking` finding is fixed in the round that accepts it, and its fix gets CI but no further review. Had the same label landed on an unbounded retry loop instead, the MED pin would make it `serious` (rule b) and its fix would be reviewed again. Had `sy:gate` raised the same docstring finding itself, citing a `code-review` rule whose own entry is labelled `must-fix`, rule (f) grades it the same way: MED from the mapping, then LOW because the pin still wins (rule d).
 
 ## What START checks
 

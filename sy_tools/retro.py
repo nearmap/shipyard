@@ -25,7 +25,7 @@ from zoneinfo import ZoneInfo
 
 import jsonschema
 
-from . import config, problems, review_bundle, session_versions, sessions
+from . import config, problems, review_bundle, session_versions, sessions, ship_events
 from .atomic import atomic_write
 from .guards.agent_tool_guard import SY_PREFIXES
 from .pr import outcomes as pr_outcomes
@@ -1438,7 +1438,7 @@ def _gate_round_costs(rows: list[dict[str, Any]], prs: list[dict[str, Any]], pri
             n = numbers[-1] if repeat else last
             label = "closing" if not numbers and not unlogged else str(n) if n < 4 else "4+"
             accepted = [f for e in d["rounds"] for f in e["findings"] if f.get("disposition") == "accepted"]
-            breaking = [f for f in accepted if f.get("impact") == "breaking"]
+            breaking = [f for f in accepted if f.get("impact") in ship_events.BREAKING]
             first_break = bool(breaking) and not (repeat and n in broke)
             if numbers and breaking:
                 broke.add(n)
@@ -1462,7 +1462,9 @@ def _gate_round_costs(rows: list[dict[str, Any]], prs: list[dict[str, Any]], pri
                     (str(e_round) if e_round < 4 else "4+") if logged else label, {**empty, "evidence": []}
                 )
                 e_breaking = [
-                    f for f in e["findings"] if f.get("disposition") == "accepted" and f.get("impact") == "breaking"
+                    f
+                    for f in e["findings"]
+                    if f.get("disposition") == "accepted" and f.get("impact") in ship_events.BREAKING
                 ]
                 b["accepted_breaking"] += len(e_breaking)
                 b["rounds_with_breaking"] += bool(e_breaking) and not (logged and e_round in broke_by_entry)

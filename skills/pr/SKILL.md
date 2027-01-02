@@ -102,14 +102,14 @@ Resolve the configured strategy once — `get_config {"key": "ship.merge_strateg
 gh pr merge <pr> --squash \
   --subject "<TICKET> - <imperative summary>" \
   --body-file <staged summary file> \
-  --match-head-commit <CI-green + reviewed SHA>
+  --match-head-commit <CI-green + covered SHA>
 
 # merge/rebase: no subject/body to compose
-gh pr merge <pr> --merge --match-head-commit <CI-green + reviewed SHA>
-gh pr merge <pr> --rebase --match-head-commit <CI-green + reviewed SHA>
+gh pr merge <pr> --merge --match-head-commit <CI-green + covered SHA>
+gh pr merge <pr> --rebase --match-head-commit <CI-green + covered SHA>
 ```
 
-- `--match-head-commit` aborts the merge if the head moved since validation, so only the reviewed/CI-green commit can land, never a race-pushed one — true for every strategy. Composing a message never relaxes that guard — drop the subject and body before you drop the head match.
+- `--match-head-commit` aborts the merge if the head moved since validation, so only the covered/CI-green commit can land, never a race-pushed one — true for every strategy. Composing a message never relaxes that guard — drop the subject and body before you drop the head match.
 - Only `squash` composes a subject/body; stage it from the description's why plus its summary bullets, so the squashed commit reads as the changelog entry for the change rather than as build noise, and end it with the description's `Approach:` and `Claude-Code-Session-Id:` lines, unchanged, as its last paragraph. `merge` and `rebase` pass neither flag.
 - `gh pr merge -F/--body-file` takes a **plain file path**, never `@file`.
 - add `--admin` when `ship.merge_admin` resolves true (`get_config {"key": "ship.merge_admin"}`), the repo's standing choice; otherwise only when the owner's go-ahead names the admin bypass itself, since a plain `merge` authorizes the merge, not the bypass. It clears a ruleset the author cannot satisfy alone (e.g. a required approval the author can't self-give) and bypasses the ruleset, not CI/review freshness.

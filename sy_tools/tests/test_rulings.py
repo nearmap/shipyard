@@ -17,7 +17,7 @@ ACCEPTED = {
     "source": "gate",
     "kind": "build_defect",
     "severity": "HIGH",
-    "impact": "breaking",
+    "impact": "serious",
     "disposition": "accept",
     "root_cause_key": "lock-never-freed",
     "file": "app/queue.py",
@@ -42,7 +42,7 @@ WAITING = {
     "source": "gate",
     "kind": "spec_gap",
     "severity": "MED",
-    "impact": "breaking",
+    "impact": "serious",
     "disposition": None,
     "root_cause_key": "no-limit",
     "issue": "Nobody said how long a job may wait.",
@@ -53,7 +53,7 @@ WAITING = {
 TEXT = """\
 NOTES: `short` is the patch of G1.
 
-FINDING: G1 = S1; SOURCE: gate; KIND: build_defect; SEVERITY: HIGH; IMPACT: breaking; DISPOSITION: accept; \
+FINDING: G1 = S1; SOURCE: gate; KIND: build_defect; SEVERITY: HIGH; IMPACT: serious; DISPOSITION: accept; \
 ROOT_CAUSE_KEY: lock-never-freed
 AT: app/queue.py:12-20
 ISSUE: The lock is never freed
@@ -70,7 +70,7 @@ ISSUE: `q` is a short name.
 WHY: The code reads well.
 ESCALATE: none
 
-FINDING: G2; SOURCE: gate; KIND: spec_gap; SEVERITY: MED; IMPACT: breaking; DISPOSITION: none; \
+FINDING: G2; SOURCE: gate; KIND: spec_gap; SEVERITY: MED; IMPACT: serious; DISPOSITION: none; \
 ROOT_CAUSE_KEY: no-limit
 ISSUE: Nobody said how long a job may wait.
 ESCALATE: owner-choice
@@ -176,8 +176,8 @@ def test_no_rows_make_no_file(folder, rows):
         (_row(root_cause_key=None), ["X: no `root_cause_key`, so no later round knows the cause again"]),
         (_row(severity=None), ["X: no `severity`"]),
         (_row(severity="BAD"), ["X: `severity` is not one of HIGH, LOW, MED, NIT"]),
-        (_row(impact=None), ["X: no `impact`, which counts as breaking"]),
-        (_row(impact="major"), ["X: `impact` is not one of breaking, non-breaking"]),
+        (_row(impact=None), ["X: no `impact`, which counts as serious"]),
+        (_row(impact="major"), ["X: `impact` is not one of non-breaking, serious, wrong-instruction"]),
         (_row(source="linter"), ["X: `source` is not one of automated-reviewer, gate, human, repo-review"]),
         (_row(kind=None), ["X: no `kind`"]),
         (_row(escalate="ask"), ["X: `escalate` is not one of none, owner-choice, plan-contract"]),
@@ -185,7 +185,7 @@ def test_no_rows_make_no_file(folder, rows):
         ({**REJECTED, "why": None}, ["S2: rejected without `why`"]),
         (_row(verify="run it"), ["X: verify is no field, and went into `notes`"]),
         (_row(why="It is real."), []),
-        (_row(line=12, severity="high", impact="Breaking"), []),
+        (_row(line=12, severity="high", impact="Serious"), []),
     ],
 )
 def test_what_else_is_missing_or_odd_is_a_warning_and_the_file_is_written(folder, row, warnings):

@@ -7,7 +7,7 @@ How an agent handed a `severity_overlay_path` grades with that file. A `scale_ma
 Every overlay obeys these, and the agents enforce them when they grade:
 
 - (a) Fail-soft handling, and a check that can silently not run, stay HIGH whatever the overlay says.
-- (b) A pin at MED or above makes the finding `breaking`, so it never rides along or is deferred by the terminal pass.
+- (b) A pin at MED or above makes the finding `serious`.
 - (c) A pin may lower a finding to LOW or NIT, except under rule (a).
 - (d) When a finding matches both a `scale_mapping` entry and a pin, the pin wins.
 - (e) When it matches two pins, the higher grade wins.

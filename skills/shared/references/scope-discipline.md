@@ -12,4 +12,4 @@ It genuinely justifies itself: the fix is large or needs its own design/spec; it
 
 ## Keep re-review cheap
 
-Under immutable review every new commit re-establishes the review scope, so batch fold-ins into the current fix round rather than trickling one per round — five small fixes in one commit cost one delta review; five commits cost five. Always name what was folded in or deferred: a silent deferral and an unrecorded fold-in are the same failure — scope drift the gate cannot see.
+Only a serious fix or a wrong instruction costs a review, so batch those into one round rather than trickling them: five in one commit cost one delta review; five commits cost five. Always name what was folded in or deferred: a silent deferral and an unrecorded fold-in are the same failure — scope drift the gate cannot see.

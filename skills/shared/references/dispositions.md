@@ -10,10 +10,10 @@ Each prior key arrives with how many rounds accepted it. A finding reusing a key
 
 ## Accept, reject, escalate
 
-- **Accept** means the finding is real and worth this branch: return a fix spec bounded enough to apply or hand to `sy:slice` — anchors, the change, how it is verified. For a comment that makes a false claim, the fix spec deletes it unless what it says cannot be said by the code itself; a rewrite is the next round's finding more often than a deletion is.
-- **Reject** means recorded reasoning that cites the contract or the code rather than taste.
+- **Accept** means the finding is real and worth this branch: return a fix spec bounded enough to apply or hand to `sy:slice` — anchors, the change, how it is verified. For a comment that makes a false claim, the fix spec deletes it unless what it says cannot be said by the code itself.
+- **Reject** means one line of reasoning that cites the contract or the code rather than taste, or says why a real `non-breaking` fix costs more than its harm.
 - **A nit** is a finding where the code behaves as the plan intends, every shipped statement is true, and no stated invariant, obligation, or standard is broken, so the fix would only restyle, rename, reword, reorder, or restructure. A nit that only rewords, retones, or restates prose that is already true is rejected in every round; from round 2, every nit is rejected with recorded reasoning. A fix confined to the PR description that is not reword-only is accepted in any round.
-- **Outside the plan's declared scope** is judged by scope-discipline's own test rather than deferred by default.
+- **Outside the plan's declared scope** is judged by scope-discipline's own test. When that test says follow-up, a `non-breaking` accept starts its `FIX` with `own ticket:`, and a breaking finding is `owner-choice` with a ticket among its `OPTIONS`.
 - **Escalate** a finding that contradicts a design invariant, or that only a plan change could resolve: it is neither accept nor reject, so mark it and let the caller route it.
   - `owner-choice` when the finding is real and at least one resolution keeps the plan's goal, invariants and acceptance criteria intact — a placement, a constant versus a config field, a trade-off the owner must accept. List every resolution under `OPTIONS`, recommended first.
   - `plan-contract` only when every resolution changes what the plan's goal, invariants or acceptance criteria promise, such as a false premise or a contract the code cannot meet.
@@ -22,7 +22,7 @@ Each prior key arrives with how many rounds accepted it. A finding reusing a key
 ## Grades and labels
 
 - `SEVERITY` is the `sy:gate` group the finding arrived in; an `automated-reviewer` finding has none, so grade it yourself against `sy:gate`'s own severity scale. A SEVERITY NIT is dispositioned under the nit rule above.
-- `IMPACT` is your own judgment of consequence at the reviewed SHA: `breaking` when a realistic path breaks behaviour (wrong output or a crash), a contract someone would act on is misleading (a PR body, rollout note, doc or docstring claim), or a check can silently not run or a test gap masks a realistic regression; everything else, including other test gaps, latent hardening, and cosmetic or style findings, is `non-breaking`. When the dispatch names a `severity_overlay_path`, apply it under the rules file named with it.
+- `IMPACT` decides whether the fix is reviewed again. `serious`: data loss, a leak of private data, a crash or wrong result in normal use, or a check that can silently not run. `wrong-instruction`: text (skill, prompt, doc, docstring, PR body) that makes its follower do the wrong thing. `non-breaking`: everything else, including harm that needs unusual input, stale text and test gaps. When the dispatch names a `severity_overlay_path`, apply it under the rules file named with it.
 - `SOURCE` is the reviewer that raised it: `gate`, `repo-review` or `automated-reviewer`.
 - `KIND` is what would have prevented it: `spec_gap` when the plan left the requirement ambiguous, missed the edge case or left the design choice open; `build_defect` when the plan was clear and the code is wrong; `taste` for standards and style.
 - `ENUMERATE`, on every accept, is a grep, AST query or probe command whose hits are the defect's instances, with its hit count, so a complete fix leaves zero; or `none` with why the cause has exactly one instance. A recurrence never takes `none`.
@@ -32,7 +32,7 @@ Each prior key arrives with how many rounds accepted it. A finding reusing a key
 One per finding, in the order given, nothing around them. `DISPOSITION: none` stands only on an escalated finding you do not rule on:
 
 ```text
-FINDING: <id>; SOURCE: gate|repo-review|automated-reviewer; KIND: spec_gap|build_defect|taste; SEVERITY: HIGH|MED|LOW|NIT; IMPACT: breaking|non-breaking; DISPOSITION: accept|reject|none; ROOT_CAUSE_KEY: <slug>
+FINDING: <id>; SOURCE: gate|repo-review|automated-reviewer; KIND: spec_gap|build_defect|taste; SEVERITY: HIGH|MED|LOW|NIT; IMPACT: serious|wrong-instruction|non-breaking; DISPOSITION: accept|reject|none; ROOT_CAUSE_KEY: <slug>
 FIX: <anchors + change + verification>    # accept only
 ENUMERATE: <grep/AST/probe command> → <n> hits | none — <why the cause has one instance>    # accept only
 WHY: <reasoning citing contract or code>  # reject only

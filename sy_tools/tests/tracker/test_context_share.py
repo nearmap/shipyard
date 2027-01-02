@@ -1356,7 +1356,7 @@ async def test_a_takeover_of_a_ship_starts_with_a_full_review(people, monkeypatc
     fresh |= stamped
     saved_ship(issue, **fresh, gate_rounds_total=0, gate_round_log=[], ship_session_started_at="2026-01-01T00:00:00Z")
     before = server.ship_gate_round(task=issue)
-    assert (before["rounds_total"], before["prior_accepts"], before["next_pass_terminal"]) == (0, {}, False)
+    assert (before["rounds_total"], before["prior_accepts"], before["next_review"]) == (0, {}, "round")
     server.ship_phase("dispatch", "GATE", task=issue)
     first = server.ship_gate_round(
         task=issue,

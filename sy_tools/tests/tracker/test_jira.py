@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import base64
 from functools import partial
+import importlib.util
 import json
 from pathlib import Path
 import random
@@ -19,6 +20,7 @@ import subprocess
 from typing import Any
 
 import httpx2
+from marklas.md.renderer import block as renderer
 import pytest
 
 from sy_tools import config, records, report_ledger, server
@@ -2469,6 +2471,135 @@ def test_empty_markdown_becomes_a_valid_empty_document():
     """Optional bodies pass straight through, so empty input is a document, not a failure."""
     for text in ("", "   \n\n"):
         assert adf.markdown_to_adf(text) == {"type": "doc", "version": 1, "content": []}, repr(text)
+
+
+@pytest.mark.parametrize(
+    "block",
+    ["> KEPT one\n>\n> - KEPT two", "### KEPT", "KEPT\n---", "> ### KEPT", "> > KEPT", "- [ ] KEPT"],
+    ids=["quote", "heading", "underlined-heading", "heading-in-quote", "quote-in-quote", "task"],
+)
+@pytest.mark.parametrize("first, rest", [("- ", "  "), ("1. ", "   "), ("> ", "> ")], ids=["bullet", "number", "quote"])
+def test_a_block_the_tracker_allows_no_place_for_keeps_its_text(first, rest, block):
+    """The converter leaves such a block out without a word, and a posted plan then lacks a rule it states."""
+    lines = ["before", "", *block.split("\n"), "", "after"]
+    text = first + "\n".join([lines[0], *((rest + line).rstrip() for line in lines[1:])])
+    for body in (text, AGENT_SECTION_BODY.replace("</details>", f"{text}\n\n</details>")):
+        read_back = adf.adf_to_markdown(adf.markdown_to_adf(body))
+        found = re.findall(r"before|KEPT|after", read_back)
+        assert found == ["before", *["KEPT"] * block.count("KEPT"), "after"], read_back
+        assert adf.adf_to_markdown(adf.markdown_to_adf(read_back)) == read_back, "a second save must change nothing"
+
+
+TASK_BLOCKS = {
+    "paragraphs": "\nKEPT1 **b** a_b\n\nKEPT2 `c_d` **b**",
+    "bullets": "- KEPT1 a_b\n- KEPT2 **b**",
+    "numbers": "1. KEPT1 a_b\n2. KEPT2 **b**",
+    "nested-bullet": "- KEPT1 a_b\n  - KEPT2 **b**",
+    "quote": "\n> KEPT a_b **b**",
+    "heading": "\n### KEPT a_b **b**",
+    "code": "\n```\nKEPT1 a_b\nKEPT2 **b**\n```",
+    "table": "\n| KEPT1 | a_b |\n|---|---|\n| KEPT2 | **b** |",
+    "mixed-list": "- KEPT1 a_b\n- [ ] KEPT2 **b**",
+    "task-with-a-bullet": "- [ ] KEPT1 a_b\n  - KEPT2 **b**",
+    "image": "\n![KEPT](https://x.y/a.png)",
+    "image-in-quote": "\n> ![KEPT](https://x.y/a.png)",
+}
+
+
+@pytest.mark.parametrize("rest", TASK_BLOCKS, ids=list(TASK_BLOCKS))
+def test_a_checklist_item_keeps_the_text_of_every_block_in_it(rest):
+    """Such an item takes only paragraphs in Jira, and the converter leaves any other block out without a word."""
+    body = (
+        "- [x] before\n"
+        + "".join(f"  {line}".rstrip() + "\n" for line in TASK_BLOCKS[rest].split("\n"))
+        + "- [ ] after\n"
+    )
+    read_back = adf.adf_to_markdown(adf.markdown_to_adf(body))
+    found = re.findall(r"before|KEPT\d?|after", read_back)
+    assert found == ["before", *re.findall(r"KEPT\d?", TASK_BLOCKS[rest]), "after"], read_back
+    assert "- [x] before" in read_back and "- [ ] after" in read_back
+    again = read_back
+    for save in ("second", "third", "fourth"):
+        again = adf.adf_to_markdown(adf.markdown_to_adf(again))
+        assert again == read_back, f"a {save} save must change nothing"
+
+
+def test_a_checklist_items_second_paragraph_keeps_its_formatting_on_every_save():
+    body = "- [ ] one\n\n  see **bold** and a_b\n"
+    for _ in range(4):
+        doc = adf.markdown_to_adf(body)
+        [item] = doc["content"][0]["content"]
+        assert item["content"][1]["content"] == [
+            {"type": "text", "text": "see "},
+            {"type": "text", "text": "bold", "marks": [{"type": "strong"}]},
+            {"type": "text", "text": " and a_b"},
+        ]
+        body = adf.adf_to_markdown(doc)
+
+
+def _shape(node):
+    """A paragraph or a one-paragraph item as its text, with each hard break as `|`, and any other node as a list."""
+    if node["type"] in ("paragraph", "taskItem"):
+        return "".join("|" if child["type"] == "hardBreak" else child["text"] for child in node["content"])
+    return [_shape(child) for child in node["content"]]
+
+
+@pytest.mark.parametrize(
+    ("body", "shape"),
+    [
+        (
+            "- [ ] run\n\n      x = a*b*c\n      # note\n      rm __init__.py\n",
+            [["run", "x = a*b*c|# note|rm __init__.py"]],
+        ),
+        (
+            "- [ ] run\n\n      <config>\n        <key>a_b</key>\n      </config>\n",
+            [["run", "<config>|  <key>a_b</key>|</config>"]],
+        ),
+        (
+            "- [ ] run\n\n  ```\n  def f(a_b):\n      if a_b:\n          return a_b*2*c\n\n      - x\n  # end\n  ```\n",
+            [["run", "def f(a_b):|    if a_b:|        return a_b*2*c||    - x|# end"]],
+        ),
+        ("- [ ] run\n  - a_b\n    - c\n      1. d\n  - e\n", [["run", "a_b", "c", "d", "e"]]),
+        ("- [ ] run\n\n  a_b\\\n  \\- c\\\n  \\# d\n\n  e\n", [["run", "a_b|- c|# d", "e"]]),
+        (
+            "- [ ] run\n\n  a_b\n  - [x] two\n\n    c\\\n    \\- d\n    - [ ] three\n\n      e\n- [ ] four\n",
+            [["run", "a_b"], [["two", "c|- d"], [["three", "e"]]], "four"],
+        ),
+    ],
+    ids=["indented-code", "indented-tag", "fenced-code", "nested-list", "hard-breaks", "nested-checklist"],
+)
+def test_a_checklist_items_later_blocks_keep_their_characters_and_lines_on_every_save(body, shape):
+    for _ in range(4):
+        doc = adf.markdown_to_adf(body)
+        assert [_shape(node) for node in doc["content"]] == [shape]
+        assert '"marks"' not in json.dumps(doc), "code is literal text"
+        body = adf.adf_to_markdown(doc)
+
+
+@pytest.mark.parametrize(("alt", "text"), [("the alt", "the alt"), ("", "https://x.y/a.png")], ids=["alt", "no-alt"])
+def test_an_image_alone_in_a_checklist_item_becomes_a_link(alt, text):
+    doc = adf.markdown_to_adf(f"- [ ] one\n\n  ![{alt}](https://x.y/a.png)\n")
+    [item] = doc["content"][0]["content"]
+    link = {"type": "link", "attrs": {"href": "https://x.y/a.png"}}
+    assert item["content"][1]["content"] == [{"type": "text", "text": text, "marks": [link]}]
+
+
+def test_a_plain_and_a_nested_checklist_keep_their_shape():
+    body = "- [ ] one\n  - [x] two\n    - [ ] three\n- [x] four **bold**\n"
+    assert adf.adf_to_markdown(adf.markdown_to_adf(body)) == body
+
+
+@pytest.mark.parametrize(
+    ("module", "name"),
+    [(adf.block, "collect"), (adf.block, "_build_list"), (renderer, "_render_block_task_item")],
+    ids=["collect", "build-list", "render-item"],
+)
+def test_a_converter_without_a_part_that_is_replaced_is_refused_at_import(monkeypatch, module, name):
+    spec = importlib.util.spec_from_file_location(f"{adf.__package__}.again", adf.__file__)
+    assert spec and spec.loader
+    monkeypatch.delattr(module, name)
+    with pytest.raises(AttributeError, match=name):
+        spec.loader.exec_module(importlib.util.module_from_spec(spec))
 
 
 @pytest.mark.parametrize(

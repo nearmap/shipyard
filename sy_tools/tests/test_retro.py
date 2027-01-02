@@ -725,6 +725,18 @@ def test_gate_round_cost_groups_by_round_repo_and_path_and_prices_per_accepted_b
     assert (by_round["2"]["accepted_breaking"], by_round["2"]["dispatches"]) == (0, 1), by_round
 
 
+def test_a_gate_round_counts_a_serious_finding_a_wrong_instruction_and_an_older_breaking_one_as_breaking():
+    words = ("serious", "wrong-instruction", "breaking", "non-breaking")
+    found = [{"disposition": "accepted", "impact": word, "source": "gate"} for word in words]
+    found.append({"disposition": "rejected", "impact": "serious", "source": "gate"})
+    rounds = [{"round": 1, "findings": found}, {"round": 2, "findings": found[3:]}]
+    rows = [{"session_id": "a", "cwd": None, "gate_dispatches": [{"rounds": rounds, "tokens": {}}]}]
+    out = retro._gate_round_costs(rows, [], UNIT_PRICES)
+    counts = {n: (b["accepted_breaking"], b["rounds_with_breaking"]) for n, b in out["by_round"].items()}
+    assert counts == {"1": (3, 1), "2": (0, 0)}
+    assert out["by_path"]["unknown"]["accepted_breaking"] == 3 and out["accepted_breaking_by_source"] == {"gate": 3}
+
+
 def test_a_verdict_no_worker_logged_is_its_own_round_and_work_after_the_last_round_is_closing():
     prices = {"models": {"m": {"input": 1e6, "output": 0, "cache_read": 0}}}
     prices["cache_write_multipliers"] = {"5m": 1, "1h": 1}

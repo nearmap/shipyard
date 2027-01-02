@@ -183,10 +183,17 @@ async def open_newest(adapter: TrackerAdapter, issue: str) -> dict[str, Any]:
 
 
 async def written(
-    adapter: TrackerAdapter, issue: str, chosen: list[records.Found], held: Notes, thread: Mapping[str, Any]
+    adapter: TrackerAdapter,
+    issue: str,
+    chosen: list[records.Found],
+    held: Notes,
+    thread: Mapping[str, Any],
+    *,
+    order: str = "",
 ) -> list[dict[str, Any]]:
     """Write each context of `chosen`, from the `thread` it stands in, to a file of its own, and say what each is.
 
+    `order` ends the line that opens each file: what the agent that reads it has to do.
     Raises `OSError` or `ConfigError` when a file cannot be written.
     """
     folder = config.scratch_dir(issue) / FOLDER
@@ -195,7 +202,9 @@ async def written(
     for found in chosen:
         comment = next(comment for comment in thread["comments"] if str(comment["id"]) == found.comment)
         yours = held.own(found.comment, found.write)
-        opened.append(await _opened(adapter, issue, found, comment, folder, thread["issue"], thread, yours=yours))
+        opened.append(
+            await _opened(adapter, issue, found, comment, folder, thread["issue"], thread, yours=yours, order=order)
+        )
     return opened
 
 
@@ -219,6 +228,7 @@ async def _opened(
     thread: Mapping[str, Any],
     *,
     yours: bool,
+    order: str,
 ) -> dict[str, Any]:
     # A heading can give any number, and a file name has a limit.
     name = f"v{str(found.version)[:12]}-{re.sub(r'[^A-Za-z0-9_-]+', '-', found.comment)[:80] or 'no-id'}"
@@ -231,6 +241,7 @@ async def _opened(
     # A context always had data, so one without it was cut.
     warning = found.warning or ("it carries no data that counts: read its text" if found.state == "old" else None)
     lead += f" {warning[:1].upper()}{warning[1:]}." if warning else ""
+    lead += f" {order}" if order else ""
     whole = records.without_block(body) if records.usable(found) else body
     path.write_text(f"{lead}\n\n{whole}\n", encoding="utf-8", errors="replace")
     record = found.record

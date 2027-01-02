@@ -25,6 +25,7 @@ from ..tracker import CODE_HOST, TrackerAdapter
 from . import comment, outcomes, record
 
 LOG_SCHEMA = "shipyard.pr_review.v1"
+LOG_TITLE = "Claude Code PR review"
 ANSWER_TIME = timedelta(days=7)
 """How long a review waits for its answer before a retro counts it."""
 GIT_SECONDS = 300
@@ -75,8 +76,7 @@ def scope(pr_url: str) -> dict[str, Any]:
     Raises `CommentError` for a PR of another repository, for a diff that is empty or has not as many files as the PR,
     for a malformed severity overlay, and for what git or the code host refuses. No worktree is left then.
     """
-    at = comment.checked_url(pr_url)
-    pull = comment.call(at["host"], f"repos/{at['owner']}/{at['repo']}/pulls/{at['n']}")
+    at, pull = comment.checked_url(pr_url), read_pull(pr_url)
     base, head = pull["base"], str(pull["head"]["sha"])
     named = {f"{at['owner']}/{at['repo']}".casefold(), str(base["repo"]["full_name"]).casefold()}
     origin = re.search(r"[:/]([^/\s:]+/[^/\s]+?)(?:\.git)?/?$", _git("remote", "get-url", "origin"))
@@ -107,6 +107,12 @@ def scope(pr_url: str) -> dict[str, Any]:
         "public": record.is_public(pull),
         "severity_overlay_path": overlay_path,
     }
+
+
+def read_pull(pr_url: str) -> dict[str, Any]:
+    """The pull request at `pr_url` as the code host describes it. Raises `CommentError`."""
+    at = comment.checked_url(pr_url)
+    return comment.call(at["host"], f"repos/{at['owner']}/{at['repo']}/pulls/{at['n']}")
 
 
 def from_fork(pull: Mapping[str, Any]) -> bool:
@@ -261,10 +267,12 @@ def is_review(entry: Mapping[str, Any]) -> bool:
     return entry.get("author_association") in _HAS_A_ROLE and _looks_like_one(_text(entry))
 
 
-def last_review(entries: Iterable[Mapping[str, Any]], session: str) -> str | None:
-    """When `session` last left a review among the comments `entries` of one pull request."""
-    own = (entry for entry in entries if is_review(entry))
-    return max((e["created_at"] for e in own if _session(_text(e)) == session), default=None)
+def last_review(pr_url: str, session: str) -> str | None:
+    """When `session` last left a review on the pull request at `pr_url`. Raises `CommentError`."""
+    at = comment.checked_url(pr_url)
+    listed = comment.listed(at["host"], f"repos/{at['owner']}/{at['repo']}/issues/{at['n']}/comments?per_page=100")
+    own = (entry["created_at"] for entry in listed if is_review(entry) and _session(_text(entry)) == session)
+    return max(own, default=None)
 
 
 def may_hold_cost(public: bool | None) -> bool:

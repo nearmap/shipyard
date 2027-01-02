@@ -11,7 +11,7 @@ from typing import Any, cast
 import pytest
 
 from sy_tools import config, retro, review_bundle
-from sy_tools.pr import comment, outcomes, reviews
+from sy_tools.pr import comment, reviews
 from sy_tools.tracker import TrackerAdapter, TrackerError
 
 SESSION = "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
@@ -290,6 +290,8 @@ class Host:
     def listed(self, host: str, endpoint: str) -> list[dict[str, Any]]:
         assert host == "github.com"
         path, _, query = endpoint.partition("?")
+        if path == "repos/acme/widgets/issues/1/comments":
+            return [entry for entry in self.comments if "/pull/1#" in entry["html_url"]]
         assert path == "repos/acme/widgets/issues/comments" and query.endswith("&per_page=100")
         since = query.removeprefix("since=").removesuffix("&per_page=100")
         return [entry for entry in self.comments if entry["updated_at"] >= since]
@@ -449,11 +451,13 @@ async def test_two_windows_that_follow_each_other_count_each_review_once_with_it
 @pytest.mark.anyio
 @pytest.mark.parametrize(("role", "counts"), [("OWNER", 1), ("COLLABORATOR", 1), ("CONTRIBUTOR", 0), ("NONE", 0)])
 async def test_only_a_review_by_somebody_with_a_role_in_the_repository_counts(host, role, counts):
-    entry = host.review(1, START + timedelta(days=1), _text("a"), role=role)
+    host.review(1, START + timedelta(days=1), _text("a"), role=role)
     read = await host.answers()
     assert (len(read["reviews"]), read["not_counted"]) == (counts, 1 - counts)
-    assert reviews.last_review([entry], SESSION) == (entry["created_at"] if counts else None)
-    assert reviews.last_review([entry], SESSION.replace("a", "b")) is None
+    host.review(1, START, _text("a"))
+    pr_url = "https://github.com/acme/widgets/pull/1"
+    assert reviews.last_review(pr_url, SESSION) == _iso(START + timedelta(days=counts))
+    assert reviews.last_review(pr_url, SESSION.replace("a", "b")) is None
 
 
 PRICES = {

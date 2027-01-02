@@ -802,6 +802,35 @@ def test_a_finished_gate_opens_its_round_once_and_the_worker_entry_fills_it(tmp_
     assert not after.get("transition_log"), after.get("transition_log")
 
 
+def test_an_advisory_review_of_a_pull_request_leaves_the_state_of_its_ship_alone(tmp_path, monkeypatch):
+    """Its brief, as `skills/pr/references/review.md` says it, names only the repository's own scratch folder."""
+    root = tmp_path / "scratch"
+    state = root / "TASK-1" / "ship-state.yaml"
+    state.parent.mkdir(parents=True)
+    state.write_text(yaml.safe_dump({**SEED, "phase_active": "GATE"}))
+    monkeypatch.setattr(gate_stop.config, "get", lambda key: str(root) if key == "scratch.dir" else 3)
+    before = state.read_bytes()
+
+    def stop(spec: str) -> Path | None:
+        brief = (
+            f"Review pull request 7.\nPurpose: TASK-1 - Add it\nREVIEW_BASE_SHA: {'0' * 40}\nREVIEWED_SHA: abc\n"
+            f"Worktree: {tmp_path}/trees/pr-review-7-abc\n"
+            f"severity_overlay_path: {root}/widgets/severity-overlay-pr-7.yaml\nSpec: {spec}"
+        )
+        ret = f"TL;DR: safe to ship\nREVIEWED_SHA: abc\nVERDICT_FILE: {root}/widgets/abc-gate-verdict.md"
+        rows = [
+            {"type": "user", "message": {"content": brief}},
+            {"type": "assistant", "message": {"content": [{"type": "text", "text": ret}]}},
+        ]
+        transcript = tmp_path / "gate.jsonl"
+        transcript.write_text("\n".join(json.dumps(r) for r in rows))
+        return gate_stop.record({"agent_type": "sy:gate", "agent_transcript_path": str(transcript)})
+
+    assert stop(f"{root}/widgets/pr-7-spec.md") is None
+    assert state.read_bytes() == before
+    assert stop(f"{root}/TASK-1/plan-v1.md") == state, "the plan file itself is what a review must not name"
+
+
 @pytest.mark.parametrize(
     ("tldr", "extra", "opens"),
     [

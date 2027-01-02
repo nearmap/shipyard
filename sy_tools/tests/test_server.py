@@ -25,7 +25,8 @@ import mcp
 import pytest
 import yaml
 
-from sy_tools import SERVER_NAME, server
+from sy_tools import SERVER_NAME, server, tracker
+from sy_tools.pr import reviews
 from sy_tools.ship_metrics import SCHEMA_ID
 from sy_tools.tests.test_records import BAIL
 
@@ -59,6 +60,7 @@ TOOL_NAMES = {
     "post-comment",
     "post-log",
     "pr_comment",
+    "pr_review_scope",
     "preflight",
     "record_check",
     "report-ledger",
@@ -3075,3 +3077,265 @@ async def test_a_retro_step_on_a_folder_no_gather_drafted_refuses_naming_the_fix
         f"{tool} refused: {str(tmp_path)!r} holds no discovery.json; pass the `out` that `retro_gather` returned "
         "when called with `repos`"
     ), _text(result)
+
+
+REVIEWER = "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"
+REVIEWED = "5e1f0c9d2b7a4836a1c0e9f8d7b6a5c4d3e2f1a0"
+REVIEW_PR = "https://git.example.test/acme/widgets/pull/7"
+REVIEW = {
+    "reviewed_sha": REVIEWED,
+    "spec": "none",
+    "findings": [{"severity": "HIGH", "at": "a.py:3", "what": "It loses the last row."}],
+}
+REVIEW_TOKENS = {"model-big": {"input_tokens": 918_273, "output_tokens": 45}}
+
+
+class _ReviewPlaces:
+    """One pull request on a code host, and a tracker that holds the ticket `TEAM-1`."""
+
+    body_limit = 30_000
+
+    def __init__(self) -> None:
+        own = {"full_name": "acme/widgets", "visibility": "private"}
+        head = {"ref": "TEAM-1-add-it", "repo": {"full_name": "acme/widgets"}}
+        self.pull: dict[str, Any] = {"id": 7, "html_url": REVIEW_PR, "title": "Add it", "body": None}
+        self.pull |= {"base": {"repo": own}, "head": head}
+        self.stored: list[dict[str, Any]] = []
+        self.as_stored = lambda body: body
+        self.lost = False
+        self.ticket_public: bool | None = False
+        self.logs: list[tuple[str, str]] = []
+        self.ticket_down = False
+        self.after: list[str | None] = []
+
+    def call(self, host: str, endpoint: str, payload: dict[str, str] | None = None) -> dict[str, Any]:
+        if payload is None:
+            return self.pull
+        if self.lost:
+            raise server.pr_comments.CommentError("gh api did not finish within 30s and was killed")
+        url = f"{REVIEW_PR}#issuecomment-{len(self.stored) + 1}"
+        made = {"id": 1, "html_url": url, "body": self.as_stored(payload["body"])}
+        self.stored.append({**made, "author_association": "MEMBER", "created_at": "2026-03-03T00:00:00Z"})
+        return made
+
+    async def get_issue(self, issue: str) -> dict[str, Any]:
+        if issue != "TEAM-1":
+            raise tracker.TrackerError(f"{issue} does not exist")
+        return {"id": issue}
+
+    async def is_public(self, issue: str) -> bool | None:
+        return self.ticket_public
+
+    async def post_comment(self, issue: str, body: str) -> dict[str, Any]:
+        if self.ticket_down:
+            raise tracker.TrackerError("the tracker timed out")
+        self.logs.append((issue, body))
+        return {"id": issue}
+
+
+@pytest.fixture
+def places(tmp_path, monkeypatch) -> _ReviewPlaces:
+    made = _ReviewPlaces()
+
+    def gate_tokens(main: Path, reviewed_sha: str, after: str | None) -> dict[str, dict[str, int]] | None:
+        assert (main, reviewed_sha) == (tmp_path / "main.jsonl", REVIEWED)
+        made.after.append(after)
+        return REVIEW_TOKENS
+
+    monkeypatch.setattr(server.pr_comments, "call", made.call)
+    monkeypatch.setattr(server.pr_comments, "listed", lambda host, endpoint: made.stored)
+    monkeypatch.setattr(server.tracker, "adapter", lambda: made)
+    monkeypatch.setattr(server.config, "repo_scratch_dir", lambda start=None: tmp_path)
+    monkeypatch.setattr(server, "_transcript_source", lambda session, _: tmp_path / "main.jsonl")
+    monkeypatch.setattr(server.sessions, "gate_tokens", gate_tokens)
+    return made
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("pull", "ticket_public", "log"),
+    [
+        ({}, False, "ticket"),
+        ({"visibility": "public"}, False, "ticket"),
+        ({}, True, "comment"),
+        ({}, None, "comment"),
+        ({"ref": "fix/SHA-256-digest"}, False, "comment"),
+        ({"visibility": "internal", "ref": "plain"}, False, "comment"),
+        ({"fork": True}, False, "comment"),
+        ({"visibility": "public"}, True, "nowhere"),
+        ({"visibility": "public"}, None, "nowhere"),
+        ({"visibility": "public", "fork": True}, False, "nowhere"),
+        ({"visibility": "public", "ref": "fix/SHA-256-digest"}, False, "nowhere"),
+        ({"visibility": None, "ref": "plain"}, False, "nowhere"),
+        ({"no tracker": True}, False, "comment"),
+        ({"visibility": "public", "no tracker": True}, False, "nowhere"),
+    ],
+)
+async def test_the_cost_of_a_review_goes_only_where_not_everybody_can_read_it(
+    places, monkeypatch, pull, ticket_public, log
+):
+    places.pull["base"]["repo"]["visibility"] = pull.get("visibility", "private")
+    places.pull["head"]["ref"] = pull.get("ref", "TEAM-1-add-it")
+    places.pull["head"]["repo"] = None if pull.get("fork") else places.pull["head"]["repo"]
+    places.ticket_public = ticket_public
+    if pull.get("no tracker"):
+
+        def unset() -> None:
+            raise server.config.ConfigError("no tracker is set")
+
+        monkeypatch.setattr(server.tracker, "adapter", unset)
+    async with mcp.Client(server.mcp) as client:
+        arguments = {"pr_url": REVIEW_PR, "session": REVIEWER, "body": "One finding.", "review": json.dumps(REVIEW)}
+        result = await client.call_tool("pr_comment", arguments)
+    assert result.is_error is False, result.content
+    answer = _payload(result)
+    assert answer["cost"] == {"log": log, **({"ticket": "TEAM-1"} if log == "ticket" else {}), "known": True}
+    assert "warnings" not in answer
+    (comment,) = places.stored
+    assert answer["url"] == comment["html_url"]
+    assert comment["body"].startswith("## Advisory review\n") and "**F1** HIGH `a.py:3`" in comment["body"]
+    shows_cost = [word in comment["body"] for word in ("shipyard.pr_review.v1", "918273", "token")]
+    assert shows_cost == [log == "comment"] * 3, comment["body"]
+    assert len(places.logs) == (log == "ticket")
+    if log == "ticket":
+        issue, body = places.logs[0]
+        assert issue == "TEAM-1" and body.startswith("# Claude Code PR review\n\n```json\n{")
+        logged = json.loads(body.partition("```json\n")[2].partition("\n```")[0])
+        assert logged["comment_url"] == comment["html_url"] and logged["tokens"] == REVIEW_TOKENS
+        assert logged["findings"] == [{"id": "F1", "severity": "HIGH"}]
+        assert set(logged) == {
+            *("schema", "at", "pr_url", "comment_url", "session", "reviewed_sha", "spec", "findings", "tokens")
+        }
+
+
+async def _post_review(**more: Any) -> dict[str, Any]:
+    given: dict[str, Any] = {"pr_url": REVIEW_PR, "body": "One finding.", "session": REVIEWER, "review": REVIEW}
+    return await server.pr_comment(**{**given, **more})
+
+
+@pytest.mark.anyio
+async def test_a_cost_that_cannot_be_read_is_a_warning_beside_the_posted_review(places, monkeypatch):
+    def unreadable(*_args: Any) -> None:
+        raise ValueError("the transcripts of the review cannot be read in full")
+
+    monkeypatch.setattr(server.sessions, "gate_tokens", unreadable)
+    answer = await _post_review()
+    assert answer["cost"] == {"log": "ticket", "ticket": "TEAM-1", "known": False}
+    assert "not known: ValueError: the transcripts of the review" in answer["warnings"][0]
+    assert '"tokens": null' in places.logs[0][1] and len(places.stored) == 1
+    monkeypatch.setattr(server.sessions, "gate_tokens", lambda *_: None)
+    assert "no `sy:gate` run" in (await _post_review())["warnings"][0], "a review without a run is not free"
+
+
+@pytest.mark.anyio
+async def test_a_review_that_is_stored_differently_is_a_warning_with_its_log_and_no_second_post(places):
+    places.as_stored = lambda body: body.replace("last row", "first row")
+    places.pull["head"]["ref"] = "plain"
+    answer = await _post_review()
+    (warning,) = answer["warnings"]
+    assert answer["url"] in warning and "Do not post it again" in warning
+    assert '"input_tokens": 918273' in warning and answer["cost"]["log"] == "comment"
+
+
+@pytest.mark.anyio
+async def test_a_log_that_does_not_reach_the_ticket_is_a_warning_that_carries_it(places):
+    places.ticket_down = True
+    answer = await _post_review()
+    (warning,) = answer["warnings"]
+    assert "the tracker timed out" in warning and '"input_tokens": 918273' in warning and "post-log" in warning
+    assert answer["cost"] == {"log": "nowhere", "known": True} and len(places.stored) == 1
+
+
+@pytest.mark.anyio
+async def test_a_review_whose_post_has_an_unknown_outcome_is_an_error_and_logs_nothing(places):
+    places.lost = True
+    with pytest.raises(server.ToolError, match="may already be posted"):
+        await _post_review()
+    assert places.logs == []
+
+
+@pytest.mark.anyio
+async def test_the_cost_of_a_second_review_starts_after_the_sessions_first_and_not_after_a_copy_of_it(places):
+    await _post_review()
+    first = places.stored[0]
+    places.stored.append({**first, "author_association": "NONE", "created_at": "2026-03-09T00:00:00Z"})
+    other = first["body"].replace(REVIEWER, REVIEWER.replace("a", "b"))
+    places.stored.append({**first, "body": other, "created_at": "2026-03-08T00:00:00Z"})
+    await _post_review()
+    assert places.after == [None, "2026-03-03T00:00:00Z"]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("more", "says"),
+    [
+        ({"record": {"kind": "pr"}}, "goes without `record`"),
+        ({"reply_to": 5}, "goes without `record`"),
+        ({"agent_detail": "x"}, "goes without `record`"),
+        ({"review": {**REVIEW, "reviewed_sha": "abc"}}, "`review.reviewed_sha`: String should match"),
+        ({"body": "- [x] **F1** fixed"}, "`body` holds a box"),
+        ({"body": f"Look in {Path.home()}/trees/pr-review-7"}, "body: names a path of this machine"),
+        (
+            {"review": {**REVIEW, "findings": [{"severity": "LOW", "at": "a.py:3", "what": "see /home/ana/a.py"}]}},
+            "review.findings.0.what: names a path of this machine",
+        ),
+    ],
+)
+async def test_a_review_that_should_not_be_posted_is_refused_with_nothing_written(places, more, says):
+    with pytest.raises(server.ToolError, match="Nothing was posted") as err:
+        await _post_review(**more)
+    assert says in str(err.value), err.value
+    assert places.stored == [] and places.logs == []
+
+
+@pytest.mark.anyio
+async def test_every_text_of_a_review_is_scrubbed(places, monkeypatch):
+    monkeypatch.setenv(FAKE_SECRET_VAR, FAKE_SECRET)
+    found = {"severity": "LOW", "at": "a.py:3", "what": f"logs {FAKE_SECRET}"}
+    answer = await _post_review(body=f"It holds {FAKE_SECRET}.", review={**REVIEW, "findings": [found]})
+    assert answer["scrub"]["redactions"] == 2
+    assert FAKE_SECRET not in places.stored[0]["body"] and FAKE_SECRET not in str(answer)
+
+
+@pytest.mark.anyio
+async def test_pr_review_scope_gives_the_ticket_that_the_tracker_has_in_place_of_the_keys_the_pr_names(
+    places, monkeypatch
+):
+    scoped = {"tree": "/t", "tickets": ["SHA-256", "TEAM-1"]}
+    monkeypatch.setattr(server.pr_reviews, "scope", lambda url: dict(scoped))
+    assert await server.pr_review_scope(REVIEW_PR) == {"tree": "/t", "ticket": "TEAM-1"}
+    scoped["tickets"] = ["SHA-256"]
+    assert await server.pr_review_scope(REVIEW_PR) == {"tree": "/t", "ticket": None}
+
+    def refuse(_url: str) -> None:
+        raise server.pr_comments.CommentError("the diff has 0 files")
+
+    monkeypatch.setattr(server.pr_reviews, "scope", refuse)
+    with pytest.raises(server.ToolError, match="0 files"):
+        await server.pr_review_scope(REVIEW_PR)
+
+
+@pytest.mark.anyio
+async def test_retro_gather_keeps_the_answers_to_reviews_or_why_they_were_not_read(scratch_root, monkeypatch):
+    def gather(_first: Any, _last: Any, _tz: Any, _repos: Any, out: Path, *_: Any) -> dict[str, Any]:
+        out.mkdir(parents=True, exist_ok=True)
+        return {"out": str(out)}
+
+    async def answers(repos: list[str], window: Any, _adapter: Any) -> dict[str, Any]:
+        days = [edge.isoformat() for edge in window]
+        assert days == ["2026-11-01T00:00:00+10:00", "2026-11-03T00:00:00+10:00"], "the last day counts whole"
+        return {"reviews": [], "not_counted": len(repos)}
+
+    monkeypatch.setattr(server.retro, "gather", gather)
+    monkeypatch.setattr(reviews, "answers", answers)
+    monkeypatch.setattr(server.tracker, "adapter", lambda: None)
+    asked: dict[str, Any] = {"since": "2026-11-01", "until": "2026-11-02", "tz": "Australia/Brisbane"}
+    out = Path((await server.retro_gather(**asked, repos=["acme/widgets"]))["out"])
+    assert json.loads((out / "pr-reviews.json").read_text()) == {"reviews": [], "not_counted": 1}
+
+    async def fail(*_: Any) -> None:
+        raise server.pr_comments.CommentError("gh is not installed")
+
+    monkeypatch.setattr(reviews, "answers", fail)
+    await server.retro_gather(**asked, repos=["acme/widgets"])
+    assert json.loads((out / "pr-reviews.json").read_text()) == {"failed": "CommentError: gh is not installed"}

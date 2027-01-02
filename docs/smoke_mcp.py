@@ -177,6 +177,7 @@ UNEXERCISED_TOOLS = frozenset(
         "review_bundle",
         "rulings_file",
         "pr_comment",
+        "pr_review_scope",
         "retro_gather",
         "retro_facets",
         "retro_record",

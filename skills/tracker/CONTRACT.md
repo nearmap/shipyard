@@ -130,6 +130,7 @@ Usage and metrics logs are small, machine-readable, and posted as their own comm
 
 - `# Claude Code usage` → `{"schema": "shipyard.claude_usage.v1", ...}`
 - `# Claude Code ship metrics` → `{"schema": "shipyard.ship_metrics.v1", ...}`
+- `# Claude Code PR review` → `{"schema": "shipyard.pr_review.v1", ...}`, which `pr_comment` posts
 
 Generate usage from the on-disk transcript tree with the `usage_summarize` tool (tracker-agnostic, and named the same way as every verb above). The adapter only posts the resulting JSON.
 

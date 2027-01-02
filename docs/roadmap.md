@@ -42,6 +42,7 @@ The vision is in [`docs/vision.md`](vision.md), and the goals (P1 to P6, T1 to T
 - Discovery, the team synthesis and the regular retro are three modes of one skill, `/sy:retro`, on one collector.
 - The core split is designed with `/sy:doit` as its second workflow. Ship's build, gate and handoff become reusable phases.
 - The spec check and the PR review are modes of `/sy:standards` and `/sy:pr`, not new commands.
+- Disagreements on what to build are removed before the build, by `/sy:colab`'s spec review. `/sy:pr review` checks the finished change, and blocks nothing.
 - Every escalation has one shape: options, a recommendation and the evidence, posted where the work is. Only the owner decides.
 - Shipyard shares its handover formats with other teams' tools, not its workflow. The formats fix what each handover holds; each repo sets its exact shape. An acceptance check is never limited to a Given/When/Then scenario.
 - Records in the old form are still read, and their next version is written in the new form. The old readers, `plan_file`'s heading parser among them, stay until the owner says to remove them.
@@ -122,7 +123,7 @@ Status: planned.
 
 ### Phase 5: Same outputs, any path
 
-Status: started. `/sy:report` has shipped. The rest is planned: the intent record, the escalation protocol and `/sy:pr review` start as advisory checks.
+Status: started. `/sy:report` has shipped. `/sy:pr review` has shipped as an advisory check, and the retro reports its noise rate and cost per PR. The rest is planned: the intent record and the escalation protocol start as advisory checks.
 
 - Goal: every spec meets the repo's standards, and every PR and escalation arrives in the same shape, whatever path produced it. Serves P3, P6, T1.
 - `/sy:standards review` checks any spec against the spec contract. `/sy:pr review` runs the gate and the repo reviewer on any PR from a clean context, and posts one advisory comment.

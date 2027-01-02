@@ -74,6 +74,7 @@ Core speaks only the contract's canonical verbs, statuses and types. Issue IDs a
 - `# Ship retrospective` — human-readable shipped-vs-plan lessons.
 - `# Claude Code usage` — standalone JSON usage log (`post-log`).
 - `# Claude Code ship metrics` — standalone JSON outcome log (`post-log`).
+- `# Claude Code PR review` — standalone JSON log of an advisory review (`pr_comment`).
 - `# Spike verdict` — a spike's answer.
 - `# Spike checkpoint` — a spike's load-bearing decisions with their reasons; the newest one is current.
 - `# MVP brief` — the MVP's objective and scope, written at KICKOFF.

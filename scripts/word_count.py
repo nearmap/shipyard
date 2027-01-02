@@ -39,7 +39,7 @@ DISPATCHES = {
     "skill:explain": ("explain-author",),
     "skill:mvp": ("img-inspector", "slice", "sweep", "trace"),
     "skill:plan": ("seam", "sweep"),
-    "skill:pr": ("sweep",),
+    "skill:pr": ("gate", "sweep"),
     "skill:report": ("img-inspector", "slice", "sweep", "trace"),
     "skill:retro": ("comment-tag", "repo-standards", "session-read"),
     "skill:ship": ("img-inspector", "ship-build", "ship-gate", "ship-start", "trace"),

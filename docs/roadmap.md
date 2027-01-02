@@ -112,7 +112,7 @@ Status: `/sy:retro collate` pools every window per person in code, with forked c
 
 ### Phase 4: Regular retros
 
-Status: planned.
+Status: started. The hypothesis record and its check have shipped in `/sy:retro collate`. The phase stays open until two team retros in a row have run and the second has checked the first one's hypotheses.
 
 - Goal: a cheap, repeatable retro that shows whether a change worked. Serves P4, T2.
 - `/sy:retro` retro mode runs at a cadence each team sets. Code flags outliers, bail causes, token sinks and fixed-test changes. Each proposal is a hypothesis with a metric. The next retro checks it.
@@ -141,7 +141,7 @@ Status: built. The skills write and read each format below as a checked record. 
   - the working context, and the bail that sends a build back to its spec;
   - the PR record, the run record, and the review findings with their rulings;
   - the spike verdict, the report ledger, and the MVP brief, ledger, reference and manifest.
-- Leave out what nothing writes yet: the context pack, intent record, outcome check, research answer, escalation, retro record and decision record.
+- Leave out what nothing writes yet: the context pack, intent record, outcome check, research answer, escalation and decision record.
 - Give all of them one base, with room for the version and what it replaces, who it was written for, who approved it, and which records it came from. Each fills what applies to it. The `trail` tool follows one task through its records.
 - Only the review findings and colab's answers are files: the text people read, with the data beside the findings and at the end of the answers.
 - Refuse a broken record before it is posted, and name every fault at once. A record that somebody edited, or that comes from a newer Shipyard, gives a warning and never stops a run by itself.

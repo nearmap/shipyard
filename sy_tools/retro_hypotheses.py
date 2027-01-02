@@ -19,6 +19,7 @@ from statistics import median
 from typing import Any
 
 from .atomic import atomic_write
+from .retro import SHARED_PR_MEASURES
 
 RECORD = "hypotheses.json"
 SCHEMA_ID = "shipyard.hypotheses.v1"
@@ -38,12 +39,7 @@ PR_MEASURES = (
     HOURS,
     "ci_failed_commits",
     COST,
-    "human_turns",
-    "dispatches",
-    "gate_rounds",
-    "illegal_transitions",
-    "needs_decision",
-    "bail_to_spec",
+    *SHARED_PR_MEASURES,
 )
 SESSION_MEASURES = (
     *(k for k in SIGNAL_COUNTS if k != "clears_with_agents_in_flight"),

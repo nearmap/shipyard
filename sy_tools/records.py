@@ -1808,21 +1808,27 @@ def parse(body: str) -> Found | None:
     """What the comment `body` is by itself, or None when it does not open with a known heading.
 
     Its data is the last fenced block that names this schema, so an older record quoted above it does not count.
+    A review is one under any heading, another kind's included: every reader asks here whether a comment is a review.
     """
-    line = _first_line(body)
-    for kind in KINDS.values():
-        mark = kind.match(line)
-        if mark is not None:
-            return _read(kind, mark, _lf(body))
-    return _review_with_another_heading(line, _lf(body))
+    line, body = _first_line(body), _lf(body)
+    under = next(((kind, mark) for kind in KINDS.values() if (mark := kind.match(line)) is not None), None)
+    if (under is None or under[0].name != "review") and (review := _review_with_another_heading(line, body)):
+        return review
+    return _read(*under, body) if under else None
+
+
+_REVIEW_DATA = re.compile(r'"kind"\s*:\s*"review"')
+"""In a data block that cannot be read: it is a review's. Inside a JSON string the quotes would be escaped."""
 
 
 def _review_with_another_heading(line: str, body: str) -> Found | None:
     """A review that its first line, or its data, still shows as one: its findings are open until a person answers."""
     review = KINDS["review"]
-    named = [data for block in _blocks(body.split("\n")) if (data := _named(block)) is not None]
+    named = [(block, data) for block in _blocks(body.split("\n")) if (data := _named(block)) is not None]
+    block, data = named[-1] if named else (None, {})
     headed = review.opens(line) is not None
-    if not headed and (not named or named[-1].get("kind") != review.name):
+    held = data.get("kind") == review.name or bool(block and not data and _REVIEW_DATA.search(block.text))
+    if not headed and not held:
         return None
     read = _read(review, Mark(), body)
     if read.state == "old":  # without the heading too, its data is an example that some other text shows
@@ -2011,6 +2017,8 @@ def entries(comments: Iterable[Comment], kind: str) -> Entries:
         if owner.opens(_first_line(body)) is None:
             continue
         read, at = parse(body), len(found.kept)
+        if read and read.kind != kind:  # a review under this kind's heading: as an entry it would hide the real newest
+            continue
         if read and read.write:
             at = saves.setdefault((read.write, _lf(body).strip()), at)
         if at == len(found.kept):

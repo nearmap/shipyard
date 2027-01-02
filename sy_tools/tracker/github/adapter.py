@@ -33,6 +33,7 @@ from typing import Any
 from anyio import to_thread
 from marklas import ast, render_adf
 from marklas.md.parser import collect, dispatch_blocks, is_doc, normalize_blocks, tokenize
+from marklas.md.parser.normalize import parse_tag
 
 from ... import config
 from ...secrets import DEFAULT_MIN_LENGTH, redactable_vars, scrub_text
@@ -873,13 +874,6 @@ def _edit(issue: str, flag: str, value: str) -> str:
     return url
 
 
-# `normalize_blocks` reads a `<p>` as a paragraph only when it is closed in the same token, in lower case.
-_SHOWN_HTML = {
-    "inline_html": re.compile(r"<br\s*/?>", re.IGNORECASE),
-    "block_html": re.compile(r"\s*<p(\s[^>]*)?>.*</p>", re.DOTALL),
-}
-
-
 def _top_level(body: str) -> list[dict[str, Any]]:
     """The top-level nodes of a Markdown body, to tell a paragraph from the same words in code or a comment."""
     try:
@@ -891,11 +885,20 @@ def _top_level(body: str) -> list[dict[str, Any]]:
 
 def _without_html(tokens: Iterable[Any]) -> list[Any]:
     """`tokens` without the tags and comments that GitHub hides and the converter keeps as text."""
-    return [
-        {**token, "children": _without_html(token["children"])} if "children" in token else token
-        for token in tokens
-        if token["type"] not in _SHOWN_HTML or _SHOWN_HTML[token["type"]].match(token["raw"])
-    ]
+    shown = []
+    for token in tokens:
+        if "children" in token:
+            token = {**token, "children": _without_html(token["children"])}
+        elif token["type"] in ("inline_html", "block_html"):
+            tag, _, closing = parse_tag(token["raw"])
+            if token["type"] == "block_html":
+                if closing or tag != "p" or "</p>" not in token["raw"]:
+                    continue
+            elif closing or tag != "br":
+                # An image left alone in its paragraph would be read as no paragraph, so the token stays, empty.
+                token = {"type": "text", "raw": ""}
+        shown.append(token)
+    return shown
 
 
 def _with_line(body: str, line: str, limit: int) -> str | None:

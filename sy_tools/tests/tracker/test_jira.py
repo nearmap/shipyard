@@ -972,6 +972,7 @@ async def test_a_saved_record_reads_back_through_the_rich_text_and_get_issue_lis
 @pytest.mark.anyio
 async def test_a_ledger_snapshot_survives_the_rich_text_round_trip(credentials, monkeypatch, tmp_path):
     monkeypatch.setattr(config, "scratch_dir", lambda _name: tmp_path)
+    monkeypatch.setattr(config, "resolved_root", lambda: tmp_path)
     monkeypatch.setattr(server.tracker, "adapter", adapter.JiraAdapter)
     empty = {"comments": [], "startAt": 0, "total": 0}
     calls = _transport(monkeypatch, ISSUE, empty, (201, {"id": "1"}), ISSUE, empty)

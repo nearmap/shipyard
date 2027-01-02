@@ -20,6 +20,7 @@ so each offloads a synchronous `_sync_*` body to a worker thread.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 import errno
 import functools
 import json
@@ -30,7 +31,8 @@ import time
 from typing import Any
 
 from anyio import to_thread
-from marklas import to_adf
+from marklas import ast, render_adf
+from marklas.md.parser import collect, dispatch_blocks, is_doc, normalize_blocks, tokenize
 
 from ... import config
 from ...secrets import DEFAULT_MIN_LENGTH, redactable_vars, scrub_text
@@ -871,12 +873,29 @@ def _edit(issue: str, flag: str, value: str) -> str:
     return url
 
 
+# `normalize_blocks` reads a `<p>` as a paragraph only when it is closed in the same token, in lower case.
+_SHOWN_HTML = {
+    "inline_html": re.compile(r"<br\s*/?>", re.IGNORECASE),
+    "block_html": re.compile(r"\s*<p(\s[^>]*)?>.*</p>", re.DOTALL),
+}
+
+
 def _top_level(body: str) -> list[dict[str, Any]]:
     """The top-level nodes of a Markdown body, to tell a paragraph from the same words in code or a comment."""
     try:
-        return to_adf(body)["content"]
+        tokens = normalize_blocks(_without_html(tokenize(body)))
+        return render_adf(ast.Doc(content=collect(dispatch_blocks(tokens), is_doc)))["content"]
     except Exception as exc:
         raise TrackerError(f"the body could not be read as Markdown ({type(exc).__name__}: {_safe(str(exc))})") from exc
+
+
+def _without_html(tokens: Iterable[Any]) -> list[Any]:
+    """`tokens` without the tags and comments that GitHub hides and the converter keeps as text."""
+    return [
+        {**token, "children": _without_html(token["children"])} if "children" in token else token
+        for token in tokens
+        if token["type"] not in _SHOWN_HTML or _SHOWN_HTML[token["type"]].match(token["raw"])
+    ]
 
 
 def _with_line(body: str, line: str, limit: int) -> str | None:

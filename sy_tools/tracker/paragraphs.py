@@ -28,20 +28,20 @@ def reading(node: object) -> Reading | None:
 
 
 def only_paragraph(nodes: list[Any], line: str) -> dict[str, Any]:
-    """The one paragraph that `line` converts to. Refuses a heading, a list item, a comment and the like, and a line
-    that loses something in the conversion."""
+    """The one paragraph that `line` converts to. Refuses a heading, a list item and the like, and a line with a part
+    that `nodes`, which hold what this tracker shows, do not have."""
     said = reading(nodes[0]) if len(nodes) == 1 else None
     if not said or not said[0]:
         raise TrackerError("the line is not one paragraph of text as Markdown, so nothing was written")
-    # The converter drops HTML tags, HTML comments, image addresses, and a `*` or `_` that it reads as styling.
+    # `nodes` have no image address, `<br>`, or `*`, `_` or `~` read as styling, nor the HTML that a tracker hides.
     hrefs = [href for text, href in said[1] if unquote(href) not in (unquote(text), f"mailto:{text}")]
     # `[url](url)` reads as its address once. In code it stays as it was typed.
     typed = line if "`" in line else re.sub(r"(?<![!\\])\[(https?://[^\]\s]+)\]\(\1\)", r"\1", line)
     if _signs(typed) != _signs("".join([said[0], *hrefs])) or _styled_inside_a_word(nodes[0]):
         raise TrackerError(
-            "the tracker would not show all of this line (an HTML tag or comment, an image, a word in angle brackets "
-            "that reads as a tag, or a `*`, `_` or `~` inside a word or an address that reads as styling), so nothing "
-            "was written: put that in backticks, and an address in angle brackets"
+            "the tracker would not show all of this line (an image, a `<br>`, an HTML tag or comment where the tracker "
+            "hides those, or a `*`, `_` or `~` inside a word or an address that reads as styling), so nothing was "
+            "written: put that in backticks, and an address in angle brackets"
         )
     return nodes[0]
 

@@ -31,7 +31,7 @@ from sy_tools.pr import branches
 from sy_tools.tests.test_records import BAIL, SPEC
 from sy_tools.tests.test_working_context import GONE, PRIVATE_TEXT, SECRETS, USEFUL, leaks
 from sy_tools.tests.tracker.test_record_save import review
-from sy_tools.tests.tracker.test_stand_in import StandIn, bodies, new_ticket, stand_in, write_config
+from sy_tools.tests.tracker.test_stand_in import StandIn, answer_of, bodies, new_ticket, stand_in, write_config
 from sy_tools.tracker import TrackerError
 from sy_tools.tracker.jira import adapter as jira
 
@@ -343,13 +343,10 @@ async def test_the_served_tool_takes_the_lists_as_json_text_too(people):
     given = {"issue": issue, "workflow": "spec", "ruled_out": json.dumps([{"option": "a table", "why": "too slow"}])}
 
     async with mcp.Client(server.mcp) as client:
-        shared = await client.call_tool("share_context", given)
-        opened = await client.call_tool("context_file", {"issue": issue})
+        shared = answer_of(await client.call_tool("share_context", given))
+        read = answer_of(await client.call_tool("context_file", {"issue": issue}))
 
-    assert not shared.is_error and not opened.is_error
-    answer = json.loads(shared.content[0].text)  # ty: ignore[unresolved-attribute]
-    assert answer["shared"] is True and "a table" in answer["text"], answer
-    read = json.loads(opened.content[0].text)  # ty: ignore[unresolved-attribute]
+    assert shared["shared"] is True and "a table" in shared["text"], shared
     assert read["contexts"][0]["yours"] is True
 
 
@@ -742,13 +739,13 @@ async def test_a_key_or_a_value_that_no_entry_takes_is_named(people):
 
     async with mcp.Client(server.mcp) as client:
         (tool,) = [tool for tool in (await client.list_tools()).tools if tool.name == "share_context"]
-        answer = json.loads((await client.call_tool("share_context", given)).content[0].text)  # ty: ignore[unresolved-attribute]
+        shared = answer_of(await client.call_tool("share_context", given))
 
-    assert answer["shared"] is True, "a share refuses no entry"
-    (told,) = answer["warnings"]
+    assert shared["shared"] is True, "a share refuses no entry"
+    (told,) = shared["warnings"]
     names = "findings.finding, findings.url, questions.by, ruled_out.option, ruled_out.reason"
     assert told == f"Not posted, as an entry takes no such key or value: {names}."
-    assert "a line of its own" in answer["text"]
+    assert "a line of its own" in shared["text"]
     keys = {
         name: sorted(_entry(tool.input_schema, name)["properties"]) for name in ("ruled_out", "findings", "questions")
     }

@@ -2,39 +2,40 @@
 # `[project]` table: `sy_tools/` is run in place with `python -m sy_tools.server` (via the
 # `sy-server` pixi task), not installed as a distribution.
 #
-# Dependencies are floating/lower-bound only. Reproducibility comes from the committed
+# Dependencies are floating/lower-bound only, but for `mistune`. Reproducibility comes from the committed
 # `pixi.lock`, not from manifest pins, so the manifest states real API floors and nothing else.
 
 [tool.pixi.workspace]
-channels = ["https://prefix.dev/github-releases", "conda-forge"]
+channels = ["conda-forge"]
 platforms = ["osx-arm64", "osx-64", "linux-64", "win-64", "linux-aarch64"]
 
+# `mcp` pulls `httpx2`, `anyio`, `pydantic` and `jsonschema` in already, but this package imports them
+# directly — the Jira adapter speaks httpx2, the GitHub adapter offloads its blocking `gh` calls with
+# anyio, both the tool surface and `sy_tools/ship_metrics.py` declare their schemas with pydantic, and
+# jsonschema checks `/sy:retro`'s discovery record — so they are declared rather than inherited from a
+# transitive edge that is free to move. `pydantic`'s floor is `>=2.12`, the first with
+# `model_validate(extra=...)`, which `sy_tools/records.py` calls. `pyyaml`'s floor is `>=6.0` because that
+# is where `Loader` became a required argument to `yaml.load`, which is the release line every safe-loader
+# example since assumes. `ty`'s floor is the release this code is checked against, since a
+# `ty: ignore` names a rule and releases rename rules. `mistune` is not imported here: `marklas` needs this
+# range, and pixi fixes the conda versions before it reads that, so the range is repeated.
 [tool.pixi.dependencies]
 python = "*"
 ruff = "*"
-ty = "*"
+ty = ">=1.5.0"
 pytest = "*"
-
-# `mcp` pulls the first three in already, but this package imports them directly — the Jira adapter
-# speaks httpx2, the GitHub adapter offloads its blocking `gh` calls with anyio, and both the tool
-# surface and `sy_tools/ship_metrics.py` declare their schemas with pydantic — so they are declared
-# rather than inherited from a transitive edge that is free to move. `marklas` is the
-# Markdown/rich-text converter the Jira adapter calls in process. Its floor is `>=0.8.2` because
-# marklas is pre-1.0 and has already removed public API in a minor bump (0.7.0 dropped
-# `walk`/`transform`), so an unbounded constraint would let a resolver pick a release whose
-# converter API this adapter does not speak. `pyyaml`'s floor is `>=6.0` because that is where
-# `Loader` became a required argument to `yaml.load`, which is the release line every safe-loader
-# example since assumes. `pydantic`'s floor is `>=2.12`, the first with `model_validate(extra=...)`,
-# which `sy_tools/records.py` calls. `jsonschema`, also pulled in by `mcp`, checks `/sy:retro`'s
-# discovery record.
-[tool.pixi.pypi-dependencies]
 mcp = ">=2.0.0"
 httpx2 = "*"
 anyio = "*"
 pydantic = ">=2.12"
-marklas = ">=0.8.2"
 pyyaml = ">=6.0"
 jsonschema = "*"
+mistune = ">=3.2,<3.5"
+
+# The Markdown/rich-text converter both tracker adapters call in process, which conda-forge does not have.
+# Its floor is the first release that keeps unknown HTML as text, which `add-line` relies on.
+[tool.pixi.pypi-dependencies]
+marklas = ">=0.8.7"
 
 [tool.pixi.tasks]
 sy-server = "python -m sy_tools.server"

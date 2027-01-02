@@ -2216,23 +2216,27 @@ def bail_record(body: str) -> dict:
     return yaml.safe_load(block.group(1))["bail"]
 
 
-LOSSY_LINES = [
+HTML_LINES = [
     "Epic: <PROJ-7>",
     "Epic: <PROJ-8>",
     "Use <name> here",
     "a <!-- c --> b",
     "<a href='http://x'>t</a>",
-    "see ![i](http://x/1.png)",
-    "see ![http://x/1.png](http://x/1.png)",
     "a <!-- !!! --> b",
     "a <!-- 🎉 --> b",
+]
+"""Lines with an HTML tag or comment: one tracker shows them and another hides them."""
+
+LOSSY_LINES = [
+    "see ![i](http://x/1.png)",
+    "see ![http://x/1.png](http://x/1.png)",
     "see https://e.x/pkg/__init__.py",
     "http://x/?a=*&b=*",
     "https://x/~~a~~/b",
     "2*3*4 = 24",
 ]
-"""Lines that lose a part when Markdown is converted: an HTML tag, a comment, an image address, or a sign inside a
-word or an address that reads as styling."""
+"""Lines that lose a part when Markdown is converted: an image address, or a sign inside a word or an address that
+reads as styling."""
 
 KEPT_LINES = [
     (

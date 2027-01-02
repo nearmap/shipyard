@@ -33,6 +33,7 @@ from sy_tools.tests.test_server import (
     BAIL_HUMAN,
     BAIL_ID,
     BAIL_RECORD,
+    HTML_LINES,
     KEPT_LINES,
     LOSSY_LINES,
     PLAN_AGENT,
@@ -1591,9 +1592,7 @@ async def test_add_line_refuses_a_description_it_cannot_add_to(credentials, monk
 
 
 @pytest.mark.anyio
-@pytest.mark.parametrize(
-    "line", ["# heading", "- item", "    code", "<!-- hidden -->", "---", "[a]: https://x.example"]
-)
+@pytest.mark.parametrize("line", ["# heading", "- item", "    code", "---", "[a]: https://x.example"])
 async def test_add_line_refuses_a_line_that_is_no_paragraph(credentials, monkeypatch, line):
     calls = _transport(monkeypatch, _described(*BY_A_PERSON))
 
@@ -1621,6 +1620,19 @@ async def test_add_line_writes_a_line_that_keeps_every_part(credentials, monkeyp
     assert (await adapter.JiraAdapter().add_line("PROJ-7", line))["created"] is True
     written = _sent(calls[1])["fields"]["description"]["content"][-1]["content"]
     assert "".join(part["text"] for part in written) == shown
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("line", [*HTML_LINES, "<!-- hidden -->"])
+async def test_add_line_writes_html_as_text_that_reads_back(credentials, monkeypatch, line):
+    node = _paragraph(_text(line))
+    calls = _transport(monkeypatch, _described(*BY_A_PERSON), (204, None), _described(*BY_A_PERSON, node))
+
+    assert (await adapter.JiraAdapter().add_line("PROJ-7", line))["created"] is True
+    sent = _sent(calls[1])
+    assert sent == _described(*BY_A_PERSON, node)
+    read = adf.adf_to_markdown(sent["fields"]["description"])
+    assert read.replace("\\<", "<").endswith(f"\n\n{line}\n"), read
 
 
 @pytest.mark.anyio

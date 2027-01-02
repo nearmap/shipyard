@@ -3,6 +3,7 @@
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 import json
+import math
 from pathlib import Path
 import random
 from typing import Any
@@ -71,6 +72,14 @@ def test_a_verdict_needs_enough_rows_and_a_range_clear_of_chance(before, after, 
     found = check(_hypothesis(), days)
     assert (found["verdict"], found["before"]["n"], found["after"]["n"]) == (verdict, len(before), len(after)), found
     assert says in found["why"], found
+
+
+def test_a_rare_count_that_should_rise_and_doubles_is_not_called_not_moved():
+    """A true rise from 5% to 10% gives an effect of 52.5%, which a fixed cut at 60% would always miss."""
+    before = [_pr(-10 - i / 4, float(i < 5)) for i in range(100)]
+    after = [_pr(i / 4, float(i < 10)) for i in range(100)]
+    found = check(_hypothesis(direction="up"), [*before, *after])
+    assert found["verdict"] == UNCLEAR and "can be chance" in found["why"], found
 
 
 def test_a_measure_that_should_rise_is_judged_the_other_way_round():
@@ -199,7 +208,7 @@ def test_slow_and_open_prs_on_both_sides_do_not_make_a_change(measure, shipped):
 
 
 def test_work_long_after_a_pr_opened_does_not_make_the_older_side_look_busier():
-    """Nothing changed. Half of the older PRs were picked up again ten days on, which no newer one had time for."""
+    """Nothing changed. Half of the older PRs were resumed ten days on, which no newer one had time for."""
     usual = [5.0, 9, 14, 20, 26, 30]
     before = [
         _pr(-10 - i, usual[i // 2 % 6] + 20 * (i % 2), measure="human_turns",
@@ -209,13 +218,48 @@ def test_work_long_after_a_pr_opened_does_not_make_the_older_side_look_busier():
     after = [_pr(i, usual[i % 6], measure="human_turns") for i in range(18)]
     found = check(_hypothesis(measure="human_turns"), [*before, *after])
     assert (found["verdict"], found["left_out"]) == (UNCLEAR, {"worked on after 3 days": 18}), found
-    assert found["before"]["median"] == found["after"]["median"] and "50% of" in found["why"], found
+    assert found["before"]["median"] == found["after"]["median"], found
+    assert found["why"] == "more PRs on one side were worked on after 3 days", found
     unseen = [replace(r, worked_until=r.at) for r in before]
     assert check(_hypothesis(measure="human_turns"), [*unseen, *after])["verdict"] == MOVED, "the bias this removes"
     unknown = [replace(r, worked_until=None) for r in before]
     assert check(_hypothesis(measure="human_turns"), [*unknown, *after])["left_out"]["no date"] == 36
     rounds = [replace(r, worked_until=LATE) for r in WORKED]
     assert check(_hypothesis(), rounds)["left_out"] == {}, "review rounds end at the merge"
+
+
+def test_as_many_resumed_prs_on_both_sides_still_give_a_verdict():
+    rows = [replace(r, numbers={**r.numbers, "human_turns": r.numbers["review_rounds"]}) for r in WORKED]
+    resumed = [_pr(d, 99, measure="human_turns", worked_until=LATE) for d in (-10, -11, 0, 1)]
+    found = check(_hypothesis(measure="human_turns"), [*rows, *resumed])
+    assert (found["verdict"], found["left_out"]) == (MOVED, {"worked on after 3 days": 4}), found
+
+
+def test_resumed_large_prs_rarely_give_a_verdict_when_one_side_was_watched_longer(monkeypatch: pytest.MonkeyPatch):
+    """Nothing changed. One 90-day window ends 20 days after the ship point; 40% of PRs, the larger ones more often, are
+    resumed some days later, and only those resumed before its end are seen to be."""
+    monkeypatch.setattr(rh, "RESAMPLES", 200)
+    end = SHIP + timedelta(days=20)
+
+    def rows(seed: int) -> list[Row]:
+        rng = random.Random(seed)
+        made = []
+        for day in range(-60, 20):
+            size = rng.gauss(0, 1)
+            resumed = SHIP + timedelta(days=day + 3 + rng.expovariate(1 / 12))
+            seen = rng.random() < 0.4 * (1 + 0.7 * size) and resumed < end
+            until = resumed if seen else SHIP + timedelta(days=day + 1)
+            made.append(_pr(day, math.exp(2 + 0.8 * size), measure="human_turns", read_at=end, worked_until=until))
+        return made
+
+    def wrong() -> int:
+        found = [check(_hypothesis(measure="human_turns"), rows(seed)) for seed in range(200)]
+        return sum(f["verdict"] == MOVED or "got worse" in f["why"] for f in found)
+
+    guarded = wrong()
+    monkeypatch.setattr(rh, "MAX_LATE_GAP", 1.0)
+    unguarded = wrong()
+    assert guarded <= 16 and unguarded >= 30, (guarded, unguarded)
 
 
 @pytest.mark.parametrize(

@@ -1010,6 +1010,20 @@ def test_an_archive_reports_each_bad_file_and_still_gives_the_good_ones(tmp_path
     assert (found["verdict"], found["before"]) == ("moved", {"n": 10, "median": 6.0}), found
 
 
+def test_a_hypothesis_reads_the_approved_copy_of_a_window_wherever_it_lies(tmp_path: Path):
+    """Both copies hold one window and one `generated_at`; the live one was never approved."""
+    _retro(tmp_path, "w1", "ada", "before", SLOW)
+    _run(tmp_path, "w2", "ada", _disc(prs=[_dated(i, 1) for i in range(10)], approval={"status": "pending"}))
+    plain = collate(tmp_path, tmp_path / "plain", [CHANGE])
+    _run(tmp_path, "_archive/w2", "ada", _disc(prs=[_dated(i, 2) for i in range(10)]))
+    both = collate(tmp_path, tmp_path / "both", [CHANGE])
+    assert [s["hypotheses"][0]["after"] for s in (plain, both)] == [{"n": 10, "median": 1}, {"n": 10, "median": 2}]
+    bodies = [json.loads((tmp_path / d / "collation.json").read_text()) for d in ("plain", "both")]
+    for body in bodies:
+        del body["hypotheses"]
+    assert bodies[0] == bodies[1], "every pooled number and the drift are the same"
+
+
 def test_unnamed_zips_in_an_archive_are_not_one_person(tmp_path: Path):
     _run(tmp_path, "w1", "ada", _disc())
     (tmp_path / "_archive").mkdir()

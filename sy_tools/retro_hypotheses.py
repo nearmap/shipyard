@@ -58,11 +58,13 @@ SPAN = timedelta(days=60)
 MIN_ROWS = 8
 MIN_PERSON_ROWS = 3
 MIN_EVENTS = 5
+MAX_LATE_GAP = 0.1
 RESAMPLES = 2000
 NAMED = ("change", "goal", "measure", "direction")
 KEYS = ("id", *NAMED, "shipped_version", "shipped_on", "closed")
 CLOSED_KEYS = ("on", "verdict", "why", "before", "after")
 ONE_SIDE = "rows on one side only"
+LATE_WORK = "worked on after 3 days"
 FEW_ROWS = f"under {MIN_PERSON_ROWS} rows on a side"
 
 
@@ -142,7 +144,9 @@ def check(hypothesis: dict[str, Any], rows: list[Row], others: Iterable[dict[str
     Returns `{id, verdict, why, before, after, change_percent, people, range, left_out, shared_with}`. `before` and
     `after` are `{n, median}` over the `people` who have `MIN_PERSON_ROWS` rows on both sides. The effect is the share
     of (before, after) pairs within one person where after is better, ties half; `range` is its 5th and 95th percentile
-    over resamples. `not moved` needs a range below a cut that falls with the largest effect these before-rows allow.
+    over resamples. `not moved` needs a range below a cut that falls with the largest effect these before-rows allow, or
+    for `up` with the share of rows that are not 0. Neither verdict is given when the shares of PRs left out as
+    `LATE_WORK` differ between the sides by more than `MAX_LATE_GAP`: the older side was watched longer.
     For a cost, `change_percent` stands in for both medians, so that no amount is shown. `left_out` counts every other
     row by reason. `shared_with` names each of `others` with the same measure that shipped within `SPAN` of this one.
     """
@@ -151,10 +155,14 @@ def check(hypothesis: dict[str, Any], rows: list[Row], others: Iterable[dict[str
     points = _ship_points(hypothesis, rows)
     sides: dict[str, tuple[list[float], list[float]]] = {}
     left_out: Counter[str] = Counter()
+    late: Counter[tuple[str | None, bool]] = Counter()
     for r in rows if shipped else ():
-        placed = _place(r, hypothesis, points.get(r.person) if r.person else None)
+        ship = points.get(r.person) if r.person else None
+        placed = _place(r, hypothesis, ship)
         if isinstance(placed, str) or r.person is None:
             left_out[str(placed)] += 1
+            if placed == LATE_WORK and r.at and ship:
+                late[r.person, r.at >= ship] += 1
         else:
             sides.setdefault(r.person, ([], []))[placed[0]].append(placed[1])
     kept: dict[str, tuple[list[float], list[float]]] = {}
@@ -165,10 +173,13 @@ def check(hypothesis: dict[str, Any], rows: list[Row], others: Iterable[dict[str
             left_out[FEW_ROWS if b and a else ONE_SIDE] += len(b) + len(a)
     before = [v for b, _ in kept.values() for v in b]
     after = [v for _, a in kept.values() for v in a]
+    nonzero = [sum(v != 0 for v in side) / (len(side) or 1) for side in (before, after)]
     # How many rows each side would hold that are not 0, at the other side's rate.
-    events = max(
-        sum(v != 0 for v in one) / (len(one) or 1) * len(other) for one, other in ((before, after), (after, before))
-    )
+    events = max(nonzero[0] * len(after), nonzero[1] * len(before))
+    late_shares = [
+        (n := sum(late[p, is_after] for p in kept)) / (n + len(side) or 1)
+        for is_after, side in ((False, before), (True, after))
+    ]
     spread = None
     if not shipped:
         verdict, why = UNCLEAR, "it has not shipped"
@@ -178,12 +189,14 @@ def check(hypothesis: dict[str, Any], rows: list[Row], others: Iterable[dict[str
         verdict, why = UNCLEAR, f"{len(before)} rows before and {len(after)} after, and each side needs {MIN_ROWS}"
     elif events < MIN_EVENTS:
         verdict, why = UNCLEAR, "what it counts is too rare to judge from this many rows"
+    elif abs(late_shares[0] - late_shares[1]) > MAX_LATE_GAP:
+        verdict, why = UNCLEAR, "more PRs on one side were worked on after 3 days"
     else:
         # Negated for `down`, and sorted again, so that larger is always better.
         groups = [(sorted(v * sign for v in b), [v * sign for v in a]) for b, a in kept.values()]
         low, high = spread = _range(groups)
-        # A rare count is mostly 0 already, so even ending it gives an effect near one half.
-        reach = 1.0 if sign > 0 else _effect([(b, [0.0] * len(a)) for b, a in groups])
+        # A rare count is mostly 0 on both sides, so even ending or doubling it gives an effect near one half.
+        reach = 0.5 + 0.5 * max(nonzero) if sign > 0 else _effect([(b, [0.0] * len(a)) for b, a in groups])
         why = f"after is better in {_effect(groups):.0%} of each person's before and after pairs"
         if low > 0.5:
             verdict = MOVED
@@ -326,7 +339,7 @@ def _pr_value(row: Row, measure: str) -> float | str | None:
             if row.worked_until is None:
                 return "no date"
             if row.worked_until - row.at > FOLLOW_UP:
-                return "worked on after 3 days"
+                return LATE_WORK
         return row.numbers.get(measure)
     if row.state == "CLOSED":
         if row.closed_at is None:

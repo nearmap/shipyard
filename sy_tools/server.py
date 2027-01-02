@@ -2201,7 +2201,7 @@ class Hypothesis(BaseModel):
 
     id: Annotated[str, Field(pattern=f"^{retro_hypotheses.ID}$", description="A known id updates that hypothesis.")]
     change: str | None = None
-    goal: Annotated[str | None, Field(pattern=f"^{retro_hypotheses.GOAL}$", description="Goal id.")] = None
+    goal: Annotated[str | None, Field(pattern=f"^{retro_hypotheses.GOAL}$")] = None
     measure: Annotated[Measure | None, Field(description="What should move; `none` when no number covers it.")] = None
     direction: Annotated[retro_hypotheses.Direction | None, Field(description="Where it goes if it works.")] = None
     shipped_version: Annotated[str | None, Field(description="First release with it, or give `shipped_on`.")] = None
@@ -2213,7 +2213,7 @@ class Hypothesis(BaseModel):
 def retro_collate(
     src: Annotated[str, Field(description="Folder of retro zips or run folders; `_`-named folders are skipped.")],
     out: Annotated[str, Field(description="Folder for collation.json and collation.md.")],
-    hypotheses: Annotated[list[Hypothesis] | None, Field(description="Changes to save or update.")] = None,
+    hypotheses: list[Hypothesis] | None = None,
 ) -> dict[str, Any]:
     """Pool every retro window per person into `<out>/collation.json` and `<out>/collation.md`: sessions by id and
     PRs by ref, the newest window winning on overlap, forks folded into their parent's chat. Every open hypothesis in

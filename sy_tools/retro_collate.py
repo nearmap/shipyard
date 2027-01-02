@@ -111,7 +111,8 @@ def collate(src: Path, out: Path, hypotheses: Sequence[Mapping[str, Any]] = ()) 
     this run's verdict on it. The record changes only when some are given, under a lock from its read to its write; a
     refused update, or a record that cannot be read, then raises with the record and the collation as they were.
     Each open hypothesis is checked over the pooled windows and over those in folders of `src` named `_archive`, which
-    count nowhere else. Without updates, an unreadable record is reported as `drift` and nothing is checked.
+    count nowhere else; of a window with copies in both, it reads the one kept by the same order. Without updates, an
+    unreadable record is reported as `drift` and nothing is checked.
 
     Returns `{collation_md, people: [{name, windows: [{since, until, approval, schema, shipyard_version}]}],
     hypotheses, drift, leaks, themes_recipe}`, each of `hypotheses` an entry of the record with its `check`.
@@ -136,7 +137,8 @@ def _collate(src: Path, out: Path, hypotheses: Sequence[Mapping[str, Any]]) -> d
         drift.append(_drift(retro_hypotheses.RECORD, "schema_error", "$", f"no hypothesis was checked: {e}"))
     record = retro_hypotheses.merge(record, [_redacted_change(u, redactions) for u in hypotheses])
     by_name: dict[str, list[dict[str, Any]]] = {}
-    for copies in _copies(_retros(src, drift), schema):
+    live = _retros(src, drift)
+    for copies in _copies(live, schema):
         kept = max(copies, key=_rank)
         for c in copies:
             if c is not kept:
@@ -150,10 +152,10 @@ def _collate(src: Path, out: Path, hypotheses: Sequence[Mapping[str, Any]]) -> d
     people = [_person(name, by_name[name]) for name in sorted(by_name)]
     closing = {u["id"] for u in hypotheses if u.get("close")}
     checked: list[dict[str, Any]] = []
-    archived: dict[str, list[dict[str, Any]]] = {}
+    with_archive: dict[str, list[dict[str, Any]]] = {}
     if any(not e["closed"] for e in record):
-        archived = _archived(src, out, schema, drift)
-        checked = _check(record, closing, _rows([*by_name.items(), *archived.items()]))
+        with_archive = _with_archive(live, src, out, schema, drift)
+        checked = _check(record, closing, _rows(with_archive.items()))
     drift = [_redact(d, redactions) for d in drift]
     estimates = {o: _estimate(people, o) for o in OUTCOMES}
     signatures = _signatures(people)
@@ -161,7 +163,7 @@ def _collate(src: Path, out: Path, hypotheses: Sequence[Mapping[str, Any]]) -> d
     if hypotheses:
         retro_hypotheses.save(out, record)
     atomic_write(out / "collation.md", _collation_md(people, estimates, signatures, drift, checked))
-    leaks = _leaks(out, [p["name"] for p in people]) + _named_changes(record, {*by_name, *archived})
+    leaks = _leaks(out, [p["name"] for p in people]) + _named_changes(record, {*by_name, *with_archive})
     body = {
         "people": [{k: v for k, v in p.items() if not k.startswith("_")} for p in people],
         "team_estimates": estimates,
@@ -190,17 +192,25 @@ def _redacted_change(update: Mapping[str, Any], redactions: Counter) -> dict[str
     return {**update, "change": " ".join(_redact(update["change"], redactions).split())}
 
 
-def _archived(
-    src: Path, out: Path, schema: dict[str, Any], drift: list[dict[str, Any]]
+def _with_archive(
+    live: list[tuple[str, str, bytes, str, bytes | None]],
+    src: Path,
+    out: Path,
+    schema: dict[str, Any],
+    drift: list[dict[str, Any]],
 ) -> dict[str, list[dict[str, Any]]]:
-    """Per person, the windows under `src`'s `_archive` folders; only a file that gives no window adds to `drift`."""
+    """Per person, the windows of `live` and of `src`'s `_archive` folders, one per group of copies.
+
+    Only an archived file that gives no window adds to `drift`.
+    """
     by_name: dict[str, list[dict[str, Any]]] = {}
-    for copies in _copies(_retros(src, drift, archive=True, out=out), schema):
-        kept = max(copies, key=_rank)
-        if kept["window"]["disc"]:
+    live_labels = {label for _, label, *_ in live}
+    for copies in _copies([*live, *_retros(src, drift, archive=True, out=out)], schema):
+        if readable := [c for c in copies if c["window"]["disc"]]:
+            kept = max(readable, key=_rank)
             by_name.setdefault(kept["name"], []).append(kept["window"])
-        else:
-            drift += kept["found"][:1]
+        elif archived := [c for c in copies if c["label"] not in live_labels]:
+            drift += max(archived, key=_rank)["found"][:1]
     return by_name
 
 

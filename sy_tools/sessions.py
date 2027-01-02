@@ -540,11 +540,7 @@ def _token_split(main: Path, by_transcript: dict[str, dict[str, dict[str, int]]]
 
     A subagent's tokens go to the skill that was current when the main session dispatched its root ancestor.
     """
-    metas: dict[str, dict[str, Any]] = {}
-    for meta_path in _tree_files(main.with_suffix(""), ".meta.json"):
-        metas[meta_path.name.removesuffix(".meta.json").removeprefix("agent-")] = json.loads(
-            meta_path.read_text(encoding="utf-8")
-        )
+    metas = _agent_metas(main)
     out: dict[str, Any] = {"main": {}, "subagents": {}, "by_skill": {}, "by_agent_type": {}}
     main_resolved = str(main.resolve())
     for path, models in by_transcript.items():
@@ -554,7 +550,7 @@ def _token_split(main: Path, by_transcript: dict[str, dict[str, dict[str, int]]]
                 out["by_skill"].setdefault(request.skill, {}).setdefault(model, Counter()).update(request.counts())
             skill, agent_type, side = None, None, "main"
         else:
-            agent_id = Path(path).name.removesuffix(".jsonl").removeprefix("agent-")
+            agent_id = _agent_id(path)
             meta, seen = metas.get(agent_id) or {}, {agent_id}
             agent_type = meta.get("agentType") or "unknown"
             while meta.get("parentAgentId") in metas and meta["parentAgentId"] not in seen:
@@ -585,29 +581,16 @@ def _gate_dispatches(
 
     One dispatch is one GATE round, and the tree holds the `sy:gate`, triage, hunt and fix agents it ran.
     """
-    metas = {
-        p.name.removesuffix(".meta.json").removeprefix("agent-"): json.loads(p.read_text(encoding="utf-8"))
-        for p in _tree_files(main.with_suffix(""), ".meta.json")
-    }
-    roots = {a for a, m in metas.items() if str(m.get("agentType") or "").split(":")[-1] == "ship-gate"}
-
-    def root_of(agent_id: str) -> str | None:
-        seen = set()
-        while agent_id in metas and agent_id not in seen:
-            if agent_id in roots:
-                return agent_id
-            seen.add(agent_id)
-            agent_id = metas[agent_id].get("parentAgentId") or ""
-        return None
-
+    metas = _agent_metas(main)
+    roots = {a for a in metas if _agent_named(metas, a) == "ship-gate"}
     out: dict[str, dict[str, Any]] = {
         a: {"agent_id": a, "started_at": None, "rounds": [], "verdicts": [], "tokens": {}} for a in roots
     }
     for path, models in by_transcript.items():
-        agent_id = Path(path).name.removesuffix(".jsonl").removeprefix("agent-")
-        if (root := root_of(agent_id)) is None:
+        agent_id = _agent_id(path)
+        if (root := next((a for a in _lineage(metas, agent_id) if a in roots), None)) is None:
             continue
-        if str(metas.get(agent_id, {}).get("agentType") or "").split(":")[-1] == "gate":
+        if _agent_named(metas, agent_id) == "gate":
             fields = gate_stop.finished_verdict(gate_stop.brief_and_verdict(Path(path))[1])
             if fields and fields["REVIEWED_SHA"] not in out[root]["verdicts"]:
                 out[root]["verdicts"].append(fields["REVIEWED_SHA"])
@@ -620,6 +603,83 @@ def _gate_dispatches(
             out[root]["started_at"] = scan.started.get(path)
     ordered = sorted(out.values(), key=lambda d: (d["started_at"] or "", d["agent_id"]))
     return [{**d, "tokens": {m: dict(c) for m, c in d["tokens"].items()}} for d in ordered]
+
+
+def gate_tokens(main: Path, reviewed_sha: str, after: str | None = None) -> dict[str, dict[str, int]] | None:
+    """Token counts per `price_key` of every `sy:gate` run over `reviewed_sha` that the session of `main` dispatched
+    outside a `/sy:ship`, each with its whole agent tree; None when there is none.
+
+    A run counts when its brief names the commit as `REVIEWED_SHA`, finished or not, and when it started after the
+    time `after`, if given. Raises ValueError or OSError where a part of a run cannot be read or placed, as the count
+    would then be too low.
+    """
+    metas = _agent_metas(main)
+    transcripts = {_agent_id(path): path for path in _tree_files(main.with_suffix(""), ".jsonl")}
+    # Short enough not to reach past another full SHA on the same line.
+    named = re.compile(rf"(?<![A-Z_])REVIEWED_SHA\b[^\n]{{1,40}}?\b{re.escape(reviewed_sha)}\b")
+    runs: set[str] = set()
+    for agent_id in metas:
+        line = {_agent_named(metas, a) for a in _lineage(metas, agent_id)}
+        if _agent_named(metas, agent_id) != "gate" or "ship-gate" in line:
+            continue
+        path = transcripts.get(agent_id)
+        if path is None:
+            raise ValueError(f"the transcript of the review agent {agent_id} is missing")
+        if not named.search(gate_stop.brief_and_verdict(path)[0]):
+            continue
+        started = next((parse_ts(r["timestamp"]) for r in _Scan()._records(path)), None)
+        if after is None or (started is not None and started > parse_ts(after)):
+            runs.add(agent_id)
+    if not runs:
+        return None
+    if gone := [a for a in metas if a not in transcripts and not runs.isdisjoint(_lineage(metas, a))]:
+        raise ValueError(f"the transcript of the agent {gone[0]}, which the review dispatched, is missing")
+    usage = summarize(main, phase="pr-review", task=None, agent_ledger=False, by_transcript=True, long_prompt=True)
+    apart = {main.name}
+    out: dict[str, Counter[str]] = {}
+    for agent_id, path in transcripts.items():
+        models = usage["by_transcript"].get(str(path.resolve()), {})
+        line = list(_lineage(metas, agent_id))
+        if runs.isdisjoint(line):
+            if models and (not line or metas[line[-1]].get("parentAgentId")):
+                raise ValueError(f"{path.name} has tokens, and which agent dispatched it is not recorded")
+            apart.add(path.name)
+            continue
+        for model, counts in models.items():
+            out.setdefault(model, Counter()).update(counts)
+    # A warning names its file second. One without a file is a folder that could not be listed.
+    lost = [
+        w for w in usage["warnings"] if not w.startswith("output_unfinalized:") and w.split(":")[1].strip() not in apart
+    ]
+    if lost:
+        raise ValueError(f"the transcripts of the review cannot be read in full: {'; '.join(lost[:3])}")
+    return {model: dict(counts) for model, counts in out.items()} or None
+
+
+def _agent_metas(main: Path) -> dict[str, dict[str, Any]]:
+    """What the harness recorded beside each subagent transcript of the session, by agent id."""
+    return {
+        p.name.removesuffix(".meta.json").removeprefix("agent-"): json.loads(p.read_text(encoding="utf-8"))
+        for p in _tree_files(main.with_suffix(""), ".meta.json")
+    }
+
+
+def _agent_id(transcript: str | Path) -> str:
+    return Path(transcript).name.removesuffix(".jsonl").removeprefix("agent-")
+
+
+def _agent_named(metas: dict[str, dict[str, Any]], agent_id: str) -> str:
+    """The agent's type without its plugin's name; empty when it is not recorded."""
+    return str(metas.get(agent_id, {}).get("agentType") or "").split(":")[-1]
+
+
+def _lineage(metas: dict[str, dict[str, Any]], agent_id: str) -> Iterator[str]:
+    """`agent_id`, then the agent that dispatched it, and so on up, as far as `metas` knows them."""
+    seen: set[str] = set()
+    while agent_id in metas and agent_id not in seen:
+        yield agent_id
+        seen.add(agent_id)
+        agent_id = metas[agent_id].get("parentAgentId") or ""
 
 
 def _legacy_round(tool_input: dict[str, Any]) -> dict[str, Any] | None:

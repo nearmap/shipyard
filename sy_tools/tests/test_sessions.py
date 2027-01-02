@@ -115,6 +115,81 @@ def test_a_gate_dispatch_costs_its_whole_agent_tree_against_the_round_it_recorde
     assert [e["round"] for e in d["rounds"]] == [2], "an older build's round is the newest entry it appended"
 
 
+SHA = "5e1f0c9d2b7a4836a1c0e9f8d7b6a5c4d3e2f1a0"
+
+
+def _review_tree(root: Path) -> Path:
+    """A session that reviewed `SHA` in an earlier run, then in two partitions and a whole run, beside a ship's gate."""
+    main = root / "s.jsonl"
+    _jsonl(main, _usage("main", 1000))
+    sub = root / "s" / "subagents"
+    runs = {
+        "early": ("sy:gate", None, "2026-01-05T09:00:00Z", 1),
+        "part-one": ("sy:gate", None, "2026-01-05T11:00:00Z", 20),
+        "part-two": ("sy:gate", None, "2026-01-05T11:05:00Z", 300),
+        "whole": ("sy:gate", None, "2026-01-05T11:10:00Z", 4000),
+        "hunt": ("sy:hunt", "whole", "2026-01-05T11:11:00Z", 50_000),
+        "ship": ("sy:ship-gate", None, "2026-01-05T11:20:00Z", 600_000),
+        "ships-own": ("sy:gate", "ship", "2026-01-05T11:21:00Z", 7_000_000),
+    }
+    for agent, (kind, parent, at, tokens) in runs.items():
+        brief = f"REVIEW_BASE_SHA: {'0' * 40}\n`REVIEWED_SHA`: `{SHA}`" if kind == "sy:gate" else "look"
+        said = "SPLIT_REQUIRED" if agent.startswith("part") else "working on it"
+        _jsonl(
+            sub / f"agent-{agent}.jsonl",
+            {"type": "user", "timestamp": at, "message": {"role": "user", "content": brief}},
+            _usage(agent, tokens, {"type": "text", "text": said}),
+        )
+        meta = {"agentType": kind, **({"parentAgentId": parent} if parent else {})}
+        (sub / f"agent-{agent}.meta.json").write_text(json.dumps(meta))
+    return main
+
+
+def test_the_cost_of_a_review_is_every_gate_run_over_its_commit_since_the_last_review_but_not_a_ships(tmp_path):
+    main = _review_tree(tmp_path)
+
+    def read(after: str | None) -> int:
+        counted = sessions.gate_tokens(main, SHA, after)
+        assert counted is not None and set(counted) == {"model-big"}, counted
+        return counted["model-big"]["input_tokens"]
+
+    assert read(None) == 54_321
+    assert read("2026-01-05T10:00:00Z") == 54_320, "the earlier review has its own log"
+    assert sessions.gate_tokens(main, SHA, "2026-01-05T12:00:00Z") is None
+    assert sessions.gate_tokens(main, "f" * 40, None) is None
+    only_standards = (tmp_path / "s" / "subagents" / "agent-early.jsonl").read_text()
+    (tmp_path / "s" / "subagents" / "agent-early.jsonl").write_text(
+        only_standards.replace("`REVIEWED_SHA`", "STANDARDS_REVIEWED_SHA")
+    )
+    assert read(None) == 54_320, "STANDARDS_REVIEWED_SHA is not the commit under review"
+
+
+@pytest.mark.parametrize("lost", ["cut line", "missing transcript", "missing gate", "unplaced agent"])
+def test_the_cost_of_a_review_that_cannot_be_read_whole_is_refused_rather_than_low(tmp_path, lost):
+    main = _review_tree(tmp_path)
+    sub = tmp_path / "s" / "subagents"
+    if lost == "cut line":
+        with (sub / "agent-hunt.jsonl").open("a") as transcript:
+            transcript.write('{"type": "assistant", "mess')
+    elif lost == "missing transcript":
+        (sub / "agent-hunt.jsonl").unlink()
+    elif lost == "missing gate":
+        (sub / "agent-part-one.jsonl").unlink()
+    else:
+        (sub / "agent-hunt.meta.json").unlink()
+    with pytest.raises(ValueError, match="agent-hunt|agent hunt|agent part-one"):
+        sessions.gate_tokens(main, SHA)
+
+
+def test_a_cut_line_outside_the_review_leaves_its_cost_known(tmp_path):
+    main = _review_tree(tmp_path)
+    for path in (main, tmp_path / "s" / "subagents" / "agent-ship.jsonl"):
+        with path.open("a") as transcript:
+            transcript.write('{"type": "assistant", "mess')
+    counted = sessions.gate_tokens(main, SHA)
+    assert counted is not None and counted["model-big"]["input_tokens"] == 54_321
+
+
 def test_a_round_captured_twice_is_one_round_and_late_findings_join_it(tmp_path):
     late = {**FINDING, "source": "automated-reviewer", "kind": "build_defect"}
     entry = {"name": "mcp__plugin_sy_sy__ship_gate_round", "input": {"entry": json.dumps({"findings": [FINDING]})}}

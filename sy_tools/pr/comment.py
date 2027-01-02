@@ -47,9 +47,11 @@ _REFUSED = re.compile(r"4(?!08|25|29)\d\d")
 class CommentError(TrackerError):
     """A pull-request comment was refused before posting, or the post itself failed or did not verify."""
 
-    def __init__(self, message: str, *, refused: bool = False) -> None:
+    def __init__(self, message: str, *, refused: bool = False, posted: dict[str, Any] | None = None) -> None:
         super().__init__(message)
         self.refused = refused
+        self.posted = posted
+        """What `post` would have returned, when the comment stands and only its stored body differs."""
 
 
 def checked_url(pr_url: str) -> re.Match[str]:
@@ -110,12 +112,14 @@ def post(pr_url: str, body: str, session: str, reply_to: int | None = None) -> d
     except CommentError as exc:
         told = "; nothing was posted" if exc.refused else _MAY_BE_POSTED
         raise CommentError(f"{exc}{told}", refused=exc.refused) from None
+    posted = {"url": created["html_url"], "id": created["id"], "session": session}
     if created.get("body") != full:
         raise CommentError(
             f"the comment at {created.get('html_url')!r} was stored with a body that differs from the one sent; "
-            "correct it with a new comment rather than trusting it"
+            "correct it with a new comment rather than trusting it",
+            posted=posted,
         )
-    return {"url": created["html_url"], "id": created["id"], "session": session}
+    return posted
 
 
 def call(host: str, endpoint: str, payload: dict[str, str] | None = None) -> dict[str, Any]:
@@ -126,7 +130,7 @@ def call(host: str, endpoint: str, payload: dict[str, str] | None = None) -> dic
     stdout = _gh(host, endpoint, payload)
     got = _parsed(stdout, endpoint)
     if not isinstance(got, dict) or "id" not in got or "html_url" not in got:
-        raise CommentError(f"gh api {endpoint} returned no object with id and html_url: {_scrubbed(str(got))[:200]}")
+        raise CommentError(f"gh api {endpoint} returned no object with id and html_url: {scrubbed(str(got))[:200]}")
     return got
 
 
@@ -141,7 +145,7 @@ def _parsed(text: str, endpoint: str) -> Any:
     try:
         return json.loads(text)
     except json.JSONDecodeError:
-        raise CommentError(f"gh api {endpoint} returned non-JSON output: {_scrubbed(text)[:200]}") from None
+        raise CommentError(f"gh api {endpoint} returned non-JSON output: {scrubbed(text)[:200]}") from None
 
 
 def _gh(host: str, endpoint: str, payload: dict[str, str] | None, *options: str) -> str:
@@ -176,12 +180,13 @@ def _gh(host: str, endpoint: str, payload: dict[str, str] | None, *options: str)
     if proc.returncode != 0:
         statuses = re.findall(r"\bHTTP (\d{3})\b", proc.stderr)
         raise CommentError(
-            f"gh api {endpoint} failed (exit {proc.returncode}): {_scrubbed(proc.stderr.strip())}",
+            f"gh api {endpoint} failed (exit {proc.returncode}): {scrubbed(proc.stderr.strip())}",
             refused=bool(statuses) and all(map(_REFUSED.fullmatch, statuses)),
         )
     return proc.stdout
 
 
-def _scrubbed(text: str) -> str:
+def scrubbed(text: str) -> str:
+    """`text` without any credential that this process holds."""
     known = secrets.redactable_vars(extra_words=config.extra_secret_words())
     return secrets.scrub_text(text, known)[0]

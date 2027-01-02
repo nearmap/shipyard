@@ -177,7 +177,7 @@ def test_the_cost_of_a_review_that_cannot_be_read_whole_is_refused_rather_than_l
         (sub / "agent-part-one.jsonl").unlink()
     else:
         (sub / "agent-hunt.meta.json").unlink()
-    with pytest.raises(ValueError, match="agent-hunt|agent hunt|agent part-one"):
+    with pytest.raises(ValueError, match=r"agent[ -](hunt|part-one)"):
         sessions.gate_tokens(main, SHA)
 
 

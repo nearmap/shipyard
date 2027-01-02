@@ -7,7 +7,7 @@ is a public one. Where that is so, or is not known, a save leaves out who the re
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -81,11 +81,12 @@ def _read(pr_url: str) -> dict[str, Any]:
         "issue": on,
         "comments": [_comment(entry) for entry in held],
         "comments_truncated": False,
-        "public": _is_public(pull),
+        "public": is_public(pull),
     }
 
 
-def _is_public(pull: Mapping[str, Any]) -> bool | None:
+def is_public(pull: Mapping[str, Any]) -> bool | None:
+    """Whether the repository of `pull`, as the code host gives it, is a public one; None when that is not known."""
     repo = (pull.get("base") or {}).get("repo") or {}
     return _PUBLIC.get(str(repo.get("visibility")))
 
@@ -113,7 +114,12 @@ def _unsigned(body: str) -> str:
 
 
 def faults(request: record_save.Request) -> list[str]:
-    """Each text of `request` with what must never be public, by its field: other words mend each of them.
+    """As `faults_in`, for each text of `request`."""
+    return faults_in(record_save.texts(request))
+
+
+def faults_in(texts: Iterable[tuple[str, str]]) -> list[str]:
+    """Each of `texts`, by its field, with what must never be public: other words mend each of them.
 
     What may be meant so is no fault, or a finished review could not be told: `warnings` names it.
     """
@@ -123,7 +129,7 @@ def faults(request: record_save.Request) -> list[str]:
         return cleaning.clean(text, places)[0]
 
     said = []
-    for name, text in record_save.texts(request):
+    for name, text in texts:
         if at := record_save.marked(name, text, cleaning.LOCAL_PATH, without_paths):
             said.append(
                 f"{at[0]}: names a path of this machine, `{at[1]}`: give it relative to the repository or as a URL, "

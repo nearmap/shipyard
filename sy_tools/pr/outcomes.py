@@ -35,6 +35,8 @@ SESSION_TRAILER = re.compile(r"^Claude-Code-Session-Id:\s*(\S+)", re.M)
 APPROACH_MARKER = re.compile(r"^Approach:\s*([\w.:-]+)", re.M)
 """Any approach ID, so a path added later, or a team's own, is kept as written rather than dropped."""
 AGENT_MARKER = re.compile(r"<!--\s*shipyard:agent session=([^\s>]+?)\s*-->")
+REVIEW_HEADING = "## Advisory review"
+"""Opens the comment that an advisory review leaves. Its session judged the pull request and did not work on it."""
 TRACKER_URL = re.compile(rf"/browse/({sessions.ISSUE_KEY.pattern})|https?://[\w.-]+/([\w.-]+)/([\w.-]+)/issues/(\d+)")
 """A key in the body counts only inside a tracker URL, so `UTF-8` or `SHA-256` in prose is never a ticket."""
 BODY_LINK = re.compile(r"\]\(\s*<?([^\s()<>]+)|(https?://[^\s()<>\[\]\"'`]+)")
@@ -165,7 +167,8 @@ def parse_pr(repo: str, pr: dict[str, Any]) -> dict[str, Any]:
     commits = [n["commit"] for n in pr["commits"]["nodes"]]
     failed = [c for c in commits if (c["statusCheckRollup"] or {}).get("state") in FAILED_ROLLUP]
     body = pr["body"] or ""
-    session_ids = SESSION_TRAILER.findall(body) + [c["session_id"] for c in comments if c["session_id"]]
+    worked = [c["session_id"] for c in comments if c["session_id"] and not opens_review(c["body"])]
+    session_ids = SESSION_TRAILER.findall(body) + worked
     return {
         "repo": repo,
         "number": pr["number"],
@@ -248,6 +251,11 @@ def classify_comment(node: dict[str, Any], kind: str) -> dict[str, Any]:
         "created_at": node["createdAt"],
         "body": body[:BODY_LIMIT],
     }
+
+
+def opens_review(body: str) -> bool:
+    """Whether a comment's first line is the heading of an advisory review."""
+    return body.lstrip().partition("\n")[0].rstrip() == REVIEW_HEADING
 
 
 def follow_ups(row: dict[str, Any], candidates: Iterable[dict[str, Any]]) -> tuple[list[int], list[int]]:

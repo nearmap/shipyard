@@ -171,13 +171,7 @@ async def open_newest(adapter: TrackerAdapter, issue: str) -> dict[str, Any]:
         return {"contexts": [], "do": "Nobody has shared a working context on this ticket."}
     mine = all(held.own(found.comment, found.write) for found in chosen)
     chosen += [] if mine else _older_ships(comments, on, chosen)
-    folder = config.scratch_dir(issue) / FOLDER
-    folder.mkdir(exist_ok=True)
-    opened = []
-    for found in chosen:
-        comment = next(comment for comment in comments if str(comment["id"]) == found.comment)
-        yours = held.own(found.comment, found.write)
-        opened.append(await _opened(adapter, issue, found, comment, folder, on, thread, yours=yours))
+    opened = await written(adapter, issue, chosen, held, thread)
     ids = [found.comment for found in chosen]
     await note(on, lambda held: setattr(held, "opened", list(dict.fromkeys([*held.opened, *ids]))))
     answer: dict[str, Any] = {"contexts": opened}
@@ -186,6 +180,23 @@ async def open_newest(adapter: TrackerAdapter, issue: str) -> dict[str, Any]:
         found = await to_thread.run_sync(branches.of_ticket, _key(on), [name for name in named if name])
         answer["on_origin"] = None if found is None else [one_line(name) for name in found[:_MOST_BRANCHES]]
     return {**answer, "do": _do(issue, opened, answer.get("on_origin", []))}
+
+
+async def written(
+    adapter: TrackerAdapter, issue: str, chosen: list[records.Found], held: Notes, thread: Mapping[str, Any]
+) -> list[dict[str, Any]]:
+    """Write each context of `chosen`, from the `thread` it stands in, to a file of its own, and say what each is.
+
+    Raises `OSError` or `ConfigError` when a file cannot be written.
+    """
+    folder = config.scratch_dir(issue) / FOLDER
+    folder.mkdir(exist_ok=True)
+    opened = []
+    for found in chosen:
+        comment = next(comment for comment in thread["comments"] if str(comment["id"]) == found.comment)
+        yours = held.own(found.comment, found.write)
+        opened.append(await _opened(adapter, issue, found, comment, folder, thread["issue"], thread, yours=yours))
+    return opened
 
 
 def _key(on: str) -> str:

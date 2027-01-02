@@ -30,6 +30,7 @@ from sy_tools import (
 from sy_tools.pr import branches
 from sy_tools.tests.test_records import BAIL, SPEC
 from sy_tools.tests.test_working_context import GONE, PRIVATE_TEXT, SECRETS, USEFUL, leaks
+from sy_tools.tests.tracker.test_record_save import review
 from sy_tools.tests.tracker.test_stand_in import StandIn, bodies, new_ticket, stand_in, write_config
 from sy_tools.tracker import TrackerError
 from sy_tools.tracker.jira import adapter as jira
@@ -1282,7 +1283,8 @@ async def test_what_could_not_be_measured_there_is_said(people, monkeypatch):
 
 
 @both_flavours
-async def test_a_draft_older_than_the_plan_that_followed_is_called_outdated(people):
+@pytest.mark.parametrize("then", ["a plan", "a review"])
+async def test_a_draft_older_than_the_plan_or_review_that_followed_is_called_outdated(people, then):
     held = people.now("Ana")
     issue = await with_plan(held)
     saved_run(issue)
@@ -1290,8 +1292,11 @@ async def test_a_draft_older_than_the_plan_that_followed_is_called_outdated(peop
     await share(issue)
     people.now("Ben")
     assert "outdated" not in (await server.context_file(issue))["contexts"][0]["draft"]
-    given = {"kind": "spec", "fields": {**SPEC, "resolves_bail": None}, "approved_by": "Ana", "base_version": 1}
-    await server.post_comment(issue, "Why.", "## Changes\n\n1. Edit `app.py`.", given)
+    if then == "a plan":
+        given = {"kind": "spec", "fields": {**SPEC, "resolves_bail": None}, "approved_by": "Ana", "base_version": 1}
+        await server.post_comment(issue, "Why.", "## Changes\n\n1. Edit `app.py`.", given)
+    else:
+        await server.post_comment(issue, "One gap.", "", review("1"))
     assert (await server.context_file(issue))["contexts"][0]["draft"]["outdated"] is True
 
 
@@ -1539,7 +1544,7 @@ async def test_a_long_thread_asks_for_the_link_to_be_sent(people):
 async def test_post_comment_names_only_the_kinds_that_it_saves(people):
     async with mcp.Client(server.mcp) as client:
         (tool,) = [tool for tool in (await client.list_tools()).tools if tool.name == "post-comment"]
-    kinds = "spec, bail, run, spike, mvp-brief, mvp-ledger, mvp-reference, mvp-manifest, plan"
+    kinds = "spec, bail, review, run, spike, mvp-brief, mvp-ledger, mvp-reference, mvp-manifest, plan"
     said = tool.input_schema["properties"]["record"]["description"]
     assert "as `record_check` lists for the `kind`" in said and "context" not in said and "report" not in said
     with pytest.raises(server.ToolError, match=rf"^kind: must be one of {kinds}$"):

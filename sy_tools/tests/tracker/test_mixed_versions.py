@@ -28,6 +28,7 @@ from sy_tools.tests.test_server import (
     resolves_bail_lines,
     written_half,
 )
+from sy_tools.tests.tracker.test_record_save import answer, ids, review, save, spec
 from sy_tools.tests.tracker.test_stand_in import StandIn, new_ticket, stand_in, use_config
 
 PLUGIN_ROOT = Path(__file__).resolve().parents[3]
@@ -209,6 +210,26 @@ async def test_release_1_64_0_reads_a_plan_this_checkout_saved(held):
     assert resolves_bail_lines(there["path"])[0] == f"- resolves bail: `{BAIL_ID}`"
     old = bail_record(next(c["body"] for c in (await held.get_issue(issue))["comments"] if "Bail" in c["body"]))
     assert old == printed
+
+
+@release
+@both_flavours
+async def test_release_1_64_0_reads_a_plan_that_answers_a_review(held):
+    """That release knows no review: it passes the comment by, and reads the plan's text, answers included."""
+    issue = await new_ticket(held)
+    plan = await save(issue, spec(docs=[]))
+    await save(issue, review(plan["comment_id"]), "One gap.", "", by=held.as_user("Ben"))
+    (comment,) = await ids(held, issue, "Ben")
+    answers = [answer(comment, "F1"), answer(comment, "F2", "kept")]
+    await save(issue, spec(1, resolves_bail=BAIL_ID, answers=answers))
+    here = await server.plan_file(issue)
+
+    there = by_the_release(issue=issue, read=await held.get_issue(issue))
+
+    assert (there["comment_id"], there["version"]) == (here["comment_id"], here["version"]) == (here["comment_id"], 2)
+    text = Path(there["path"]).read_text(encoding="utf-8")
+    assert resolves_bail_lines(there["path"])[0] == f"- resolves bail: `{BAIL_ID}`"
+    assert ", F2 (kept, by a person): see step 2" in text
 
 
 @release

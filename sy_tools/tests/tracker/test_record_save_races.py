@@ -23,7 +23,8 @@ import pytest
 
 from sy_tools import config, record_save, server
 from sy_tools.tests.test_records import BAIL, SPEC
-from sy_tools.tests.tracker.test_stand_in import StandIn, stand_in, use_config
+from sy_tools.tests.tracker.test_record_save import answer, review, save, spec
+from sy_tools.tests.tracker.test_stand_in import StandIn, bodies, new_ticket, stand_in, use_config
 
 SEEDS = 40
 
@@ -245,3 +246,49 @@ async def test_no_text_is_lost_and_no_clash_goes_unnamed_whatever_the_order(tmp_
     # The run is worth something only when each of these came up.
     for outcome in ("checked", "clash", "unconfirmed", "not known", "nothing posted", "already saved"):
         assert seen[outcome], seen
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("flavour", ["rich", "markdown"])
+async def test_a_review_that_lands_between_the_sign_off_and_the_save_is_never_skipped(tmp_path, monkeypatch, flavour):
+    use_config(monkeypatch, tmp_path, flavour)
+    held = stand_in(tmp_path / "state", flavour, "Ana")
+    monkeypatch.setattr(server.tracker, "adapter", lambda: held)
+    ben, issue = held.as_user("Ben"), await new_ticket(held)
+    first = await save(issue, spec())
+    signed_off = spec(1, docs=["docs/usage.md"])
+
+    async def ben_reviews(number: int) -> str:
+        await save(issue, review(first["comment_id"], number=number), f"Review {number}.", "", by=ben)
+        return (await held.read_comments(issue))["comments"][-1]["id"]
+
+    comment = await ben_reviews(1)
+    with pytest.raises(server.ToolError, match=r"leaves out F1, F2\..* ask for the sign-off again"):
+        await save(issue, signed_off)
+    assert len(await bodies(held, issue)) == 2
+
+    # Sent, with an answer that was lost: a review that lands then is named too, and nobody is told that no plan stands.
+    answered = spec(1, answers=[answer(comment, "F1"), answer(comment, "F2")])
+    held.fail_post()
+    with pytest.raises(server.ToolError, match="not known whether the comment was posted"):
+        await save(issue, answered)
+    second = await ben_reviews(2)
+    with pytest.raises(server.ToolError, match="was also sent before, and whether that stands is not known"):
+        await save(issue, answered)
+
+    # One that lands while the save is under way is behind its check: the plan stands, and the review stays open.
+    answered["fields"]["answers"] += [answer(second, "F1"), answer(second, "F2")]
+    # Ben is on a machine of his own, which the lock of this one does not hold.
+    third = (await held.read_comments(issue))["comments"][-1]["body"].replace("v1-r2", "v1-r3")
+    third = re.sub(r'"write": "\w+"', '"write": "another"', third)
+    held.before_post(lambda: ben.post_comment(issue, third))
+    held.lose_reply()
+    with pytest.raises(server.ToolError, match="not known whether the comment was posted"):
+        await save(issue, answered)
+    saved = await save(issue, answered)
+    assert saved["already_saved"] is True and saved["version"] == 2, "sent twice, it is one record"
+    assert sum(body.startswith("# Execution Plan v2") for body in await bodies(held, issue)) == 1
+    await held.set_status(issue, "ready")
+    (late,) = [c["id"] for c in (await held.read_comments(issue))["comments"] if "v1-r3" in c["body"]]
+    (warning,) = (await server.plan_file(issue))["warnings"]
+    assert warning.startswith(f"Review {late} has findings that no plan or build answers: F1, F2.")

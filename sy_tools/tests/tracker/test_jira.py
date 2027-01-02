@@ -2480,6 +2480,54 @@ def test_a_second_pass_changes_nothing():
     assert once == twice, f"conversion is not idempotent:\n{once!r}\n{twice!r}"
 
 
+def _paragraph_texts(node: dict) -> list[str]:
+    """What each paragraph under `node` says. A converter may keep a no-break space or not, so each reads as one."""
+    if node.get("type") == "paragraph":
+        return [" ".join("".join(part.get("text", "") for part in node.get("content", [])).split())]
+    return [text for child in node.get("content", []) for text in _paragraph_texts(child)]
+
+
+@pytest.mark.parametrize("held", ["paragraph", "listItem", "blockquote", "panel"])
+@pytest.mark.parametrize(
+    "text",
+    [
+        *("# x", "## x", "### x", "#### x", "##### x", "###### x", "#", "##", "#\tx", "\u00a0# x"),
+        *("> x", ">x", ">", "---", "----", "-- -", "-", "+", "1.", "1)", "12."),
+    ],
+)
+def test_text_that_starts_a_line_as_a_block_does_is_still_text_after_two_saves(text, held):
+    doc: dict = {"type": "paragraph", "content": [{"type": "text", "text": text}]}
+    if held != "paragraph":
+        doc = {"type": held, "content": [{"type": "paragraph", "content": [{"type": "text", "text": "a"}]}, doc]}
+    if held == "listItem":
+        doc = {"type": "bulletList", "content": [doc]}
+    if held == "panel":
+        doc["attrs"] = {"panelType": "info"}
+    doc = {"type": "doc", "version": 1, "content": [doc]}
+    read = []
+    for _ in range(3):
+        assert " ".join(text.split()) in _paragraph_texts(doc), read
+        read.append(adf.adf_to_markdown(doc))
+        doc = adf.markdown_to_adf(read[-1])
+    assert read[1] == read[2]
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "```\n# x\n> y\n---\n- z\n1. a\n```\n",
+        '```json\n{"a": "# x",\n"b": "> y"}\n```\n',
+        "## 1. # x > y\n",
+        "### - x\n",
+        "\\# x\n\n\\> x\n\n\\---\n\n\\- x\n\n1\\. x\n\n1\\.\n",
+        "#x\n\n####### x\n\n12# x\n\n-x\n\n1.5 x\n\na # b > c - d\n",
+    ],
+    ids=["code", "data", "numbered-heading", "dashed-heading", "escaped", "no-block"],
+)
+def test_a_line_start_that_opens_no_block_gets_no_back_slash(body):
+    assert adf.adf_to_markdown(adf.markdown_to_adf(body)) == body
+
+
 def test_empty_markdown_becomes_a_valid_empty_document():
     """Optional bodies pass straight through, so empty input is a document, not a failure."""
     for text in ("", "   \n\n"):
@@ -2604,8 +2652,13 @@ def test_a_plain_and_a_nested_checklist_keep_their_shape():
 
 @pytest.mark.parametrize(
     ("module", "name"),
-    [(adf.block, "collect"), (adf.block, "_build_list"), (renderer, "_render_block_task_item")],
-    ids=["collect", "build-list", "render-item"],
+    [
+        (adf.block, "collect"),
+        (adf.block, "_build_list"),
+        (renderer, "_render_block_task_item"),
+        (renderer, "_render_paragraph_block"),
+    ],
+    ids=["collect", "build-list", "render-item", "render-paragraph"],
 )
 def test_a_converter_without_a_part_that_is_replaced_is_refused_at_import(monkeypatch, module, name):
     spec = importlib.util.spec_from_file_location(f"{adf.__package__}.again", adf.__file__)

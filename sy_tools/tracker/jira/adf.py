@@ -12,6 +12,7 @@ so tracker-native markup must not ride out on it.
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable
+import re
 from typing import Any, cast, get_args
 
 from marklas import ast, to_adf, to_md
@@ -86,6 +87,18 @@ def _render_block_task_item(node: ast.BlockTaskItem) -> str:
     return _marklas_task_item(node).replace("\n    ", "\n")
 
 
+_LINE_START = re.compile(r"^(?:(\d+)(?=[.)](?:\s|$))|(?=#{1,6}(?:\s|$)|>|[-+](?:\s|$)|-[- \t]*$))", re.MULTILINE)
+"""A line start that Markdown reads as a block. Group 1 is a number, whose back-slash goes behind it."""
+
+
+def _render_paragraph_block(node: ast.Paragraph) -> str:
+    """`node` with a back-slash before a line start that would read back as a heading, a quote, a rule or a list.
+
+    `marklas` escapes only a list marker with text behind it, which no longer matches here.
+    """
+    return _LINE_START.sub(lambda start: f"{start[1] or ''}\\", _marklas_paragraph(node))
+
+
 def _in_task(node: ast.Node) -> bool:
     return isinstance(node, (ast.Paragraph, ast.Extension))
 
@@ -93,9 +106,11 @@ def _in_task(node: ast.Node) -> bool:
 # `marklas` has no setting for this, and the text is gone once its parser returns. Each name is read before it is
 # replaced, so a release that renames one fails here and not in a posted body.
 _, _marklas_list, _marklas_task_item = block.collect, block._build_list, writer._render_block_task_item
+_marklas_paragraph = writer._render_paragraph_block
 block.collect = _collect  # ty: ignore[invalid-assignment]
 block._build_list = _build_list  # ty: ignore[invalid-assignment]
 writer._render_block_task_item = _render_block_task_item  # ty: ignore[invalid-assignment]
+writer._render_paragraph_block = _render_paragraph_block  # ty: ignore[invalid-assignment]
 
 
 def markdown_to_adf(text: str) -> dict:

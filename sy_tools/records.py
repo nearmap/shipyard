@@ -342,7 +342,7 @@ class Profile(Strict):
 class ReviewAnswer(Strict):
     """What became of one finding of a spec review."""
 
-    review: Ref = Field(description="The review's comment")
+    review: Ref = Field(description="The id of the comment that holds the review, not the review's own id")
     finding: Id | None = Field(description="null only for a review whose data does not count: one answer for the whole")
     result: Literal["changed", "kept"]
     how: Line = Field(description="What changed, or why it stays")

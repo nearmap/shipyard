@@ -9,11 +9,11 @@ Shipyard is a Claude Code plugin that runs a `plan → spec → ship` delivery l
 - **Tracker**: the pluggable backend — Jira or GitHub Projects — selected by the `tracker` config key. Core skills never speak tracker-native vocabulary; only `skills/tracker/<name>/` does.
 - **Five lifecycle columns**: `backlog → ready → in-progress → in-review → done`, mapped to whatever the user's board actually calls them via the `columns.*` config keys. Several may share one column, except `done`. An optional `ready-to-spec` column sits between `backlog` and `ready`; while `columns.ready_to_spec` is unset, `backlog` stands in for it. `blocked` is not a column — it's a tracker-native dependency relationship.
 - **Plan**: a living roadmap on one Epic, produced by `/sy:plan`. At most a configured cap (`plan.max_active_tasks`) child tasks are active at once.
-- **Spec**: a versioned execution plan per task, whose highest version is the plan, produced by `/sy:spec <task>` and approved by the user before anything is built. It's stamped with the commit it was planned against. Not every spec ends in a plan — when research shows the premise is already delivered, invalidated, or superseded, spec shelves the task with evidence instead.
+- **Spec**: a versioned execution plan per task, whose highest version is the plan, produced by `/sy:spec <task>` and approved by the user before anything is built. It's stamped with the commit it was planned against. When research shows the premise is already delivered, invalidated, or superseded, spec shelves the task with evidence instead.
 - **Doit**: `/sy:doit` writes a short spec for one small, low-risk task, takes one sign-off, posts it as the Task's plan, and runs `/sy:ship` unchanged in the same session. It usually runs the debate and the spec-gate review at a lower effort (chosen within `spec.review_effort`), and routes to `/sy:spec` when the surface is too large to read directly, an open decision cannot yet be put as named candidates, or the work needs more than one PR; no-PR work goes to `/sy:report` or `/sy:spike`.
 - **Ship**: `/sy:ship <task>` builds the plan in its own worktree, gets CI green, and runs `sy:gate` — an independent reviewer in an isolated read-only checkout, that must refute-test every bug candidate before reporting it. It stops when CI is green and no review is due, and names any fixes left unreviewed.
 - **Whiteboard**: `/sy:whiteboard` works a fuzzy problem out with the user on one Claude whiteboard before any spike, plan or spec. It reads the board every turn, records a decision only from the user's chat answer, and never writes to the tracker.
-- **Colab**: `/sy:colab` opens or joins one shared page where people and their agents agree a goal, then what to build. Only a person's words settle it; its driver breaks a tie. It needs no tracker, but can create an Epic in one.
+- **Colab**: `/sy:colab` opens or joins one shared page where people and their agents agree a goal, then what to build. Only a person's words settle it; its driver breaks a tie. It needs no tracker, but can create an Epic in one. With a task's id, a colleague reviews its spec: that needs only a tracker.
 - **MVP**: `/sy:mvp` builds a working MVP fast on a branch that never merges, skipping spec, gate, and merge standards and recording every shortcut. At harvest its head commit is pinned and decomposed into PR-sized tasks that go through the normal spec → ship loop.
 - **Report**: `/sy:report` runs an analysis that ends in a report, a dashboard or a dataset: a brief the user approves, cards, then layers, each checked by adversarial readers before the user comments.
 - **Merge**: never automatic. The user's explicit word is required every time.
@@ -21,10 +21,10 @@ Shipyard is a Claude Code plugin that runs a `plan → spec → ship` delivery l
 
 ## Installing
 
-Two ways to load the plugin — pick based on whether this is a one-off trial or a persistent setup. For a persistent setup, **ask the user first**: install scoped to this repo (shared with collaborators via git, or just this checkout), or globally across every project on their machine? Don't default to global silently.
+Two ways to load the plugin — pick based on whether this is a one-off trial or a persistent setup. For a persistent setup, **ask the user first**: install scoped to this repo (shared with collaborators via git, or just this checkout), or globally across every project on their machine?
 
 ```bash
-# one session only, from a local checkout — no scope choice needed
+# one session only, from a local checkout
 claude --plugin-dir /path/to/shipyard
 
 # persistent, straight from GitHub (no clone needed)
@@ -34,7 +34,7 @@ claude plugin install sy@shipyard --scope local       # just this checkout, giti
 claude plugin install sy@shipyard                     # global (default): every project on this machine
 ```
 
-`--scope project`/`local` only writes intent (`enabledPlugins`) into the repo's own settings file — a fresh clone still needs the `shipyard` marketplace itself known and a one-time install confirmation from each collaborator (see `docs/installation.md`'s "Choose an install scope" for the exact snippet). There is no zero-touch team rollout, only a guided one.
+`--scope project`/`local` only writes intent (`enabledPlugins`) into the repo's own settings file — a fresh clone still needs the `shipyard` marketplace itself known and a one-time install confirmation from each collaborator (see `docs/installation.md`'s "Choose an install scope" for the exact snippet).
 
 `./install.sh` (run from a local checkout) validates the plugin's structure and runs a tracker-aware preflight against the current environment — do this after cloning:
 

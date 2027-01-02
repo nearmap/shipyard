@@ -39,7 +39,7 @@ Repo overlay: when the dispatch names a `severity_overlay_path`, read that file 
 - Performance or resource claims: one without a measurement is a shipped claim nobody checked.
 - Duplication a reuse would remove: two copies of one rule drift; a taste-only restructure is a NIT.
 - Third-party behaviour: verify it against current primary docs, because a remembered API is often a stale one.
-- When `skills.glossary` resolves non-null, run its `check` mode over the names, docstrings and comments the diff adds, graded per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/glossary.md` § Code: a coined synonym splits one concept in two.
+- When `skills.glossary` resolves non-null, run its `check` mode over the names, docstrings and comments the diff adds, per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/glossary.md` and `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/glossary-code.md`: a coined synonym splits one concept in two.
 
 ## Review
 

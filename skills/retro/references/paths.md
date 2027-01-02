@@ -7,8 +7,8 @@ These are the paths Shipyard is building toward. Work that fits one of them is n
 - **`/sy:colab`**: two or more people and their agents work a problem, a brief or a spec in a shared space. One person drives, and the driver can switch. It writes no production code. It has three modes:
   - *Problem mode* (undecided; `/sy:whiteboard` does this today): work one fuzzy problem out to a decision record.
   - *Shaping mode* (built, on one shared page): shape a broad objective into one or more epics for `/sy:plan`.
-  - *Join mode* (planned): a colleague and their agent review one spec. A catch-up brief, built from the working context, comes first, then questions, then gaps backed by code or a rule. Agents settle what evidence can settle; people make the value judgements.
-  - Hand-offs: `/sy:plan` from shaping mode. The planned modes add `/sy:spec`, `/sy:doit`, `/sy:spike`, `/sy:mvp`, or a record with no hand-off.
+  - *Spec review* (built): a colleague and their agent review one posted spec. Gaps need code or a rule; people make the value judgements.
+  - Hand-offs: `/sy:plan` from shaping mode, `/sy:spec` from spec review. Problem mode adds `/sy:doit`, `/sy:spike`, `/sy:mvp`, or a record with no hand-off.
 - **`/sy:spike`** answers a question, a new idea's or a roadmap's, with throwaway work and ends in an evidence record. Research that ends in an evidence record, with or without a spike, fits this path.
 - **Research question** (planned; no skill name yet) answers one question in one session. It is read-only, and every claim is checked against the source. It ends in a research answer saved to the record store: a comment on the ticket the question belongs to, or a new ticket. It is not a spike (no success bar, no experiment) and not an explain (no layered doc).
 - **`/sy:mvp`** builds a working reference that never merges, then harvests it into tasks with a coverage manifest. Prototype-first work fits this path.
@@ -35,6 +35,7 @@ Every path, Shipyard's or a person's own, should end in these formats. The secon
 | Plan brief | data | The goal of an objective or epic, and its next few tasks. Each re-plan posts the whole current plan as a new version and never overwrites the last. | Every task traces back to the reason for it. |
 | Colab's answers | data | The answers people settled in a planning room, with who settled each. | The plan starts from what people agreed. |
 | Spec | data | What we build and why, the main choice and the best rejected option, scope, interfaces and rules, what is left to the implementer, the acceptance checks, and what could not be verified. It has a length limit. | It is the one sign-off before the build. Ship builds from it. |
+| Spec review | data | What a colleague found in one spec version. | The next version answers each finding. |
 | Acceptance check | data, in the spec | One check with an ID and a kind: a scenario, a metric against a baseline and threshold, an output against a reference with a tolerance, or a pipeline run. | Every check maps to the proof that it passed. |
 | Bail | data | Why a build stopped, what it makes wrong in the plan, the fixes that wait, and the branch and PR it leaves. | The next plan version starts from it and does not find the reason again. |
 | Findings and rulings | data | Each review finding, and what was decided about it and why. | A finding is settled once, and the next round knows it. |

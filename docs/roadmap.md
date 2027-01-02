@@ -35,7 +35,7 @@ The vision is in [`docs/vision.md`](vision.md), and the goals (P1 to P6, T1 to T
 
 - Spec and ship are the core at the bottom layer: every task ends in a spec that ship can build. Above them, work is planned in layers: colab shapes epics, `/sy:plan` creates tasks, and spike or MVP harvests create more tasks. doit, prototype first and an evolving stack are other paths to a shippable spec.
 - The core/workflow split stays inside one `sy` plugin, with internal layers. The validator enforces the direction of dependency.
-- `/sy:colab` and `/sy:whiteboard` both stay for now: several people agree what to build in a colab room, and a whiteboard works out one problem. Joining a colleague's spec is a colab mode, not a separate skill.
+- `/sy:colab` and `/sy:whiteboard` both stay for now: several people agree what to build in a colab room, and a whiteboard works out one problem. Reviewing a colleague's spec is a colab mode, not a separate skill.
 - Every `/sy:doit` run has a tracker ticket. doit creates one when none exists.
 - Shared specs are drafted in a spec store. Claude Docs is the first backend. At sign-off, a frozen export goes to the record store.
 - Handover records live in a record store, not in the code repo. Today that store is the tracker, through the tracker seam, so each team keeps the tracker it already uses. A record is one comment, with the text for people first and the data at its end. The data of a comment is not an attachment: it stays with its text, an older Shipyard still reads the comment, and on GitHub an attachment is a gist that anyone with the link can open. A git-folder adapter can later keep records as files at fixed paths. Agents read a record from its ticket when they need it. Living knowledge of the system stays in the codebase.
@@ -179,16 +179,16 @@ Status: `/sy:doit` built early as an experiment, before the core split.
 
 ### Phase 8: Work together
 
-Status: started. `/sy:colab`'s shaping mode has shipped, on a page with a database, and agrees the goal first. `/sy:plan` and `/sy:spec` read its rooms, a room can create its Epics, and keep one meta epic that links them, and a build's findings come back to it. `/sy:plan` draws each Epic's plan on a private page of its own, a picture of what the tracker holds. The rest is planned.
+Status: started. `/sy:colab`'s shaping mode has shipped, on a page with a database, and agrees the goal first. `/sy:plan` and `/sy:spec` read its rooms, a room can create its Epics, and keep one meta epic that links them, and a build's findings come back to it. `/sy:plan` draws each Epic's plan on a private page of its own, a picture of what the tracker holds. Spec review is built: a colleague reviews a posted spec version, their findings go on the ticket as a checked record, and the next version answers each. The rest is planned.
 
 - Goal: two or more people, each working through their own Claude on their own machine, can work a problem, a brief or a spec together, and nobody re-explains context by hand. Serves P1, P4, T1.
-- Build `/sy:colab`'s join mode for specs (see § Planned paths). Start from the smallest protocol that already worked between two people. It builds on the working context from Phase 6a.
+- Have two people review one spec with `/sy:colab`'s spec review, and ship it (see § Planned paths).
 - `/sy:plan` attaches a room's settled answers to the Epic at sign-off, as text with checked data at its end. A room that reaches no plan has no ticket to attach them to, so they stay in the room.
 - Add a spec-store seam; Claude Docs is the first adapter. Pin a doc version at each sign-off; ship builds from a frozen export.
 - Show on each comment whether a person or an agent wrote it, and whose agent. Only a person approves.
 - Pilot the context pack: one writer, used on real work.
 - Repo control: a `spec_store` key.
-- Done when: shaping mode produced a brief `/sy:plan` accepted, and one spec reviewed in join mode shipped from its pinned version.
+- Done when: shaping mode produced a brief `/sy:plan` accepted, and one spec that two people reviewed in a spec review shipped from its pinned version.
 
 ### Phase 9: Agree formats with other teams
 

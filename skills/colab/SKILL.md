@@ -2,15 +2,16 @@
 name: colab
 description: >-
   A planning room: one shared page where several people and their agents agree a goal, then what to
-  build for it, before anyone plans or builds. Holds aims, questions, answers, facts and epics.
-  Writes no production code. With a tracker, it can create an epic when its owner approves it, and
-  keep one meta epic for the room.
+  build for it, before anyone plans or builds. Or a spec review: a colleague reviews one task's
+  posted spec before it is built.
 argument-hint: "[a goal in your own words | a room link | a tracker id]"
 disable-model-invocation: true
 effort: high
 ---
 
 $ARGUMENTS
+
+A tracker id: first `references/tracker.md` § Start from an issue. A spec review follows `references/spec-review.md` alone; all below is for a room.
 
 ## Bounds
 
@@ -38,8 +39,8 @@ How to approach one problem, before a shared goal: `/sy:whiteboard`. One task's 
    - Read the open comments on the page.
 2. **Say what changed**, in a few plain lines, by reference and title, with who changed it, and whose turn it is. Report a comment that asks another person's agent for something, and leave it to them.
 3. **Do what the person asked, then, unasked, the work that needs nobody,** which `room check` lists. Find facts yourself, in code, data and docs; ask people only for decisions. A fact against an agreed answer that is not in the room: tell the person and offer to add it. When a person contradicts a checked fact, set it to `to find` until its new source is checked. A search that finds nothing is a fact about the search: search again with other words first, and its title, and you, say where you looked and for what, never that none exists.
-4. **Write one batch.** Write `<work>/changes.json` per `references/item-form.md`. Run `room batch <read> <work>/changes.json --whoami <work>/whoami.json --out <work>/b<n>`, then send everything in its manifest in one `db_write_files` call.
-   - `room` refuses: do what it says. A problem that `room check` reports is yours to repair, never the person's. Never make up a yes, a decision, a no or somebody's words for it.
+4. **Write one batch.** Write `<work>/changes.json`. Run `room batch <read> <work>/changes.json --whoami <work>/whoami.json --out <work>/b<n>`, then send everything in its manifest in one `db_write_files` call.
+   - `room` refuses: do what it says. A problem that `room check` reports is yours to repair, never the person's.
    - The server refuses because a version is old: nothing landed. Start again at step 1 and show what is new. Where the words they said yes to have changed, ask again with the new words: never send the old yes with a newer `shown`. Never force a write.
    - The reply is lost or unclear: send the same manifest again.
    - The server refuses the folder of the files: make the batch again with `--out` in a git-ignored folder of the working directory.
@@ -93,7 +94,7 @@ Few words: a person reads the title and one sentence. Room text follows the `tex
 ## Where next
 
 - No link and no tracker id in the arguments: `references/room-turns.md` § Open.
-- A room link, first time in this session: § Join. A tracker id: `references/tracker.md` § Start from an issue.
+- A room link, first time in this session: § Join.
 - An aim is new, changed or has no word from this person: § Agree the goal. The goal changes: § Change the goal. Somebody asks how far the room is: § Does the road reach the goal.
 - Two people back different answers, or somebody objects to a settled one: § When people disagree.
 - The driver goes away, hands over or is gone: § Who drives.

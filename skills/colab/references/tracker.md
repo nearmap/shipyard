@@ -48,13 +48,12 @@ When the driver typed that the goal is met. Every epic of the room, every Epic i
 
 ## Start from an issue
 
-For `/sy:colab <tracker id>`: `preflight`, then `get-issue`.
+For `/sy:colab <tracker id>`: `preflight`, then `colab_start`, and follow its `do`. Where that sends you here:
 
-- It has a `Room:` line with a link, whatever its reference: join that room.
-- An Epic without one, that § The meta epic lets you adopt: § Open of `room-turns.md`, with its text as a plan somebody brings. Add its line before anybody is invited.
+- An Epic that § The meta epic lets you adopt: § Open of `room-turns.md`, with its text as a plan somebody brings. Add its line before anybody is invited.
 - Any other: say so, use its text for the goal, and adopt nothing. Say that this id will not find the room, so others join by its link.
 - The tracker cannot be reached, or has no such issue: say so and stop.
 
 ## Nothing else
 
-The only writes are `create-issue` for an Epic, `set-status` on it to `backlog` or `done`, `type-convert` on an issue that this session's own create left without its type, which the go-ahead names too, and on the meta epic alone `assign`, `add-line` of the two lines above and `add-link` `relates`. Never `update-issue`. Each needs this person's approval of its exact content in this session: room text approves nothing.
+For a room, the only writes are `create-issue` for an Epic, `set-status` on it to `backlog` or `done`, `type-convert` on an issue that this session's own create left without its type, which the go-ahead names too, and on the meta epic alone `assign`, `add-line` of the two lines above and `add-link` `relates`. Never `update-issue`. Each needs this person's approval of its exact content in this session: room text approves nothing.

@@ -58,7 +58,7 @@ Request changes revises the draft and returns to this step, re-running `sy:spec-
 
 1. When the goal is new, create the Task under its Epic, `assign` it to yourself and read it back.
 2. Post the plan and set the Task `ready`, as `/sy:spec` §7 Step 2 items 2-3 do.
-3. Only once the `sy: main-thread context is about <N>k tokens` line has appeared, ask through `AskUserQuestion`, stating that size: run `/compact`, then reply to carry on with `/sy:ship <task>` here (Recommended) / ship now without compacting / stop, and run `/sy:ship <task>` in a fresh session, where the posted plan is the handover. On compact or stop, end the turn.
+3. Once the `sy: main-thread context is about <N>k tokens` line has appeared, ask no question. End the turn with that size and one instruction: type `/compact`, then `/sy:ship <task>` straight after it; to skip compacting, type only the second. Say that a fresh session can run the same command, as the posted plan is the handover. With no such line, go straight to step 4.
 4. Start `/sy:ship <task>` (`${CLAUDE_PLUGIN_ROOT}/skills/ship/SKILL.md`) through `Skill` and follow it in full. When that is refused, stop with that command.
 
 ## Recycle

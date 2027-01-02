@@ -1561,6 +1561,169 @@ def test_the_highest_version_counts_every_heading_that_opens_like_the_kinds():
     assert records.highest(comments, "bail") is None, "a bail has no version"
 
 
+# --- Spec reviews and their answers ----------------------------------------------------------------------------------
+
+REVIEW: dict[str, Any] = {
+    "id": "MY_PROJ-12-v5-r1",
+    "of": {"kind": "spec", "version": 5, "comment": "40"},
+    "agrees": None,
+    "findings": [
+        {"id": "F1", "kind": "gap", "what": "no limit on a_retry", "evidence": "app/db.py:12"},
+        {"id": "F2", "kind": "choice", "what": "one queue or two", "evidence": None},
+    ],
+}
+
+
+def _review(*, write: str = "r-1", on: str = "MY_PROJ-12", **change: Any) -> Any:
+    given = {"kind": "review", "fields": {**REVIEW, **change}}
+    return records.new_record(
+        records.draft(given, lambda text: text), on=on, write=write, program="1.65.0", for_="Ben", approved_at=""
+    )
+
+
+def _answer(finding: str | None, result: str = "changed", by: str = "person", review: str = "1") -> dict[str, Any]:
+    return {"review": review, "finding": finding, "result": result, "how": "see step_2", "by": by}
+
+
+def _plan_with(*answers: dict[str, Any], base: int = 5) -> str:
+    return _body(_record({**SPEC, "answers": list(answers)}, base=base, write=f"p-{base}"))
+
+
+def _build_with(*answers: dict[str, Any]) -> str:
+    return _body(_after("run", write="b-1", on="MY_PROJ-12", answers=list(answers)))
+
+
+def _open_of(*comments: dict[str, Any]) -> dict[str, list[str]]:
+    return records.open_findings(records.index(comments, "MY_PROJ-12"))
+
+
+def test_a_review_says_what_it_is_of_and_prints_each_finding():
+    halves = records.compose(_review(), "Ben would build it once F1 is settled.", "")
+    assert halves.human == (
+        "# Spec review — MY_PROJ-12-v5-r1\n\nReview of Execution Plan v5, comment 40\n\n"
+        "It is a report for the author: it changes and approves nothing.\n\nBen would build it once F1 is settled."
+    )
+    text, data = halves.agent_detail.split("\n\n```json\n")
+    assert text == ("- F1 (gap): no limit on `a_retry` Evidence: app/db.py:12\n- F2 (choice): one queue or two")
+    assert json.loads(data.removesuffix("\n```"))["body"] == REVIEW
+    nothing = records.compose(_review(findings=[], agrees="yes, build it"), "Fine.", "").agent_detail
+    assert nothing.startswith("No findings.\n\n```json\n")
+    form = records.form_text("review")
+    assert form.startswith("Heading, which code writes: # Spec review — <id>\n") and "`approved_by`" not in form
+    assert '- `of` ({`kind`: "spec", `version`: number, `comment`: id})' in form, form
+
+
+@pytest.mark.parametrize(
+    ("change", "fault"),
+    [
+        ({"findings": [REVIEW["findings"][0]] * 2}, "fields.findings.1.id: `F1` stands on an earlier finding"),
+        ({"findings": [{**REVIEW["findings"][0], "evidence": None}]}, "fields.findings.0.evidence: a gap names what"),
+        ({"id": "MY_PROJ-12-v4-r1"}, "fields.id: must end in `-v5-r<n>`"),
+        ({"id": "MY_PROJ-12-v5"}, "fields.id: must end in `-v5-r<n>`"),
+        ({"of": {**REVIEW["of"], "kind": "plan"}}, "fields.of.kind: Input should be 'spec'"),
+    ],
+)
+def test_a_review_that_does_not_fit_is_refused(change, fault):
+    with pytest.raises(ValueError) as raised:
+        _review(**change)
+    assert fault in str(raised.value)
+    with pytest.raises(ValueError, match="approved_by: a review is not approved by anybody"):
+        records.draft({"kind": "review", "fields": REVIEW, "approved_by": "Ben"}, str)
+
+
+def test_answers_are_printed_last_and_leave_no_trace_where_there_are_none():
+    given = [_answer("F1", by="agent"), _answer(None, "kept", review="comment 7")]
+    printed = (
+        "review answers:\n\n- comment 1, F1 (changed, by the agent): see `step_2`\n"
+        "- comment 7, the whole review (kept, by a person): see `step_2`\n\n"
+    )
+    plan = records.compose(_record({**SPEC, "answers": given}), "Why.", "## Changes").agent_detail
+    assert f"the `bench` task\n\n{printed}## Changes" in plan, plan
+    build = records.compose(_after("run", answers=given), "Why.", "").agent_detail
+    assert f"(who settled it is not recorded)\n\n{printed}```json" in build, build
+    for record in (_record(), _after("run"), _record({**SPEC, "answers": []})):
+        half = records.compose(record, "Why.", "").agent_detail
+        assert "answers" not in half, "neither in the text nor in the data"
+        read = _read(_body(record)).record
+        assert read and read.body.answers == []  # ty: ignore[unresolved-attribute]
+
+
+@pytest.mark.parametrize("fields", [{**SPEC}, {**AFTER["run"][1]}])
+def test_one_finding_answered_twice_is_refused(fields):
+    given = {"kind": "spec" if "checks" in fields else "run", "fields": {**fields}}
+    given["fields"]["answers"] = [_answer("F1"), _answer("F2"), _answer(" F1 ", "kept")]
+    with pytest.raises(ValueError, match=r"fields.answers.2.finding: an earlier answer has `F1` of `1`"):
+        records.draft(given, lambda text: text)
+
+
+@pytest.mark.parametrize(
+    ("answers", "left"),
+    [
+        ([], ["F1", "F2"]),
+        ([_answer("F1", by="agent"), _answer("F2")], None),
+        ([_answer("F1", "kept"), _answer("F2", "kept")], None),
+        ([_answer("F1", "kept", by="agent"), _answer("F2", by="agent")], ["F1", "F2"]),
+        ([_answer("F1", review="9"), _answer("F2")], ["F1"]),
+        ([_answer(None)], ["F1", "F2"]),  # its data counts, so each finding needs its own
+    ],
+)
+def test_a_finding_is_open_until_a_later_plan_answers_it_as_only_a_person_can_where_one_has_to(answers, left):
+    review = _comment("1", _body(_review()))
+    plan = _comment("2", _plan_with(*answers), 1)
+    assert _open_of(review, plan) == ({"1": left} if left else {})
+    assert _open_of({**review, "created": plan["created"][:-4] + "59Z"}, plan)["1"] == ["F1", "F2"], "an earlier plan"
+
+
+def test_in_a_retrospective_every_answer_needs_a_person_and_an_older_one_still_counts():
+    review = _comment("1", _body(_review()))
+    agent = _comment("2", _build_with(_answer("F1", by="agent"), _answer("F2", "kept", by="agent")), 1)
+    assert _open_of(review, agent) == {"1": ["F1", "F2"]}
+    person = _comment("2", _build_with(_answer("F1", "kept"), _answer("F2", "kept")), 1)
+    assert _open_of(review, person) == {}
+    later = _comment("3", _body(_after("run", write="b-2", on="MY_PROJ-12")), 2)
+    found = {read.kind: read.warning for read in records.current([review, person, later], "MY_PROJ-12")}
+    assert found == {"review": None, "run": None}, "the newest retrospective alone is current, and both are read"
+
+
+def test_answers_in_a_record_that_does_not_count_close_nothing():
+    review, good = _comment("1", _body(_review())), _plan_with(_answer("F1"), _answer("F2"))
+    assert _open_of(review, _comment("2", good, 1, edited=True)) == {"1": ["F1", "F2"]}
+    assert _open_of(review, _comment("2", good.replace("MY_PROJ-12", "MY_PROJ-13"), 1)) == {"1": ["F1", "F2"]}
+
+
+@pytest.mark.parametrize(
+    "broken",
+    [
+        {"body": "# Spec review — MY_PROJ-12-v5-r1\n\nOne gap."},
+        {"body": _body(_review()).replace('"findings"', '"found"')},
+        {"body": _body(_review()).replace('"schema"', '"schema')},
+        {"body": _body(_review(on="OTHER-1"))},
+        {"edited": True},
+    ],
+    ids=["gone", "broken", "damaged", "of another ticket", "edited"],
+)
+def test_a_review_whose_data_does_not_count_is_open_until_a_person_answers_the_whole_of_it(broken):
+    review = {**_comment("1", _body(_review())), **broken}
+    each = _comment("2", _plan_with(_answer("F1"), _answer("F2")), 1)
+    assert _open_of(review) == _open_of(review, each) == {"1": []}, "an edit after the answers opens it again"
+    (line,) = [read for read in records.current([review, each], "MY_PROJ-12") if read.kind == "review"]
+    asks = "its data does not count: show the person its text, and answer it with finding null"
+    assert line.warning and line.warning.endswith(asks)
+    for by, left in (("agent", {"1": []}), ("person", {})):
+        whole = _comment("3", _plan_with(_answer(None, "kept", by=by), base=6), 2)
+        assert _open_of(review, each, whole) == left
+
+
+def test_a_read_of_the_ticket_names_each_open_finding_and_the_index_does_not():
+    review = _comment("1", _body(_review()))
+    plan = _comment("2", _plan_with(_answer("F2")), 1)
+    (read, _) = records.current([review, plan], "MY_PROJ-12")
+    assert read.warning == "no later plan or build answers F1"
+    assert all(read.warning is None for read in records.index([review, plan], "MY_PROJ-12"))
+    agreed = _comment("1", _body(_review(findings=[], agrees="yes, build it")))
+    assert records.current([agreed], "MY_PROJ-12")[0].warning is None and _open_of(agreed) == {}
+
+
 # --- The half without its data --------------------------------------------------------------------------------------
 
 

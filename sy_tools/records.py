@@ -339,6 +339,60 @@ class Profile(Strict):
     effort: Token
 
 
+class ReviewAnswer(Strict):
+    """What became of one finding of a spec review."""
+
+    review: Ref = Field(description="The review's comment")
+    finding: Id | None = Field(description="null only for a review whose data does not count: one answer for the whole")
+    result: Literal["changed", "kept"]
+    how: Line = Field(description="What changed, or why it stays")
+    by: Literal["person", "agent"]
+
+
+ReviewAnswers = Annotated[
+    list[ReviewAnswer],
+    # Left out of the data while it is empty, so that a record without one is as it was before there were reviews.
+    Field(
+        exclude_if=lambda answers: not answers,
+        description="One for each open finding of the task's `# Spec review` comments",
+    ),
+]
+
+
+def _given_list(fields: Mapping[str, Any], name: str) -> list[tuple[int, Mapping[str, Any]]]:
+    """The entries of a list in the raw fields that are objects, each with its place."""
+    given = fields.get(name)
+    return [(at, one) for at, one in enumerate(given if isinstance(given, list) else []) if isinstance(one, Mapping)]
+
+
+def _answer_faults(fields: Mapping[str, Any]) -> list[str]:
+    """Each answer to a finding that an earlier answer has, from the raw fields as `_same_ids`."""
+    faults: list[str] = []
+    seen: set[tuple[str, str | None]] = set()
+    for at, answer in _given_list(fields, "answers"):
+        review, finding = answer.get("review"), answer.get("finding")
+        if not isinstance(review, str) or not isinstance(finding, str | None):
+            continue
+        one = (review.strip(), finding.strip() if finding else None)
+        if one in seen:
+            faults.append(f"answers.{at}.finding: an earlier answer has `{shown(one[1])}` of `{shown(one[0])}`")
+        seen.add(one)
+    return faults
+
+
+def _answers_printed(answers: list[ReviewAnswer]) -> list[str]:
+    """The answers as one part of the half, and no part when there are none."""
+    lines = [
+        _bullet(
+            f"comment {_inline(one.review.removeprefix('comment '))}, {_inline(one.finding or 'the whole review')} "
+            f"({one.result}, by {'a person' if one.by == 'person' else 'the agent'})",
+            _inline(one.how),
+        )
+        for one in answers
+    ]
+    return [_titled("review answers", lines)] if lines else []
+
+
 class SpecBody(Strict):
     """The parts of an execution plan that a later step acts on; the rest of the plan is text."""
 
@@ -361,20 +415,16 @@ class SpecBody(Strict):
     checks: Annotated[list[Check], Field(min_length=1)] = Field(
         description="Every verification obligation and acceptance criterion"
     )
+    answers: ReviewAnswers = []
     approach: Approach = "spec"
     profile: Profile = Field(description="Each phase's model, and the effort tier")
-
-
-def _given_checks(fields: Mapping[str, Any]) -> list[tuple[int, Mapping[str, Any]]]:
-    checks = fields.get("checks")
-    return [(at, one) for at, one in enumerate(checks if isinstance(checks, list) else []) if isinstance(one, Mapping)]
 
 
 def _same_ids(fields: Mapping[str, Any]) -> list[str]:
     """Each check whose id an earlier one has. It takes the raw fields, so that is named beside a field's own fault."""
     faults: list[str] = []
     seen: set[str] = set()
-    for at, check in _given_checks(fields):
+    for at, check in _given_list(fields, "checks"):
         name = check.get("id")
         if isinstance(name, str) and name.strip():
             if name.strip() in seen:
@@ -384,9 +434,9 @@ def _same_ids(fields: Mapping[str, Any]) -> list[str]:
 
 
 def _spec_faults(fields: Mapping[str, Any]) -> list[str]:
-    """What is wrong between checks, from the raw fields as `_same_ids`."""
-    faults = _same_ids(fields)
-    for at, check in _given_checks(fields):
+    """What is wrong between checks and between answers, from the raw fields as `_same_ids`."""
+    faults = _same_ids(fields) + _answer_faults(fields)
+    for at, check in _given_list(fields, "checks"):
         obligation = check.get("kind") == "obligation"
         if obligation and check.get("lens") is None:
             faults.append(f"checks.{at}.lens: an obligation names its lens")
@@ -428,6 +478,7 @@ def _spec_printed(body: SpecBody) -> str:
             "\n".join(top),
             _titled("verification obligations", obligations),
             _titled("tests and acceptance criteria", criteria),
+            *_answers_printed(body.answers),
         ]
     )
 
@@ -505,6 +556,72 @@ def _bail_printed(body: BailBody) -> str:
     # One endless line for each value: YAML would fold a long one over lines that no fence is safe from.
     text = yaml.safe_dump({"bail": printed}, sort_keys=False, allow_unicode=True, width=10**9, default_flow_style=None)
     return f"```yaml\n{text.strip()}\n```"
+
+
+# --- Spec review ----------------------------------------------------------------------------------------------------
+
+
+class ReviewFinding(Strict):
+    id: Id = Field(description="Such as `F1`; each once")
+    kind: Literal["gap", "choice"] = Field(
+        description="`gap` when evidence shows it, `choice` when only a person can settle it"
+    )
+    what: Line
+    evidence: Line | None = Field(description="The code, data or rule that shows it; null only for a `choice`")
+
+
+class Reviewed(Strict):
+    kind: Literal["spec"]
+    version: Version
+    comment: Ref
+
+
+class ReviewBody(Strict):
+    """What a colleague found in one posted version of a spec."""
+
+    id: Id = Field(description="`<task>-v<version>-r<n>`, `n` one past the reviews of that version")
+    of: Reviewed = Field(description="The version that was reviewed, and its comment")
+    agrees: Line | None = Field(
+        description="The words this person typed that this version can be built; null when they typed none"
+    )
+    findings: list[ReviewFinding]
+
+
+def _review_faults(fields: Mapping[str, Any]) -> list[str]:
+    """What is wrong between a review's fields, from the raw fields."""
+    faults: list[str] = []
+    seen: set[str] = set()
+    for at, finding in _given_list(fields, "findings"):
+        name = finding.get("id")
+        if isinstance(name, str) and name.strip():
+            if name.strip() in seen:
+                faults.append(f"findings.{at}.id: `{shown(name.strip())}` stands on an earlier finding")
+            seen.add(name.strip())
+        if finding.get("kind") == "gap" and "evidence" in finding and finding["evidence"] is None:
+            faults.append(f"findings.{at}.evidence: a gap names what shows it; without that it is a `choice`")
+    name, of = fields.get("id"), fields.get("of")
+    version = of.get("version") if isinstance(of, Mapping) else None
+    if isinstance(name, str) and type(version) is int:
+        ends = f"-v{version}-r"
+        if not re.fullmatch(rf".+{re.escape(ends)}[0-9]+", name.strip()):
+            faults.append(f"id: must end in `{shown(ends)}<n>`, as `of.version` says")
+    return faults
+
+
+def _review_printed(body: ReviewBody) -> str:
+    def evidence(one: ReviewFinding) -> str:
+        return f" Evidence: {_inline(one.evidence)}" if one.evidence else ""
+
+    findings = [f"- {_inline(one.id)} ({one.kind}): {_inline(one.what)}{evidence(one)}" for one in body.findings]
+    return "\n".join(findings) or "No findings."
+
+
+def _review_lines(record: Record) -> list[str]:
+    of = cast(ReviewBody, record.body).of
+    return [
+        f"Review of Execution Plan v{of.version}, comment {_inline(of.comment.removeprefix('comment '))}",
+        "It is a report for the author: it changes and approves nothing.",
+    ]
 
 
 # --- Working context -------------------------------------------------------------------------------------------------
@@ -742,6 +859,7 @@ class RunBody(Strict):
         description="Each accepted deviation, `needs-decision` you resolved, memory refutation and pre-gate-checkpoint "
         "outcome; `by` null when not recorded"
     )
+    answers: ReviewAnswers = []
 
 
 def _run_printed(body: RunBody) -> str:
@@ -750,7 +868,14 @@ def _run_printed(body: RunBody) -> str:
         _bullet("reviewed SHA", _code(body.reviewed_sha) if body.reviewed_sha else "none"),
     ]
     decisions = [f"{_item(one.decision)}: {_inline(one.why)} ({_SETTLED[one.by]})" for one in body.decisions]
-    return "\n\n".join(["\n".join(top), _room_findings(body.room_findings), _titled("decisions", decisions)])
+    return "\n\n".join(
+        [
+            "\n".join(top),
+            _room_findings(body.room_findings),
+            _titled("decisions", decisions),
+            *_answers_printed(body.answers),
+        ]
+    )
 
 
 def _run_lines(record: Record) -> list[str]:
@@ -1168,6 +1293,19 @@ KINDS: dict[str, Kind] = {
             sources=("spec", "pr", "findings"),
         ),
         Kind(
+            name="review",
+            model=ReviewBody,
+            title="# Spec review — {name}",
+            strict=re.compile(r"#[ \t]+Spec review[ \t]+[—\u2013-][ \t]+`?(?P<name>[^\s`]+)`?[ \t]*"),
+            loose=re.compile(r"#{1,6}[ \t]+Spec review\b"),
+            printed=_review_printed,
+            lines=_review_lines,
+            faults=_review_faults,
+            by_hand=None,
+            name_field="id",
+            sources=("spec", "working context"),
+        ),
+        Kind(
             name="context",
             model=ContextBody,
             title="# Working context v{version}",
@@ -1185,6 +1323,7 @@ KINDS: dict[str, Kind] = {
             RunBody,
             _run_printed,
             lines=_run_lines,
+            faults=_answer_faults,
             sources=("spec", "bail", "pr record", "usage log", "metrics log"),
         ),
         _single("spike", "Spike verdict", SpikeBody, _spike_printed, sources=("room answers", "roadmap")),
@@ -1622,6 +1761,8 @@ def _form_type(prop: Mapping[str, Any], defs: Mapping[str, Any], nested: list[st
         return "{" + ", ".join(f"`{key}`: {_form_type(field, defs, nested)}" for key, field in inner.items()) + "}"
     if "anyOf" in prop:
         return " or ".join(_form_type(option, defs, nested) for option in prop["anyOf"])
+    if "const" in prop:
+        return json.dumps(prop["const"])
     if "enum" in prop:
         return ", ".join(json.dumps(value) for value in prop["enum"])
     if prop["type"] == "array":
@@ -1976,15 +2117,81 @@ def left_out(comments: Iterable[Comment], read: Found, *, cut: bool = False) -> 
     return unseen(comments, read.kind, follows_of(read), also_seen_of(read), read.comment, cut=cut)
 
 
+class Answered(NamedTuple):
+    """One answer to a finding that counts, and the plan or retrospective that gave it."""
+
+    answer: ReviewAnswer
+    by: Found
+
+
+def review_answers(found: Iterable[Found]) -> dict[str, dict[str | None, Answered]]:
+    """For each review of a thread, by its comment, the last answer that counts for each finding.
+
+    `found` is `index`'s, oldest first, and an answer counts only from a record that came after the review. Only a
+    person can keep a finding, settle a `choice`, or answer under None for a review whose data does not count. In a
+    retrospective, which closes a build that went on without them, every answer needs a person.
+    """
+    answers: dict[str, dict[str | None, Answered]] = {}
+    kinds: dict[str, dict[str, str]] = {}
+    for read in found:
+        if read.kind == "review":
+            body = read.record.body if read.record and usable(read) else None
+            kinds[read.comment] = {one.id: one.kind for one in body.findings} if isinstance(body, ReviewBody) else {}
+            answers[read.comment] = {}
+        given = read.record.body if read.record and usable(read) else None
+        for one in given.answers if isinstance(given, SpecBody | RunBody) else []:
+            kind = kinds.get(one.review, {}).get(one.finding or "")
+            by_agent = isinstance(given, SpecBody) and one.result == "changed" and kind == "gap"
+            if one.review in answers and (one.by == "person" or by_agent):
+                answers[one.review][one.finding] = Answered(one, read)
+    return answers
+
+
+def open_findings(found: Iterable[Found]) -> dict[str, list[str]]:
+    """Each review of a thread with a finding that no later record answers, by its comment, and those findings' ids.
+
+    The list is empty for a review whose data does not count, and so cannot say what it found: it is open until a
+    person answers the whole of it. An edit after its findings were answered makes it such a review.
+    """
+    found = list(found)
+    answers, unanswered = review_answers(found), {}
+    for read in (read for read in found if read.kind == "review"):
+        given = answers[read.comment]
+        body = read.record.body if read.record and usable(read) else None
+        if not isinstance(body, ReviewBody):
+            if None not in given:
+                unanswered[read.comment] = []
+        elif left := [one.id for one in body.findings if one.id not in given]:
+            unanswered[read.comment] = left
+    return unanswered
+
+
+def _with_open_findings(found: list[Found]) -> list[Found]:
+    """`found`, where each review with an open finding says so."""
+    unanswered = open_findings(found)
+
+    def says(read: Found) -> str | None:
+        if read.kind != "review" or (left := unanswered.get(read.comment)) is None:
+            return read.warning
+        if left:
+            return f"no later plan or build answers {', '.join(map(shown, left))}"
+        ask = "its data does not count: show the person its text, and answer it with finding null"
+        return f"{read.warning}. {ask}" if read.warning else ask
+
+    return [replace(read, warning=says(read)) for read in found]
+
+
 def current(comments: Iterable[Comment], on: str, *, cut: bool = False) -> list[Found]:
     """As `index`, with only the `newest` of a kind without version and name. It says when that left an entry out.
 
-    On a page that was `cut`, an entry that is not there may stand on the ticket.
+    It also says which findings of a review nobody answered. On a page that was `cut`, an entry that is not there may
+    stand on the ticket.
     """
     comments = list(comments)
     latest = {name: newest(comments, name) for name, kind in KINDS.items() if kind.single}
     found = []
-    for read in index(comments, on):
+    # Before the older ones of a kind are left out: an earlier retrospective's answers count too.
+    for read in _with_open_findings(index(comments, on)):
         if read.kind in latest and read.comment != _text(latest[read.kind] or {}, "id"):
             continue
         missed = left_out(comments, read, cut=cut)

@@ -246,6 +246,7 @@ async def save(
                 "Make that entry from the newest one, with its id as `follows`.",
             )
         standing, first = _base(ready.draft, thread["comments"], own), kept is None
+        _all_answered(ready.draft, thread, sent_before=not first)
         if kept is None or not _still_right(kept, ready, thread, clean):
             write = kept.write if kept and not onto else write
             kept = await _composed(request, ready, thread, standing, clean, finish, write, call)
@@ -261,7 +262,8 @@ async def save(
         stands = _of_any([kept, *before.tries], after["comments"], adapter)
         answer = _judged(kept, after, adapter, folder)
         told = [("advice", text) for text in records.advice(ready.draft)]
-        told += [("lacks", text) for text in _lacks(ready.draft, thread)] + looks
+        told += [("lacks", text) for text in _lacks(ready.draft, thread)]
+        told += _reviewed_before(ready.draft, after if after["comments"] else thread) + looks
         # A read that shows the entry says itself what that left out.
         if passed_over and answer["state"] == "unconfirmed":
             told.append(("passed_over", passed_over))
@@ -272,7 +274,7 @@ async def save(
 
 
 def _follows_as_read(ready: Ready, comments: list[dict[str, Any]]) -> Ready:
-    """`ready` with each entry it names under the id that a read gives it: on some trackers a post gives another.
+    """`ready` with each comment it names under the id that a read gives it: on some trackers a post gives another.
 
     A person's `comment 40`, `#40` or whole link names the same one.
     """
@@ -284,12 +286,87 @@ def _follows_as_read(ready: Ready, comments: list[dict[str, Any]]) -> Ready:
                 return str(comment["id"])
         return given
 
-    fields = ready.draft.fields
-    if (follows := getattr(fields, "follows", None)) is None and not getattr(fields, "also_seen", None):
+    fields, change = ready.draft.fields, {}
+    if follows := getattr(fields, "follows", None):
+        change["follows"] = as_read(follows)
+    if also_seen := getattr(fields, "also_seen", None):
+        change["also_seen"] = [as_read(one) for one in also_seen]
+    if isinstance(fields, records.SpecBody | records.RunBody) and fields.answers:
+        answers = [one.model_copy(update={"review": as_read(one.review)}) for one in fields.answers]
+        change["answers"] = answers
+    if isinstance(fields, records.ReviewBody):
+        change["of"] = fields.of.model_copy(update={"comment": as_read(fields.of.comment)})
+    if not change:
         return ready
-    change: dict[str, Any] = {"also_seen": [as_read(one) for one in getattr(fields, "also_seen", ())]}
-    change |= {"follows": as_read(follows)} if follows else {}
     return ready._replace(draft=ready.draft.model_copy(update={"fields": fields.model_copy(update=change)}))
+
+
+def _all_answered(draft: records.Draft, thread: Mapping[str, Any], *, sent_before: bool) -> None:
+    """Refuse a plan that leaves out a finding of a review on the ticket, or answers one as only a person can.
+
+    It offers no way to post without the data: in that form a plan answers nothing.
+    """
+    if not isinstance(draft.fields, records.SpecBody):
+        return
+    faults = _ended(_answers_wrong(draft.fields.answers, _records(thread)))
+    if not faults:
+        return
+    what = " ".join(["Nothing was posted: the plan has to answer each finding of a review on the ticket.", *faults])
+    then = "Answer these, then ask for the sign-off again, as the approved text has changed."
+    if sent_before:
+        what = f"{what} This plan was also sent before, and whether that stands is not known."
+        raise NotKnown(what, f"Look at the ticket's newest comments first. {then}")
+    raise NotSaved(what, then)
+
+
+def _answers_wrong(answers: list[records.ReviewAnswer], found: list[records.Found]) -> list[str]:
+    """Each finding in the thread `found` that `answers` leaves open, and each answer that cannot stand there."""
+    reviews = {read.comment: read for read in found if read.kind == "review"}
+    unanswered = records.open_findings(found)
+    given = {(one.review, one.finding) for one in answers}
+    faults = []
+    for review, findings in unanswered.items():
+        who = f"Review {records.who(review, reviews[review].author)}"
+        if left := [records.shown(one) for one in findings if (review, one) not in given]:
+            faults.append(f"{who}: `answers` leaves out {', '.join(left)}")
+        if not findings and (review, None) not in given:
+            faults.append(
+                f"{who}: its data does not count, and `answers` has nothing for it: show the person its text, and "
+                "give their one answer with `finding: null`"
+            )
+    seen: set[tuple[str, str | None]] = set()
+    for at, one in enumerate(answers):
+        named, read = f"`answers.{at}`", reviews.get(one.review)
+        body = read.record.body if read and read.record and records.usable(read) else None
+        kinds = {each.id: each.kind for each in body.findings} if isinstance(body, records.ReviewBody) else None
+        if read is None:
+            faults.append(f"{named}: no review on the ticket is comment {records.shown(one.review)}")
+        elif one.finding is None and kinds is not None:
+            faults.append(f"{named}: the data of that review counts, so answer each finding by its id")
+        elif one.finding is not None and kinds is None:
+            faults.append(f"{named}: the data of that review does not count, so give one answer with `finding: null`")
+        elif one.finding is not None and kinds is not None and one.finding not in kinds:
+            faults.append(f"{named}: that review has no finding {records.shown(one.finding)}")
+        elif one.by == "agent" and (one.result == "kept" or one.finding is None or (kinds or {})[one.finding] != "gap"):
+            what = "what stays as it was" if one.result == "kept" else "a choice" if one.finding else "a whole review"
+            faults.append(f"{named}: only a person can settle {what}: ask them, and give their answer `by: person`")
+        if (one.review, one.finding) in seen:  # named in two ways, which the form cannot see
+            faults.append(f"{named}: an earlier answer is for that finding too")
+        seen.add((one.review, one.finding))
+    return faults
+
+
+def _reviewed_before(draft: records.Draft, thread: Mapping[str, Any]) -> list[tuple[str, str]]:
+    """What to say of a review whose plan has a newer version by now. It is never refused: its findings still count."""
+    newest = records.highest(thread["comments"], "spec")
+    if not isinstance(draft.fields, records.ReviewBody) or newest is None or newest.version <= draft.fields.of.version:
+        return []
+    comment = records.shown(newest.comments[-1]["id"])
+    told = (
+        f"This review is of Execution Plan v{draft.fields.of.version}, and v{newest.version} (comment {comment}) is "
+        "newer. Its findings stand: the next version has to answer each. Tell the person."
+    )
+    return [("advice", told)]
 
 
 def _all_shown(copies: list[_Kept], request: Request, thread: Mapping[str, Any], adapter: Store, folder: Path) -> None:

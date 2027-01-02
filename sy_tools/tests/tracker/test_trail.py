@@ -586,8 +586,9 @@ async def test_each_finding_of_a_review_stands_beside_the_record_that_answers_it
     await held.post_comment(issue, "# Spec review, by phone\n\nFine.")
     assert (await server.trail(issue))["joined"]["reviews"][-1] == {
         "review": "# Spec review, by phone",
-        "finding": "not known",
-        "answered_by": "not known: that heading has no id",
+        "comment": (await held.read_comments(issue))["comments"][-1]["id"],
+        "finding": "all: its data does not count",
+        "answered_by": "not answered",
     }
 
 

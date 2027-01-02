@@ -582,12 +582,10 @@ class _Trail:
                 else:
                     says = "not answered" if self.own.whole else "not known: the task's comments were not read whole"
                 finding = _cut(one) if one else "all: its data does not count"
-                name = {"review": _cut(review.name), "comment": _cut(review.comment)}
+                heading = records.heading(str(self.own.comment(review.comment).get("body")))
+                name = {"review": _cut(review.name or heading or "no heading"), "comment": _cut(review.comment)}
                 rows.append({**name, "finding": finding, "answered_by": says})
-        odd = [found for found in self.own.headed if found.kind == "review"]
-        headings = [records.heading(str(self.own.comment(found.comment).get("body"))) for found in odd]
-        unknown = {"finding": "not known", "answered_by": "not known: that heading has no id"}
-        return rows + [{"review": _cut(one), **unknown} for one in headings]
+        return rows
 
 
 def _at(ref: str, threads: list[_Thread]) -> _Link:

@@ -59,7 +59,8 @@ async def test_a_ticket_without_a_spec_goes_to_its_room_or_to_a_new_one(held, ki
     started = await server.colab_start(await issue_of(held, kind, room=room))
     assert (started["route"], started["room"]) == (("room", ROOM) if room else ("new", None))
     assert ("It has no posted spec yet: say so." in started["do"]) == (kind != "epic"), started["do"]
-    assert ("Join the room in `room`" if room else "`references/tracker.md` § Start from an issue") in started["do"]
+    to_a_new_one = "read it with `get-issue`, then go on with `references/tracker.md` § Start from an issue"
+    assert ("Join the room in `room`" if room else to_a_new_one) in started["do"]
     assert not {"spec", "reviews", "contexts", "draft"} & set(started)
     assert (started["status"], started["being_built"], started["taken_by"]) == ("backlog", False, [])
 
@@ -106,6 +107,32 @@ async def test_a_done_ticket_has_no_spec_to_review_whatever_stands_on_it(held, r
 )
 def test_a_room_is_the_first_link_of_a_room_line_and_a_line_without_one_is_none(body, link):
     assert spec_review.room_link(body) == link
+
+
+@pytest.mark.parametrize(
+    ("line", "link"),
+    [
+        ("**Room: https://x.io/r_1**", "https://x.io/r_1"),
+        ("_Room: https://x.io/r_1_", "https://x.io/r_1"),
+        ("| Room: | https://x.io/r_1 |", "https://x.io/r_1"),
+        ("* Room: https://x.io/r_1", "https://x.io/r_1"),
+        ("+ Room: https://x.io/r_1", "https://x.io/r_1"),
+        ("1. Room: https://x.io/r_1", "https://x.io/r_1"),
+        ("## Room: https://x.io/r_1", "https://x.io/r_1"),
+        ("Room: [the room](https://x.io/r_1)", "https://x.io/r_1"),
+        ("Room: [the room](<https://x.io/r_1>)", "https://x.io/r_1"),
+        ("Room: <https://x.io/r_1> meta epic", "https://x.io/r_1"),
+        ("Room: https://x.io/r_1?b=1&c=2;", "https://x.io/r_1?b=1&c=2"),
+        ("room: https://x.io/r_1", "https://x.io/r_1"),
+        ("Room : https://x.io/r_1", "https://x.io/r_1"),
+        ("**Room**: https://x.io/r_1", "https://x.io/r_1"),
+        ("**Room:** https://x.io/r_1", "https://x.io/r_1"),
+        ("Room: https://x.io/r_1\\", "https://x.io/r_1"),
+        ("The war Room: https://x.io/r_1", None),
+    ],
+)
+def test_marks_around_a_room_line_change_no_link(line, link):
+    assert spec_review.room_link(line) == link
 
 
 @pytest.mark.parametrize(
@@ -188,7 +215,10 @@ async def test_a_cut_read_without_a_plan_is_refused_as_in_plan_file_and_with_one
             await tool(issue)
     monkeypatch.setattr(held, "read_comments", cut(thread, keep=True))
     started = await server.colab_start(issue)
-    assert started["comments_truncated"] is True and "an earlier review may be missing: say so." in started["do"]
+    missing = "Not every comment could be read, so an answer or an earlier review may be missing: say so."
+    assert started["comments_truncated"] is True and missing in started["do"]
+    told = "Not every comment of the ticket could be read, so a review, or an answer to one, may be missing here."
+    assert told in (await server.plan_file(issue))["warnings"]
 
 
 # ---- what a review works from ----------------------------------------------------------------------------------------
@@ -235,6 +265,22 @@ async def test_each_review_comes_with_what_is_open_of_it_and_the_answers_it_got(
     assert PLANTED in written and "- F1 (gap): no limit on a retry Evidence: app/db.py:12" in written
     assert PLANTED not in json.dumps(started), "nobody's text stands in the answer but an answer's own line"
     assert "no data" not in written and "And no log." in text(started["reviews"][1]["path"])
+
+
+@both_flavours
+async def test_the_id_of_the_next_review_is_one_past_the_highest_of_that_version_whatever_became_of_the_others(held):
+    issue = await issue_of(held, plan=True)
+    (plan,) = await ids(held, issue, "Ana")
+    assert (await server.colab_start(issue))["review_id"] == f"{issue}-v1-r1"
+    await save(issue, review(plan, number=3), "One gap.", "")
+    assert (await server.colab_start(issue))["review_id"] == f"{issue}-v1-r4"
+    (comment,) = await ids(held, issue, "Ben")
+    held.edit_comment(
+        issue, comment, (await bodies(held, issue))[1].replace("# Spec review — PROJ-1-v1-r3", "Notes", 1)
+    )
+    assert (await server.colab_start(issue))["review_id"] == f"{issue}-v1-r4"
+    await save(issue, spec(1, answers=[answer(comment, None)]), by=held.as_user("Ana"))
+    assert (await server.colab_start(issue))["review_id"] == f"{issue}-v2-r1"
 
 
 @both_flavours

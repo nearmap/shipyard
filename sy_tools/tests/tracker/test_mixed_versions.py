@@ -86,9 +86,17 @@ def fixture(name: str) -> str:
     return (FIXTURES / name).read_text(encoding="utf-8")
 
 
-def golden_spec() -> str:
+STORED: dict[str, dict[str, Any]] = {
+    "spec": {},
+    "spec-with-answers": {"answers": [answer("10002", "F1", by="agent"), answer("10002", "F2", "kept")]},
+}
+"""Each stored comment of this checkout, by its file, and the fields it has beside those of `golden_spec`."""
+
+
+def golden_spec(**more: Any) -> str:
     """The comment this checkout makes of one fixed plan."""
-    given = {"kind": "spec", "fields": {**SPEC, "resolves_bail": BAIL_ID}, "base_version": 4, "approved_by": "Ana"}
+    fields = {**SPEC, "resolves_bail": BAIL_ID, **more}
+    given = {"kind": "spec", "fields": fields, "base_version": 4, "approved_by": "Ana"}
     record = records.new_record(
         records.draft(given, lambda text: text),
         on="PROJ-12",
@@ -149,10 +157,13 @@ async def test_a_bail_of_release_1_64_0_still_holds_its_yaml(held):
 
 
 @both_flavours
-async def test_a_new_plan_has_the_shape_that_release_1_64_0_was_seen_to_read(held, flavour, monkeypatch):
+@pytest.mark.parametrize("name", STORED)
+async def test_a_new_plan_has_the_shape_that_release_1_64_0_was_seen_to_read(held, flavour, monkeypatch, name):
     """The stored file is that release's own answer to the stored comment; `release` below makes it again."""
-    comment, seen = fixture("spec.md"), fixture(f"spec.read-by-1.64.0.{flavour}.md")
-    assert golden_spec() == comment, "the comment changed: run 1.64.0's plan_file on it, and store both again"
+    comment, seen = fixture(f"{name}.md"), fixture(f"{name}.read-by-1.64.0.{flavour}.md")
+    assert golden_spec(**STORED[name]) == comment, (
+        "the comment changed: run 1.64.0's plan_file on it, and store both again"
+    )
     answer_with(monkeypatch, held, thread(held.as_read(comment)))
 
     read = await server.plan_file("PROJ-12")
@@ -173,6 +184,7 @@ async def test_a_new_plan_has_the_shape_that_release_1_64_0_was_seen_to_read(hel
         "\nverification obligations:\n",
         "\ntests and acceptance criteria:\n",
         "\n\nApproach: spec\n\n/sy:ship PROJ-12\n\nSTART cheap / BUILD standard / GATE standard / effort high",
+        *(["\n- comment 10002, F2 (kept, by a person): see step 2"] if STORED[name] else []),
     ):
         assert label in text, label
 
@@ -182,7 +194,7 @@ async def test_a_new_plan_has_the_shape_that_release_1_64_0_was_seen_to_read(hel
 async def test_release_1_64_0_itself_still_writes_and_reads_the_stored_comments(held, flavour):
     assert by_the_release(human=SHIP_PLAN_HUMAN, agent_detail=SHIP_PLAN_AGENT)["body"] == fixture("plan-by-1.64.0.md")
     assert by_the_release(human=BAIL_HUMAN, agent_detail=BAIL_AGENT)["body"] == fixture("bail-by-1.64.0.md")
-    for name in ("plan-by-1.64.0", "spec"):
+    for name in ("plan-by-1.64.0", *STORED):
         read = by_the_release(issue="PROJ-12", read=thread(held.as_read(fixture(f"{name}.md"))))
         assert Path(read["path"]).read_text(encoding="utf-8") == fixture(f"{name}.read-by-1.64.0.{flavour}.md")
 

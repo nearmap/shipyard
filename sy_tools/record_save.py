@@ -263,7 +263,8 @@ async def save(
         answer = _judged(kept, after, adapter, folder)
         told = [("advice", text) for text in records.advice(ready.draft)]
         told += [("lacks", text) for text in _lacks(ready.draft, thread)]
-        told += _reviewed_before(ready.draft, after if after["comments"] else thread) + looks
+        told += _reviewed_before(ready.draft, after if after["comments"] else thread)
+        told += [("advice", text) for text in _review_advice(ready.draft, thread)] + looks
         # A read that shows the entry says itself what that left out.
         if passed_over and answer["state"] == "unconfirmed":
             told.append(("passed_over", passed_over))
@@ -308,7 +309,7 @@ def _all_answered(draft: records.Draft, thread: Mapping[str, Any], *, sent_befor
     """
     if not isinstance(draft.fields, records.SpecBody):
         return
-    faults = _ended(_answers_wrong(draft.fields.answers, _records(thread)))
+    faults = _ended(_answers_wrong(draft.fields, _records(thread)))
     if not faults:
         return
     what = " ".join(["Nothing was posted: the plan has to answer each finding of a review on the ticket.", *faults])
@@ -319,8 +320,9 @@ def _all_answered(draft: records.Draft, thread: Mapping[str, Any], *, sent_befor
     raise NotSaved(what, then)
 
 
-def _answers_wrong(answers: list[records.ReviewAnswer], found: list[records.Found]) -> list[str]:
+def _answers_wrong(fields: records.SpecBody | records.RunBody, found: list[records.Found]) -> list[str]:
     """Each finding in the thread `found` that `answers` leaves open, and each answer that cannot stand there."""
+    answers, run, before = fields.answers, isinstance(fields, records.RunBody), records.review_answers(found)
     reviews = {read.comment: read for read in found if read.kind == "review"}
     unanswered = records.open_findings(found)
     given = {(one.review, one.finding) for one in answers}
@@ -347,8 +349,13 @@ def _answers_wrong(answers: list[records.ReviewAnswer], found: list[records.Foun
             faults.append(f"{named}: the data of that review does not count, so give one answer with `finding: null`")
         elif one.finding is not None and kinds is not None and one.finding not in kinds:
             faults.append(f"{named}: that review has no finding {records.shown(one.finding)}")
-        elif one.by == "agent" and (one.result == "kept" or one.finding is None or (kinds or {})[one.finding] != "gap"):
+        elif run and (stands := before[one.review].get(one.finding)) and stands.by.kind == "spec":
+            faults.append(f"{named}: spec v{stands.by.version} answered that already, and its answer stands")
+        elif one.by == "agent" and (
+            run or one.result == "kept" or one.finding is None or (kinds or {})[one.finding] != "gap"
+        ):
             what = "what stays as it was" if one.result == "kept" else "a choice" if one.finding else "a whole review"
+            what = "a finding in a retrospective" if run else what
             faults.append(f"{named}: only a person can settle {what}: ask them, and give their answer `by: person`")
         if (one.review, one.finding) in seen:  # named in two ways, which the form cannot see
             faults.append(f"{named}: an earlier answer is for that finding too")
@@ -367,6 +374,31 @@ def _reviewed_before(draft: records.Draft, thread: Mapping[str, Any]) -> list[tu
         "newer. Its findings stand: the next version has to answer each. Tell the person."
     )
     return [("advice", told)]
+
+
+def _review_advice(draft: records.Draft, thread: Mapping[str, Any]) -> list[str]:
+    """What to say of a retrospective's answers that close nothing, and of a review that names another plan or id."""
+    fields, found = draft.fields, _records(thread)
+    if isinstance(fields, records.RunBody):
+        return _ended(_answers_wrong(fields, found))
+    if not isinstance(fields, records.ReviewBody):
+        return []
+    of, told = fields.of, []
+    plans = [*found, *records.headed(thread["comments"])]
+    named = any((read.kind, read.comment, read.version) == ("spec", of.comment, of.version) for read in plans)
+    if not named and not thread["comments_truncated"]:
+        told.append(f"`of`: comment {records.shown(of.comment)} is not Execution Plan v{of.version} of this ticket.")
+    if same := [read.comment for read in found if read.kind == "review" and read.name == fields.id]:
+        told.append(f"`id`: the review in comment {records.shown(same[0])} has it too. `colab_start` gives a free one.")
+    return told
+
+
+async def on_the_ticket(adapter: Store, issue: str, ready: Ready) -> tuple[list[str], list[str]]:
+    """What a save on `issue` would refuse for its reviews as they stand now, and what it would warn of."""
+    thread = await _read(adapter, issue, records.KINDS[ready.draft.kind])
+    draft = _follows_as_read(ready, thread["comments"]).draft
+    wrong = _answers_wrong(draft.fields, _records(thread)) if isinstance(draft.fields, records.SpecBody) else []
+    return wrong, [*(text for _, text in _reviewed_before(draft, thread)), *_review_advice(draft, thread)]
 
 
 def _all_shown(copies: list[_Kept], request: Request, thread: Mapping[str, Any], adapter: Store, folder: Path) -> None:

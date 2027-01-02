@@ -579,7 +579,7 @@ class Reviewed(Strict):
 class ReviewBody(Strict):
     """What a colleague found in one posted version of a spec."""
 
-    id: Id = Field(description="`<task>-v<version>-r<n>`, `n` one past the reviews of that version")
+    id: Id = Field(description="As `colab_start` gives it in `review_id`")
     of: Reviewed = Field(description="The version that was reviewed, and its comment")
     agrees: Line | None = Field(
         description="The words this person typed that this version can be built; null when they typed none"
@@ -1297,7 +1297,7 @@ KINDS: dict[str, Kind] = {
             model=ReviewBody,
             title="# Spec review — {name}",
             strict=re.compile(r"#[ \t]+Spec review[ \t]+[—\u2013-][ \t]+`?(?P<name>[^\s`]+)`?[ \t]*"),
-            loose=re.compile(r"#{1,6}[ \t]+Spec review\b"),
+            loose=re.compile(r"#{1,6}[ \t]+Spec review\b", re.IGNORECASE),
             printed=_review_printed,
             lines=_review_lines,
             faults=_review_faults,
@@ -1814,7 +1814,20 @@ def parse(body: str) -> Found | None:
         mark = kind.match(line)
         if mark is not None:
             return _read(kind, mark, _lf(body))
-    return None
+    return _review_with_another_heading(line, _lf(body))
+
+
+def _review_with_another_heading(line: str, body: str) -> Found | None:
+    """A review that its first line, or its data, still shows as one: its findings are open until a person answers."""
+    review = KINDS["review"]
+    named = [data for block in _blocks(body.split("\n")) if (data := _named(block)) is not None]
+    headed = review.opens(line) is not None
+    if not headed and (not named or named[-1].get("kind") != review.name):
+        return None
+    read = _read(review, Mark(), body)
+    if read.state == "old":  # without the heading too, its data is an example that some other text shows
+        return read if headed else None
+    return replace(read, state="broken", warning="its heading was changed")
 
 
 _GONE = "its data is gone: read the entry before it, and confirm that with the person"
@@ -2142,6 +2155,9 @@ def review_answers(found: Iterable[Found]) -> dict[str, dict[str | None, Answere
         for one in given.answers if isinstance(given, SpecBody | RunBody) else []:
             kind = kinds.get(one.review, {}).get(one.finding or "")
             by_agent = isinstance(given, SpecBody) and one.result == "changed" and kind == "gap"
+            stands = answers.get(one.review, {}).get(one.finding)
+            if isinstance(given, RunBody) and stands and stands.by.kind == "spec":
+                continue
             if one.review in answers and (one.by == "person" or by_agent):
                 answers[one.review][one.finding] = Answered(one, read)
     return answers

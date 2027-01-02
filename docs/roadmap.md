@@ -60,7 +60,7 @@ The paths Shipyard is building toward are in [`skills/retro/references/paths.md`
 
 ## Phases
 
-`/sy:plan` details each phase when it starts. Phase 0 goes first. Phases 1 and 2 run in parallel after it. Phase 3 needs at least three approved discovery files. Phases 4 to 8 do not wait for Phase 3; its team review can change them later. Phase 6a comes before Phase 4. Phases 5 to 8 run in order, beside Phase 4, except colab's shaping mode, which waits for no other phase. Phase 9 needs the Phase 6a formats and the context pack piloted in Phase 8.
+`/sy:plan` details each phase when it starts. Phase 0 goes first. Phases 1 and 2 run in parallel after it. Phase 3 needs at least three approved discovery files. Phases 4 to 8 do not wait for Phase 3; its team review can change them later. Phase 6a comes before Phase 4. Phases 5 to 8 run in order, beside Phase 4, except colab's shaping mode and its spec review, which wait for no other phase. Phase 9 needs the Phase 6a formats and the context pack piloted in Phase 8.
 
 ### Phase 0: Fix the basics
 
@@ -76,13 +76,13 @@ Status: shipped, and passed on the error rate of Shipyard's own tools, which fel
 
 ### Phase 1: Make Shipyard leaner
 
-Status: mostly shipped. Refusing illegal transitions and moving run state to an event log wait for observer data.
+Status: mostly shipped. The gate's stopping rule has changed too: another review follows only a serious fix or a wrong instruction. Refusing illegal transitions and moving run state to an event log wait for observer data. The log of turns that end partway through a workflow is not built yet.
 
 - Goal: make the most frequent failures impossible, and delete the prose that describes them. Serves P4, P5, T3.
 - Rank failure classes from session history.
 - Write the transition table as data. Run it as an observer first: log violations, refuse nothing.
 - Replace the generic state update with event verbs (for example `phase_dispatched`, `gate_round_recorded`, `bail_recorded`). They log illegal transitions now and refuse them only once the observer data supports it. The generic update may not write the fields the verbs own. Delete the prose each verb replaces.
-- Keep a change to the gate's stopping rule out of the observer change. Compare old and new decisions on the same runs first.
+- Change the gate's stopping rule apart from the observer change. This has shipped. Compare gate rounds and missed defects before and after it.
 - Move run state to a tool-written event log when the observer data supports it.
 - Log each turn that ends partway through a workflow with nothing running and no question open, from the Stop hook that already runs `advisories.note_stop`. Only log at first. When the data shows early stops are common, let a Stop hook that reads the run state send Claude back to work. That is why no skill sets a `/goal`: a goal is judged from the conversation, not the run state, and a loose one pushed past an approval in trials ([recipe](hands-off.md#keep-a-run-going-with-goal)).
 - Give each invariant a stable rule ID that agents cite.
@@ -133,7 +133,7 @@ Status: started. `/sy:report` has shipped. The rest is planned: the intent recor
 
 ### Phase 6a: Checked records
 
-Status: built, and shown on a stand-in tracker. The skills write and read each format below as a checked record. Clean sessions told one whole task from its records and carried on from a colleague's working context, two writers at once lost nothing, and release 1.64.0 shipped a new spec. Not shown yet: a real tracker, and a colleague taking over a whole `/sy:ship` run. Comes before Phase 4, whose run records need it.
+Status: built. The skills write and read each format below as a checked record. Clean sessions told one whole task from its records and carried on from a colleague's working context, two writers at once lost nothing, and release 1.64.0 shipped a new spec, all on a stand-in tracker. On a real Jira tracker, plans, specs, bails, working contexts, run records and spec reviews were saved and read back as checked, and two saves of one spec version at once both stood. Not shown yet: a clean session that tells a whole task's story from a real tracker, and a colleague taking over a whole `/sy:ship` run. Comes before Phase 4, whose run records need it.
 
 - Goal: each step hands the next one a record that code wrote and code can check, and one person's Claude can carry on another's work without anyone re-explaining it. Serves P1, P3, P4, T3.
 - Make a checked record of these formats:
@@ -179,7 +179,7 @@ Status: `/sy:doit` built early as an experiment, before the core split.
 
 ### Phase 8: Work together
 
-Status: started. `/sy:colab`'s shaping mode has shipped, on a page with a database, and agrees the goal first. `/sy:plan` and `/sy:spec` read its rooms, a room can create its Epics, and keep one meta epic that links them, and a build's findings come back to it. `/sy:plan` draws each Epic's plan on a private page of its own, a picture of what the tracker holds. Spec review is built: a colleague reviews a posted spec version, their findings go on the ticket as a checked record, and the next version answers each. The rest is planned.
+Status: started. `/sy:colab`'s shaping mode has shipped, on a page with a database, and agrees the goal first. `/sy:plan` and `/sy:spec` read its rooms, a room can create its Epics, and keep one meta epic that links them, and a build's findings come back to it. At sign-off `/sy:plan` attaches the room's settled answers to the Epic, with checked data at their end. `/sy:plan` draws each Epic's plan on a private page of its own, a picture of what the tracker holds. Spec review is built: a colleague reviews a posted spec version, their findings go on the ticket as a checked record, and the next version answers each. Two scripted sessions did this on a real tracker; two people have not yet. The rest is planned.
 
 - Goal: two or more people, each working through their own Claude on their own machine, can work a problem, a brief or a spec together, and nobody re-explains context by hand. Serves P1, P4, T1.
 - Have two people review one spec with `/sy:colab`'s spec review, and ship it (see § Planned paths).

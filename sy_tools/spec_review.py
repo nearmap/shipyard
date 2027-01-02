@@ -22,7 +22,7 @@ FOLDER = "spec-review"
 DRAFT = "draft.md"
 """Where a review keeps its findings until it is posted. It names no version, so it goes on when a newer one lands."""
 _BUILT = ("in-progress", "in-review")
-_ROOM = re.compile(r"^[ \t>*_-]*Room:[*_]*[ \t]*(?P<rest>.*)$", re.MULTILINE)
+_ROOM = re.compile(r"^[ \t>*_+|#-]*(?:\d+[.)][ \t]+)?[*_]*Room[*_]*[ \t]*:(?P<rest>.*)$", re.MULTILINE | re.IGNORECASE)
 _URL = re.compile(r"https?://[^\s<>()\[\]\"'`]+")
 
 
@@ -67,7 +67,7 @@ def room_link(body: str) -> str | None:
     for line in _ROOM.finditer(body):
         # A rich-text tracker's own back-slashes are no part of a link.
         if url := _URL.search(records.unescaped(line["rest"])):
-            return url[0].rstrip(".,;:!?")
+            return url[0].rstrip(".,;:!?*_|\\")
     return None
 
 
@@ -93,10 +93,18 @@ async def _files(adapter: TrackerAdapter, issue: str, spec: Spec) -> dict[str, A
             "comment": str(spec.comment.get("id") or ""),
         },
         "reviews": _reviews(folder, on, comments),
+        "review_id": _next_id(issue, spec.version, records.index(comments, on)),
         "contexts": [{key: one[key] for key in ("path", "by", "posted")} for one in contexts],
         "draft": {"path": str(draft), "started": draft.is_file()},
         **({"comments_truncated": True} if thread["comments_truncated"] else {}),
     }
+
+
+def _next_id(issue: str, version: int, found: Iterable[records.Found]) -> str:
+    """The id of the next review of this version: one past the highest that a heading or its data names."""
+    names = [read.record.name if read.record else read.name for read in found if read.kind == "review"]
+    taken = [int(says[1]) for name in names if (says := re.search(rf"-v{version}-r(\d+)$", name or ""))]
+    return f"{issue}-v{version}-r{max(taken, default=0) + 1}"
 
 
 def _reviews(folder: Path, on: str, comments: list[Mapping[str, Any]]) -> list[dict[str, Any]]:
@@ -153,7 +161,8 @@ def _author(comment: Mapping[str, Any]) -> str:
 
 _TO_ROOM = "Join the room in `room`: § Join of `references/room-turns.md`."
 _NO_ROOM = (
-    "It has no room: go on with `references/tracker.md` § Start from an issue, at the line for this kind of issue."
+    "It has no room: read it with `get-issue`, then go on with `references/tracker.md` § Start from an issue, at the "
+    "line for this kind of issue."
 )
 
 
@@ -175,5 +184,5 @@ def _do(about: Mapping[str, Any], files: Mapping[str, Any]) -> str:
     if files["draft"]["started"]:
         says.append("`draft.path` holds findings that were not posted yet: show them, and go on from there.")
     if files.get("comments_truncated"):
-        says.append("Not every comment could be read, so an earlier review may be missing: say so.")
+        says.append("Not every comment could be read, so an answer or an earlier review may be missing: say so.")
     return " ".join(says)

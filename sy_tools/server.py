@@ -647,7 +647,8 @@ async def record_check(
 ) -> dict[str, Any]:
     """List a record's fields, or check a draft as `post-comment` would, posting nothing.
 
-    `path` has the comment as it would be posted. A newer version on the tracker shows only when you post.
+    `path` has the comment as it would be posted. With `issue`, it also checks the answers to the reviews there. A
+    newer version on the tracker shows only when you post.
     """
     _refuse_other_tools_kind(record, "", "post-comment", "pr_comment")
     if set(record) <= {"kind"}:
@@ -670,12 +671,19 @@ async def record_check(
     except records.Faults as exc:
         return {"valid": False, "errors": exc.each + _spared_later(scrub, issue), "scrub": scrub.report()}
     told = [*records.advice(ready.draft), *record_save.credentials(ready)]
+    wrong: list[str] = []
+    if issue.strip() and ready.draft.kind in ("spec", "run", "review"):
+        try:
+            wrong, more = await record_save.on_the_ticket(adapter, on, ready)
+            told += more
+        except record_save.NotSaved as exc:
+            told.append(f"The ticket was not read, so its reviews were not checked. {exc.what}")
     if on_pr:
         told += [*pr_records.warnings(request, scrub.clean), pr_records.MAY_LEAVE_OUT]
     way_out = record_save.without_data(request) if finished.too_long else ""
     checked = {
-        "valid": not finished.faults,
-        "errors": [*finished.faults, *([way_out] if way_out else [])],
+        "valid": not finished.faults and not wrong,
+        "errors": [*finished.faults, *wrong, *([way_out] if way_out else [])],
         "length": len(finished.body),
         "limit": adapter.body_limit,
         **({"warnings": told} if told else {}),
@@ -1414,7 +1422,7 @@ def _unanswered_reviews(found: list[records.Found], *, whole: bool) -> list[str]
             )
     if not whole:
         warnings.append(
-            "Not every comment of the ticket could be read, so a review with an open finding may be missing here."
+            "Not every comment of the ticket could be read, so a review, or an answer to one, may be missing here."
         )
     return warnings
 

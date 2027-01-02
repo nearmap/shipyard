@@ -1714,6 +1714,15 @@ def test_a_review_whose_data_does_not_count_is_open_until_a_person_answers_the_w
         assert _open_of(review, each, whole) == left
 
 
+def test_the_data_of_a_review_under_other_words_is_a_review_and_an_example_of_it_is_not():
+    data = _body(_review()).split("```json\n")[1].split("\n```")[0]
+    moved = records.parse(f"My notes.\n\n```json\n{data}\n```")
+    assert moved and (moved.kind, moved.state, moved.warning) == ("review", "broken", "its heading was changed")
+    example = data.replace('"write": "r-1",\n', "").replace('"write": "r-1"', '"note": ""')
+    assert '"write"' not in example
+    assert records.parse(f"The form of a review:\n\n```json\n{example}\n```\n\nFill it in.") is None
+
+
 def test_a_read_of_the_ticket_names_each_open_finding_and_the_index_does_not():
     review = _comment("1", _body(_review()))
     plan = _comment("2", _plan_with(_answer("F2")), 1)

@@ -21,6 +21,7 @@ SET_STATUS = "mcp__plugin_sy_sy__set-status"
 OLD_DENIALS = json.loads((Path(__file__).parents[1] / "fixtures" / "agent_denials_61fd539.json").read_text())
 WRITES = {
     "context_file",
+    "pr_review_scope",
     "share_context",
     "create-issue",
     "update-issue",
@@ -183,8 +184,8 @@ async def test_every_registered_tool_is_marked_and_the_guard_reads_the_same_writ
     assert writes() == {n for n, w in server.TOOL_WRITES.items() if w}
 
 
-def test_the_write_set_is_exactly_the_thirty_nine_writes() -> None:
-    assert len(WRITES) == 39
+def test_the_write_set_is_exactly_the_forty_writes() -> None:
+    assert len(WRITES) == 40
     assert writes() == WRITES, writes() ^ WRITES
     assert {n for n, w in server.TOOL_WRITES.items() if w} == WRITES
 

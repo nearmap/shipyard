@@ -3112,7 +3112,7 @@ class _ReviewPlaces:
         if payload is None:
             return self.pull
         if self.lost:
-            raise server.pr_comments.CommentError("gh api did not finish within 30s and was killed")
+            raise server.pr_comments.CommentError("the call did not finish within 30s and was killed")
         url = f"{REVIEW_PR}#issuecomment-{len(self.stored) + 1}"
         made = {"id": 1, "html_url": url, "body": self.as_stored(payload["body"])}
         self.stored.append({**made, "author_association": "MEMBER", "created_at": "2026-03-03T00:00:00Z"})
@@ -3334,8 +3334,8 @@ async def test_retro_gather_keeps_the_answers_to_reviews_or_why_they_were_not_re
     assert json.loads((out / "pr-reviews.json").read_text()) == {"reviews": [], "not_counted": 1}
 
     async def fail(*_: Any) -> None:
-        raise server.pr_comments.CommentError("gh is not installed")
+        raise server.pr_comments.CommentError("the code host did not answer")
 
     monkeypatch.setattr(reviews, "answers", fail)
     await server.retro_gather(**asked, repos=["acme/widgets"])
-    assert json.loads((out / "pr-reviews.json").read_text()) == {"failed": "CommentError: gh is not installed"}
+    assert json.loads((out / "pr-reviews.json").read_text()) == {"failed": "CommentError: the code host did not answer"}

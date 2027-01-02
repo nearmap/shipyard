@@ -288,7 +288,7 @@ class Host:
         self.public_tickets: set[str] = set()
 
     def listed(self, host: str, endpoint: str) -> list[dict[str, Any]]:
-        assert host == "github.com"
+        assert host == "git.example.test"
         path, _, query = endpoint.partition("?")
         if path == "repos/acme/widgets/issues/1/comments":
             return [entry for entry in self.comments if "/pull/1#" in entry["html_url"]]
@@ -315,7 +315,7 @@ class Host:
         if log:
             body += f"\n\n<details>\n\n```json\n{json.dumps(log, indent=2)}\n```\n\n</details>"
         entry = {
-            "html_url": f"https://github.com/acme/widgets/pull/{pr}#issuecomment-{number}",
+            "html_url": f"https://git.example.test/acme/widgets/pull/{pr}#issuecomment-{number}",
             "author_association": role,
             "created_at": _iso(at),
             "updated_at": _iso(at),
@@ -335,7 +335,7 @@ def _iso(at: datetime) -> str:
 @pytest.fixture
 def host(tmp_path, monkeypatch) -> Host:
     made = Host()
-    monkeypatch.delenv("GH_HOST", raising=False)
+    monkeypatch.setenv("GH_HOST", "git.example.test")
     monkeypatch.setattr(config, "repo_scratch_dir", lambda: tmp_path)
     monkeypatch.setattr(comment, "listed", made.listed)
     monkeypatch.setattr(comment, "call", made.call)
@@ -383,7 +383,7 @@ async def test_the_ticks_of_a_review_are_read_as_its_answer(host):
         ([], [], None, True),
     ]
     first = read["reviews"][0]
-    assert first["pr_url"] == "https://github.com/acme/widgets/pull/1" and first["url"] == answered["html_url"]
+    assert first["pr_url"] == "https://git.example.test/acme/widgets/pull/1" and first["url"] == answered["html_url"]
 
 
 @pytest.mark.anyio
@@ -455,7 +455,7 @@ async def test_only_a_review_by_somebody_with_a_role_in_the_repository_counts(ho
     read = await host.answers()
     assert (len(read["reviews"]), read["not_counted"]) == (counts, 1 - counts)
     host.review(1, START, _text("a"))
-    pr_url = "https://github.com/acme/widgets/pull/1"
+    pr_url = "https://git.example.test/acme/widgets/pull/1"
     assert reviews.last_review(pr_url, SESSION) == _iso(START + timedelta(days=counts))
     assert reviews.last_review(pr_url, SESSION.replace("a", "b")) is None
 

@@ -20,6 +20,7 @@ import subprocess
 from typing import Any
 
 import httpx2
+from marklas.md.renderer import block as renderer
 import pytest
 
 from sy_tools import config, records, report_ledger, server
@@ -2536,6 +2537,45 @@ def test_a_checklist_items_second_paragraph_keeps_its_formatting_on_every_save()
         body = adf.adf_to_markdown(doc)
 
 
+def _shape(node):
+    """A paragraph or a one-paragraph item as its text, with each hard break as `|`, and any other node as a list."""
+    if node["type"] in ("paragraph", "taskItem"):
+        return "".join("|" if child["type"] == "hardBreak" else child["text"] for child in node["content"])
+    return [_shape(child) for child in node["content"]]
+
+
+@pytest.mark.parametrize(
+    ("body", "shape"),
+    [
+        (
+            "- [ ] run\n\n      x = a*b*c\n      # note\n      rm __init__.py\n",
+            [["run", "x = a*b*c|# note|rm __init__.py"]],
+        ),
+        (
+            "- [ ] run\n\n      <config>\n        <key>a_b</key>\n      </config>\n",
+            [["run", "<config>|  <key>a_b</key>|</config>"]],
+        ),
+        (
+            "- [ ] run\n\n  ```\n  def f(a_b):\n      if a_b:\n          return a_b*2*c\n\n      - x\n  # end\n  ```\n",
+            [["run", "def f(a_b):|    if a_b:|        return a_b*2*c||    - x|# end"]],
+        ),
+        ("- [ ] run\n  - a_b\n    - c\n      1. d\n  - e\n", [["run", "a_b", "c", "d", "e"]]),
+        ("- [ ] run\n\n  a_b\\\n  \\- c\\\n  \\# d\n\n  e\n", [["run", "a_b|- c|# d", "e"]]),
+        (
+            "- [ ] run\n\n  a_b\n  - [x] two\n\n    c\\\n    \\- d\n    - [ ] three\n\n      e\n- [ ] four\n",
+            [["run", "a_b"], [["two", "c|- d"], [["three", "e"]]], "four"],
+        ),
+    ],
+    ids=["indented-code", "indented-tag", "fenced-code", "nested-list", "hard-breaks", "nested-checklist"],
+)
+def test_a_checklist_items_later_blocks_keep_their_characters_and_lines_on_every_save(body, shape):
+    for _ in range(4):
+        doc = adf.markdown_to_adf(body)
+        assert [_shape(node) for node in doc["content"]] == [shape]
+        assert '"marks"' not in json.dumps(doc), "code is literal text"
+        body = adf.adf_to_markdown(doc)
+
+
 @pytest.mark.parametrize(("alt", "text"), [("the alt", "the alt"), ("", "https://x.y/a.png")], ids=["alt", "no-alt"])
 def test_an_image_alone_in_a_checklist_item_becomes_a_link(alt, text):
     doc = adf.markdown_to_adf(f"- [ ] one\n\n  ![{alt}](https://x.y/a.png)\n")
@@ -2549,11 +2589,15 @@ def test_a_plain_and_a_nested_checklist_keep_their_shape():
     assert adf.adf_to_markdown(adf.markdown_to_adf(body)) == body
 
 
-@pytest.mark.parametrize("name", ["collect", "_build_list"])
-def test_a_converter_without_a_part_that_is_replaced_is_refused_at_import(monkeypatch, name):
+@pytest.mark.parametrize(
+    ("module", "name"),
+    [(adf.block, "collect"), (adf.block, "_build_list"), (renderer, "_render_block_task_item")],
+    ids=["collect", "build-list", "render-item"],
+)
+def test_a_converter_without_a_part_that_is_replaced_is_refused_at_import(monkeypatch, module, name):
     spec = importlib.util.spec_from_file_location(f"{adf.__package__}.again", adf.__file__)
     assert spec and spec.loader
-    monkeypatch.delattr(adf.block, name)
+    monkeypatch.delattr(module, name)
     with pytest.raises(AttributeError, match=name):
         spec.loader.exec_module(importlib.util.module_from_spec(spec))
 

@@ -61,8 +61,8 @@ RULES = {
     "SHIP-P04": "`phase_active` is the parent's own, never a worker's",
     "SHIP-G01": "At `budget.left` `0` the pass does not start: return `needs-decision` tagged "
     "`reason: max_gate_rounds`",
-    "SHIP-G02": "A non-empty `breaking_recurrences` in a `ship_gate_round` return that records findings — a serious "
-    "finding whose key two earlier rounds accepted, whatever triage's disposition — returns `needs-decision` "
+    "SHIP-G02": "A non-empty `breaking_recurrences` while `round_open` — a serious finding "
+    "whose key two earlier rounds accepted, whatever triage's disposition — returns `needs-decision` "
     "tagged `reason: breaking_recurrence`",
     "SHIP-G03": "a finding exposing a plan-contract problem, or one the delegate returned tagged "
     "`ESCALATE: plan-contract`, returns `needs-decision` tagged `reason: plan_contract` rather than converging "

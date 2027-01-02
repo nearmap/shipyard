@@ -16,7 +16,7 @@ from typing import Any, cast, get_args
 
 from marklas import ast, to_adf, to_md
 from marklas.md.parser import block
-from marklas.md.parser.normalize import tokenize
+from marklas.md.renderer import block as writer
 
 from .. import TrackerError
 
@@ -39,7 +39,8 @@ def _collect(nodes: Iterable[ast.Node | None], is_valid: Callable[[ast.Node], bo
     """The nodes a container may hold, and in place of each one it may not, the text inside that one.
 
     Jira allows no quote or heading in a list item or a quote, and `marklas` leaves such a block out, text
-    and all, without a word. Here it loses only its own formatting, and an image becomes a link to it.
+    and all, without a word. Here it loses only its own formatting: code keeps its lines as hard breaks, and an
+    image becomes a link to it.
     """
     kept: list[Any] = []
     for node in nodes:
@@ -51,6 +52,10 @@ def _collect(nodes: Iterable[ast.Node | None], is_valid: Callable[[ast.Node], bo
             kept.append(ast.Paragraph(content=[ast.Text(text=words, marks=marks)]))
             continue
         content = list(getattr(node, "content", None) or [])
+        if isinstance(node, ast.CodeBlock):
+            lines = "".join(child.text for child in node.content).split("\n")
+            parts = [part for line in lines for part in (ast.HardBreak(), ast.Text(text=line) if line else None)]
+            content = [part for part in parts[1:] if part]
         if content and all(isinstance(child, _INLINE) for child in content):
             kept.append(ast.Paragraph(content=content))
         else:
@@ -65,13 +70,7 @@ def _build_list(token: dict[str, Any]) -> ast.BulletList | ast.OrderedList | ast
         return _marklas_list(token)
     items: list[Any] = []
     for child in children:
-        # `marklas` writes an item's second paragraph so far in that it reads back as indented code.
-        tokens = [
-            t
-            for c in child.get("children", [])
-            for t in (tokenize(c["raw"]) if c.get("type") == "block_code" and c.get("style") == "indent" else [c])
-        ]
-        nodes = list(block.dispatch_blocks(block.normalize_blocks(tokens), list_item=True))
+        nodes = list(block.dispatch_blocks(block.normalize_blocks(child.get("children", [])), list_item=True))
         own = _collect([n for n in nodes if not isinstance(n, ast.TaskList)], _in_task)
         state = "DONE" if child.get("attrs", {}).get("checked") else "TODO"
         if len(own) > 1 or not all(isinstance(n, ast.Paragraph) for n in own):
@@ -82,15 +81,21 @@ def _build_list(token: dict[str, Any]) -> ast.BulletList | ast.OrderedList | ast
     return ast.TaskList(content=items)
 
 
+def _render_block_task_item(node: ast.BlockTaskItem) -> str:
+    """`node` with its later paragraphs two spaces in. `marklas` puts them six in, which reads back as code."""
+    return _marklas_task_item(node).replace("\n    ", "\n")
+
+
 def _in_task(node: ast.Node) -> bool:
     return isinstance(node, (ast.Paragraph, ast.Extension))
 
 
 # `marklas` has no setting for this, and the text is gone once its parser returns. Each name is read before it is
 # replaced, so a release that renames one fails here and not in a posted body.
-_, _marklas_list = block.collect, block._build_list
+_, _marklas_list, _marklas_task_item = block.collect, block._build_list, writer._render_block_task_item
 block.collect = _collect  # ty: ignore[invalid-assignment]
 block._build_list = _build_list  # ty: ignore[invalid-assignment]
+writer._render_block_task_item = _render_block_task_item  # ty: ignore[invalid-assignment]
 
 
 def markdown_to_adf(text: str) -> dict:

@@ -47,7 +47,7 @@ When `stacked_on_pr` is set, run § Stack rebase first and use its pin.
 - from state, `severity_overlay_path` when non-null, and `standards_reviewed_sha` and `standards_sources` as `STANDARDS_REVIEWED_SHA` and `STANDARDS_SOURCES` when both are non-null;
 - under `ship.gate.dispositions: gate`, the triage seed (§ Dispositions).
 
-**CI** may run concurrently. Wait only with the shared poller under `run_in_background`, never per-turn reads, a self-resuming monitor or your own poller, which bleed tokens and may never return: `${CLAUDE_PLUGIN_ROOT}/scripts/ci_poll.sh poll <pr> --repo <the PR's base repository, never a fork's own origin> --head <the SHA just pushed>`. `--head` stops a stale or empty check set reading green; add `--allow-no-checks` only for a repo already known to have no CI.
+**CI** may run concurrently. Wait only with the shared poller under `run_in_background`, never per-turn reads, a self-resuming monitor or your own poller: `${CLAUDE_PLUGIN_ROOT}/scripts/ci_poll.sh poll <pr> --repo <the PR's base repository, never a fork's own origin> --head <the SHA just pushed>`. `--head` stops a stale or empty check set reading green; add `--allow-no-checks` only for a repo already known to have no CI.
 
 - Terminal: only then delegate the diagnosis to `/sy:ci`, which returns a compact result.
 - Not terminal within `ci.poll_timeout`: return `blocked` with an idempotent checkpoint and the run id.
@@ -55,7 +55,7 @@ When `stacked_on_pr` is set, run § Stack rebase first and use its pin.
 
 When code changes, finish or cancel the stale review, fix and push: every new commit needs CI, and a pass unless it is `covered_sha`. A fix with no commit (a PR-description edit, a thread reply) moves no head and opens no scope.
 
-Persist `HEAD_SHA`, `CI_GREEN_SHA`, `REV_REVIEWED_SHA` (the reviewed head), `REVIEW_BASE_SHA`, `TARGET_SHA` and `REVIEW_MODEL_REQUESTED`.
+Persist `HEAD_SHA`, `CI_GREEN_SHA`, `REV_REVIEWED_SHA` (the reviewed head), `REVIEW_BASE_SHA`, `REVIEW_MODEL_REQUESTED` and, only after the pass's `entry`, `TARGET_SHA`, so a resume still sees the move.
 
 ## Net-new agent-facing text
 
@@ -104,7 +104,7 @@ On `SPLIT_REQUIRED`, re-dispatch in the delegate's own partitions. For `VERDICT_
 **Escalations.** Return one `needs-decision` per round, carrying every reason that applies, all its findings, and a checkpoint of dispositioned vs pending findings and the pushed SHA:
 
 - SHIP-G03: a finding exposing a plan-contract problem, or one the delegate returned tagged `ESCALATE: plan-contract`, returns `needs-decision` tagged `reason: plan_contract` rather than converging over it.
-- SHIP-G02: A non-empty `breaking_recurrences` in a `ship_gate_round` return that records findings — a serious finding whose key two earlier rounds accepted, whatever triage's disposition — returns `needs-decision` tagged `reason: breaking_recurrence`.
+- SHIP-G02: A non-empty `breaking_recurrences` while `round_open` — a serious finding whose key two earlier rounds accepted, whatever triage's disposition — returns `needs-decision` tagged `reason: breaking_recurrence`.
 - A finding tagged `ESCALATE: owner-choice` is the owner's pick, not a broken plan: apply and push the other accepted fixes, then return `reason: plan_contract_choice` with every such finding and its `OPTIONS`.
 - Every `repo-review` finding the round declined, whoever dispositioned it, returns at the end of the round tagged `reason: reviewer_findings`, because waiving a team's own review rules is the ticket owner's call. A rejection the owner accepts counts as dispositioned.
 - A genuinely ambiguous finding returns untagged.

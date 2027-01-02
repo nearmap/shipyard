@@ -10,7 +10,7 @@ from typing import Any, cast
 
 import pytest
 
-from sy_tools import config, review_bundle
+from sy_tools import config, retro, review_bundle
 from sy_tools.pr import comment, outcomes, reviews
 from sy_tools.tracker import TrackerAdapter, TrackerError
 
@@ -456,9 +456,70 @@ async def test_only_a_review_by_somebody_with_a_role_in_the_repository_counts(ho
     assert reviews.last_review([entry], SESSION.replace("a", "b")) is None
 
 
-def test_the_session_of_a_review_is_not_linked_to_the_pull_request_as_its_author():
-    def node(body: str) -> dict[str, Any]:
-        return {"id": "c", "createdAt": "2026-03-03T00:00:00Z", "body": comment.signed(body, SESSION)}
+PRICES = {
+    "models": {"model-big": {"input": 3, "output": 50_000, "cache_read": 0}},
+    "cache_write_multipliers": {"5m": 1.25, "1h": 2},
+}
+"""The tokens of `TOKENS` cost 4 dollars: 3 for the input and 1 for the output."""
 
-    assert outcomes.opens_review(node("## Advisory review\r\n\r\nx")["body"])
-    assert not outcomes.opens_review(node("About the ## Advisory review")["body"])
+
+def _in_the_retro(read: dict[str, Any] | None) -> dict[str, Any]:
+    counted = retro._pr_review_answers(read, PRICES)
+    counted.pop("note", None)
+    return counted
+
+
+@pytest.mark.anyio
+async def test_the_retro_reports_how_many_findings_people_accepted_and_what_a_pull_request_cost(host):
+    day = START + timedelta(days=1)
+    _tick(host.review(1, day, _text("a", "b", "c", "d"), log=_log()), "F1", "F3", "F4", "I have answered")
+    _tick(host.review(1, day, _text("a"), log=_log()), "I have answered")
+    _tick(host.review(2, day, _text("a", "b"), log=_log()), "F1")  # a tick, but not said to be an answer
+    host.review(2, day, _text("a"))  # its cost is not known, so neither is that of PR 2
+    damaged = host.review(3, day, _text("a", "b"), log=_log())
+    damaged["body"] = damaged["body"].replace("**F1**", "F1")
+    host.review(4, day, _text(), log=_log(tokens={"model-new": {"input_tokens": 5}}))
+    host.review(5, END, _text("a"))
+    host.review(5, END - timedelta(days=1), _text("a"), log=_log())
+    host.review(5, day, _text("a"), role="NONE", log=_log())
+    assert _in_the_retro(await host.answers()) == {
+        "reviews": 6,
+        "prs": 4,
+        "findings": 8,
+        "accepted": 3,
+        "not_accepted": 2,
+        "noise_rate": 0.4,
+        "unanswered": 2,
+        "unread": 1,
+        "usd": 12.0,
+        "usd_per_pr": 6.0,
+        "cost_unknown": 2,
+        "too_recent": 1,
+        "not_counted": 1,
+    }
+
+
+@pytest.mark.anyio
+async def test_without_an_answer_or_a_cost_the_retro_gives_null_and_not_zero(host):
+    host.review(1, START + timedelta(days=1), _text("a", "b"))
+    counted = _in_the_retro(await host.answers())
+    assert [counted[k] for k in ("accepted", "not_accepted", "unanswered")] == [0, 0, 1]
+    assert [counted[k] for k in ("noise_rate", "usd", "usd_per_pr")] == [None] * 3
+    assert _in_the_retro(None) == {"not_read": "this run has no pr-reviews.json"}
+    assert _in_the_retro({"failed": "gh is not installed"}) == {"not_read": "gh is not installed"}
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("role", ["NONE", "CONTRIBUTOR", "FIRST_TIME_CONTRIBUTOR", None])
+async def test_a_copied_review_by_somebody_without_a_role_changes_only_how_many_did_not_count(host, role):
+    day = START + timedelta(days=1)
+    for pr, real in enumerate(("OWNER", "MEMBER", "COLLABORATOR"), 1):
+        _tick(host.review(pr, day, _text("a", "b"), role=real, log=_log()), "F1", "I have answered")
+    before = _in_the_retro(await host.answers())
+    assert (before["reviews"], before["accepted"], before["usd"]) == (3, 3, 12.0)
+    for made in list(host.comments):
+        host.comments.append({**made, "author_association": role, "html_url": f"{made['html_url']}0"})
+    _tick(host.review(9, day, _text("a"), role=cast(str, role), log=_log()), "I have answered")
+    after = _in_the_retro(await host.answers())
+    assert after.pop("not_counted") == 4 and before.pop("not_counted") == 0
+    assert after == before

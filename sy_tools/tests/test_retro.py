@@ -618,6 +618,8 @@ def test_comment_batches_drop_bot_overviews_and_reuse_an_earlier_runs_tag_by_id(
         return {"id": cid, "author": "rev", "author_kind": kind, "path": path, "body": body}
 
     comments = [comment("c1", "rename x"), comment("c2", "add a test"), comment("c3", "## Plan", "bot", None)]
+    review = comment("c4", "## Advisory review\n\nFine.", "agent", None) | {"session_id": "s"}
+    comments += [review, comment("c5", "add a test") | {"author": "me"}]
     prs = [{"repo": "o/r", "number": 1, "author": "me", "comments": comments}]
     earlier = tmp_path / "old" / "comments"
     earlier.mkdir(parents=True)

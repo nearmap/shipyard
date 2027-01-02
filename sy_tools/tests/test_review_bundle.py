@@ -60,6 +60,8 @@ def test_a_bundle_holds_the_reviewable_diff_its_governing_docs_and_earlier_findi
     assert json.loads((bundle / "known.json").read_text()) == [{"round": 1, "reviewed_sha": base, **finding}]
     with pytest.raises(server.ToolError, match="is at"):
         server.review_bundle(str(repo), head, base)
+    assert server.review_bundle(str(repo), base, head)["path"] == out["path"]
+    assert not (bundle / "known.json").exists(), "a review outside that ship sees nothing of its earlier findings"
 
 
 def test_known_findings_carry_the_id_the_place_and_the_issue_a_round_recorded(tmp_path, monkeypatch):

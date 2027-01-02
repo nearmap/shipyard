@@ -175,6 +175,15 @@ def test_doc_links_keep_documents_only():
     ]
 
 
+def test_the_session_of_an_advisory_review_did_not_work_on_the_pull_request():
+    pr = _load("prs_page2.json")["search"]["nodes"][0]
+    worked = outcomes.parse_pr("acme/widget", pr)["session_ids"]
+    for session, body in (("reviewer", "## Advisory review\r\n\r\nFine."), ("builder", "The ## Advisory review")):
+        marked = f"{body}\n\n<!-- shipyard:agent session={session} -->"
+        pr["comments"]["nodes"].append({"id": session, "createdAt": "2026-03-03T00:00:00Z", "body": marked})
+    assert outcomes.parse_pr("acme/widget", pr)["session_ids"] == [*worked, "builder"]
+
+
 def test_long_bodies_are_truncated():
     comment = outcomes.classify_comment(
         {"id": "X", "createdAt": "2026-10-01T00:00:00Z", "body": "x" * 5000, "author": None}, "issue"

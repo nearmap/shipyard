@@ -422,7 +422,7 @@ def _logs(text: str) -> list[dict[str, Any]]:
 
 def _tokens(log: Mapping[str, Any]) -> dict[str, Any]:
     tokens = log.get("tokens")
-    if tokens is None:
+    if not tokens:
         return {"tokens": None, "tokens_reason": "its cost was not known when it was logged"}
     if not isinstance(tokens, dict) or not all(
         isinstance(counts, dict) and all(type(count) is int and count >= 0 for count in counts.values())

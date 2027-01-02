@@ -67,8 +67,11 @@ def build(tree: Path, base: str, head: str, description: str = "", state: Path |
     diff = _git(tree, *args, strip=False) if plain else ""
     diff += "".join(_notebook_diff(tree, base, head, p) for p in kept if p.endswith(".ipynb"))
     (out / "diff.patch").write_text(diff, encoding="utf-8")
-    if state is not None:
-        (out / "known.json").write_text(json.dumps(_known(state), indent=2) + "\n", encoding="utf-8")
+    known = out / "known.json"
+    if state is None:
+        known.unlink(missing_ok=True)  # a ship's review of the same head can have left it
+    else:
+        known.write_text(json.dumps(_known(state), indent=2) + "\n", encoding="utf-8")
     return out
 
 

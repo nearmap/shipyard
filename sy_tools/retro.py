@@ -83,6 +83,16 @@ SESSION_TABLE_VERSION = 13
 OLD_GIT = "git is older than 2.40, so code_lines skips only generated file names, not linguist-generated attributes"
 HEADLESS = frozenset({"sdk-cli", "sdk-ts", "sdk-py"})
 REUSED_COMMENTS = "reused-comments.json"
+PR_REVIEWS = "pr-reviews.json"
+"""What `pr.reviews.answers` read for this run, or `{"failed": <why>}`."""
+PR_REVIEWS_NOTE = (
+    "These are the advisory reviews of the whole repository, not of one person, made from 7 days before the window to "
+    "7 days before its end: an answer takes time, and a retro whose window starts where this one ends counts the "
+    "`too_recent` ones. `accepted`, `not_accepted` and `noise_rate` are of answered reviews only. `usd` and "
+    "`usd_per_pr` are of the PRs whose every review here has a known cost, and `cost_unknown` is the number of reviews "
+    "without one. `not_counted` is the number of comments that look like a review and were written by somebody without "
+    "a role in the repository."
+)
 LINK_URL_KEYS = ("pr_urls_created", "pr_urls_linked")
 _BILLED = ("input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")
 
@@ -410,8 +420,9 @@ def write_comment_batches(
     """Review comments from anyone but the PR author, in batches for `sy:comment-tag`; earlier batches and tags go.
 
     A bot's comment on no file (an overview, a plan or a dependency report) asks the author for nothing and is left
-    out. A comment an `earlier` run folder tagged, by the same id and body, keeps that tag: it goes to
-    `reused-comments.json` and `tags-reused.json` and in no batch. The newest earlier folder wins.
+    out, and so is an advisory review, whose answers `pr.reviews.answers` reads. A comment an `earlier` run folder
+    tagged, by the same id and body, keeps that tag: it goes to `reused-comments.json` and `tags-reused.json` and in
+    no batch. The newest earlier folder wins.
     """
     _clear(comments_dir, "batch-*.json", "tags-*.json", REUSED_COMMENTS)
     known = _earlier_tags(earlier)
@@ -421,6 +432,8 @@ def write_comment_batches(
     for p in prs:
         for c in p.get("comments") or []:
             if c.get("author") == p.get("author"):
+                continue
+            if c.get("session_id") and pr_outcomes.opens_review(c["body"]):
                 continue
             if c["author_kind"] == "bot" and not c.get("path"):
                 overviews += 1
@@ -669,7 +682,8 @@ def analyze(out: Path) -> dict[str, Any]:
         )
     rows = [json.loads(x) for x in table.read_text(encoding="utf-8").splitlines() if x]
     rows = [r for r in rows if r["session_id"] in in_scope]
-    analysis = _goal_metrics(rows, facets, disc)
+    reviews = _read_json(out / PR_REVIEWS) if (out / PR_REVIEWS).is_file() else None
+    analysis = _goal_metrics(rows, facets, disc, reviews)
     as_of = _prices()["as_of"]
     analysis["pricing_as_of"] = as_of
     analysis["pricing_stale"] = (date.fromisoformat(disc["window"]["until"]) - date.fromisoformat(as_of)).days > 90
@@ -1105,7 +1119,10 @@ def _skill_names(r: dict[str, Any]) -> dict[str, int]:
 
 
 def _goal_metrics(
-    rows: list[dict[str, Any]], facets: dict[str, dict[str, Any]], disc: dict[str, Any]
+    rows: list[dict[str, Any]],
+    facets: dict[str, dict[str, Any]],
+    disc: dict[str, Any],
+    reviews: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     by_sid = {r["session_id"]: r for r in rows}
     merged = [p for p in disc["prs"] if p["outcome"]["state"] == "MERGED"]
@@ -1285,6 +1302,7 @@ def _goal_metrics(
                 ),
                 "compactions": sum(r.get("compactions", 0) for r in rows),
                 "gate_rounds": _gate_round_costs(rows, disc["prs"], _prices()),
+                "pr_reviews": _pr_review_answers(reviews, _prices()),
                 "below_default_dispatches": _below_default(rows, disc["prs"], fills),
                 "review_efforts": _review_efforts(rows, disc["prs"]),
                 "unreadable_fill_lines": unreadable_fills,
@@ -1384,6 +1402,50 @@ def _each_round_once(dispatches: list[dict[str, Any]]) -> list[dict[str, Any]]:
         kept.append({**d, "rounds": rounds})
         whole |= {(e.get("state"), e.get("round"), e.get("commit")) for e in rounds if e.get("whole")}
     return kept[::-1]
+
+
+def _pr_review_answers(read: dict[str, Any] | None, prices: dict[str, Any]) -> dict[str, Any]:
+    """What people made of the advisory reviews in `read`, the `pr-reviews.json` of this run, and what those cost.
+
+    `PR_REVIEWS_NOTE`, its `note`, says what each number covers. Without a list of reviews it is only `not_read`, the
+    reason.
+    """
+    if read is None or "reviews" not in read:
+        return {"not_read": (read or {}).get("failed") or f"this run has no {PR_REVIEWS}"}
+    counted = [r for r in read["reviews"] if not r.get("too_recent")]
+    answered = sum(len(r["findings"]) for r in counted if r["answered"])
+    accepted = sum(len(r["ticked"]) for r in counted if r["answered"])
+    costs: dict[str, list[float | None]] = {}
+    for r in counted:
+        costs.setdefault(r["pr_url"], []).append(_review_usd(r["tokens"], prices))
+    known = [sum(c for c in of_pr if c is not None) for of_pr in costs.values() if None not in of_pr]
+    return {
+        "reviews": len(counted),
+        "prs": len(costs),
+        "findings": sum(len(r["findings"]) for r in counted),
+        "accepted": accepted,
+        "not_accepted": answered - accepted,
+        "noise_rate": round((answered - accepted) / answered, 2) if answered else None,
+        "unanswered": sum(r["answered"] is False for r in counted),
+        "unread": sum(bool(r.get("unread")) for r in counted),
+        "usd": round(sum(known), 2) if known else None,
+        "usd_per_pr": round(sum(known) / len(known), 2) if known else None,
+        "cost_unknown": sum(c is None for of_pr in costs.values() for c in of_pr),
+        "too_recent": len(read["reviews"]) - len(counted),
+        "not_counted": read["not_counted"],
+        "note": PR_REVIEWS_NOTE,
+    }
+
+
+def _review_usd(tokens: dict[str, dict[str, int]] | None, prices: dict[str, Any]) -> float | None:
+    """The list price of one review's tokens; None when they are not known, or a model of theirs has no price."""
+    if tokens is None:
+        return None
+    try:
+        costs = [_cost(model, counts, prices, {}) for model, counts in tokens.items()]
+    except ValueError:  # a long-context model without a price of its own
+        return None
+    return sum(sum(c.values()) for c in costs) if all(costs) else None
 
 
 def _gate_round_costs(rows: list[dict[str, Any]], prs: list[dict[str, Any]], prices: dict[str, Any]) -> dict[str, Any]:

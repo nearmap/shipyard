@@ -41,6 +41,7 @@ TOOL_NAMES = {
     "attachment-download",
     "attachment-update",
     "check_env",
+    "colab_start",
     "context_file",
     "create-issue",
     "find-issues",

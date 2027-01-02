@@ -70,10 +70,11 @@ def about_comments(
     """What a `get-issue` read of the ticket `on` adds to its comment page, which `cut` says is not all there is.
 
     `records` has one line for each comment saved with data, oldest first, and of a kind without version and name
-    one for the current comment alone. It is read from the whole page, so a clash is named even when `heading` then
-    narrows `comments` as `latest_comment` does.
+    one for the current comment alone. A review has one without data too, as it asks for an answer. It is read from
+    the whole page, so a clash is named even when `heading` then narrows `comments` as `latest_comment` does.
     """
-    found = [records.line(read) for read in records.current(newest_first, on, cut=cut) if read.state != "old"]
+    current = records.current(newest_first, on, cut=cut)
+    found = [records.line(read) for read in current if read.state != "old" or read.kind == "review"]
     narrowed = latest_comment(newest_first, heading, with_newer) if heading else {}
     return {**({"records": found} if found else {}), **narrowed}
 

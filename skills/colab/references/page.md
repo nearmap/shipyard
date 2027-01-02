@@ -1,6 +1,6 @@
 # The page
 
-The page draws the map, the road and every item from the database: never draw one by hand, in the room or beside it. What is wrong there is wrong in an item: change the item.
+Never draw the map, the road or an item by hand, in the room or beside it. What the page shows wrong is wrong in an item: change the item.
 
 ## Make the page
 

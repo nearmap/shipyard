@@ -75,6 +75,8 @@ When its `warnings` say that a colleague has the Task, the person answers once, 
 - `on_origin: not known`: stop and note nothing until the colleague has said where their work is. A branch makes it a takeover, none a fresh run;
 - anything else: a fresh run.
 
+When they name a review's findings, ask the person about each not in `accepted_deviations`: stop for `/sy:spec`, with no bail record, or go on, noted there with `source: owner_ruling` and `<comment>/<finding>`. Call `plan_file` again before GATE's first dispatch and before HANDOFF; a changed pin goes to `references/bail-reentry.md` § Planned re-entry. A finding never changes the plan under a run.
+
 Note the answer and save the decisions they confirmed once a state file is here: on a fresh run, after START's `done`. A resume with `taken_over_from` set and a null `phase_checkpoint` goes to BUILD, told so too.
 
 On a fresh run START stamps the returned `path`/`comment_id`/`version` into state as `plan_path`/`plan_comment_id`/`plan_version` (`references/start-resume.md`). On a resume the parent compares what `plan_file` just returned against what state already carries: unchanged, dispatch as the classification below decides, unless `reentry_pending` is set or an unresolved `bail` is recorded, both routed by `references/bail-reentry.md` § Planned re-entry; changed, the plan was revised and the run re-enters per `references/bail-reentry.md` § Planned re-entry — never resumed against a `phase_checkpoint` built from the plan that got superseded. State carrying none of the three fields is a file written before they existed and reads as `null`, which is nothing recorded rather than a mismatch; this step supplies them.

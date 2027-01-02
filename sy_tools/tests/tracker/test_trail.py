@@ -24,6 +24,7 @@ from sy_tools.tests.test_rulings import ACCEPTED, REJECTED, WAITING
 from sy_tools.tests.tracker.test_context_share import NOWHERE, saved_ship
 from sy_tools.tests.tracker.test_mixed_versions import FIXTURES, RELEASE, by_the_release, release
 from sy_tools.tests.tracker.test_plan_record import by_hand, of, plan_of, write_file
+from sy_tools.tests.tracker.test_record_save import answer, review
 from sy_tools.tests.tracker.test_run_and_mvp_records import NEWER, TODAY, todays
 from sy_tools.tests.tracker.test_stand_in import StandIn, stand_in, write_config
 from sy_tools.tracker import TrackerError
@@ -553,6 +554,44 @@ async def test_a_bail_is_not_answered_until_a_spec_names_it(world, monkeypatch):
     assert bail["answered_by"] == "not known: the task's comments were not read whole"
 
 
+@both_flavours
+async def test_each_finding_of_a_review_stands_beside_the_record_that_answers_it(world):
+    held, (_, issue) = world.now("Ana"), await a_task(world)
+    plan = await post(issue, "spec", spec("AC1"))
+    world.now("Ben")
+    saved = await post(issue, "review", review(plan["comment_id"])["fields"], detail="")
+    comment = (await held.read_comments(issue))["comments"][-1]["id"]
+    rows = [{"review": "PROJ-1-v1-r1", "comment": comment, "finding": name} for name in ("F1", "F2")]
+    told = await server.trail(issue)
+    assert told["joined"]["reviews"] == [{**one, "answered_by": "not answered"} for one in rows]
+    shown = entry(told, "review PROJ-1-v1-r1")
+    assert shown["summary"] == "of spec v1; gap F1, choice F2; does not say that it can be built"
+    assert shown["warning"] == "no later plan or build answers F1, F2"
+
+    world.now("Ana")
+    answers = [answer(comment, "F1", by="agent"), answer(comment, "F2", "kept")]
+    last = await post(issue, "spec", spec("AC1", answers=answers), base_version=1)
+    told = await server.trail(issue)
+    says = ("spec v2: changed, by agent", "spec v2: kept, by person")
+    assert told["joined"]["reviews"] == [{**one, "answered_by": by} for one, by in zip(rows, says, strict=True)]
+    assert "warning" not in entry(told, "review PROJ-1-v1-r1")
+
+    edit(held, issue, last["comment_id"], lambda body: body.replace("Words.", "Other words."))
+    unsure = "not known: the data of spec v2 does not count, so read its text"
+    assert [one["answered_by"] for one in (await server.trail(issue))["joined"]["reviews"]] == [unsure, unsure]
+    edit(held, issue, saved["comment_id"], lambda body: body.replace("Words.", "Other words."))
+    (row,) = (await server.trail(issue))["joined"]["reviews"]
+    assert (row["finding"], row["answered_by"]) == ("all: its data does not count", unsure)
+
+    await held.post_comment(issue, "# Spec review, by phone\n\nFine.")
+    assert (await server.trail(issue))["joined"]["reviews"][-1] == {
+        "review": "# Spec review, by phone",
+        "comment": (await held.read_comments(issue))["comments"][-1]["id"],
+        "finding": "all: its data does not count",
+        "answered_by": "not answered",
+    }
+
+
 @rich
 async def test_a_bail_may_be_answered_by_a_later_spec_in_text_alone_and_not_by_an_earlier_one(world):
     held, (_, issue) = world.now("Ana"), await a_task(world)
@@ -702,6 +741,7 @@ async def test_a_pr_record_without_a_spec_is_a_gap_only_on_a_task_that_was_read_
 OLD = {
     "# Execution Plan": ("spec v3", "# Execution Plan v3\n\nWhy.\n\nPLAN_BASE_SHA: x"),
     "# Bail to spec": (f"bail {BAIL_ID}", f"# Bail to spec — {BAIL_ID}\n\nIt cannot hold."),
+    "# Spec review": ("review LEND-2-v3-r1", "# Spec review — LEND-2-v3-r1\n\nOne gap."),
     "# Working context": ("context v2", "# Working context v2\n\nWhere it stands."),
     "# Current plan": ("plan v4", by_hand(4)),
     "# Report ledger": ("report", "# Report ledger\n\nPhase one is done."),
@@ -712,7 +752,7 @@ OLD = {
     "# MVP reference": ("mvp-reference", todays("# MVP reference")),
     "# MVP coverage manifest": ("mvp-manifest", todays("# MVP coverage manifest")),
 }
-"""One comment in the form of 1.64.0 for each heading, and what a reader calls it."""
+"""One comment as text alone for each heading, and what a reader calls it: in the form of 1.64.0, where it had one."""
 
 
 def test_each_kind_that_a_ticket_holds_has_its_older_form_here():

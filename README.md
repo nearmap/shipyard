@@ -43,7 +43,7 @@ Three disciplines shape the workflow: challenge the decision, independently insp
 | an approved plan ready to build | `/sy:ship <task>` |
 | a small, low-risk task to spec and ship in one session | `/sy:doit <goal or task>` |
 | a design session with Claude and colleagues on a shared whiteboard, before a problem is a hunch, a roadmap or a task | `/sy:whiteboard …` |
-| people, and their agents, agreeing what to build before anyone plans it | `/sy:colab …` |
+| people, and their agents, agreeing what to build before anyone plans it, or reviewing a task's spec | `/sy:colab …` |
 | a hunch, or a roadmap's open question, that needs data first | `/sy:spike …` |
 | an idea you want built and demoed fast, outside the merge standards, then harvested into real tasks | `/sy:mvp <task or objective>` |
 | an analysis that ends in a report, a dashboard or a dataset, not a PR | `/sy:report <task or goal>` |

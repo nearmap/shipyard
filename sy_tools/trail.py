@@ -458,9 +458,10 @@ class _Trail:
     # What follows from them
 
     def joined(self) -> dict[str, Any]:
-        """The task in its Epic's plan, each check with its result, and each bail with the plan that answers it."""
+        """The task in its Epic's plan, each check with its result, and each bail and review with what answers it."""
         plan = {"plan": self._planned()} if self.epic else {}
-        return {**plan, **self._checks(), "bails": self._bails()}
+        reviews = self._reviews()
+        return {**plan, **self._checks(), "bails": self._bails(), **({"reviews": reviews} if reviews else {})}
 
     def no_spec(self) -> list[str]:
         """The gap of a pull request with a record whose task has no execution plan."""
@@ -565,6 +566,26 @@ class _Trail:
         odd = [found for found in self.own.headed if found.kind == "bail"]
         headings = [records.heading(str(self.own.comment(found.comment).get("body"))) for found in odd]
         return rows + [{"bail": _cut(one), "answered_by": "not known: that heading has no id"} for one in headings]
+
+    def _reviews(self) -> list[dict[str, str]]:
+        """Each finding of each review and the record that answers it; for a review whose data does not count, one."""
+        answers, rows = records.review_answers(self.own.found), []
+        for review in (found for found in self.own.found if found.kind == "review"):
+            body = review.record.body if review.record and records.usable(review) else None
+            ids = [one.id for one in body.findings] if isinstance(body, records.ReviewBody) else [None]
+            unsure = self.own.not_counted_after(review, "spec", "run")
+            for one in ids:
+                if given := answers[review.comment].get(one):
+                    says = f"{_label(given.by)}: {given.answer.result}, by {given.answer.by}"
+                elif unsure:
+                    says = f"not known: the data of {_label(unsure[-1])} does not count, so read its text"
+                else:
+                    says = "not answered" if self.own.whole else "not known: the task's comments were not read whole"
+                finding = _cut(one) if one else "all: its data does not count"
+                heading = records.heading(str(self.own.comment(review.comment).get("body")))
+                name = {"review": _cut(review.name or heading or "no heading"), "comment": _cut(review.comment)}
+                rows.append({**name, "finding": finding, "answered_by": says})
+        return rows
 
 
 def _at(ref: str, threads: list[_Thread]) -> _Link:
@@ -682,6 +703,14 @@ def _told(body: BaseModel, text: str) -> Iterator[str]:
             yield f"checks {', '.join(one.id for one in body.checks)}"
         case records.BailBody():
             yield body.reason
+        case records.ReviewBody():
+            yield f"of spec v{body.of.version}"
+            yield ", ".join(
+                f"{kind} {', '.join(one.id for one in body.findings if one.kind == kind)}"
+                for kind in dict.fromkeys(one.kind for one in body.findings)
+            )
+            yield "" if body.findings else "no findings"
+            yield "agrees that it can be built" if body.agrees else "does not say that it can be built"
         case records.ContextBody():
             if ship := body.ship:
                 yield f"plan v{ship.plan_version}" if ship.plan_version else ""

@@ -154,10 +154,12 @@ def said(exc: Exception) -> str:
 
 
 def after_the_last_plan(comments: Iterable[Mapping[str, Any]], moment: datetime | None) -> bool:
-    """Whether `moment` is after every plan and bail in the thread. False when a time is not known."""
+    """Whether `moment` is after every plan, bail and review in the thread. False when a time is not known."""
     for comment in comments:
-        first = str(comment["body"]).lstrip().partition("\n")[0]
-        if all(records.KINDS[kind].opens(first) is None for kind in ("spec", "bail")):
+        body = str(comment["body"])
+        first, read = body.lstrip().partition("\n")[0], records.parse(body)
+        review = read is not None and read.kind == "review"
+        if not review and all(records.KINDS[kind].opens(first) is None for kind in ("spec", "bail")):
             continue
         posted = when(comment["created"])
         if moment is None or posted is None or moment <= posted:

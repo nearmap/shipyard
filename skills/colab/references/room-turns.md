@@ -5,7 +5,7 @@
 1. In one call, ask who else is affected, whether they have a plan or a doc of their own and, when a tracker is set up (`tracker.md`), whether this program has an Epic already; a no to that is not stored. Then do steps 1 and 2 of § Agree the goal. Continue when the person has said yes to the aims.
 2. Take stock of everything that the goal replaces, moves or builds on, and of what uses it: code, config, scripts, notebooks, docs, issues, rooms, other repositories. Send a broad search to `sy:sweep`. The list goes in as a fact that also says where nobody looked.
 3. Make the page per `page.md` § Make the page. This person is the driver: say so, do not ask. An Epic they named: adopt it now, per `tracker.md` § The meta epic.
-4. Write the goal with its aims, `invite` for the others, the first questions with an `owner` and `affects`, the person's ideas as proposed answers, and the facts found so far, each with its source. Read again, then write the person's yeses to the aims. Ask for no yes to an answer yet.
+4. Write the goal with its aims, `invite` for the others, the first questions with an `owner` and `affects`, the person's ideas as proposed answers, and the facts found so far. Read again, then write the person's yeses to the aims. Ask for no yes to an answer yet.
 5. Give the link, and tell the person how to share it, per `page.md` § Share it.
 
 Start with two to five questions, each asking one thing. One that depends on another says so in its first sentence.
@@ -17,8 +17,7 @@ Start with two to five questions, each asking one thing. One that depends on ano
    - The server refuses because they cannot edit the page: its owner can make them Editor, per `page.md` § Share it. Until then offer lines that somebody who can write adds as `notes` in their name, once the driver has invited them, never as a yes or a no.
 3. Anybody else: the goal first, then what `room since` prints. For both, per `tracker.md`, what is planned, being built, in review and done for each epic the tracker has. Somebody the driver decided for is asked nothing about those answers, but can still type a yes or a no: say so.
 4. A new person: follow § A plan someone already has. An aim that has no word from them: do § Agree the goal before any question.
-5. The driver, when `room check` says that they were not offered a meta epic: the same offer.
-6. Go on with step 3 of `SKILL.md` § Every turn. Add the person to `affects` where they say a question affects them. Their ideas go in as proposed answers, beside the ones there. An offer to own work is a note on the epic, or on the aim until there is one.
+5. Go on with step 3 of `SKILL.md` § Every turn. Add the person to `affects` where they say a question affects them. Their ideas go in as proposed answers, beside the ones there. An offer to own work is a note on the epic, or on the aim until there is one.
 
 ## Agree the goal
 
@@ -29,7 +28,7 @@ Start with two to five questions, each asking one thing. One that depends on ano
 4. **Go on while it waits.** People can add facts, questions, answers and yeses before the goal is agreed; no answer settles before it is. The driver need not wait for somebody who was asked and gave no view.
 5. **Pencil the road.** On the turn the goal is agreed for the first time, do § Does the road reach the goal, then the offer of `tracker.md` § The meta epic.
 
-Somebody who joins later is asked the same. The aims stay agreed: what they miss becomes a proposed aim, and what they object to their no.
+For somebody who joins later the aims stay agreed: what they miss becomes a proposed aim, and what they object to their no.
 
 ## Change the goal
 

@@ -67,6 +67,7 @@ Core speaks only the contract's canonical verbs, statuses and types. Issue IDs a
 `trail` follows the records among them, from a ticket to its PR.
 
 - `# Execution Plan vN` — the plan, at its highest `N`.
+- `# Spec review — <id>` — a colleague's findings on one plan version; `answers` in a later record answers each.
 - `# SEAMS` — oversized-leaf evidence for `/sy:plan`.
 - `# Working context vN` — what a run knew (`share_context`, never `post-comment`); evidence, read with `context_file`.
 - `# Decomposition` — replacement IDs and terminal reason.

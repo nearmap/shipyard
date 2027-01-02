@@ -171,13 +171,7 @@ async def open_newest(adapter: TrackerAdapter, issue: str) -> dict[str, Any]:
         return {"contexts": [], "do": "Nobody has shared a working context on this ticket."}
     mine = all(held.own(found.comment, found.write) for found in chosen)
     chosen += [] if mine else _older_ships(comments, on, chosen)
-    folder = config.scratch_dir(issue) / FOLDER
-    folder.mkdir(exist_ok=True)
-    opened = []
-    for found in chosen:
-        comment = next(comment for comment in comments if str(comment["id"]) == found.comment)
-        yours = held.own(found.comment, found.write)
-        opened.append(await _opened(adapter, issue, found, comment, folder, on, thread, yours=yours))
+    opened = await written(adapter, issue, chosen, held, thread)
     ids = [found.comment for found in chosen]
     await note(on, lambda held: setattr(held, "opened", list(dict.fromkeys([*held.opened, *ids]))))
     answer: dict[str, Any] = {"contexts": opened}
@@ -186,6 +180,32 @@ async def open_newest(adapter: TrackerAdapter, issue: str) -> dict[str, Any]:
         found = await to_thread.run_sync(branches.of_ticket, _key(on), [name for name in named if name])
         answer["on_origin"] = None if found is None else [one_line(name) for name in found[:_MOST_BRANCHES]]
     return {**answer, "do": _do(issue, opened, answer.get("on_origin", []))}
+
+
+async def written(
+    adapter: TrackerAdapter,
+    issue: str,
+    chosen: list[records.Found],
+    held: Notes,
+    thread: Mapping[str, Any],
+    *,
+    order: str = "",
+) -> list[dict[str, Any]]:
+    """Write each context of `chosen`, from the `thread` it stands in, to a file of its own, and say what each is.
+
+    `order` ends the line that opens each file: what the agent that reads it has to do.
+    Raises `OSError` or `ConfigError` when a file cannot be written.
+    """
+    folder = config.scratch_dir(issue) / FOLDER
+    folder.mkdir(exist_ok=True)
+    opened = []
+    for found in chosen:
+        comment = next(comment for comment in thread["comments"] if str(comment["id"]) == found.comment)
+        yours = held.own(found.comment, found.write)
+        opened.append(
+            await _opened(adapter, issue, found, comment, folder, thread["issue"], thread, yours=yours, order=order)
+        )
+    return opened
 
 
 def _key(on: str) -> str:
@@ -208,6 +228,7 @@ async def _opened(
     thread: Mapping[str, Any],
     *,
     yours: bool,
+    order: str,
 ) -> dict[str, Any]:
     # A heading can give any number, and a file name has a limit.
     name = f"v{str(found.version)[:12]}-{re.sub(r'[^A-Za-z0-9_-]+', '-', found.comment)[:80] or 'no-id'}"
@@ -220,6 +241,7 @@ async def _opened(
     # A context always had data, so one without it was cut.
     warning = found.warning or ("it carries no data that counts: read its text" if found.state == "old" else None)
     lead += f" {warning[:1].upper()}{warning[1:]}." if warning else ""
+    lead += f" {order}" if order else ""
     whole = records.without_block(body) if records.usable(found) else body
     path.write_text(f"{lead}\n\n{whole}\n", encoding="utf-8", errors="replace")
     record = found.record

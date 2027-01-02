@@ -3,7 +3,7 @@
 A `Room:` line without both a link and a reference is not one: go back.
 
 1. Read the room per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/room.md`, also on a resumed draft: `room records` with the step and the answers of the `Room:` line (`E2b Q3b Q5a`).
-2. An answer of that line with no doubt is settled: do not ask it again. When a resumed draft is out of date per that file, revise it and run `sy:spec-gate` again.
+2. An answer of that line with no doubt is settled: do not ask it again. When a resumed draft is out of date per `${CLAUDE_PLUGIN_ROOT}/skills/shared/references/room-doubt.md`, which also says what a doubt is, revise it and run `sy:spec-gate` again.
 3. On a doubt about one, stop before any research or further tracker write. In one `AskUserQuestion`, quote the answer and the doubt, and offer: settle it in the room, or get access to it, then run this again (recommended); go on with the answer as it reads now, as an unverified assumption, named with its doubt; and, when the answer is removed or set aside, `/sy:plan <epic>`. Research that goes against an answer is a doubt too.
 
    An unresolved bail that names an answer of the `Room:` line, or a fact under one, is also a doubt when `room records` with `--builds <the bail's id>` says that it is not in the room. Before you open any file that the bail names, print one line to paste, with all it names: `/sy:colab <link> <references>: <the bail's reason>. Source: <the bail's id>`. Then ask, once for all doubts; one choice is to go on with what the build found.

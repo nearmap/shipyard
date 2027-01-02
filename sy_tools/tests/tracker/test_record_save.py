@@ -16,7 +16,7 @@ import anyio
 import pytest
 
 from sy_tools import record_save, server
-from sy_tools.tests.test_records import BAIL, HOSTILE, SHA, SPEC
+from sy_tools.tests.test_records import AFTER, BAIL, HOSTILE, SHA, SPEC
 from sy_tools.tests.tracker.test_stand_in import PROJECT, REPO, StandIn, bodies, new_ticket, stand_in, use_config
 from sy_tools.tracker import TrackerError
 
@@ -56,6 +56,30 @@ def bail(name: str = BAIL_ID, **fields: Any) -> dict[str, Any]:
     return {"kind": "bail", "fields": {**BAIL, "id": name, **of, **fields}}
 
 
+def review(comment: str, version: int = 1, number: int = 1, **fields: Any) -> dict[str, Any]:
+    """A `record` argument for a colleague's review of the plan in `comment`, with a gap and a choice."""
+    gap = {"id": "F1", "kind": "gap", "what": "no limit on a retry", "evidence": "app/db.py:12"}
+    choice = {"id": "F2", "kind": "choice", "what": "one queue or two", "evidence": None}
+    of = {"kind": "spec", "version": version, "comment": comment}
+    given = {"id": f"PROJ-1-v{version}-r{number}", "of": of, "agrees": None, "findings": [gap, choice]}
+    return {"kind": "review", "fields": {**given, **fields}}
+
+
+def answer(review: str, finding: str | None, result: str = "changed", by: str = "person") -> dict[str, Any]:
+    """One entry of a plan's or a retrospective's `answers`."""
+    return {"review": review, "finding": finding, "result": result, "how": "see step 2", "by": by}
+
+
+async def reviewed(held: StandIn, **fields: Any) -> tuple[str, str]:
+    """A ready ticket whose plan v1 a colleague reviewed, and the id that a read gives the review."""
+    issue = await new_ticket(held)
+    plan = await save(issue, spec())
+    await save(issue, review(plan["comment_id"], **fields), "One gap.", "", by=held.as_user("Ben"))
+    await held.set_status(issue, "ready")
+    (comment,) = await ids(held, issue, "Ben")
+    return issue, comment
+
+
 async def save(
     issue: str, record: dict[str, Any], human: str = HUMAN, detail: str = DETAIL, *, by: StandIn | None = None
 ) -> dict[str, Any]:
@@ -93,6 +117,294 @@ async def ids(held: StandIn, issue: str, author: str) -> list[str]:
 def copies(tmp_path: Path) -> list[Path]:
     """Every finished comment that is still kept on disk."""
     return sorted(tmp_path.rglob("records/*.json"))
+
+
+# ---- a plan answers each finding of a review -------------------------------------------------------------------------
+
+
+@both_flavours
+async def test_a_review_is_saved_without_a_word_of_an_edit_and_each_read_names_its_open_findings(held):
+    issue = await new_ticket(held)
+    plan = await save(issue, spec())
+    record = review(f"comment {plan['comment_id']}")
+    assert (await server.record_check(record, issue, "One gap."))["valid"] is True
+
+    saved = await save(issue, record, "One gap.", "", by=held.as_user("Ben"))
+
+    assert (saved["name"], saved["state"]) == ("PROJ-1-v1-r1", "checked") and "warnings" not in saved, saved
+    again = await save(issue, record, "One gap.", "", by=held.as_user("Ben"))
+    assert again["already_saved"] is True and "warnings" not in again
+    (first,), (second,) = await ids(held, issue, "First Person"), await ids(held, issue, "Ben")
+    data = json.loads((await bodies(held, issue))[1].split("```json\n")[1].split("\n```")[0])
+    assert data["body"]["of"]["comment"] == first, "the plan by the id that a read gives it"
+    read = await server.get_issue(issue)
+    line = f"review PROJ-1-v1-r1: checked, comment {second} by Ben. no later plan or build answers F1, F2"
+    assert read["records"] == [f"spec v1: checked, comment {first} by First Person", line]
+
+
+@both_flavours
+@pytest.mark.parametrize(
+    ("answers", "says"),
+    [
+        ([], "`answers` leaves out F1, F2."),
+        ([("F1", "changed", "agent")], "`answers` leaves out F2."),
+        ([("F1", "kept", "agent"), ("F2",)], "`answers.0`: only a person can settle what stays as it was"),
+        ([("F1",), ("F2", "changed", "agent")], "`answers.1`: only a person can settle a choice"),
+        ([("F1",), ("F2",), (None,)], "`answers.2`: the data of that review counts"),
+        ([("F1",), ("F2",), ("F3",)], "`answers.2`: that review has no finding F3."),
+    ],
+)
+async def test_a_plan_that_leaves_out_a_finding_or_settles_one_alone_is_refused(held, answers, says):
+    issue, comment = await reviewed(held)
+    given = spec(1, answers=[answer(comment, *one) for one in answers])
+
+    message = await refused(issue, given)
+
+    assert message.startswith("Nothing was posted: the plan has to answer each finding") and says in message, message
+    assert message.endswith("Answer these, then ask for the sign-off again, as the approved text has changed.")
+    assert "without" not in message and "Execution Plan" not in message, "it offers no way around the data"
+    assert len(await bodies(held, issue)) == 2
+
+
+@both_flavours
+async def test_an_answer_that_names_no_review_of_the_ticket_is_refused_and_one_named_twice_too(held):
+    issue, comment = await reviewed(held)
+    first = (await ids(held, issue, "First Person"))[0]
+    both = [answer(comment, "F1"), answer(comment, "F2")]
+    message = await refused(issue, spec(1, answers=[*both, answer("99", "F1"), answer(first, "F1")]))
+    for at, name in ((2, "99"), (3, first)):
+        assert f"`answers.{at}`: no review on the ticket is comment {name}." in message, message
+    message = await refused(issue, spec(1, answers=[*both, answer(f"comment {comment}", "F1", "kept")]))
+    assert "`answers.2`: an earlier answer is for that finding too." in message
+    assert len(await bodies(held, issue)) == 2
+
+
+@both_flavours
+async def test_a_plan_that_answers_each_finding_is_saved_and_the_review_is_closed(held):
+    issue, comment = await reviewed(held)
+    link = next(c["url"] for c in (await held.read_comments(issue))["comments"] if c["id"] == comment)
+    warned = (await server.plan_file(issue))["warnings"]
+    does = "Ask the person: /sy:spec first, or go on."
+    assert warned == [f"Review {comment} has findings that no plan or build answers: F1, F2. {does}"]
+
+    given = spec(1, answers=[answer(f"comment {comment}", "F1", by="agent"), answer(link, "F2", "kept")])
+    saved = await save(issue, given)
+
+    assert saved["state"] == "checked" and "warnings" not in saved, saved
+    plan = await server.plan_file(issue)
+    assert plan["version"] == 2 and "warnings" not in plan, plan
+    assert ", F2 (kept, by a person): see step 2" in Path(plan["path"]).read_text(encoding="utf-8")
+    assert not any("answers" in line for line in (await server.get_issue(issue))["records"])
+    assert (await save(issue, spec(2)))["state"] == "checked", "a later version has nothing left to answer"
+
+
+@both_flavours
+@pytest.mark.parametrize("edited", [True, False], ids=["edited", "without its data"])
+async def test_a_review_whose_data_does_not_count_needs_one_answer_of_a_person(held, edited):
+    issue, comment = await reviewed(held)
+    text = "# Spec review — PROJ-1-v1-r1\n\nThe retry has no limit."
+    held.edit_comment(issue, comment, (await bodies(held, issue))[1] + "\n" if edited else text)
+    (warning,) = (await server.plan_file(issue))["warnings"]
+    asks = "its data does not count. Show the person its text and ask the same; note it as"
+    assert warning == f"Review {comment}: {asks} {comment}/null."
+    line = (await server.get_issue(issue))["records"][1]
+    assert line.endswith("its data does not count: show the person its text, and answer it with finding null")
+
+    message = await refused(issue, spec(1))
+    assert f"Review comment {comment} by Ben: its data does not count" in message and "`finding: null`" in message
+    message = await refused(issue, spec(1, answers=[answer(comment, None, by="agent")]))
+    assert "`answers.0`: only a person can settle a whole review" in message
+    message = await refused(issue, spec(1, answers=[answer(comment, None), answer(comment, "F1")]))
+    assert "`answers.1`: the data of that review does not count" in message
+
+    assert (await save(issue, spec(1, answers=[answer(comment, None)])))["state"] == "checked"
+    assert "warnings" not in await server.plan_file(issue)
+
+
+@both_flavours
+@pytest.mark.parametrize(
+    "heading",
+    [
+        "# Spec review — PROJ-1-v1-r1 (Ben)",
+        "# Spec review PROJ-1-v1-r1",
+        "## Spec review — PROJ-1-v1-r1",
+        "# Spec review — **PROJ-1-v1-r1**",
+        "# Spec Review — PROJ-1-v1-r1",
+        "Edit: see F3.\n\n# Spec review — PROJ-1-v1-r1",
+        "Ben's notes",
+        "",
+        "# Working context v1",
+        "# Ship retrospective",
+        "# Bail to spec — PROJ-1-v1-GATE-r1",
+    ],
+)
+@pytest.mark.parametrize("damaged", [False, True], ids=["whole data", "damaged data"])
+async def test_a_review_with_a_changed_heading_stays_open_for_every_reader(held, heading, damaged):
+    issue, comment = await reviewed(held)
+    body = (await bodies(held, issue))[1].replace("# Spec review — PROJ-1-v1-r1", heading, 1)
+    held.edit_comment(issue, comment, body.replace('"findings": [', '"findings": ', 1) if damaged else body)
+
+    line = (await server.get_issue(issue))["records"][1]
+    assert line.endswith("its data does not count: show the person its text, and answer it with finding null")
+    (warning,) = (await server.plan_file(issue))["warnings"]
+    assert f"note it as {comment}/null" in warning
+    assert (await server.colab_start(issue))["reviews"][0]["open"] == [None]
+    (row,) = (await server.trail(issue))["joined"]["reviews"]
+    assert (row["comment"], row["answered_by"]) == (comment, "not answered")
+    assert "its data does not count" in await refused(issue, spec(1))
+    checked = await server.record_check(spec(1), issue, HUMAN, DETAIL)
+    assert checked["valid"] is False and "its data does not count" in checked["errors"][0]
+
+    assert (await save(issue, spec(1, answers=[answer(comment, None)])))["state"] == "checked"
+    assert "warnings" not in await server.plan_file(issue)
+
+
+@both_flavours
+async def test_a_review_under_the_heading_of_a_retrospective_does_not_hide_the_real_one(held):
+    issue = await new_ticket(held)
+    plan = await save(issue, spec())
+    await save(issue, {"kind": "run", "fields": AFTER["run"][1], "sources": []})
+    await save(issue, review(plan["comment_id"]), "One gap.", "", by=held.as_user("Ben"))
+    (comment,) = await ids(held, issue, "Ben")
+    body = (await bodies(held, issue))[2]
+    held.edit_comment(issue, comment, body.replace("# Spec review — PROJ-1-v1-r1", "# Ship retrospective", 1))
+    lines = (await server.get_issue(issue))["records"]
+    assert [line.partition(",")[0] for line in lines] == ["spec v1: checked", "run: checked", "review: broken"]
+
+
+@both_flavours
+async def test_a_text_that_opens_like_a_review_is_one_and_a_comment_that_quotes_one_is_not(held):
+    issue, _ = await reviewed(held)
+    await held.post_comment(issue, "# Spec review, by phone\n\nFine.")
+    await held.post_comment(issue, "I read the spec review and agree.\n\n> # Spec review — x")
+    rows = (await server.trail(issue))["joined"]["reviews"]
+    assert [(one["review"], one["finding"]) for one in rows] == [
+        ("PROJ-1-v1-r1", "F1"),
+        ("PROJ-1-v1-r1", "F2"),
+        ("# Spec review, by phone", "all: its data does not count"),
+    ]
+
+
+@both_flavours
+async def test_a_review_edited_after_its_findings_were_answered_asks_once_more(held):
+    issue, comment = await reviewed(held)
+    await save(issue, spec(1, answers=[answer(comment, "F1"), answer(comment, "F2")]))
+    held.edit_comment(issue, comment, (await bodies(held, issue))[1] + "\n\nAnd no log.")
+    assert "its data does not count" in (await server.plan_file(issue))["warnings"][0]
+    assert "its data does not count" in await refused(issue, spec(2))
+    await save(issue, spec(2, answers=[answer(comment, None, "kept")]))
+    assert "warnings" not in await server.plan_file(issue)
+
+
+@both_flavours
+async def test_a_plan_in_the_old_form_answers_nothing_and_its_reader_is_told(held):
+    issue, comment = await reviewed(held)
+    await held.post_comment(issue, old_plan(2))
+    plan = await server.plan_file(issue)
+    assert plan["version"] == 2
+    assert [one.partition(". ")[0] for one in plan["warnings"]] == [
+        f"Review {comment} has findings that no plan or build answers: F1, F2"
+    ]
+
+
+@both_flavours
+async def test_a_retrospective_closes_what_a_person_kept_and_only_that(held):
+    issue, comment = await reviewed(held)
+    fields = {**AFTER["run"][1], "answers": [answer(comment, "F1", "kept", "agent"), answer(comment, "F2", "kept")]}
+    await save(issue, {"kind": "run", "fields": fields, "sources": []})
+    assert "answers: F1. " in (await server.plan_file(issue))["warnings"][0]
+
+
+@both_flavours
+async def test_answers_of_a_retrospective_that_close_nothing_are_told_and_never_refused(held):
+    issue, comment = await reviewed(held)
+    answers = [answer("99", "F1", "kept"), answer(comment, "F2", "kept", "agent")]
+    given = {"kind": "run", "fields": {**AFTER["run"][1], "answers": answers}, "sources": []}
+
+    checked = await server.record_check(given, issue, HUMAN, DETAIL)
+    saved = await save(issue, given)
+
+    assert checked["valid"] is True and saved["state"] == "checked"
+    for told in (checked["warnings"], saved["warnings"]):
+        said = [one for one in told if "`answers" in one]
+        assert len(said) == 3 and "`answers` leaves out F1." in said[0], said
+        assert said[1] == "`answers.0`: no review on the ticket is comment 99."
+        assert said[2].startswith("`answers.1`: only a person can settle a finding in a retrospective")
+
+
+@both_flavours
+async def test_a_retrospective_does_not_take_back_what_a_spec_answered(held):
+    issue, comment = await reviewed(held)
+    await save(issue, spec(1, answers=[answer(comment, "F1"), answer(comment, "F2")]))
+    fields = {**AFTER["run"][1], "answers": [answer(comment, "F1", "kept")]}
+
+    saved = await save(issue, {"kind": "run", "fields": fields, "sources": []})
+
+    assert saved["warnings"][-1] == "`answers.0`: spec v2 answered that already, and its answer stands."
+    assert (await server.trail(issue))["joined"]["reviews"][0]["answered_by"] == "spec v2: changed, by person"
+
+
+@both_flavours
+async def test_a_review_that_names_no_plan_of_the_ticket_or_a_taken_id_is_told_and_never_refused(held):
+    issue = await new_ticket(held)
+    plan = await save(issue, spec())
+    given = review(plan["comment_id"])
+
+    other = await server.record_check(review("77", version=9), issue, HUMAN)
+    good = await server.record_check(given, issue, HUMAN)
+    assert other["valid"] is good["valid"] is True and "warnings" not in good
+    assert other["warnings"] == ["`of`: comment 77 is not Execution Plan v9 of this ticket."]
+
+    first = await save(issue, given, "Mine.", "", by=held.as_user("Cat"))
+    taken = await server.record_check(given, issue, "Other.")
+    second = await save(issue, given, "Other.", "", by=held.as_user("Dan"))
+    (comment,) = await ids(held, issue, "Cat")
+    told = f"`id`: the review in comment {comment} has it too. `colab_start` gives a free one."
+    assert "warnings" not in first and second["state"] == "checked"
+    assert taken["warnings"] == second["warnings"] == [told]
+
+
+@both_flavours
+async def test_record_check_says_when_the_reviews_of_the_ticket_could_not_be_read(held, monkeypatch):
+    issue, _ = await reviewed(held)
+
+    async def fails(issue: str) -> dict[str, Any]:
+        raise TrackerError("no answer")
+
+    monkeypatch.setattr(held, "read_comments", fails)
+    checked = await server.record_check(spec(1), issue, HUMAN, DETAIL)
+    assert checked["valid"] is True
+    assert checked["warnings"][0].startswith("The ticket was not read, so its reviews were not checked. ")
+
+
+@both_flavours
+async def test_a_review_of_an_older_version_is_saved_and_says_so(held):
+    issue = await new_ticket(held)
+    plan = await save(issue, spec())
+    await save(issue, spec(1))
+    saved = await save(issue, review(plan["comment_id"]), "One gap.", "", by=held.as_user("Ben"))
+    assert saved["state"] == "checked"
+    (warning,) = saved["warnings"]
+    assert warning.startswith("This review is of Execution Plan v1, and v2 (comment ") and "is newer" in warning
+    assert "leaves out F1, F2" in await refused(issue, spec(2)), "its findings are still to be answered"
+
+
+@both_flavours
+async def test_a_review_of_a_plan_that_resolves_a_bail_ends_in_a_plan_that_still_resolves_it(held):
+    issue, name = await new_ticket(held), "PROJ-1-v1-GATE-r1"
+    await held.set_status(issue, "ready")
+    await save(issue, spec())
+    await save(issue, bail(name), detail="")
+    second = await save(issue, spec(1, resolves_bail=name, carried_fixes=["F7"]))
+    await save(issue, review(second["comment_id"], 2), "One gap.", "", by=held.as_user("Ben"))
+    (comment,) = await ids(held, issue, "Ben")
+    answers = [answer(comment, "F1"), answer(comment, "F2")]
+
+    await save(issue, spec(2, resolves_bail=name, carried_fixes=["F7"], answers=answers))
+
+    plan = await server.plan_file(issue)
+    assert (plan["version"], plan["fields"]["resolves_bail"], plan["fields"]["carried_fixes"]) == (3, name, ["F7"])
+    assert "warnings" not in plan, "neither the bail nor the review is open"
 
 
 # ---- a record is saved, and the next step gets it ------------------------------------------------------------------
@@ -1169,7 +1481,7 @@ async def test_one_save_that_landed_twice_is_one_plan_and_its_oldest_comment_is_
 @both_flavours
 async def test_record_check_says_what_post_comment_would_and_posts_nothing(held, monkeypatch):
     issue = await ticket_at(held, 4)
-    monkeypatch.setattr(held, "read_comments", None)
+    monkeypatch.setattr(held, "post_comment", None)
     good = await server.record_check(spec(4), issue, HUMAN, DETAIL)
     bad = await server.record_check(spec(4, plan_base_sha="x"), issue, "", DETAIL)
     long = await server.record_check(spec(4), issue, HUMAN, LONG)

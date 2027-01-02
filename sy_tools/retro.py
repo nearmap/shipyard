@@ -79,10 +79,18 @@ _COMMAND_NAME = re.compile(r"<command-name>/?([^<]*)</command-name>")
 BUILTIN_AGENTS = {"general-purpose", "Explore", "Plan", "statusline-setup", "claude-code-guide", "claude", "fork"}
 OWN_SKILLS = 8
 OWN_SKILL_SOURCES = "own-skills-sources.json"
-SESSION_TABLE_VERSION = 13
+SESSION_TABLE_VERSION = 14
 OLD_GIT = "git is older than 2.40, so code_lines skips only generated file names, not linguist-generated attributes"
 HEADLESS = frozenset({"sdk-cli", "sdk-ts", "sdk-py"})
 REUSED_COMMENTS = "reused-comments.json"
+SHARED_PR_MEASURES = (
+    "human_turns",
+    "dispatches",
+    "gate_rounds",
+    "illegal_transitions",
+    "needs_decision",
+    "bail_to_spec",
+)
 LINK_URL_KEYS = ("pr_urls_created", "pr_urls_linked")
 _BILLED = ("input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")
 
@@ -649,7 +657,9 @@ def session_costs(rows: list[dict[str, Any]], prices: dict[str, Any]) -> dict[st
 def analyze(out: Path) -> dict[str, Any]:
     """Fold `facets-local.jsonl` (from `merge_facets`) into `analysis.json` and discovery.json: one section per goal.
 
-    Every metric carries the sessions or PRs it rests on, so the interview can ask why a pattern exists.
+    Every metric carries the sessions or PRs it rests on, so the interview can ask why a pattern exists. Each PR in
+    discovery.json gains the `shipyard_versions` its sessions ran, its `measures`, null where nobody recorded one, and
+    `worked_until`, when its linked chats last did anything.
     `pricing_as_of` is the price table's date, and `pricing_stale` is true when the window ends over 90 days after
     it. A session table built by another `SESSION_TABLE_VERSION` raises ValueError: rerun `retro_gather` into a new
     `out`.
@@ -669,6 +679,12 @@ def analyze(out: Path) -> dict[str, Any]:
         )
     rows = [json.loads(x) for x in table.read_text(encoding="utf-8").splitlines() if x]
     rows = [r for r in rows if r["session_id"] in in_scope]
+    by_sid = {r["session_id"]: r for r in rows}
+    numbers = _pr_numbers(disc["prs"], by_sid)
+    for p in disc["prs"]:
+        p["shipyard_versions"] = _pr_versions(p, by_sid)
+        p["worked_until"] = _worked_until(p, by_sid)
+        p["measures"] = {k: None if (v := numbers[p["ref"]][k]) is None else round(v, 2) for k in SHARED_PR_MEASURES}
     analysis = _goal_metrics(rows, facets, disc)
     as_of = _prices()["as_of"]
     analysis["pricing_as_of"] = as_of
@@ -878,6 +894,8 @@ def draft_discovery(
         pr_items.append(
             {
                 "ref": ref,
+                "created_at": p["created_at"],
+                "closed_at": p.get("closed_at"),
                 "sessions": sorted(sids),
                 "link_evidence": {s: sorted(ks) for s, ks in sorted(sids.items())},
                 "size": {k: p.get(k) for k in ("additions", "deletions", "changed_files")} | _code_size(p, clones),
@@ -985,6 +1003,8 @@ def shipyard_signals(out: Path) -> dict[str, Any] | None:
             {
                 "session": r["session_id"][:8],
                 "chat": _chat(r)[:8],
+                "started_at": r["started_at"],
+                "shipyard_versions": _version_labels([r]),
                 "skills": sorted(k for k in _skill_names(r) if k.startswith("sy:")),
                 "peak_context": (r.get("cache") or {}).get("peak_context"),
                 "compactions": r.get("compactions", 0),
@@ -1146,14 +1166,10 @@ def _goal_metrics(
     def pr_chats(p: dict[str, Any]) -> set[str]:
         return {chats[s] for s in p["sessions"] if s in by_sid}
 
-    shares = Counter(c for p in disc["prs"] for c in pr_chats(p))
-    chat_turns = {c: sum(by_sid[s]["interventions"]["user_turns"] for s in ss) for c, ss in members.items()}
+    numbers = _pr_numbers(disc["prs"], by_sid)
 
-    def human_turns(p: dict[str, Any]) -> float | None:
-        return sum(chat_turns.get(c, 0) / shares[c] for c in pr_chats(p)) if pr_chats(p) else None
-
-    def usd(p: dict[str, Any]) -> float | None:
-        return (p.get("tokens") or {}).get("usd_estimate")
+    def number(key: str) -> Callable[[dict[str, Any]], float | None]:
+        return lambda p: numbers[p["ref"]][key]
 
     def hours(p: dict[str, Any]) -> float | None:
         return p["outcome"].get("hours_to_merge")
@@ -1189,16 +1205,12 @@ def _goal_metrics(
     ]
     tagged = Counter(k for p in disc["prs"] for k, n in p["outcome"].get("rules_hit", {}).items() for _ in range(n))
     session_prs = Counter(s for p in disc["prs"] for s in p["sessions"])
-    spawned = {s: sum(((r.get("agents") or {}).get("spawned") or {}).values()) for s, r in by_sid.items()}
+    spawned = {s: _spawned(r) for s, r in by_sid.items()}
     warn_above = int(str(config.get("limits.dispatch_warning")))
-
-    def dispatches(p: dict[str, Any]) -> float | None:
-        return sum(spawned[s] / session_prs[s] for s in p["sessions"] if s in by_sid) if pr_chats(p) else None
-
     version_medians = {
-        "median_cost_usd": usd,
-        "median_dispatches": dispatches,
-        "median_human_turns": human_turns,
+        "median_cost_usd": number("usd"),
+        "median_dispatches": number("dispatches"),
+        "median_human_turns": number("human_turns"),
         "median_hours_to_merge": hours,
     }
     comments = [sum(p["outcome"].get("comments_by_kind", {}).values()) for p in merged]
@@ -1245,7 +1257,7 @@ def _goal_metrics(
             "P5": {
                 "merged_prs": len(merged),
                 "median_chats_per_pr": per_pr(lambda p: len(pr_chats(p)) or None),
-                "median_human_turns_per_pr": per_pr(human_turns),
+                "median_human_turns_per_pr": per_pr(number("human_turns")),
                 "median_hours_to_merge": per_pr(hours),
                 "median_ci_failed_commits": per_pr(lambda p: p["outcome"].get("ci_failed_commits")),
             },
@@ -1278,7 +1290,7 @@ def _goal_metrics(
             },
             "T3": {
                 **cost,
-                "median_cost_per_merged_pr_usd": per_pr(usd),
+                "median_cost_per_merged_pr_usd": per_pr(number("usd")),
                 "merged_prs_unpriced": sum(1 for p in merged if (p.get("tokens") or {}).get("unpriced_models")),
                 "median_peak_context": round(
                     median([r["cache"]["peak_context"] for r in rows if r.get("cache")] or [0])
@@ -1351,22 +1363,107 @@ def _pr_group(
     }
 
 
+def _pr_numbers(prs: list[dict[str, Any]], by_sid: dict[str, dict[str, Any]]) -> dict[str, dict[str, float | None]]:
+    """By PR ref, its `usd` and each of `SHARED_PR_MEASURES`, unrounded; a number nobody recorded is None.
+
+    A session linked to n PRs gives each 1/n; `human_turns` shares a whole chat that way. `gate_rounds` counts each
+    round number of a state file once, and is None when a dispatch did not log its round.
+    """
+    chats = {s: _chat(r) for s, r in by_sid.items()}
+    chat_turns: Counter[str] = Counter()
+    for s, r in by_sid.items():
+        chat_turns[chats[s]] += r["interventions"]["user_turns"]
+    linked = {p["ref"]: [s for s in p["sessions"] if s in by_sid] for p in prs}
+    shares = Counter(s for p in prs for s in p["sessions"])
+    chat_shares = Counter(c for sids in linked.values() for c in {chats[s] for s in sids})
+    spawned = {s: _spawned(r) for s, r in by_sid.items()}
+    rounds = {s: _logged_rounds(r) for s, r in by_sid.items()}
+    numbers: dict[str, dict[str, float | None]] = {}
+    for p in prs:
+        sids = linked[p["ref"]]
+        returns: Counter[str] = Counter()
+        for s in sids:
+            returns.update({k: n / shares[s] for k, n in (by_sid[s].get("worker_returns") or {}).items()})
+        returned = bool(returns) and not returns[sessions.NOT_RECORDED]
+        gates = [(s, found) for s in sids if (found := rounds[s]) != set()]
+        # In ascending share, so that a round two sessions recorded counts once, at the larger share.
+        by_round = {
+            key: 1 / shares[s] for s, found in sorted(gates, key=lambda g: -shares[g[0]]) for key in found or ()
+        }
+        illegal = [n / shares[s] for s in sids if (n := by_sid[s].get("illegal_transitions")) is not None]
+        numbers[p["ref"]] = {
+            "usd": (p.get("tokens") or {}).get("usd_estimate"),
+            "human_turns": sum(chat_turns[c] / chat_shares[c] for c in {chats[s] for s in sids}) if sids else None,
+            "dispatches": sum(spawned[s] / shares[s] for s in sids) if sids else None,
+            "gate_rounds": sum(by_round.values()) if gates and all(found for _, found in gates) else None,
+            "illegal_transitions": sum(illegal) if illegal else None,
+            **{k: returns[k] if returned else None for k in ("needs_decision", "bail_to_spec")},
+        }
+    return numbers
+
+
+def _worked_until(p: dict[str, Any], by_sid: dict[str, dict[str, Any]]) -> str | None:
+    """The latest `ended_at` in the chats linked to a PR, whole chats as `human_turns` takes them; None without one."""
+    chats = {_chat(by_sid[s]) for s in p["sessions"] if s in by_sid}
+    ended = [r["ended_at"] for r in by_sid.values() if _chat(r) in chats and r.get("ended_at")]
+    return max(ended, key=sessions.parse_ts, default=None)
+
+
+def _spawned(r: dict[str, Any]) -> int:
+    return sum(((r.get("agents") or {}).get("spawned") or {}).values())
+
+
+def _logged_rounds(r: dict[str, Any]) -> set[tuple[str, int]] | None:
+    """Session row `r`'s GATE rounds as `(state file, number)`, the session standing in for a file nobody named.
+
+    Empty when no GATE worker it dispatched logged a round or reached a new verdict, None when a round has no number.
+    """
+    dispatches = r.get("gate_dispatches") or []
+    entries = [e for d in dispatches for e in d["rounds"]]
+    unlogged = any(new and not d["rounds"] for d, new in zip(dispatches, _new_verdicts(dispatches), strict=True))
+    if unlogged or any(not isinstance(e.get("round"), int) for e in entries):
+        return None
+    return {(str(e.get("state") or r["session_id"]), e["round"]) for e in entries}
+
+
+def _new_verdicts(dispatches: list[dict[str, Any]]) -> list[list[str]]:
+    """Per GATE dispatch of one session, the verdicts over a commit that no earlier dispatch had reviewed."""
+    reviewed: set[str] = set()
+    found = []
+    for d in dispatches:
+        found.append([v for v in d.get("verdicts") or [] if v not in reviewed])
+        reviewed.update(found[-1])
+    return found
+
+
 def _pr_version(p: dict[str, Any], by_sid: dict[str, dict[str, Any]]) -> str:
-    """The Shipyard version that shipped a PR: its `/sy:ship` sessions', else its other Shipyard sessions'."""
+    """`_pr_versions` as the one text a PR is grouped by."""
+    return ", ".join(_pr_versions(p, by_sid)) or "no shipyard"
+
+
+def _pr_versions(p: dict[str, Any], by_sid: dict[str, dict[str, Any]]) -> list[str]:
+    """The Shipyard versions that shipped a PR: its `/sy:ship` sessions', else its other Shipyard sessions'.
+
+    Empty when its sessions ran no Shipyard, and `unknown` when none of them is in the table.
+    """
     ran = [by_sid[s] for s in p["sessions"] if s in by_sid]
     if not ran:
-        return "unknown"
+        return ["unknown"]
     ours = [r for r in ran if _ran_shipyard(r)]
-    return _versions([r for r in ours if "sy:ship" in _skill_names(r)] or ours) if ours else "no shipyard"
+    return _version_labels([r for r in ours if "sy:ship" in _skill_names(r)] or ours)
 
 
 def _versions(rows: list[dict[str, Any]]) -> str:
+    return ", ".join(_version_labels(rows))
+
+
+def _version_labels(rows: list[dict[str, Any]]) -> list[str]:
     """Every version these sessions ran, oldest first, with `unknown` for a session none is known for."""
     found: dict[str, None] = {}
     for r in sorted(rows, key=lambda r: r.get("started_at") or ""):
         known = [session_versions.label(v) for v in r.get("plugin_versions") or []]
         found.update(dict.fromkeys(known or ["unknown"]))
-    return ", ".join(found)
+    return list(found)
 
 
 def _each_round_once(dispatches: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -1417,14 +1514,12 @@ def _gate_round_costs(rows: list[dict[str, Any]], prs: list[dict[str, Any]], pri
     for r in rows:
         pr = pr_of.get(r["session_id"]) or {}
         repo = pr.get("repo") or _remote_slug(r.get("cwd")) or "unknown"
-        carried, last, reviewed, dispatches = 0.0, 0, set(), _each_round_once(r.get("gate_dispatches") or [])
+        carried, last, dispatches = 0.0, 0, _each_round_once(r.get("gate_dispatches") or [])
         recorded: set[int] = set()
         broke: set[int] = set()
         broke_by_entry: set[int] = set()
-        for i, d in enumerate(dispatches):
+        for i, (d, new_shas) in enumerate(zip(dispatches, _new_verdicts(dispatches), strict=True)):
             numbers = [e["round"] for e in d["rounds"] if isinstance(e.get("round"), int)]
-            new_shas = [v for v in d.get("verdicts") or [] if v not in reviewed]
-            reviewed.update(new_shas)
             unlogged = not numbers and bool(new_shas)
             usd = sum(sum(_cost(m, c, prices, seen).values()) for m, c in d["tokens"].items())
             if not numbers and not unlogged and i < len(dispatches) - 1:

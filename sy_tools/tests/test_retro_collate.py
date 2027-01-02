@@ -1,13 +1,17 @@
 """`/sy:retro collate`: every window pooled per person, drift and leaks reported, team estimates computed in code."""
 
+from datetime import UTC, datetime, timedelta
+import fcntl
 import json
 from pathlib import Path
 import struct
+from typing import Any
 import zipfile
 
+from pydantic import ValidationError
 import pytest
 
-from sy_tools import retro
+from sy_tools import retro, retro_hypotheses, server
 from sy_tools.retro_collate import collate
 
 WINDOW = "2026-11-01..2026-11-28"
@@ -760,3 +764,332 @@ def test_collate_reports_a_path_that_is_not_a_readable_file(tmp_path: Path):
     expected = [("bo.zip", "schema_error", "not a readable file")]
     expected += [("kai/kai-discovery.json", "schema_error", "not a readable file")]
     assert found == expected, summary["drift"]
+
+
+SHIP = datetime(2026, 11, 1, tzinfo=UTC)
+CHANGE = {
+    "id": "one-review",
+    "change": "review once per push",
+    "goal": "P5",
+    "measure": "review_rounds",
+    "direction": "down",
+    "shipped_version": "1.68.0",
+}
+SLOW, QUICK = [5, 6, 7, 5, 6, 7, 5, 6, 7, 5], [1, 2, 1, 2, 1, 2, 1, 2, 1, 2]
+
+
+def _dated(day: int, rounds: int, version: str | None = None, **extra: object) -> dict:
+    """A PR opened `day` days from the ship point, on that side's version, and merged in an hour."""
+    at = (SHIP + timedelta(days=day)).isoformat()
+    versions = [version or ("1.60.0" if day < 0 else "1.68.0")]
+    row = {**_pr(f"acme/widgets#{1000 + day}", 10, rounds), "created_at": at, "closed_at": at}
+    row["worked_until"] = at
+    return {**row, "shipyard_versions": versions, **extra}
+
+
+def _retro(src: Path, folder: str, name: str, side: str, rounds: list[int], **extra: Any) -> None:
+    """One person's retro with a PR a day, the last one four days before the ship point or the first one at it."""
+    since, until = ("2026-10-01", "2026-10-31") if side == "before" else ("2026-11-01", "2026-11-30")
+    prs = [_dated(i - len(rounds) - 3 if side == "before" else i, n, **extra) for i, n in enumerate(rounds)]
+    # Another `ref` per person: a PR belongs to one of them.
+    prs = [{**p, "ref": f"{p['ref']}{len(name)}{ord(name[0])}"} for p in prs]
+    _run(src, folder, name, _disc(since, until, prs=prs))
+
+
+def _saved(out: Path) -> list[dict]:
+    return json.loads((out / "hypotheses.json").read_text())["hypotheses"]
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "verdict"),
+    [(SLOW, QUICK, "moved"), (QUICK * 2, SLOW * 2, "not moved"), (SLOW, SLOW, "not enough evidence")],
+)
+def test_the_second_collate_checks_what_the_first_one_saved_with_its_retros_archived(tmp_path, before, after, verdict):
+    out = tmp_path / "collation"
+    _retro(tmp_path, "october", "ada", "before", before)
+    first = collate(tmp_path, out, [CHANGE])
+    assert [(h["id"], h["verdict"]) for h in first["hypotheses"]] == [("one-review", "not enough evidence")], first
+    saved = _saved(out)
+    assert saved == [{**CHANGE, "shipped_on": None, "closed": None}], saved
+
+    (tmp_path / "_archive").mkdir()
+    (tmp_path / "october").rename(tmp_path / "_archive" / "october")
+    _retro(tmp_path, "november", "ada", "after", after)
+    second = collate(tmp_path, out)
+
+    (found,) = second["hypotheses"]
+    assert (found["verdict"], found["before"]["n"], found["after"]["n"]) == (verdict, len(before), len(after)), found
+    assert _saved(out) == saved, "a collate without updates keeps the entry as it was"
+    assert json.loads((out / "collation.json").read_text())["hypotheses"] == second["hypotheses"]
+    (ada,) = json.loads((out / "collation.json").read_text())["people"]
+    assert (ada["outcomes"]["merged_prs"], len(ada["windows"])) == (len(after), 1), "the archive counts nowhere else"
+    assert f"- {verdict}: one-review [P5], review once per push" in Path(second["collation_md"]).read_text()
+
+
+def test_the_result_says_what_it_left_out_and_that_cloud_ships_are_not_in_it(tmp_path: Path):
+    _retro(tmp_path, "w1", "ada", "before", SLOW)
+    _retro(tmp_path, "w2", "ada", "after", QUICK)
+    _retro(tmp_path, "w3", "bo", "after", [9, 9], version="1.68.0+1a2b3c4d")
+    with zipfile.ZipFile(tmp_path / "retro-anonymous-2026-11-30.zip", "w") as zf:
+        zf.writestr("anonymous-discovery.json", json.dumps(_disc(prs=[_dated(3, 9, ref="acme/widgets#1")])))
+    (found,) = collate(tmp_path, tmp_path / "out", [CHANGE])["hypotheses"]
+    assert (found["verdict"], found["people"]) == ("moved", 1), found
+    md = (tmp_path / "out" / "collation.md").read_text()
+    section = md[md.index("## Hypotheses") : md.index("## Outcomes")]
+    assert md.index("## Drift") < md.index("## Hypotheses"), md
+    assert "left out: a checkout 2, no stable name 1\n" in section, section
+    assert "before 10 (median 6.0), after 10 (median 1.5), 1 people" in section, section
+    assert section.rstrip().endswith("Ships in cloud sessions are left out of these numbers."), section
+
+
+def test_a_v2_window_beside_a_hypothesis_pools_as_before_with_no_new_drift(tmp_path: Path):
+    _run(tmp_path, "w1", "ada", _v2())
+    plain = collate(tmp_path, tmp_path / "plain")
+    (found,) = collate(tmp_path, tmp_path / "out", [CHANGE])["hypotheses"]
+    assert found["left_out"] == {"no date": 1}, found
+    bodies = [json.loads((tmp_path / d / "collation.json").read_text()) for d in ("plain", "out")]
+    assert [b.pop("hypotheses") for b in bodies] == [[], [found]]
+    assert bodies[0] == bodies[1], "every pooled number and the drift are the same"
+    assert "## Hypotheses\n\n- none\n" in Path(plain["collation_md"]).read_text()
+    assert not (tmp_path / "plain" / "hypotheses.json").exists()
+
+
+def test_collating_again_gives_the_same_verdicts_and_leaves_the_record_alone(tmp_path: Path):
+    _retro(tmp_path, "w1", "ada", "before", SLOW)
+    _retro(tmp_path, "w2", "ada", "after", QUICK)
+    out = tmp_path / "out"
+    first = collate(tmp_path, out, [CHANGE])
+    record, md = (out / "hypotheses.json").read_bytes(), (out / "collation.md").read_bytes()
+    assert collate(tmp_path, out) == first
+    assert collate(tmp_path, out, [CHANGE]) == first
+    assert ((out / "hypotheses.json").read_bytes(), (out / "collation.md").read_bytes()) == (record, md)
+
+
+def test_a_record_it_cannot_read_is_reported_and_never_overwritten(tmp_path: Path):
+    _run(tmp_path, "w1", "ada", _disc())
+    out = tmp_path / "out"
+    out.mkdir()
+    (out / "hypotheses.json").write_text("{torn")
+    summary = collate(tmp_path, out)
+    assert [(d["file"], d["kind"]) for d in summary["drift"] if d["file"] == "hypotheses.json"] == [
+        ("hypotheses.json", "schema_error")
+    ], summary["drift"]
+    assert summary["hypotheses"] == []
+    with pytest.raises(ValueError, match="nothing was saved"):
+        collate(tmp_path, out, [CHANGE])
+    assert (out / "hypotheses.json").read_text() == "{torn"
+
+
+def test_the_record_is_locked_from_its_read_to_its_write_and_only_for_an_update(tmp_path, monkeypatch):
+    _run(tmp_path, "w1", "ada", _disc())
+    out = tmp_path / "out"
+    lock = out / "hypotheses.json.lock"
+    held = []
+
+    def watched(name: str) -> None:
+        real = getattr(retro_hypotheses, name)
+
+        def call(*args: Any) -> Any:
+            try:
+                with lock.open("a") as handle:
+                    fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except (BlockingIOError, FileNotFoundError) as e:
+                held.append((name, type(e).__name__))
+            return real(*args)
+
+        monkeypatch.setattr(retro_hypotheses, name, call)
+
+    watched("load")
+    watched("save")
+    collate(tmp_path, out)
+    assert (held, lock.exists()) == ([("load", "FileNotFoundError")], False), "no update, so no lock"
+    collate(tmp_path, out, [CHANGE])
+    assert held[1:] == [("load", "BlockingIOError"), ("save", "BlockingIOError")], held
+
+
+@pytest.mark.parametrize(
+    ("truncated", "measure", "left_out"),
+    [
+        (["reviews"], "review_rounds", {"no number": 10}),
+        (["commits"], "ci_failed_commits", {"no number": 10}),
+        (["files", "commits.contexts"], "ci_failed_commits", {"no number": 10}),
+        (["commits"], "review_rounds", {}),
+        (["files"], "review_rounds", {}),
+        (["files"], "ci_failed_commits", {}),
+    ],
+)
+def test_a_count_github_did_not_give_whole_is_no_number(tmp_path: Path, truncated, measure, left_out):
+    def outcome(rounds: int, **extra: object) -> dict:
+        return {"state": "MERGED", "hours_to_merge": 1.0, "review_rounds": rounds, "ci_failed_commits": rounds, **extra}
+
+    before = [_dated(-13 + i, 0, outcome=outcome(n)) for i, n in enumerate(SLOW)]
+    after = [_dated(i, 0, outcome=outcome(n, truncated=[])) for i, n in enumerate(QUICK)]
+    cut = [_dated(20 + i, 0, outcome=outcome(0, truncated=truncated)) for i in range(10)]
+    _run(tmp_path, "w1", "ada", _disc("2026-10-01", "2026-12-31", prs=[*before, *after, *cut]))
+    (found,) = collate(tmp_path, tmp_path / "out", [{**CHANGE, "measure": measure}])["hypotheses"]
+    assert (found["verdict"], found["left_out"]) == ("moved", left_out), found
+    assert found["after"]["n"] == (10 if left_out else 20), found
+
+
+def test_closing_saves_the_teams_verdict_which_later_retros_do_not_change(tmp_path: Path):
+    _retro(tmp_path, "w1", "ada", "before", SLOW)
+    _retro(tmp_path, "w2", "ada", "after", QUICK)
+    out = tmp_path / "out"
+    (closing,) = collate(tmp_path, out, [CHANGE, {"id": "one-review", "close": True}])["hypotheses"]
+    (entry,) = _saved(out)
+    assert set(entry["closed"]) == {"on", "verdict", "why", "before", "after"}, entry
+    assert (entry["closed"]["verdict"], entry["closed"]["after"]) == ("moved", {"n": 10, "median": 1.5}), entry
+    assert "ada" not in json.dumps(entry) and closing["closed"] == entry["closed"], entry
+
+    record = (out / "hypotheses.json").read_bytes()
+    _retro(tmp_path, "w3", "bo", "before", QUICK)
+    _retro(tmp_path, "w4", "bo", "after", SLOW * 2)
+    assert collate(tmp_path, out)["hypotheses"] == []
+    assert (out / "hypotheses.json").read_bytes() == record
+    with pytest.raises(ValueError, match="'one-review' is closed"):
+        collate(tmp_path, out, [{"id": "one-review", "close": True}])
+    assert (out / "hypotheses.json").read_bytes() == record
+
+
+def test_a_saved_change_is_redacted_and_a_name_in_it_is_a_leak(tmp_path: Path):
+    _run(tmp_path, "w1", "ada", _disc())
+    out = tmp_path / "out"
+    change = "route plans as Ada asked, see /home/someone/x or mail a@example.com"
+    summary = collate(tmp_path, out, [{**CHANGE, "change": change}, {**CHANGE, "id": "clean"}])
+    leak = {"file": "hypotheses.json", "kind": "name", "id": "one-review"}
+    assert summary["leaks"] == [leak] == json.loads((out / "collation.json").read_text())["leaks"], summary["leaks"]
+    assert _saved(out)[0]["change"] == "route plans as Ada asked, see [redacted path] or mail [redacted email]"
+
+
+def test_no_cost_amount_reaches_any_output(tmp_path: Path):
+    def cost(usd: float) -> dict:
+        return {"tokens": {"usd_estimate": usd}}
+
+    _retro(tmp_path, "w1", "ada", "before", SLOW, **cost(987.65))
+    _retro(tmp_path, "w2", "ada", "after", QUICK, **cost(123.45))
+    update = {**CHANGE, "id": "cheaper", "measure": "cost_usd", "change": "stop at $50 a run", "close": True}
+    out = tmp_path / "out"
+    summary = collate(tmp_path, out, [update])
+    (found,) = summary["hypotheses"]
+    assert found["change_percent"] == -88 and found["before"]["n"] == 10, found
+    texts = [
+        json.dumps(summary),
+        *((out / f).read_text() for f in ("collation.md", "collation.json", "hypotheses.json")),
+    ]
+    for text in texts:
+        assert not [x for x in ("987", "123.4", "$50", "864") if x in text], text
+
+
+def test_an_archive_reports_each_bad_file_and_still_gives_the_good_ones(tmp_path: Path):
+    _retro(tmp_path, "w2", "ada", "after", QUICK)
+    _retro(tmp_path, "_archive/w1", "ada", "before", SLOW)
+    archive = tmp_path / "_archive"
+    (archive / "broken.zip").write_bytes(b"not a zip")
+    with zipfile.ZipFile(archive / "twins.zip", "w") as zf:
+        for folder in ("a", "b"):
+            zf.writestr(f"{folder}/bo-discovery.json", json.dumps(_disc()))
+    for folder in ("2026-10-01_2026-10-31", "torn"):
+        (archive / folder).mkdir()
+    (archive / "2026-10-01_2026-10-31" / "discovery.json").write_text(json.dumps(_disc()))
+    (archive / "torn" / "discovery.json").write_text("{")
+    for unread in ("_draft", "_archive/_draft", "_draft/_archive", "out/_archive"):
+        _retro(tmp_path, unread, "ada", "before", [99] * 9)
+        (tmp_path / unread / "broken.zip").write_bytes(b"not a zip")
+
+    plain = collate(tmp_path, tmp_path / "out")["drift"]
+    summary = collate(tmp_path, tmp_path / "out", [CHANGE])
+
+    added = [d for d in summary["drift"] if d not in plain]
+    assert [(d["file"], d["detail"].split(":")[0]) for d in added] == [
+        ("_archive/broken.zip", "not a readable zip"),
+        ("_archive/twins.zip", "holds two files named bo-discovery.json"),
+        ("_archive/2026-10-01_2026-10-31/discovery.json", "names no person"),
+        ("_archive/torn/discovery.json", "not JSON"),
+    ], added
+    (found,) = summary["hypotheses"]
+    assert (found["verdict"], found["before"]) == ("moved", {"n": 10, "median": 6.0}), found
+
+
+def test_a_hypothesis_reads_the_approved_copy_of_a_window_wherever_it_lies(tmp_path: Path):
+    """Both copies hold one window and one `generated_at`; the live one was never approved."""
+    _retro(tmp_path, "w1", "ada", "before", SLOW)
+    _run(tmp_path, "w2", "ada", _disc(prs=[_dated(i, 1) for i in range(10)], approval={"status": "pending"}))
+    plain = collate(tmp_path, tmp_path / "plain", [CHANGE])
+    _run(tmp_path, "_archive/w2", "ada", _disc(prs=[_dated(i, 2) for i in range(10)]))
+    both = collate(tmp_path, tmp_path / "both", [CHANGE])
+    assert [s["hypotheses"][0]["after"] for s in (plain, both)] == [{"n": 10, "median": 1}, {"n": 10, "median": 2}]
+    bodies = [json.loads((tmp_path / d / "collation.json").read_text()) for d in ("plain", "both")]
+    for body in bodies:
+        del body["hypotheses"]
+    assert bodies[0] == bodies[1], "every pooled number and the drift are the same"
+
+
+def test_unnamed_zips_in_an_archive_are_not_one_person(tmp_path: Path):
+    _run(tmp_path, "w1", "ada", _disc())
+    (tmp_path / "_archive").mkdir()
+    for name, side, rounds in (("bo", -12, SLOW), ("cy", 0, QUICK)):
+        with zipfile.ZipFile(tmp_path / "_archive" / f"{name}.zip", "w") as zf:
+            prs = [_dated(side + i, n) for i, n in enumerate(rounds)]
+            zf.writestr("discovery.json", json.dumps(_disc(prs=prs)))
+    (found,) = collate(tmp_path, tmp_path / "out", [CHANGE])["hypotheses"]
+    assert (found["people"], found["left_out"]) == (0, {"rows on one side only": 20}), found
+
+
+@pytest.mark.parametrize(
+    ("until", "made", "tz", "counted"),
+    [
+        ("2026-11-10", "2026-11-10T01:00:00+00:00", "UTC", 7),
+        ("2026-11-10", "2026-12-24T01:00:00+00:00", "UTC", 8),
+        ("2026-11-10", "2026-12-24T01:00:00+00:00", "Pacific/Auckland", 7),
+        ("2026-11-10", "2026-12-24T01:00:00+00:00", "Not/AZone", 0),
+        ("9999-12-31", "2026-12-24T01:00:00+00:00", "UTC", 0),
+    ],
+)
+def test_follow_up_ends_when_the_retro_read_the_pr_or_its_window_ended(tmp_path, until, made, tz, counted):
+    """PRs open at midnight UTC each day from the ship point; each needs three whole days before the read."""
+    _retro(tmp_path, "w1", "ada", "before", SLOW)
+    disc = _disc("2026-11-01", until, prs=[_dated(i, n) for i, n in enumerate(QUICK)])
+    _run(tmp_path, "w2", "ada", {**disc, "generated_at": made, "window": {**disc["window"], "tz": tz}})
+    (found,) = collate(tmp_path, tmp_path / "out", [CHANGE])["hypotheses"]
+    assert found["after"]["n"] == counted, found
+    assert sum(found["left_out"].values()) == 20 - counted - found["before"]["n"], found
+
+
+def test_session_measures_read_the_signals_and_the_newest_window_wins(tmp_path: Path):
+    def signal(day: int, errors: dict[str, int]) -> dict:
+        at = (SHIP + timedelta(days=day)).isoformat()
+        version = "1.60.0" if day < 0 else "1.68.0"
+        return {"session": f"s{day}", "started_at": at, "shipyard_versions": [version], "tool_errors": errors}
+
+    before = [signal(-1 - i, {"Bash": 3 + i % 3, "Edit": 1}) for i in range(9)]
+    after = [signal(i, {"Bash": i % 2}) for i in range(9)]
+    stale = [signal(i, {"Bash": 50}) for i in range(9)]
+
+    def disc(since: str, until: str, *signals: dict) -> dict:
+        return _disc(since, until, shipyard_feedback={"signals": {"sessions": list(signals)}})
+
+    _run(tmp_path, "w1", "ada", disc("2026-10-01", "2026-11-14", *before, *stale))
+    _run(tmp_path, "w2", "ada", disc("2026-11-01", "2026-11-28", *after))
+    update = {**CHANGE, "measure": "tool_errors"}
+    (found,) = collate(tmp_path, tmp_path / "out", [update])["hypotheses"]
+    assert (found["verdict"], found["before"], found["after"]) == (
+        "moved",
+        {"n": 9, "median": 5},
+        {"n": 9, "median": 0},
+    ), found
+
+
+def test_the_tool_saves_a_hypothesis_changes_only_named_fields_and_refuses_an_unknown_one(tmp_path: Path):
+    _run(tmp_path, "w1", "ada", _disc())
+    out = tmp_path / "out"
+    unshipped = {k: v for k, v in CHANGE.items() if k != "shipped_version"}
+    server.retro_collate(str(tmp_path), str(out), [server.Hypothesis.model_validate(unshipped)])
+    shipped = server.Hypothesis.model_validate({"id": "one-review", "shipped_on": "2026-11-01"})
+    found = server.retro_collate(str(tmp_path), str(out), [shipped])["hypotheses"]
+    assert _saved(out) == [{**unshipped, "shipped_version": None, "shipped_on": "2026-11-01", "closed": None}], found
+    with pytest.raises(ValidationError, match="ship_date"):
+        server.Hypothesis.model_validate({"id": "one-review", "ship_date": "2026-11-01"})
+    with pytest.raises(ValidationError, match="goal"):
+        server.Hypothesis.model_validate({**CHANGE, "goal": "speed"})
+    with pytest.raises(server.ToolError, match="'new' is new and needs change"):
+        server.retro_collate(str(tmp_path), str(out), [server.Hypothesis(id="new")])

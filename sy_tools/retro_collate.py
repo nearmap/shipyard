@@ -2,11 +2,12 @@
 
 `collate` backs the `retro_collate` MCP tool. Each window is checked against the discovery schema and every defect
 is reported as drift, never raised; free text is redacted before it is copied, and the written files are scanned for
-what slipped through.
+what slipped through. The hypotheses of earlier retros, `retro_hypotheses`, are checked against the same windows.
 """
 
 from collections import Counter
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping, Sequence
+from datetime import UTC, date, datetime
 import json
 import lzma
 import math
@@ -19,8 +20,9 @@ import zlib
 
 from compression import zstd
 
-from . import retro
+from . import retro, retro_hypotheses, state_lock
 from .atomic import atomic_write
+from .retro_hypotheses import SIGNAL_COUNTS
 
 V3 = "shipyard.discovery.v3"
 UNREADABLE_ZIP = (
@@ -36,6 +38,8 @@ UNREADABLE_ZIP = (
 )
 MIN_PAIRS = 8
 OUTCOMES = ("review_rounds", "hours_to_merge", "ci_failed_commits", "reworked")
+UNDERCOUNTS = {"reviews": "review_rounds", "commits": "ci_failed_commits", "commits.contexts": "ci_failed_commits"}
+"""The outcome that each connection in `outcome.truncated` leaves too low."""
 ROUTES = (
     ("ship", frozenset({"sy:ship", "sy:doit"})),
     ("mvp", frozenset({"sy:mvp"})),
@@ -76,15 +80,10 @@ LEAKS = {
     "email": re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+"),
     "handle": re.compile(r"(?<![\w.+-])@[A-Za-z0-9][\w-]*"),
 }
-SIGNAL_COUNTS = (
-    "compactions",
-    "clears_with_agents_in_flight",
-    "tool_errors",
-    "validation_errors",
-    "hook_blocks",
-    "classifier_denials",
-    "handbacks",
-)
+ARCHIVE = "_archive"
+"""A folder of retros already worked through, read only for the hypotheses."""
+ANONYMOUS = "anonymous"
+CLOUD_LINE = "Ships in cloud sessions are left out of these numbers."
 _T975 = (
     12.706205, 4.302653, 3.182446, 2.776445, 2.570582, 2.446912, 2.364624, 2.306004, 2.262157, 2.228139,
     2.200985, 2.178813, 2.160369, 2.144787, 2.131450, 2.119905, 2.109816, 2.100922, 2.093024, 2.085963,
@@ -93,7 +92,7 @@ _T975 = (
 _WINDOW_FOLDER = re.compile(r"\d{4}-\d{2}-\d{2}_\d{4}-\d{2}-\d{2}(?:-\d+)?")
 
 
-def collate(src: Path, out: Path) -> dict[str, Any]:
+def collate(src: Path, out: Path, hypotheses: Sequence[Mapping[str, Any]] = ()) -> dict[str, Any]:
     """Pool every retro window under `src` per person into `<out>/collation.json` and `<out>/collation.md`.
 
     A retro is a `retro-<name>-<date>.zip` from `package`, or a folder holding `[<name>-]discovery.json` with its
@@ -103,18 +102,43 @@ def collate(src: Path, out: Path) -> dict[str, Any]:
     sessions by id, PRs by ref, the newest window's row winning on overlap; forks fold into their parent's chat. Copies
     of one person's retro, matched by their bytes or by their dates and `generated_at`, are pooled once from the kept
     copy: approved first, then the one with facets, then the latest `approved_at`. Each other copy is reported as
-    `duplicate` drift, a differing one as a differing revision. Raises only when `src` holds no retro, a zip holds two
-    retro files of one name, or a run folder names no one; every other defect is reported as `drift`. Free text is
-    redacted as it is read, and `collation.md` and any `themes.md` in `out` are scanned for `leaks`.
+    `duplicate` drift, a differing one as a differing revision. Apart from `hypotheses`, below, raises only when `src`
+    holds no retro, a zip holds two retro files of one name, or a run folder names no one; every other defect is
+    reported as `drift`. Free text is redacted as it is read, and `collation.md` and any `themes.md` in `out` are
+    scanned for `leaks`.
 
-    Returns `{collation_md, people: [{name, windows: [{since, until, approval, schema, shipyard_version}]}], drift,
-    leaks, themes_recipe}`.
+    `hypotheses` are updates to `<out>/hypotheses.json`, as `retro_hypotheses.merge` takes them; `close` in one saves
+    this run's verdict on it. The record changes only when some are given, under a lock from its read to its write; a
+    refused update, or a record that cannot be read, then raises with the record and the collation as they were.
+    Each open hypothesis is checked over the pooled windows and over those in folders of `src` named `_archive`, which
+    count nowhere else; of a window with copies in both, it reads the one kept by the same order. Without updates, an
+    unreadable record is reported as `drift` and nothing is checked.
+
+    Returns `{collation_md, people: [{name, windows: [{since, until, approval, schema, shipyard_version}]}],
+    hypotheses, drift, leaks, themes_recipe}`, each of `hypotheses` an entry of the record with its `check`.
     """
+    if not hypotheses:
+        return _collate(src, out, hypotheses)
+    out.mkdir(parents=True, exist_ok=True)
+    with state_lock.locked(out / retro_hypotheses.RECORD):
+        return _collate(src, out, hypotheses)
+
+
+def _collate(src: Path, out: Path, hypotheses: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     schema = retro._read_json(retro.SCHEMA)
     drift: list[dict[str, Any]] = []
     redactions: Counter = Counter()
+    try:
+        record = retro_hypotheses.load(out)
+    except (ValueError, OSError) as e:
+        if hypotheses:
+            raise ValueError(f"{out / retro_hypotheses.RECORD} cannot be read, so nothing was saved: {e}") from None
+        record = []
+        drift.append(_drift(retro_hypotheses.RECORD, "schema_error", "$", f"no hypothesis was checked: {e}"))
+    record = retro_hypotheses.merge(record, [_redacted_change(u, redactions) for u in hypotheses])
     by_name: dict[str, list[dict[str, Any]]] = {}
-    for copies in _copies(src, schema, drift):
+    live = _retros(src, drift)
+    for copies in _copies(live, schema):
         kept = max(copies, key=_rank)
         for c in copies:
             if c is not kept:
@@ -126,16 +150,25 @@ def collate(src: Path, out: Path) -> dict[str, Any]:
         by_name.setdefault(kept["name"], []).append(kept["window"])
     assert by_name, f"no retro under {src}"
     people = [_person(name, by_name[name]) for name in sorted(by_name)]
+    closing = {u["id"] for u in hypotheses if u.get("close")}
+    checked: list[dict[str, Any]] = []
+    with_archive: dict[str, list[dict[str, Any]]] = {}
+    if any(not e["closed"] for e in record):
+        with_archive = _with_archive(live, src, out, schema, drift)
+        checked = _check(record, closing, _rows(with_archive.items()))
     drift = [_redact(d, redactions) for d in drift]
     estimates = {o: _estimate(people, o) for o in OUTCOMES}
     signatures = _signatures(people)
     out.mkdir(parents=True, exist_ok=True)
-    atomic_write(out / "collation.md", _collation_md(people, estimates, signatures, drift))
-    leaks = _leaks(out, [p["name"] for p in people])
+    if hypotheses:
+        retro_hypotheses.save(out, record)
+    atomic_write(out / "collation.md", _collation_md(people, estimates, signatures, drift, checked))
+    leaks = _leaks(out, [p["name"] for p in people]) + _named_changes(record, {*by_name, *with_archive})
     body = {
         "people": [{k: v for k, v in p.items() if not k.startswith("_")} for p in people],
         "team_estimates": estimates,
         "signatures": signatures,
+        "hypotheses": checked,
         "drift": drift,
         "redactions": dict(redactions),
         "leaks": leaks,
@@ -146,16 +179,126 @@ def collate(src: Path, out: Path) -> dict[str, Any]:
     return {
         "collation_md": str(out / "collation.md"),
         "people": [{"name": p["name"], "windows": [{k: w[k] for k in keep} for w in p["windows"]]} for p in people],
+        "hypotheses": checked,
         "drift": drift,
         "leaks": leaks,
         "themes_recipe": str(retro.THEMES_RECIPE),
     }
 
 
-def _copies(src: Path, schema: dict[str, Any], drift: list[dict[str, Any]]) -> list[list[dict[str, Any]]]:
-    """Every retro under `src` read as a window, grouped into the copies of one person's window."""
+def _redacted_change(update: Mapping[str, Any], redactions: Counter) -> dict[str, Any]:
+    if not isinstance(update.get("change"), str):
+        return dict(update)
+    return {**update, "change": " ".join(_redact(update["change"], redactions).split())}
+
+
+def _with_archive(
+    live: list[tuple[str, str, bytes, str, bytes | None]],
+    src: Path,
+    out: Path,
+    schema: dict[str, Any],
+    drift: list[dict[str, Any]],
+) -> dict[str, list[dict[str, Any]]]:
+    """Per person, the windows of `live` and of `src`'s `_archive` folders, one per group of copies.
+
+    Only an archived file that gives no window adds to `drift`.
+    """
+    by_name: dict[str, list[dict[str, Any]]] = {}
+    live_labels = {label for _, label, *_ in live}
+    for copies in _copies([*live, *_retros(src, drift, archive=True, out=out)], schema):
+        if readable := [c for c in copies if c["window"]["disc"]]:
+            kept = max(readable, key=_rank)
+            by_name.setdefault(kept["name"], []).append(kept["window"])
+        elif archived := [c for c in copies if c["label"] not in live_labels]:
+            drift += max(archived, key=_rank)["found"][:1]
+    return by_name
+
+
+def _rows(by_name: Iterable[tuple[str, list[dict[str, Any]]]]) -> dict[str, list[retro_hypotheses.Row]]:
+    """Every window's PRs and Shipyard sessions as hypothesis rows, one per PR ref or session id, the newest winning."""
+    prs: dict[str, retro_hypotheses.Row] = {}
+    sessions: dict[str, retro_hypotheses.Row] = {}
+    windows = [(name, w) for name, ws in by_name for w in ws]
+    for name, w in sorted(windows, key=lambda nw: _newness(nw[1]), reverse=True):
+        person = None if name.startswith(f"{ANONYMOUS} (") else name
+        read_at = _read_at(w["disc"])
+        for p in _dicts(w["disc"].get("prs")):
+            outcome = o if isinstance(o := p.get("outcome"), dict) else {}
+            measures = m if isinstance(m := p.get("measures"), dict) else {}
+            short = {k: None for c, k in UNDERCOUNTS.items() if c in _list(outcome.get("truncated"))}
+            cost = {retro_hypotheses.COST: _dig(p, "tokens", "usd_estimate")}
+            found = measures | outcome | short | cost
+            row = retro_hypotheses.Row(
+                person=person,
+                at=_time(p.get("created_at")),
+                read_at=read_at,
+                labels=_labels(p),
+                numbers={k: n if _number(n := found.get(k)) else None for k in retro_hypotheses.PR_MEASURES},
+                state=str(outcome.get("state") or "").upper(),
+                closed_at=_time(p.get("closed_at")),
+                worked_until=_time(p.get("worked_until")),
+            )
+            if isinstance(p.get("ref"), str):
+                prs.setdefault(p["ref"], row)
+        for s in _dicts(_dig(w["disc"], "shipyard_feedback", "signals", "sessions")):
+            row = retro_hypotheses.Row(
+                person=person,
+                at=_time(s.get("started_at")),
+                read_at=read_at,
+                labels=_labels(s),
+                numbers={k: _signal_count(s, k) for k in retro_hypotheses.SESSION_MEASURES},
+            )
+            if isinstance(s.get("session"), str):
+                sessions.setdefault(s["session"], row)
+    return {"prs": list(prs.values()), "sessions": list(sessions.values())}
+
+
+def _labels(row: dict[str, Any]) -> tuple[str, ...] | None:
+    return tuple(_list(row["shipyard_versions"])) if _strings(row.get("shipyard_versions")) else None
+
+
+def _check(
+    record: list[dict[str, Any]], closing: set[str], rows: dict[str, list[retro_hypotheses.Row]]
+) -> list[dict[str, Any]]:
+    """Each open entry of `record` with its `check`; one in `closing` has this verdict saved as its `closed`."""
+    checked = []
+    for e in record:
+        if e["closed"]:
+            continue
+        kind = "prs" if e["measure"] in retro_hypotheses.PR_MEASURES else "sessions"
+        result = retro_hypotheses.check(e, rows[kind] if e["measure"] != retro_hypotheses.NO_MEASURE else [], record)
+        if e["id"] in closing:
+            saved = {k: result[k] for k in retro_hypotheses.CLOSED_KEYS if k != "on"}
+            e["closed"] = {"on": datetime.now(UTC).date().isoformat(), **saved}
+        checked.append({**e, **result})
+    return checked
+
+
+def _read_at(disc: dict[str, Any]) -> datetime | None:
+    """When this window's rows were last true: its end or its `generated_at`, the earlier; None without both."""
+    made, until = _time(disc.get("generated_at")), _dig(disc, "window", "until")
+    try:
+        day = date.fromisoformat(until)
+        end = retro._window(day, day, _dig(disc, "window", "tz") or "UTC")[1]
+    except (TypeError, ValueError, KeyError, OSError, OverflowError):
+        return None
+    return min(made, end) if made else None
+
+
+def _time(value: Any) -> datetime | None:
+    try:
+        at = datetime.fromisoformat(value)
+    except (TypeError, ValueError):
+        return None
+    return at if at.tzinfo else at.replace(tzinfo=UTC)
+
+
+def _copies(
+    retros: list[tuple[str, str, bytes, str, bytes | None]], schema: dict[str, Any]
+) -> list[list[dict[str, Any]]]:
+    """Each of `_retros`'s finds read as a window, grouped into the copies of one person's window."""
     groups: list[tuple[set[tuple[str, bytes | str]], list[dict[str, Any]]]] = []
-    for name, label, raw, facets_label, facets_raw in _retros(src, drift):
+    for name, label, raw, facets_label, facets_raw in retros:
         found: list[dict[str, Any]] = []
         counts: Counter = Counter()
         window = _window(label, raw, facets_label, facets_raw, schema, found, counts)
@@ -185,22 +328,34 @@ def _rank(copy: dict[str, Any]) -> tuple[bool, bool, str, str]:
     return approved, copy["window"]["facets"] is not None, at if isinstance(at, str) else "", copy["label"]
 
 
-def _retros(src: Path, drift: list[dict[str, Any]]) -> list[tuple[str, str, bytes, str, bytes | None]]:
+def _retros(
+    src: Path, drift: list[dict[str, Any]], archive: bool = False, out: Path | None = None
+) -> list[tuple[str, str, bytes, str, bytes | None]]:
     """`(person, discovery label, discovery bytes, facets label, facets bytes or None)` per retro under `src`.
 
-    An unreadable zip, or a path that is not a readable file, is reported in `drift` and skipped.
+    An unreadable zip, or a path that is not a readable file, is reported in `drift` and skipped. A zip with two retro
+    files of one name, or a run folder that names no one, raises. With `archive` it reads only what is under a folder
+    named `_archive` and no other `_*` folder, nor `out`, and reports those two in `drift` too.
     """
     found = []
 
     def kept(path: Path) -> bool:
-        return not any(part.startswith("_") for part in path.relative_to(src).parent.parts)
+        folders = [part for part in path.relative_to(src).parent.parts if part.startswith("_")]
+        if not archive:
+            return not folders
+        inside_out = out is not None and out.resolve() != src.resolve() and path.resolve().is_relative_to(out.resolve())
+        return bool(folders) and set(folders) == {ARCHIVE} and not inside_out
+
+    def refused(label: str, why: str) -> None:
+        assert archive, f"{src / label} {why}"
+        drift.append(_drift(label, "schema_error", "$", why))
 
     def appledouble(name: str) -> bool:
         return "__MACOSX" in Path(name).parts or Path(name).name.startswith("._")
 
     def named(name: str, source: Path) -> str:
         name = retro.slug(name) or name
-        return f"anonymous ({source.relative_to(src)})" if name == "anonymous" else name
+        return f"{ANONYMOUS} ({source.relative_to(src)})" if name == ANONYMOUS else name
 
     packaged: dict[Path, set[str]] = {}
     for z in sorted(z for z in src.rglob("*.zip") if not z.is_dir() and kept(z)):
@@ -215,12 +370,18 @@ def _retros(src: Path, drift: list[dict[str, Any]]) -> list[tuple[str, str, byte
                 retro_files = [n for n in files if Path(n).name.endswith(("discovery.json", "facets.jsonl"))]
                 names = Counter(Path(n).name for n in retro_files)
                 base, count = names.most_common(1)[0] if names else ("", 0)
-                assert count < 2, f"{z} holds two files named {base}: send one zip per person"
+                if count > 1:
+                    refused(label, f"holds two files named {base}: send one zip per person")
+                    continue
                 for member in files:
                     base = Path(member).name
                     if base.endswith("discovery.json"):
                         prefix = base[: -len("discovery.json")]
-                        owner = named(prefix.strip("-") or (z.parent.name if z.parent != src else z.stem), z)
+                        owner = named(
+                            prefix.strip("-")
+                            or (z.stem if z.parent == src or (archive and z.parent.name == ARCHIVE) else z.parent.name),
+                            z,
+                        )
                         facets = str(Path(member).with_name(f"{prefix}facets.jsonl").as_posix())
                         here.append(
                             (
@@ -244,10 +405,11 @@ def _retros(src: Path, drift: list[dict[str, Any]]) -> list[tuple[str, str, byte
         owners = packaged.get(d.parent, set())
         if not prefix and len(owners) == 1:
             owner = next(iter(owners))
+        elif not prefix and (_WINDOW_FOLDER.fullmatch(d.parent.name) or (archive and d.parent.name == ARCHIVE)):
+            label = str(d.relative_to(src))
+            refused(label, "names no person: package the run, or rename its folder to the person's name")
+            continue
         else:
-            assert prefix or not _WINDOW_FOLDER.fullmatch(d.parent.name), (
-                f"{d} names no person: package the run, or rename its folder to the person's name"
-            )
             owner = named(prefix.strip("-") or d.parent.name, d.parent)
         facets = d.with_name(f"{prefix}facets.jsonl")
         found.append(
@@ -669,17 +831,8 @@ def _signal_rates(entries: list[dict[str, Any]]) -> dict[str, Any] | str:
     if not entries:
         return ABSENT
 
-    def count(s: dict[str, Any], key: str) -> float | None:
-        if key == "clears_with_agents_in_flight":
-            clears = s.get("clears")
-            return sum(1 for c in _dicts(clears) if c.get("agents_in_flight")) if isinstance(clears, list) else None
-        if key == "tool_errors":
-            errors = s.get("tool_errors")
-            return sum(_counts(errors).values()) if isinstance(errors, dict) else None
-        return v if _number(v := s.get(key)) else None
-
     def rate(key: str) -> float | str:
-        carried = [n for s in entries if (n := count(s, key)) is not None]
+        carried = [n for s in entries if (n := _signal_count(s, key)) is not None]
         return round(sum(carried) / len(carried), 2) if carried else ABSENT
 
     return {
@@ -688,6 +841,17 @@ def _signal_rates(entries: list[dict[str, Any]]) -> dict[str, Any] | str:
         "median_peak_context": _median([v for s in entries if _number(v := s.get("peak_context"))]),
         **{f"{k}_per_session": rate(k) for k in SIGNAL_COUNTS},
     }
+
+
+def _signal_count(s: dict[str, Any], key: str) -> float | None:
+    """One session signal's number, its clears and its errors by tool summed; None when it was not recorded."""
+    if key == "clears_with_agents_in_flight":
+        clears = s.get("clears")
+        return sum(1 for c in _dicts(clears) if c.get("agents_in_flight")) if isinstance(clears, list) else None
+    if key == "tool_errors":
+        errors = s.get("tool_errors")
+        return sum(_counts(errors).values()) if isinstance(errors, dict) else None
+    return v if _number(v := s.get(key)) else None
 
 
 def _interview(windows: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
@@ -743,6 +907,7 @@ def _collation_md(
     estimates: dict[str, dict[str, Any]],
     signatures: dict[str, list[dict[str, Any]]],
     drift: list[dict[str, Any]],
+    checked: list[dict[str, Any]],
 ) -> str:
     names = [p["name"] + _status(p) for p in people]
     head = "| | " + " | ".join(names) + " |\n|---|" + "---|" * len(names)
@@ -756,6 +921,7 @@ def _collation_md(
         ]
     lines += ["", "## Drift", ""]
     lines += [f"- {d['file']} {d['kind']} {d['path']}: {d['detail']}" for d in drift] or ["- none"]
+    lines += _hypotheses_md(checked)
 
     def row(label: str, fn: Any) -> str:
         return f"| {label} | " + " | ".join(retro._cell(_fmt(fn(p))) for p in people) + " |"
@@ -822,6 +988,32 @@ def _collation_md(
     if any(p["shipyard_findings"] for p in people) or any(isinstance(p["shipyard_signals"], dict) for p in people):
         lines += _feedback_md(people, head)
     return "\n".join(lines) + "\n"
+
+
+def _hypotheses_md(checked: list[dict[str, Any]]) -> list[str]:
+    """Each checked hypothesis: its verdict first, then the change, what the verdict rests on and what was left out."""
+    lines = ["", "## Hypotheses", ""]
+    if not checked:
+        return [*lines, "- none"]
+    for h in checked:
+        shipped = h["shipped_version"] or h["shipped_on"] or "not yet"
+        sides = ", ".join(
+            f"{k} {h[k]['n']}" + (f" (median {h[k]['median']})" if h[k]["median"] is not None else "")
+            for k in ("before", "after")
+        )
+        lines += [
+            f"- {h['verdict']}{' (closed)' * bool(h['closed'])}: {h['id']} [{h['goal']}], {h['change']}",
+            f"  - {h['measure']} should go {h['direction']}; shipped: {shipped}. {h['why']}.",
+            f"  - rows: {sides}, {h['people']} people"
+            + (f", 90% range {h['range'][0]} to {h['range'][1]}" if h["range"] else ""),
+            f"  - left out: {_flat_value(h['left_out']) or 'none'}",
+        ]
+        if h["shared_with"]:
+            lines.append(f"  - shipped near {', '.join(h['shared_with'])} with the same measure")
+    if any(h["measure"] == retro_hypotheses.HOURS for h in checked):
+        limit = round(retro_hypotheses.FOLLOW_UP.total_seconds() / 3600)
+        lines += ["", f"{limit} hours to merge stands for every PR that took longer or is still open."]
+    return [*lines, "", CLOUD_LINE]
 
 
 def _interview_md(people: list[dict[str, Any]]) -> list[str]:
@@ -947,6 +1139,16 @@ def _leaks(out: Path, names: list[str]) -> list[dict[str, Any]]:
             break
         found += [{"file": "themes.md", "kind": "name", "line": i + 1} for p in patterns if p.search(lines[i])]
     return found
+
+
+def _named_changes(record: list[dict[str, Any]], names: Iterable[str]) -> list[dict[str, Any]]:
+    """A leak for each saved change that names a person: it leaves the group that shared."""
+    patterns = [re.compile(rf"(?<!\w){re.escape(n)}(?!\w)", re.I) for n in names]
+    return [
+        {"file": retro_hypotheses.RECORD, "kind": "name", "id": e["id"]}
+        for e in record
+        if any(p.search(f"{e['id']} {e['change']}") for p in patterns)
+    ]
 
 
 def _scan(file: str, lines: list[str]) -> list[dict[str, Any]]:

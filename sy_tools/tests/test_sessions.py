@@ -180,6 +180,20 @@ def test_retro_reads_the_words_that_were_sent_as_the_round_log_does(tmp_path):
     assert out["accepted_by_kind"] == {"spec_gap": 1, "taste": 1, "build_defect": 1}
 
 
+def test_the_rounds_of_two_tasks_in_one_session_stay_apart_when_an_older_answer_names_only_the_file(tmp_path):
+    """Release 1.64.0 answered with the state file and not with what it recorded."""
+    workers = [
+        _worked(
+            tmp_path / task,
+            *(({"entry": {"verdict": "CHANGES"}}, {"rounds_total": n, "path": f"/{task}.yaml"}) for n in (1, 2)),
+        )
+        for task in ("a", "b")
+    ]
+    row = {**workers[0], "gate_dispatches": [d for w in workers for d in w["gate_dispatches"]]}
+    prs = [{"ref": f"o/r#{n}", "sessions": ["s"]} for n in (1, 2)]
+    assert [n["gate_rounds"] for n in retro._pr_numbers(prs, {"s": row}).values()] == [2.0, 2.0]
+
+
 def test_retro_counts_a_late_call_sent_twice_once(tmp_path):
     entry = {"entry": {"reviewed_sha": "abc", "verdict": "CHANGES", "findings": []}}
     late = {"findings": [{**THREAD, "finding": "T1"}]}
@@ -696,3 +710,33 @@ def test_a_fork_continues_under_the_skill_its_copied_history_was_running(tmp_pat
     assert fork["skills"]["slash"] == {}, "copied slash commands are not the fork's own"
     assert parent["skills"]["slash"]["sy:ship"] == 1
     assert (fork["inherited_skill"], parent["inherited_skill"]) == (None if cleared else "sy:ship", None)
+
+
+def test_an_illegal_transition_counts_once_however_often_the_answers_repeat_it(tmp_path):
+    def called(name: str, *answers: tuple[str, list[str], bool]) -> int | None:
+        records = []
+        for n, (path, illegal, failed) in enumerate(answers):
+            tool = {"type": "tool_use", "id": f"{name}{n}", "name": f"mcp__plugin_sy_sy__{name}", "input": {}}
+            text = json.dumps({"path": path, "illegal": illegal})
+            result = {"type": "tool_result", "tool_use_id": f"{name}{n}", "content": text, "is_error": failed}
+            records += [
+                _usage(f"m{n}", 1, tool),
+                {"type": "user", "timestamp": "2026-01-05T10:01:00Z", "message": {"content": [result]}},
+            ]
+        main = tmp_path / f"{name}.jsonl"
+        _jsonl(main, *records)
+        return sessions.session_row(main)["illegal_transitions"]
+
+    lost = "SHIP-S04 round 1 has lost findings"
+    assert (
+        called(
+            "ship_gate_round",
+            ("/a", [lost], False),
+            ("/a", [lost, "SHIP-S02 early"], False),
+            ("/b", [lost], False),
+            ("/a", ["SHIP-S05 never applied"], True),
+        )
+        == 3
+    ), "one repeat, one new label, the same label on another state file, and a refused call"
+    assert called("ship_phase", ("/a", [], False)) == 0, "a clean run is a real zero"
+    assert called("ship_state_update", ("/a", [], False)) is None, "nothing reported transitions"

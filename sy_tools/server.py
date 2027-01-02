@@ -29,6 +29,7 @@ from collections import Counter
 from collections.abc import Callable, Iterable, Mapping
 import contextlib
 from datetime import date, datetime
+from enum import StrEnum
 from functools import partial
 import json
 import os
@@ -43,7 +44,15 @@ from anyio import to_thread
 import jsonschema
 from mcp.server import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError as MCPToolError
-from pydantic import AliasChoices, BeforeValidator, Field, ValidationError, WithJsonSchema
+from pydantic import (
+    AliasChoices,
+    BaseModel,
+    BeforeValidator,
+    ConfigDict,
+    Field,
+    ValidationError,
+    WithJsonSchema,
+)
 import yaml
 
 from . import (
@@ -60,6 +69,7 @@ from . import (
     record_save,
     records,
     retro,
+    retro_hypotheses,
     secrets,
     session_versions,
     ship_events,
@@ -2181,18 +2191,40 @@ def retro_record(
         raise _retro_refusal("retro_record", exc) from None
 
 
+Measure = StrEnum("Measure", list(retro_hypotheses.MEASURES))
+
+
+class Hypothesis(BaseModel):
+    """One accepted change to save, or an update to a saved one."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: Annotated[str, Field(pattern=f"^{retro_hypotheses.ID}$", description="A known id updates that hypothesis.")]
+    change: str | None = None
+    goal: Annotated[str | None, Field(pattern=f"^{retro_hypotheses.GOAL}$")] = None
+    measure: Annotated[Measure | None, Field(description="What should move; `none` when no number covers it.")] = None
+    direction: Annotated[retro_hypotheses.Direction | None, Field(description="Where it goes if it works.")] = None
+    shipped_version: Annotated[str | None, Field(description="First release with it, or give `shipped_on`.")] = None
+    shipped_on: date | None = None
+    close: Annotated[bool, Field(description="Save this run's verdict as final.")] = False
+
+
 @tool("retro_collate", writes=True)
 def retro_collate(
     src: Annotated[str, Field(description="Folder of retro zips or run folders; `_`-named folders are skipped.")],
     out: Annotated[str, Field(description="Folder for collation.json and collation.md.")],
+    hypotheses: list[Hypothesis] | None = None,
 ) -> dict[str, Any]:
     """Pool every retro window per person into `<out>/collation.json` and `<out>/collation.md`: sessions by id and
-    PRs by ref, the newest window winning on overlap, forks folded into their parent's chat, no window skipped.
+    PRs by ref, the newest window winning on overlap, forks folded into their parent's chat. Every open hypothesis in
+    `<out>/hypotheses.json` is checked, also over the retros in `_archive` folders, which count nowhere else.
     Schema drift (errors, undeclared and absent keys, v2 caveats) and leaks left in `collation.md` or `themes.md`
     are reported, never raised. Returns `{collation_md, people: [{name, windows: [{since, until, approval, schema,
-    shipyard_version}]}], drift, leaks, themes_recipe}`."""
+    shipyard_version}]}], hypotheses: [{id, change, verdict, why, before, after, left_out, closed, ...}], drift, leaks,
+    themes_recipe}`."""
     try:
-        return retro_collate_module.collate(Path(src), Path(out))
+        updates = [h.model_dump(mode="json", exclude_unset=True) for h in hypotheses or []]
+        return retro_collate_module.collate(Path(src), Path(out), updates)
     except (*RETRO_REFUSALS, zipfile.BadZipFile) as exc:
         raise _retro_refusal("retro_collate", exc) from None
 

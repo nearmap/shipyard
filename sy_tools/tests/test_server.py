@@ -2990,7 +2990,7 @@ def test_applying_the_same_fields_twice_leaves_the_file_byte_identical(ship_stat
     [
         (None, {"phase": "GATE"}, "no ship state file"),
         ("- one\n- two\n", {"phase": "GATE"}, "not a mapping"),
-        ("phase: BUILD\n", {}, "'fields' is required"),
+        ("phase: BUILD\n", {}, "'fields', 'deviations' or both"),
         ("phase: BUILD\nsummary: AM-1442: cut the token cost\n", {"phase": "GATE"}, "not parseable YAML"),
     ],
     ids=["missing file", "root is not a mapping", "nothing to write", "unparseable YAML"],
@@ -3008,6 +3008,16 @@ def test_ship_state_update_refuses_rather_than_writing_a_state_nothing_seeded(tm
     with pytest.raises(server.ToolError, match=message):
         server.ship_state_update(str(path), fields)
     assert (path.read_bytes() if path.exists() else None) == before, "a refusal must leave the path as it found it"
+
+
+@pytest.mark.anyio
+async def test_deviations_sent_as_a_json_string_are_appended(ship_state):
+    given = [{"choice": "Keep it."}]
+    async with mcp.Client(server.mcp) as client:
+        arguments = {"path": str(ship_state), "deviations": json.dumps(given)}
+        result = await client.call_tool("ship_state_update", arguments)
+    assert result.is_error is False, result.content
+    assert yaml.safe_load(ship_state.read_text(encoding="utf-8"))["accepted_deviations"] == given
 
 
 def test_ship_state_update_refuses_a_relative_path(ship_state, monkeypatch):

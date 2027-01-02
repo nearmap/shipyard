@@ -2338,6 +2338,15 @@ def ship_state_update(
             validation_alias=AliasChoices("fields", "updates", "patch"),
         ),
     ] = None,
+    deviations: Annotated[
+        list[dict[str, Any]] | None,
+        BeforeValidator(_json_object),
+        Field(
+            description="Choices that leave the plan, to append to `accepted_deviations`: [{choice, finding, source}]. "
+            "Only `choice` is required. `source` is `owner_ruling` only when a person ruled. Send the new ones alone: "
+            "one that is there already is not added again, and none is ever removed."
+        ),
+    ] = None,
     task: StateTask = "",
 ) -> dict[str, Any]:
     """Merge named fields into a run's `ship-state.yaml`, leaving every other field in the file untouched.
@@ -2345,20 +2354,23 @@ def ship_state_update(
     Takes the file by `path` or by `task`, not both. The round trip drops YAML comments, so the file has to
     stay comment-free. A path with no file at it is an error and never a new file: the ship START phase seeds
     the state, and creating one at a mistyped path strands the run's real state where nothing will read it.
-    A write that changes a field an event verb owns is refused, naming the verb to call instead, and
-    nothing is written. `pending_question` has the shape `run_state` gives it, and any other is refused. A
-    `ship_phase` dispatch clears it, and so does a write of a non-null `bail` that does not name it.
+    Give `fields`, `deviations` or both. `fields` that change one an event verb or `deviations` owns are refused,
+    naming what writes it, and nothing is written. `pending_question` has the shape `run_state` gives it, and any
+    other is refused. A `ship_phase` dispatch clears it, and so does a write of a non-null `bail` that does not name it.
     """
-    if not fields:
-        raise ToolError("'fields' is required and must name at least one field to write")
+    fields = fields or {}
+    if not fields and not deviations:
+        raise ToolError(
+            "'fields', 'deviations' or both are required, and hold at least one field or deviation to write"
+        )
     state = _state_path("ship_state_update", path, task)
     with locked(state):
         now = _settled(state, fields)
-        if now and fields == {"repo": None}:
+        if now and fields == {"repo": None} and not deviations:
             return {"path": str(state), "set_aside": now.set_aside, **_told(now)}
         loaded = _loaded(state, now)
         try:
-            written = ship_events.generic_write(loaded, fields)
+            written = ship_events.generic_write(loaded, fields, deviations)
         except ValueError as exc:
             raise ToolError(str(exc)) from None
         _write_ship(state, {**loaded, **written}, now)

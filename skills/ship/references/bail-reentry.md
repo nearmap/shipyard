@@ -38,6 +38,6 @@ Run `/sy:spec <task>` — it reads bail <id> off the Task, so nothing needs past
   - `plan_supersede_events`: the existing list with `{from, to, bail: <id>}` appended;
   - for a `blocker-closed` bail, `stacked_on_pr: null`, so the run no longer stacks on the closed PR.
 
-  Then dispatch START with `RE-ENTRY: <bail id>` in its prompt (`${CLAUDE_PLUGIN_ROOT}/skills/ship/references/start-resume.md` § Re-entry). On its `done`, dispatch BUILD: a null `phase_checkpoint` after a re-entry always classifies to BUILD, never GATE.
+  Then dispatch START with `RE-ENTRY: <bail id>` in its prompt (`${CLAUDE_PLUGIN_ROOT}/skills/ship/references/start-resume.md` § Re-entry). The revised plan overrides each earlier deviation that it contradicts: name those in every later dispatch. On START's `done`, dispatch BUILD: a null `phase_checkpoint` after a re-entry always classifies to BUILD, never GATE.
 - **Pin changed, `bail` unresolved, and the new plan does not name it.** Re-post the Task comment if the Task carries none for `bail.id`, then stop with `## Action needed`: plan v<N> does not resolve bail `<id>`, so re-run `/sy:spec <task>`, which revises against any bail no plan has resolved yet.
 - **Pin changed, no unresolved `bail`.** The plan was revised by hand mid-run. Re-enter as above, without `bail_resolved_by`, with `reentry_pending` and the `RE-ENTRY` value set to `plan-revised`, and with `bail: null` in the appended supersede event.

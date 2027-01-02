@@ -56,7 +56,7 @@ When `stacked_on_pr` is set, run § Stack rebase first and use its pin.
 
 When code changes, finish or cancel the stale review, fix and push: every new commit needs CI, and a pass unless it is `covered_sha`. A fix with no commit (a PR-description edit, a thread reply) moves no head and opens no scope.
 
-Persist `HEAD_SHA`, `CI_GREEN_SHA`, `REV_REVIEWED_SHA` (the reviewed head), `REVIEW_BASE_SHA`, `REVIEW_MODEL_REQUESTED` and, only after the pass's `entry`, `TARGET_SHA`, so a resume still sees the move.
+Persist `HEAD_SHA`, `CI_GREEN_SHA`, `REVIEW_BASE_SHA`, `REVIEW_MODEL_REQUESTED` and, only after the pass's `entry`, `TARGET_SHA`, so a resume still sees the move.
 
 ## Net-new agent-facing text
 

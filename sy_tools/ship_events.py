@@ -46,14 +46,16 @@ KINDS = frozenset({"spec_gap", "build_defect", "taste"})
 FINDING_VOCABULARIES = {"source": SOURCES, "kind": KINDS, "disposition": frozenset(RULINGS.values())}
 RULES = {
     "SHIP-S01": "A GATE round entry carries reviewed_sha, verdict, and findings or, beside it, files of rulings.",
-    "SHIP-S02": "A GATE round is recorded only while phase_active is GATE.",
+    "SHIP-S02": "A GATE round is recorded only while phase_active is GATE, or, for a bounded fix's own pass, while it "
+    "is null and the run has a covered_sha.",
     "SHIP-S03": "gate_rounds_total equals the number of logged rounds.",
     "SHIP-S04": "gate_round_log is an append-only list of mappings; no write shrinks or rewrites it.",
     "SHIP-S05": "A logged round is finished once, with next_round_causes from the fixed vocabulary.",
     "SHIP-S06": "Every write to the state file after this seed goes through `ship_state_update` or a state verb",
     "SHIP-S07": "one `ship_state_update` writes `bail` as the whole mapping, never only into `phase_checkpoint`",
     "SHIP-S08": "Late findings join the last logged round only before it is finished.",
-    "SHIP-S09": "An event-owned field is written only by its event verb, never by ship_state_update.",
+    "SHIP-S09": "A change to an event-owned field inside the `fields` of ship_state_update is refused, whatever the "
+    "verb.",
     "SHIP-S10": "Each finding names its source, kind and disposition from the fixed vocabularies.",
     "SHIP-P01": "phase_active holds START, BUILD, GATE or null.",
     "SHIP-P02": "A phase is dispatched only once the previous dispatch has returned.",
@@ -89,7 +91,7 @@ class RulingsFile(NamedTuple):
 
 
 class EventOwnedWrite(ValueError):
-    """A `ship_state_update` write that would change a field only an event verb writes."""
+    """A `ship_state_update` whose `fields` would change a field that only an event verb or `deviations` writes."""
 
 
 class MalformedField(ValueError):
@@ -101,14 +103,16 @@ class MalformedField(ValueError):
 
 
 EVENT_OWNED = {
+    "accepted_deviations": "the `deviations` parameter of ship_state_update",
     "gate_round_log": "ship_gate_round",
     "gate_rounds_total": "ship_gate_round",
     "phase_active": "ship_phase",
+    "reviewed_sha": "ship_gate_round",
     "transition_log": "ship_gate_round or ship_phase",
     "worker_returns": "ship_phase",
     "worker_runs": "worker_launch, worker_result or ship_phase",
 }
-"""Fields only an event verb writes, and the verb that does; `ship_state_update` refuses a change to one."""
+"""Fields that `ship_state_update` refuses to change through `fields`, and what writes each."""
 
 
 def not_given(label: object) -> bool:
@@ -143,7 +147,8 @@ def record_round(
     files: list[RulingsFile] | None = None,
     deferring: bool = False,
 ) -> dict[str, Any]:
-    """Fields for one GATE pass: its log entry appended and `gate_rounds_total` bumped in the same write.
+    """Fields for one GATE pass: its log entry appended, `gate_rounds_total` bumped and `reviewed_sha` set to its head
+    in the same write.
 
     When the last round is one `open_round` opened for the same `reviewed_sha` and nothing has finished it,
     the entry fills that round in instead, so the worker's record and the hook's never count one pass twice. Findings
@@ -180,6 +185,7 @@ def record_round(
     log = _log(state)
     given = {"phase_checkpoint": phase_checkpoint, "standards_reviewed_sha": standards_reviewed_sha}
     kept = {k: v for k, v in given.items() if v is not None}
+    head = {"reviewed_sha": entry["reviewed_sha"]}
     entry = {**entry, "findings": _for_log(entry["findings"])}
     ordinary = entry.get("terminal_pass") is False
 
@@ -218,11 +224,12 @@ def record_round(
             **planned,
         }
         log[-1] = {**opened, **entry, **_followed(entry, opened), **kept_as_opened, "recorded": True}
-        return _with_log(state, {"gate_round_log": log, **kept}, "gate_round", illegal)
+        return _with_log(state, {"gate_round_log": log, **head, **kept}, "gate_round", illegal)
     if not isinstance(state.get("gate_round_log") or [], list):
         illegal.append("SHIP-S04 gate_round_log was not a list and is restarted")
-    if state.get("phase_active") != "GATE":
-        illegal.append(f"SHIP-S02 GATE round recorded while phase_active is {state.get('phase_active')!r}")
+    active = state.get("phase_active")
+    if active != "GATE" and not (active is None and derive(state, 0)["covered_sha"]):
+        illegal.append(f"SHIP-S02 GATE round recorded while phase_active is {active!r}")
     if total != len(log):
         illegal.append(f"SHIP-S03 gate_rounds_total {total} disagreed with {len(log)} logged rounds before this one")
     if files is not None:
@@ -234,7 +241,7 @@ def record_round(
         "gate_round_log": [*log, {**entry, "terminal_pass": terminal, "round": round_no, **planned}],
         "gate_rounds_total": round_no,
     }
-    return _with_log(state, {**fields, **kept}, "gate_round", illegal)
+    return _with_log(state, {**fields, **head, **kept}, "gate_round", illegal)
 
 
 def open_round(state: dict[str, Any], reviewed_sha: str, verdict: str, verdict_file: str) -> dict[str, Any] | None:
@@ -243,7 +250,7 @@ def open_round(state: dict[str, Any], reviewed_sha: str, verdict: str, verdict_f
     The hook calls this when the reviewer stops, so a worker that ends its turn early, or a parent that runs the
     gate itself, still leaves the round in the log; the worker's `record_round` then fills in its findings. A
     second verdict over the same `reviewed_sha` before that round finishes, such as a split partition or a
-    fallback re-run, joins it.
+    fallback re-run, joins it. The top-level `reviewed_sha` stays as it is until the worker's own record lands.
     """
     if state.get("phase_active") != "GATE":
         return None
@@ -255,7 +262,8 @@ def open_round(state: dict[str, Any], reviewed_sha: str, verdict: str, verdict_f
         log[-1] = {**last, "verdict_files": [*(last.get("verdict_files") or []), verdict_file]}
         return _with_log(state, {"gate_round_log": log}, "gate_round_verdict", [])
     entry = {"reviewed_sha": reviewed_sha, "verdict": verdict, "findings": [], "verdict_files": [verdict_file]}
-    return record_round(state, {**entry, "opened_by": "gate_stop"}, None, None)
+    fields = record_round(state, {**entry, "opened_by": "gate_stop"}, None, None)
+    return {k: v for k, v in fields.items() if k != "reviewed_sha"}
 
 
 def finish_round(
@@ -288,8 +296,30 @@ def finish_round(
     return _with_log(state, {"gate_round_log": log}, "gate_round_finish", illegal)
 
 
-def generic_write(state: dict[str, Any], fields: dict[str, Any]) -> dict[str, Any]:
-    """`fields` as `ship_state_update` writes them; a change to an event-owned field raises `EventOwnedWrite`.
+def _with_deviations(state: dict[str, Any], given: list[dict[str, Any]]) -> list[Any]:
+    """The saved deviations, each as it was, then every one of `given` that is not among them. Raises
+    `MalformedField` for a saved value that is no list, or for a deviation that no reader could use."""
+    form = "a deviation is {choice, finding, source}, text each, and only `choice` is required. Nothing was written."
+    saved = state.get("accepted_deviations")
+    if saved is not None and not isinstance(saved, list):
+        raise MalformedField(f"accepted_deviations in the state file is not a list, so nothing can join it: {form}")
+    rows = list(saved or [])
+    for one in given:
+        row = {k: v for k, v in one.items() if v is not None}
+        texts = all(isinstance(row.get(k, ""), str) for k in ("choice", "finding", "source"))
+        if not texts or not row.get("choice", "").strip():
+            raise MalformedField(f"deviations: {form}")
+        if row not in rows:
+            rows.append(row)
+    return rows
+
+
+def generic_write(
+    state: dict[str, Any], fields: dict[str, Any], deviations: list[dict[str, Any]] | None = None
+) -> dict[str, Any]:
+    """What `ship_state_update` writes: `fields`, and the saved deviations with those of `deviations` appended.
+
+    A change to an event-owned field inside `fields` raises `EventOwnedWrite`.
 
     A write that leaves such a field as it is, such as a retry or a seed restamp, is accepted. A
     `pending_question` that `run_state.check_questions` refuses raises `MalformedField`. A write of a non-null
@@ -298,7 +328,7 @@ def generic_write(state: dict[str, Any], fields: dict[str, Any]) -> dict[str, An
     changed = [f for f in fields if f in EVENT_OWNED and state.get(f) != fields[f]]
     if changed:
         raise EventOwnedWrite(
-            "; ".join(f"SHIP-S09 {f} is written only by {EVENT_OWNED[f]}, not ship_state_update" for f in changed)
+            "; ".join(f"SHIP-S09 {f} is written only by {EVENT_OWNED[f]}, not through `fields`" for f in changed)
             + ". Nothing was written."
         )
     try:
@@ -306,7 +336,8 @@ def generic_write(state: dict[str, Any], fields: dict[str, Any]) -> dict[str, An
     except ValueError as exc:
         raise MalformedField(f"{exc}. Nothing was written.") from None
     cleared = _cleared_question(state) if fields.get("bail") is not None else {}
-    return {**cleared, **fields}
+    appended = {"accepted_deviations": _with_deviations(state, deviations)} if deviations else {}
+    return {**cleared, **fields, **appended}
 
 
 def add_findings(state: dict[str, Any], findings: list[dict[str, Any]]) -> dict[str, Any]:

@@ -2,6 +2,7 @@
 state:
   phase_active: GATE
   gate_rounds_total: 4
+  reviewed_sha: abc
   gate_round_log:
   - reviewed_sha: abc
     verdict: CHANGES
